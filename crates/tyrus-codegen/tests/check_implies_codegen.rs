@@ -426,7 +426,10 @@ fn async_locals_the_frame_cannot_adopt_are_diagnosed_by_the_front_end() {
     "#;
     let mut reached_codegen = 0;
     for (label, body) in [
-        ("native-call", "const v: CpuInfo[] = cpus(); await sleepAsync(1); print(v.length);"),
+        (
+            "native-call",
+            "const v: CpuInfo[] = cpus(); await sleepAsync(1); print(v.length);",
+        ),
         (
             "method-call",
             "const all: Paint[] = declared(); const v: Paint[] = all.filter((p: Paint): boolean => p.shade > 0); await sleepAsync(1); print(v.length);",
@@ -435,8 +438,14 @@ fn async_locals_the_frame_cannot_adopt_are_diagnosed_by_the_front_end() {
             "local-closure",
             "const local = (): Paint[] => [{ name: \"l\", shade: 1 }]; const v: Paint[] = local(); await sleepAsync(1); print(v[0].name);",
         ),
-        ("declared-function", "const v: Paint[] = declared(); await sleepAsync(1); print(v[0].name);"),
-        ("wrapped-native-call", "const v: CpuInfo[] = loadCores(); await sleepAsync(1); print(v.length);"),
+        (
+            "declared-function",
+            "const v: Paint[] = declared(); await sleepAsync(1); print(v[0].name);",
+        ),
+        (
+            "wrapped-native-call",
+            "const v: CpuInfo[] = loadCores(); await sleepAsync(1); print(v.length);",
+        ),
         (
             "literal",
             "const v: Paint[] = [{ name: \"lit\", shade: 5 }]; await sleepAsync(1); print(v[0].name);",
@@ -667,11 +676,26 @@ fn onfail_over_results_reaches_code_generation() {
 #[test]
 fn compress_calls_reach_code_generation() {
     for (label, body) in [
-        ("text", "const packed = await compress(\"x\", Format.Gzip) onfail { return; }; print(packed.length);"),
-        ("bytes-literal", "match (await decompress([1, 2, 3])) { Ok(bytes) => { print(bytes.length); } Err(error) => { print(error.code); } }"),
-        ("union-parameter", "match (await pack(\"x\")) { Ok(size) => { print(size); } Err(error) => { print(error.code); } }"),
-        ("options-variable", "const options: DecompressOptions = { format: Format.Brotli, maxRatio: 500 }; const packed = await compress(\"x\", Format.Brotli, { level: 9 }) onfail { return; }; const back = await decompress(packed, options) onfail { return; }; print(back.length);"),
-        ("format-variable", "const format: Format = Format.DeflateRaw; const packed = await compress(\"x\", format) onfail { return; }; print(packed.length);"),
+        (
+            "text",
+            "const packed = await compress(\"x\", Format.Gzip) onfail { return; }; print(packed.length);",
+        ),
+        (
+            "bytes-literal",
+            "match (await decompress([1, 2, 3])) { Ok(bytes) => { print(bytes.length); } Err(error) => { print(error.code); } }",
+        ),
+        (
+            "union-parameter",
+            "match (await pack(\"x\")) { Ok(size) => { print(size); } Err(error) => { print(error.code); } }",
+        ),
+        (
+            "options-variable",
+            "const options: DecompressOptions = { format: Format.Brotli, maxRatio: 500 }; const packed = await compress(\"x\", Format.Brotli, { level: 9 }) onfail { return; }; const back = await decompress(packed, options) onfail { return; }; print(back.length);",
+        ),
+        (
+            "format-variable",
+            "const format: Format = Format.DeflateRaw; const packed = await compress(\"x\", format) onfail { return; }; print(packed.length);",
+        ),
     ] {
         let source = format!(
             "import {{ CompressError, CompressFormat as Format, CompressOptions, DecompressOptions, compress, decompress }} from \"tyrus:compress\";\nconst pack = async (data: u8[] | string): Promise<Result<usize, CompressError>> => {{ const packed = await compress(data, Format.Deflate)?; return Ok(packed.length); }};\nconst main = async (): Promise<void> => {{ {body} }};\n"
@@ -686,11 +710,26 @@ fn compress_calls_reach_code_generation() {
 #[test]
 fn compression_streams_reach_code_generation() {
     for (label, body) in [
-        ("compression", "const packer = compressionStream(Format.Gzip); await packer.writable.write([1, 2, 3]); await packer.writable.close(); const first: u8[]? = await packer.readable.read(); print((first ?? []).length);"),
-        ("compression-options", "const packer = compressionStream(Format.Brotli, { level: 9 }); await packer.close();"),
-        ("decompression", "const options: DecompressOptions = { format: Format.Brotli, maxOutputBytes: 1_000 }; const unpacker = decompressionStream(options); await unpacker.writable.close();"),
-        ("detected", "const unpacker = decompressionStream(); try { const first: u8[]? = await unpacker.readable.read(); print((first ?? []).length); } catch (error: CompressError) { print(error.code); }"),
-        ("piped", "const packer = compressionStream(Format.Deflate); const unpacker = decompressionStream(); await packer.writable.close(); await packer.readable.pipeTo(unpacker.writable);"),
+        (
+            "compression",
+            "const packer = compressionStream(Format.Gzip); await packer.writable.write([1, 2, 3]); await packer.writable.close(); const first: u8[]? = await packer.readable.read(); print((first ?? []).length);",
+        ),
+        (
+            "compression-options",
+            "const packer = compressionStream(Format.Brotli, { level: 9 }); await packer.close();",
+        ),
+        (
+            "decompression",
+            "const options: DecompressOptions = { format: Format.Brotli, maxOutputBytes: 1_000 }; const unpacker = decompressionStream(options); await unpacker.writable.close();",
+        ),
+        (
+            "detected",
+            "const unpacker = decompressionStream(); try { const first: u8[]? = await unpacker.readable.read(); print((first ?? []).length); } catch (error: CompressError) { print(error.code); }",
+        ),
+        (
+            "piped",
+            "const packer = compressionStream(Format.Deflate); const unpacker = decompressionStream(); await packer.writable.close(); await packer.readable.pipeTo(unpacker.writable);",
+        ),
     ] {
         let source = format!(
             "import {{ CompressError, CompressFormat as Format, CompressOptions, DecompressOptions, compressionStream, decompressionStream }} from \"tyrus:compress\";\nimport {{ StreamError, TransformStream }} from \"tyrus:stream\";\nconst main = async (): Promise<void> => {{ {body} }};\n"
@@ -705,11 +744,26 @@ fn compression_streams_reach_code_generation() {
 #[test]
 fn archive_streams_reach_code_generation() {
     for (label, body) in [
-        ("pack-stream", "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.TarGz); await archive.close();"),
-        ("pack-stream-options", "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Zip, { level: 9, reproducible: true }); const first: u8[]? = await archive.read(); print((first ?? []).length);"),
-        ("unpack-stream", "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Tar); match (await unpackStream(archive, \"./out\")) { Ok(summary) => { print(summary.entries); } Err(error) => { print(error.code); } }"),
-        ("unpack-stream-try", "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Tar); const summary = await unpackStream(archive, \"./out\", { maxEntries: 10 }) onfail { return; }; print(summary.bytes);"),
-        ("unpack-stream-temporary", "match (await unpackStream(packStream(\"./site\", Format.TarGz), \"./out\")) { Ok(summary) => { print(summary.entries); } Err(error) => { print(error.code); } }"),
+        (
+            "pack-stream",
+            "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.TarGz); await archive.close();",
+        ),
+        (
+            "pack-stream-options",
+            "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Zip, { level: 9, reproducible: true }); const first: u8[]? = await archive.read(); print((first ?? []).length);",
+        ),
+        (
+            "unpack-stream",
+            "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Tar); match (await unpackStream(archive, \"./out\")) { Ok(summary) => { print(summary.entries); } Err(error) => { print(error.code); } }",
+        ),
+        (
+            "unpack-stream-try",
+            "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Tar); const summary = await unpackStream(archive, \"./out\", { maxEntries: 10 }) onfail { return; }; print(summary.bytes);",
+        ),
+        (
+            "unpack-stream-temporary",
+            "match (await unpackStream(packStream(\"./site\", Format.TarGz), \"./out\")) { Ok(summary) => { print(summary.entries); } Err(error) => { print(error.code); } }",
+        ),
     ] {
         let source = format!(
             "import {{ ArchiveError, ArchiveFormat as Format, ArchiveSummary, PackOptions, UnpackOptions, packStream, unpackStream }} from \"tyrus:archive\";\nimport {{ ReadableStream, StreamError }} from \"tyrus:stream\";\nconst main = async (): Promise<void> => {{ {body} }};\n"

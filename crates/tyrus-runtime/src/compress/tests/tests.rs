@@ -3,25 +3,31 @@ use super::*;
 use crate::promise::TyrusPromise;
 
 unsafe fn settled(promise: *mut TyrusPromise) -> &'static CompressResultFfi {
-    crate::wait_until_settled(promise);
-    assert_eq!(
-        crate::tyrus_promise_state(promise),
-        crate::TYRUS_PROMISE_FULFILLED,
-        "compress promises fulfil with a Result, they never reject"
-    );
-    &*crate::promise::tyrus_promise_await(promise).cast::<CompressResultFfi>()
+    unsafe {
+        crate::wait_until_settled(promise);
+        assert_eq!(
+            crate::tyrus_promise_state(promise),
+            crate::TYRUS_PROMISE_FULFILLED,
+            "compress promises fulfil with a Result, they never reject"
+        );
+        &*crate::promise::tyrus_promise_await(promise).cast::<CompressResultFfi>()
+    }
 }
 
 unsafe fn ok_bytes(result: &CompressResultFfi) -> Vec<u8> {
-    assert_eq!(result.tag, 0, "expected Ok");
-    let array = &*result.payload.ok;
-    std::slice::from_raw_parts(array.data, array.length).to_vec()
+    unsafe {
+        assert_eq!(result.tag, 0, "expected Ok");
+        let array = &*result.payload.ok;
+        std::slice::from_raw_parts(array.data, array.length).to_vec()
+    }
 }
 
 unsafe fn err_code(result: &CompressResultFfi) -> (&str, &str) {
-    assert_eq!(result.tag, 1, "expected Err");
-    let error = &*result.payload.err;
-    (error.code.as_str(), error.message.as_str())
+    unsafe {
+        assert_eq!(result.tag, 1, "expected Err");
+        let error = &*result.payload.err;
+        (error.code.as_str(), error.message.as_str())
+    }
 }
 
 #[test]
@@ -156,8 +162,8 @@ fn every_code_has_its_own_message() {
 mod streams {
     use super::super::ffi::*;
     use crate::stream::{
-        close_owned_writable_stream, read_owned_byte_stream, write_owned_byte_stream,
-        TyrusTransformStream,
+        TyrusTransformStream, close_owned_writable_stream, read_owned_byte_stream,
+        write_owned_byte_stream,
     };
     use std::sync::Arc;
 

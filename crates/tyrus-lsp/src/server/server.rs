@@ -45,6 +45,10 @@ impl LanguageServer for Backend {
                 inlay_hint_provider: Some(OneOf::Left(true)),
                 document_formatting_provider: format_enable.then_some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                execute_command_provider: Some(ExecuteCommandOptions {
+                    commands: vec!["tyrus.db.explainSql".to_string()],
+                    work_done_progress_options: WorkDoneProgressOptions::default(),
+                }),
                 code_lens_provider: options.code_lens_quick_fixes_enable.then_some(
                     CodeLensOptions {
                         resolve_provider: Some(false),
@@ -84,6 +88,112 @@ impl LanguageServer for Backend {
 
     async fn shutdown(&self) -> Result<()> {
         Ok(())
+    }
+
+    async fn execute_command(
+        &self,
+        params: ExecuteCommandParams,
+    ) -> Result<Option<serde_json::Value>> {
+        if params.command != "tyrus.db.explainSql" {
+            return Ok(None);
+        }
+        let Some(uri) = params
+            .arguments
+            .first()
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| Url::parse(value).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(offset) = params
+            .arguments
+            .get(1)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let Some(literal) = sql_literal_at(&source, offset) else {
+            self.client
+                .show_message(
+                    MessageType::WARNING,
+                    "Place the cursor inside a `db.query` SQL string to explain it.",
+                )
+                .await;
+            return Ok(None);
+        };
+        if literal.text.len() > 64 * 1024 {
+            self.client
+                .show_message(
+                    MessageType::WARNING,
+                    "SQL text exceeds the 64 KiB limit for editor explanations.",
+                )
+                .await;
+            return Ok(None);
+        }
+        let Some(project_root) = self.project_root_for(&uri).await else {
+            self.client
+                .show_message(
+                    MessageType::WARNING,
+                    "Could not locate the Tyrus project root.",
+                )
+                .await;
+            return Ok(None);
+        };
+        let executable = match std::env::current_exe() {
+            Ok(executable) => executable,
+            Err(_) => {
+                self.client
+                    .show_message(
+                        MessageType::WARNING,
+                        "Could not locate the Tyrus executable.",
+                    )
+                    .await;
+                return Ok(None);
+            }
+        };
+        let sql = literal.text.to_string();
+        let result = tokio::task::spawn_blocking(move || {
+            let mut child = std::process::Command::new(executable)
+                .args(["db", "explain-sql"])
+                .current_dir(project_root)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|_| "could not start `tyrus db explain-sql`".to_string())?;
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                stdin
+                    .write_all(sql.as_bytes())
+                    .map_err(|_| "could not send SQL to the explain command".to_string())?;
+            }
+            let output = child
+                .wait_with_output()
+                .map_err(|_| "could not read the explain command result".to_string())?;
+            if output.status.success() {
+                String::from_utf8(output.stdout)
+                    .map_err(|_| "the explain command returned invalid text".to_string())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+            }
+        })
+        .await
+        .unwrap_or_else(|_| Err("the SQL explain task failed".to_string()));
+        match result {
+            Ok(explanation) => {
+                self.client
+                    .show_message(MessageType::INFO, explanation)
+                    .await;
+            }
+            Err(error) => {
+                self.client.show_message(MessageType::WARNING, error).await;
+            }
+        }
+        Ok(None)
     }
 
     async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
@@ -240,6 +350,22 @@ impl LanguageServer for Backend {
                 }),
                 range: Some(byte_range_to_lsp(&source, diagnostic.range.clone())),
             }));
+        }
+        if sql_literal_at(&source, offset).is_some() {
+            if let Ok(snapshot) = self
+                .db_schema_for_uri(&text_document.text_document.uri)
+                .await
+            {
+                if let Some((range, markdown)) = sql_hover_at(&source, offset, &snapshot) {
+                    return Ok(Some(Hover {
+                        contents: HoverContents::Markup(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value: markdown,
+                        }),
+                        range: Some(byte_range_to_lsp(&source, range)),
+                    }));
+                }
+            }
         }
         if let Some((range, markdown)) = validator_hover_at(&source, offset) {
             return Ok(Some(Hover {
@@ -574,8 +700,9 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let mut analysis = analyze(&source);
-        let (_, _, import_behaviors, _, _, _, _, _, _) = self
-            .add_import_diagnostics(&uri, &source, &mut analysis)
+        let db_backend = self.db_backend_for_uri(&uri).await.ok();
+        let (_, _, import_behaviors, _, _, _, _, _, _, _) = self
+            .add_import_diagnostics(&uri, &source, db_backend.as_ref(), &mut analysis, 0)
             .await;
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
         if let Some(items) = validator_completion_items(&source, offset, &analysis) {
@@ -589,6 +716,13 @@ impl LanguageServer for Backend {
         }
         if let Some(items) = response_header_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
+        }
+        if sql_literal_at(&source, offset).is_some() {
+            if let Ok(snapshot) = self.db_schema_for_uri(&uri).await {
+                if let Some(items) = sql_completion_items(&source, offset, &snapshot) {
+                    return Ok(Some(CompletionResponse::Array(items)));
+                }
+            }
         }
         if let Some(receiver) = object_projection_key_completion_receiver(&source, offset) {
             if let Some(fields) = object_fields_for_receiver(&analysis, &receiver) {
@@ -915,14 +1049,18 @@ impl LanguageServer for Backend {
         } else {
             Vec::new()
         };
-        Ok(Some(quick_fixes_for_diagnostics(
+        let mut actions = quick_fixes_for_diagnostics(
             &uri,
             &source,
             &current_path,
             &exports,
             &lint_fixes,
             &params.context.diagnostics,
-        )))
+        );
+        if let Some(action) = sql_explain_code_action(&uri, &source, params.range) {
+            actions.push(action);
+        }
+        Ok(Some(actions))
     }
 
     async fn semantic_tokens_full(
@@ -1070,6 +1208,16 @@ pub(super) fn quick_fixes_for_diagnostics(
         if is_validator_diagnostic(diagnostic) {
             push_validator_code_actions(&mut actions, uri, source, diagnostic);
         }
+        if diagnostic_code_is(diagnostic, "E3303")
+            && diagnostic
+                .message
+                .contains("mutation statements do not take a result interface type")
+        {
+            if let Some(fix) = db_mutation_result_type_argument_fix(source, diagnostic) {
+                push_lint_fix_code_action(&mut actions, uri, source, diagnostic, &fix);
+            }
+            continue;
+        }
         if let Some(fix) = matching_lint_fix(lint_diagnostics, source, diagnostic) {
             push_lint_fix_code_action(&mut actions, uri, source, diagnostic, fix);
         }
@@ -1081,7 +1229,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_add_async_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "E3300") {
+        if diagnostic_code_is(diagnostic, "E3308") {
             push_protected_import_code_action(&mut actions, source, current_path, diagnostic);
             continue;
         }
@@ -1093,7 +1241,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_function_type_throws_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "E3303") {
+        if diagnostic_code_is(diagnostic, "E3311") {
             archive_fixes::push_archive_extension_code_action(
                 &mut actions,
                 uri,
@@ -1102,7 +1250,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             );
             continue;
         }
-        if diagnostic_code_is(diagnostic, "E3304") {
+        if diagnostic_code_is(diagnostic, "E3312") {
             archive_fixes::push_remove_tar_level_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
@@ -1254,6 +1402,36 @@ pub(super) fn quick_fixes_for_diagnostics(
         }
     }
     actions
+}
+
+fn sql_explain_code_action(
+    uri: &Url,
+    source: &str,
+    selection: Range,
+) -> Option<CodeActionOrCommand> {
+    let start = position_to_byte_offset(source, selection.start);
+    let end = position_to_byte_offset(source, selection.end);
+    let offsets = if start == end {
+        vec![start]
+    } else {
+        vec![
+            start,
+            start.saturating_add(1),
+            start + (end - start) / 2,
+            end.saturating_sub(1),
+        ]
+    };
+    let offset = offsets
+        .into_iter()
+        .find(|offset| sql_literal_at(source, *offset).is_some())?;
+    Some(CodeActionOrCommand::Command(Command {
+        title: "Explain SQL query".to_string(),
+        command: "tyrus.db.explainSql".to_string(),
+        arguments: Some(vec![
+            serde_json::Value::String(uri.to_string()),
+            serde_json::Value::from(offset),
+        ]),
+    }))
 }
 
 pub(super) fn quick_fix_code_lenses(actions: &[CodeActionOrCommand]) -> Vec<CodeLens> {
@@ -1922,6 +2100,57 @@ pub(super) fn push_lint_fix_code_action(
     }));
 }
 
+fn db_mutation_result_type_argument_fix(
+    source: &str,
+    diagnostic: &Diagnostic,
+) -> Option<tyrus_lint::LintFix> {
+    let diagnostic_start = position_to_byte_offset(source, diagnostic.range.start);
+    let diagnostic_end = position_to_byte_offset(source, diagnostic.range.end);
+    let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        if !matches!(token, tyrus_core::lexer::Token::Ident(name) if name == "query")
+            || range.start < diagnostic_start
+            || range.end > diagnostic_end
+            || index < 2
+            || !matches!(tokens[index - 1].0, tyrus_core::lexer::Token::Dot)
+            || !matches!(&tokens[index - 2].0, tyrus_core::lexer::Token::Ident(name) if name == "db")
+            || !matches!(
+                tokens.get(index + 1).map(|token| &token.0),
+                Some(tyrus_core::lexer::Token::Lt)
+            )
+        {
+            continue;
+        }
+        let mut depth = 0_usize;
+        for (generic_index, (generic_token, generic_range)) in
+            tokens.iter().enumerate().skip(index + 1)
+        {
+            match generic_token {
+                tyrus_core::lexer::Token::Lt => depth += 1,
+                tyrus_core::lexer::Token::Gt => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        if !matches!(
+                            tokens.get(generic_index + 1).map(|token| &token.0),
+                            Some(tyrus_core::lexer::Token::LParen)
+                        ) {
+                            break;
+                        }
+                        return Some(tyrus_lint::LintFix {
+                            message: "Remove the result type argument from this mutation"
+                                .to_string(),
+                            range: range.start..generic_range.end,
+                            replacement: String::new(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 fn push_trim_cors_origin_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -2133,7 +2362,10 @@ pub(super) fn push_unhandled_throw_code_actions(
         .chars()
         .take_while(|character| character.is_whitespace() && *character != '\n')
         .collect::<String>();
-    let wrapped = format!("{indent}try {{\n{indent}    {}{indent}}} catch (error: {effect}) {{\n{indent}    // Handle {effect}.\n{indent}}}\n", line.trim_start());
+    let wrapped = format!(
+        "{indent}try {{\n{indent}    {}{indent}}} catch (error: {effect}) {{\n{indent}    // Handle {effect}.\n{indent}}}\n",
+        line.trim_start()
+    );
     actions.push(CodeActionOrCommand::CodeAction(CodeAction {
         title: format!("Wrap in try/catch for `{effect}`"),
         kind: Some(CodeActionKind::QUICKFIX),

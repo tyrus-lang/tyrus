@@ -97,7 +97,7 @@ fn default_indent_width() -> u8 {
 }
 
 fn default_line_width() -> u16 {
-    80
+    90
 }
 
 fn default_true() -> bool {
@@ -117,7 +117,7 @@ impl Default for Config {
             indent_style: IndentStyle::Spaces,
             indent_width: 4,
             imports_sort: true,
-            line_width: 80,
+            line_width: 90,
             object_expand: LiteralExpand::Simple,
             pipeline_chain_layout: PipelineChainLayout::LineByLine,
             prefer_arrow_function: false,
@@ -186,7 +186,7 @@ mod tests {
     "indent_style": "spaces",
     "indent_width": 4,
     "imports_sort": true,
-    "line_width": 80,
+    "line_width": 90,
     "object_expand": "simple",
     "pipeline_chain_layout": "line-by-line",
     "prefer_arrow_function": false,

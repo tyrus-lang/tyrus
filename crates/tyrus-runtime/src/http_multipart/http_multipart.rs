@@ -104,15 +104,17 @@ fn refusal_for(error: &multer::Error) -> MultipartRefusal {
 /// The returned parts borrow nothing; the caller owns them and must pass them
 /// to [`release_parts`].
 pub unsafe fn into_abi_parts(parts: Vec<OwnedPart>) -> Vec<MultipartPart> {
-    parts
-        .into_iter()
-        .map(|part| MultipartPart {
-            name: crate::strings::alloc_string(&part.name),
-            file_name: optional_string(part.file_name),
-            content_type: optional_string(part.content_type),
-            bytes: owned_bytes(part.bytes),
-        })
-        .collect()
+    unsafe {
+        parts
+            .into_iter()
+            .map(|part| MultipartPart {
+                name: crate::strings::alloc_string(&part.name),
+                file_name: optional_string(part.file_name),
+                content_type: optional_string(part.content_type),
+                bytes: owned_bytes(part.bytes),
+            })
+            .collect()
+    }
 }
 
 /// Frees everything [`into_abi_parts`] allocated.
@@ -122,58 +124,66 @@ pub unsafe fn into_abi_parts(parts: Vec<OwnedPart>) -> Vec<MultipartPart> {
 /// The parts must be the ones that function produced, and nothing may still
 /// hold a pointer into them.
 pub unsafe fn release_parts(parts: Vec<MultipartPart>) {
-    for mut part in parts {
-        std::mem::replace(&mut part.name, TyrusString::null()).release();
-        release_optional_string(part.file_name);
-        release_optional_string(part.content_type);
-        if !part.bytes.data.is_null() {
-            libc::free(part.bytes.data.cast());
+    unsafe {
+        for mut part in parts {
+            std::mem::replace(&mut part.name, TyrusString::null()).release();
+            release_optional_string(part.file_name);
+            release_optional_string(part.content_type);
+            if !part.bytes.data.is_null() {
+                libc::free(part.bytes.data.cast());
+            }
         }
     }
 }
 
 unsafe fn optional_string(value: Option<String>) -> *const TyrusString {
-    let Some(value) = value else {
-        return std::ptr::null();
-    };
-    let boxed = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
-    if boxed.is_null() {
-        return std::ptr::null();
+    unsafe {
+        let Some(value) = value else {
+            return std::ptr::null();
+        };
+        let boxed = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+        if boxed.is_null() {
+            return std::ptr::null();
+        }
+        boxed.write(crate::strings::alloc_string(&value));
+        boxed
     }
-    boxed.write(crate::strings::alloc_string(&value));
-    boxed
 }
 
 unsafe fn release_optional_string(value: *const TyrusString) {
-    if value.is_null() {
-        return;
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        let owned = &mut *(value as *mut TyrusString);
+        std::mem::replace(owned, TyrusString::null()).release();
+        libc::free(value.cast_mut().cast());
     }
-    let owned = &mut *(value as *mut TyrusString);
-    std::mem::replace(owned, TyrusString::null()).release();
-    libc::free(value.cast_mut().cast());
 }
 
 unsafe fn owned_bytes(bytes: Vec<u8>) -> TyrusArray {
-    if bytes.is_empty() {
-        return TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        };
-    }
-    let length = bytes.len();
-    let data = libc::malloc(length).cast::<u8>();
-    if data.is_null() {
-        return TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        };
-    }
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, length);
-    TyrusArray {
-        data,
-        length,
-        capacity: length,
+    unsafe {
+        if bytes.is_empty() {
+            return TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+        }
+        let length = bytes.len();
+        let data = libc::malloc(length).cast::<u8>();
+        if data.is_null() {
+            return TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, length);
+        TyrusArray {
+            data,
+            length,
+            capacity: length,
+        }
     }
 }

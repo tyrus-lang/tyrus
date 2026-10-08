@@ -1,3 +1,6 @@
+#[path = "semantic_failures/db_model_failures.rs"]
+mod db_model_failures;
+
 use logos::Logos;
 use tyrus_core::lexer::Token;
 use tyrus_core::parser::Parser;
@@ -306,6 +309,14 @@ fn rejects_semantically_invalid_programs() {
             "E3105",
         ),
         (
+            "enum HttpStatus { NotFound = 404 } interface ApiError { code: string; message: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 404: ApiError }, handler: (request, reply) => { reply.status(HttpStatus.NotFound).send({ message: 'User not found' }); } });",
+            "E3105",
+        ),
+        (
+            "interface HttpReply<T> {} interface HttpRouter {} interface ApiError { code: string; message: string; } enum HttpStatus { NotFound = 404 } const getUser = (request: { params: { id: string } }, reply: HttpReply<ApiError>): void => { reply.status(HttpStatus.NotFound).send({ message: 'User not found' }); }; const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users/:id', { response: { 404: ApiError }, handler: getUser });",
+            "E3105",
+        ),
+        (
             "enum HttpStatus { NoContent = 204 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.delete('/users', { response: { 204: Response }, handler: (request, reply) => { reply.status(HttpStatus.NoContent).send({ ok: true }); } });",
             "E0308",
         ),
@@ -334,12 +345,16 @@ fn rejects_semantically_invalid_programs() {
             "E0308",
         ),
         (
-            "interface HttpServer {} const app: HttpRouter = __tyrus_http_createRouter(); const run = (): void => { const server: HttpServer = app.start(3000); server.stop(); };",
+            "interface HttpServer {} interface HttpError { code: string; message: string; } const app: HttpRouter = __tyrus_http_createRouter(); const run = (): void => { const server = app.listen(3000) onfail { return; }; server.stop(); };",
             "E0599",
         ),
         (
-            "const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000);",
-            "E3011",
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.start(3000);",
+            "E0599",
+        ),
+        (
+            "interface HttpServer {} interface HttpError { code: string; message: string; } const app: HttpRouter = __tyrus_http_createRouter(); const main = (): void => { const server = app.listen(3000) onfail { return; }; server.closed(); };",
+            "E0599",
         ),
         (
             "interface HttpError { code: string; message: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(70000);",
@@ -1852,9 +1867,16 @@ fn rejects_bare_void_result_return_and_requires_ok() {
 }
 
 #[test]
-fn rejects_optional_result_payloads() {
-    let codes = error_codes("function invalid(): Result<string?, string> { return Ok(\"x\"); }");
+fn rejects_optional_result_error_types() {
+    let codes = error_codes("function invalid(): Result<string, string?> { return Ok(\"x\"); }");
     assert!(codes.contains(&"E3072"), "got: {codes:?}");
+}
+
+#[test]
+fn accepts_optional_result_success_types() {
+    let codes =
+        error_codes("function find(): Result<string?, string> { return Err(\"missing\"); }");
+    assert!(codes.is_empty(), "got: {codes:?}");
 }
 
 #[test]
@@ -2229,8 +2251,8 @@ type TestModuleError = (&'static str, String, usize, String, Vec<String>);
 
 fn test_module_errors(source: &str) -> Vec<TestModuleError> {
     use tyrus_core::test::{
-        describe_type, expect_type, test_type, DESCRIBE_TARGET, EXPECT_TARGET, IT_TARGET,
-        TEST_TARGET,
+        DESCRIBE_TARGET, EXPECT_TARGET, IT_TARGET, TEST_TARGET, describe_type, expect_type,
+        test_type,
     };
     let program = Parser::from_source(source)
         .unwrap()
@@ -2468,7 +2490,9 @@ it("typo", () => { expect(1).toBeGreat(2); });
     );
     assert_eq!(
         help,
-        &["narrow the value instead, with `match` or an optional check, and assert what the narrowed value holds"]
+        &[
+            "narrow the value instead, with `match` or an optional check, and assert what the narrowed value holds"
+        ]
     );
 
     let (_, _, _, _, help) = test_module_error(
@@ -2532,7 +2556,9 @@ it("but rejects is fine", () => { expect(nothing()).not.rejects.toThrow(); });
     );
     assert_eq!(
         help,
-        &["assert that it did not fail with `.rejects` and `.not`, as in `expect(run()).not.rejects.toThrow()`"]
+        &[
+            "assert that it did not fail with `.rejects` and `.not`, as in `expect(run()).not.rejects.toThrow()`"
+        ]
     );
 }
 
@@ -2600,8 +2626,7 @@ fn rejects_array_equals_on_non_scalar_elements() {
 
 #[test]
 fn rejects_equality_on_arrays_and_objects() {
-    let source =
-        "const main = (): void => { const a: i32[] = [1]; const b: i32[] = [1]; console.log(a === b); };";
+    let source = "const main = (): void => { const a: i32[] = [1]; const b: i32[] = [1]; console.log(a === b); };";
     let program = Parser::from_source(source)
         .unwrap()
         .parse_program()
@@ -2677,7 +2702,10 @@ fn rejects_composite_values_stored_in_unknown() {
         "const collect = (...values: unknown[]): void => {};\nconst main = (): void => { collect(1, [2]); };",
     ] {
         let codes = error_codes(source);
-        assert!(codes.contains(&"E0794"), "expected E0794 for {source:?}, got {codes:?}");
+        assert!(
+            codes.contains(&"E0794"),
+            "expected E0794 for {source:?}, got {codes:?}"
+        );
     }
 }
 
@@ -2779,7 +2807,7 @@ fn archive_pack_rejects_a_literal_destination_without_a_known_lowercase_extensio
         let diagnostics = archive_diagnostics(&format!("await pack(\"./src\", {destination});"));
         assert_eq!(
             diagnostics,
-            vec![("E3303".to_string(), destination.to_string())],
+            vec![("E3311".to_string(), destination.to_string())],
             "{destination}"
         );
     }
@@ -2794,15 +2822,15 @@ fn archive_pack_rejects_a_literal_destination_without_a_known_lowercase_extensio
 fn archive_pack_rejects_a_literal_level_the_format_cannot_use() {
     assert_eq!(
         archive_diagnostics("await pack(\"./src\", \"./a.zip\", { level: 10 });"),
-        vec![("E3304".to_string(), "10".to_string())]
+        vec![("E3312".to_string(), "10".to_string())]
     );
     assert_eq!(
         archive_diagnostics("await pack(\"./src\", \"./a.tgz\", { level: -1 });"),
-        vec![("E3304".to_string(), "-1".to_string())]
+        vec![("E3312".to_string(), "-1".to_string())]
     );
     assert_eq!(
         archive_diagnostics("await pack(\"./src\", \"./a.tar\", { level: 1 });"),
-        vec![("E3304".to_string(), "1".to_string())]
+        vec![("E3312".to_string(), "1".to_string())]
     );
     assert!(archive_diagnostics("await pack(\"./src\", \"./a.zip\", { level: 0 });").is_empty());
     assert!(archive_diagnostics("await pack(\"./src\", \"./a.tgz\", { level: 9 });").is_empty());
@@ -2899,7 +2927,9 @@ fn an_async_local_from_a_native_call_is_rejected_with_a_working_rewrite() {
     assert_eq!(&source[error.range.clone()], "cores");
     assert_eq!(
         error.help.first().map(String::as_str),
-        Some("return the `cpus(...)` result from a module-level function, such as `const load = (): CpuInfo[] => ...;`, and initialize `cores` with `load()`")
+        Some(
+            "return the `cpus(...)` result from a module-level function, such as `const load = (): CpuInfo[] => ...;`, and initialize `cores` with `load()`"
+        )
     );
 }
 

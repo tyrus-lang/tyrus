@@ -1,9 +1,9 @@
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 use std::ptr;
 use tyrus_runtime::{
-    tyrus_array_unique_values, tyrus_map_free, tyrus_map_group_push, tyrus_map_new_grouped,
-    TyrusArray,
+    TyrusArray, tyrus_array_unique_values, tyrus_map_free, tyrus_map_group_push,
+    tyrus_map_new_grouped,
 };
 
 fn unique_benchmark(c: &mut Criterion) {

@@ -1,11 +1,11 @@
-use std::ffi::c_void;
 use std::ffi::CString;
+use std::ffi::c_void;
 use std::ptr;
 
-use crate::tyrus_panic;
 use crate::TyrusArray;
+use crate::tyrus_panic;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -81,31 +81,33 @@ fn build(adjacency: &[Vec<usize>], root: usize) -> TyrusHld {
     TyrusHld { parent, head, pos }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_hld_new(
     adj_data: *const TyrusArray,
     adj_length: usize,
     root: usize,
 ) -> *mut TyrusHld {
-    let mut adjacency: Vec<Vec<usize>> = Vec::with_capacity(adj_length);
-    if !adj_data.is_null() {
-        let rows = std::slice::from_raw_parts(adj_data, adj_length);
-        for row in rows {
-            let mut neighbors = Vec::with_capacity(row.length);
-            if !row.data.is_null() {
-                let values = std::slice::from_raw_parts(row.data.cast::<usize>(), row.length);
-                neighbors.extend_from_slice(values);
+    unsafe {
+        let mut adjacency: Vec<Vec<usize>> = Vec::with_capacity(adj_length);
+        if !adj_data.is_null() {
+            let rows = std::slice::from_raw_parts(adj_data, adj_length);
+            for row in rows {
+                let mut neighbors = Vec::with_capacity(row.length);
+                if !row.data.is_null() {
+                    let values = std::slice::from_raw_parts(row.data.cast::<usize>(), row.length);
+                    neighbors.extend_from_slice(values);
+                }
+                adjacency.push(neighbors);
             }
-            adjacency.push(neighbors);
         }
+        if root >= adj_length {
+            panic_out_of_bounds("root");
+        }
+        Box::into_raw(Box::new(build(&adjacency, root)))
     }
-    if root >= adj_length {
-        panic_out_of_bounds("root");
-    }
-    Box::into_raw(Box::new(build(&adjacency, root)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_hld_query_path(
     hld: *const TyrusHld,
     u: usize,
@@ -113,91 +115,99 @@ pub unsafe extern "C" fn tyrus_hld_query_path(
     pair_stride: usize,
     output: *mut TyrusArray,
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let Some(hld) = hld.as_ref() else {
-        *output = TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        return;
-    };
-    let n = hld.pos.len();
-    if u >= n {
-        panic_out_of_bounds("u");
-    }
-    if v >= n {
-        panic_out_of_bounds("v");
-    }
-
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let mut a = u;
-    let mut b = v;
-    while hld.head[a] != hld.head[b] {
-        if hld.pos[a] < hld.pos[b] {
-            std::mem::swap(&mut a, &mut b);
+        let Some(hld) = hld.as_ref() else {
+            *output = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return;
+        };
+        let n = hld.pos.len();
+        if u >= n {
+            panic_out_of_bounds("u");
         }
-        let chain_head = hld.head[a];
-        ranges.push((hld.pos[chain_head], hld.pos[a]));
-        a = hld.parent[chain_head];
-    }
-    if hld.pos[a] < hld.pos[b] {
-        ranges.push((hld.pos[a], hld.pos[b]));
-    } else {
-        ranges.push((hld.pos[b], hld.pos[a]));
-    }
+        if v >= n {
+            panic_out_of_bounds("v");
+        }
 
-    let bytes = ranges
-        .len()
-        .checked_mul(pair_stride)
-        .unwrap_or_else(|| allocation_failed());
-    let data = if bytes == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(bytes).cast::<u8>()
-    };
-    if bytes != 0 && data.is_null() {
-        allocation_failed();
-    }
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        let mut a = u;
+        let mut b = v;
+        while hld.head[a] != hld.head[b] {
+            if hld.pos[a] < hld.pos[b] {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let chain_head = hld.head[a];
+            ranges.push((hld.pos[chain_head], hld.pos[a]));
+            a = hld.parent[chain_head];
+        }
+        if hld.pos[a] < hld.pos[b] {
+            ranges.push((hld.pos[a], hld.pos[b]));
+        } else {
+            ranges.push((hld.pos[b], hld.pos[a]));
+        }
 
-    let int_size = std::mem::size_of::<usize>();
-    for (i, (l, r)) in ranges.iter().enumerate() {
-        let slot = data.add(i * pair_stride);
-        ptr::copy_nonoverlapping(l.to_le_bytes().as_ptr(), slot, int_size);
-        ptr::copy_nonoverlapping(r.to_le_bytes().as_ptr(), slot.add(int_size), int_size);
-    }
+        let bytes = ranges
+            .len()
+            .checked_mul(pair_stride)
+            .unwrap_or_else(|| allocation_failed());
+        let data = if bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(bytes).cast::<u8>()
+        };
+        if bytes != 0 && data.is_null() {
+            allocation_failed();
+        }
 
-    *output = TyrusArray {
-        data,
-        length: ranges.len(),
-        capacity: ranges.len(),
-    };
+        let int_size = std::mem::size_of::<usize>();
+        for (i, (l, r)) in ranges.iter().enumerate() {
+            let slot = data.add(i * pair_stride);
+            ptr::copy_nonoverlapping(l.to_le_bytes().as_ptr(), slot, int_size);
+            ptr::copy_nonoverlapping(r.to_le_bytes().as_ptr(), slot.add(int_size), int_size);
+        }
+
+        *output = TyrusArray {
+            data,
+            length: ranges.len(),
+            capacity: ranges.len(),
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_hld_position(hld: *const TyrusHld, v: usize) -> usize {
-    let hld = &*hld;
-    if v >= hld.pos.len() {
-        panic_out_of_bounds("v");
+    unsafe {
+        let hld = &*hld;
+        if v >= hld.pos.len() {
+            panic_out_of_bounds("v");
+        }
+        hld.pos[v]
     }
-    hld.pos[v]
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_hld_head(hld: *const TyrusHld, v: usize) -> usize {
-    let hld = &*hld;
-    if v >= hld.pos.len() {
-        panic_out_of_bounds("v");
+    unsafe {
+        let hld = &*hld;
+        if v >= hld.pos.len() {
+            panic_out_of_bounds("v");
+        }
+        hld.head[v]
     }
-    hld.head[v]
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_hld_free(hld: *mut TyrusHld) {
-    if !hld.is_null() {
-        drop(Box::from_raw(hld));
+    unsafe {
+        if !hld.is_null() {
+            drop(Box::from_raw(hld));
+        }
     }
 }
 

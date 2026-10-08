@@ -9,7 +9,7 @@ pub struct TyrusFenwickTree {
     tree: Vec<i32>,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fenwick_tree_new(size: usize) -> *mut TyrusFenwickTree {
     let capacity = match size.checked_add(1) {
         Some(capacity) => capacity,
@@ -22,51 +22,57 @@ pub unsafe extern "C" fn tyrus_fenwick_tree_new(size: usize) -> *mut TyrusFenwic
     Box::into_raw(ft)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fenwick_tree_add(
     ft: *mut TyrusFenwickTree,
     index: usize,
     delta: i32,
 ) {
-    let ft = &mut *ft;
-    if index >= ft.size {
-        out_of_bounds();
-    }
-    let mut idx = index + 1;
-    while idx < ft.tree.len() {
-        ft.tree[idx] += delta;
-        idx += idx & (!idx + 1);
+    unsafe {
+        let ft = &mut *ft;
+        if index >= ft.size {
+            out_of_bounds();
+        }
+        let mut idx = index + 1;
+        while idx < ft.tree.len() {
+            ft.tree[idx] += delta;
+            idx += idx & (!idx + 1);
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fenwick_tree_sum(ft: *const TyrusFenwickTree, index: usize) -> i32 {
-    let ft = &*ft;
-    if index > ft.size {
-        out_of_bounds();
+    unsafe {
+        let ft = &*ft;
+        if index > ft.size {
+            out_of_bounds();
+        }
+        let mut idx = index;
+        let mut sum = 0i32;
+        while idx > 0 {
+            sum += ft.tree[idx];
+            idx -= idx & (!idx + 1);
+        }
+        sum
     }
-    let mut idx = index;
-    let mut sum = 0i32;
-    while idx > 0 {
-        sum += ft.tree[idx];
-        idx -= idx & (!idx + 1);
-    }
-    sum
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fenwick_tree_len(ft: *const TyrusFenwickTree) -> usize {
-    (*ft).size
+    unsafe { (*ft).size }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fenwick_tree_is_empty(ft: *const TyrusFenwickTree) -> bool {
-    (*ft).size == 0
+    unsafe { (*ft).size == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fenwick_tree_free(ft: *mut TyrusFenwickTree) {
-    if !ft.is_null() {
-        drop(Box::from_raw(ft));
+    unsafe {
+        if !ft.is_null() {
+            drop(Box::from_raw(ft));
+        }
     }
 }

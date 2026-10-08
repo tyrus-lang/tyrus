@@ -150,6 +150,21 @@ impl GenericDefs {
         );
     }
 
+    pub fn register_db_page(&mut self) {
+        self.interfaces.insert(
+            "Page".to_string(),
+            InterfaceDef {
+                type_params: vec![TypeParam {
+                    name: "T".to_string(),
+                    constraint: None,
+                }],
+                extends: Vec::new(),
+                fields: crate::builtin_interfaces::db_page_fields(),
+                from_intersection: false,
+            },
+        );
+    }
+
     pub fn register_stream_alias(&mut self, alias: &str, canonical: &str) {
         let parameters = match canonical {
             "ReadableStream" | "WritableStream" => vec!["T"],
@@ -259,6 +274,10 @@ impl GenericDefs {
             Type::Ref(inner) => Type::Ref(Box::new(recur(inner, diags))),
             Type::MutRef(inner) => Type::MutRef(Box::new(recur(inner, diags))),
             Type::Optional(inner) => Type::Optional(Box::new(recur(inner, diags))),
+            Type::Result { success, error } => Type::Result {
+                success: Box::new(recur(success, diags)),
+                error: Box::new(recur(error, diags)),
+            },
             Type::Tuple(elements) => {
                 Type::Tuple(elements.iter().map(|e| recur(e, diags)).collect())
             }
@@ -335,6 +354,12 @@ impl GenericDefs {
                 return Type::Unknown;
             }
             "Promise" if args.len() == 1 => {
+                return Type::Apply {
+                    name: name.to_string(),
+                    args,
+                };
+            }
+            "DbPromise" if args.len() == 1 => {
                 return Type::Apply {
                     name: name.to_string(),
                     args,
@@ -457,6 +482,9 @@ impl GenericDefs {
             "Optional" if args.len() == 1 => {
                 return Type::Optional(Box::new(args.into_iter().next().unwrap()));
             }
+            "Optional" if args.len() == 2 && args[1] == Type::Void => {
+                return Type::Optional(Box::new(args[0].clone()));
+            }
             "Optional" => {
                 diags.push(ResolveDiag {
                     code: "E3200",
@@ -469,10 +497,10 @@ impl GenericDefs {
                 return Type::Unknown;
             }
             "Result" if args.len() == 2 => {
-                if args.iter().any(contains_optional) {
+                if matches!(args[1], Type::Optional(_)) {
                     diags.push(ResolveDiag {
                         code: "E3072",
-                        message: "`Result<T, E>` does not accept optional payload types; use `T?` separately for absence".to_string(),
+                        message: "`Result<T, E>` does not accept an optional error type; place absence in the success type, as in `Result<Optional<T, void>, E>`".to_string(),
                         subject: Some(name.to_string()),
                     });
                     return Type::Unknown;
@@ -1698,32 +1726,15 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
     }
 }
 
-fn contains_optional(ty: &Type) -> bool {
-    match ty {
-        Type::Optional(_) => true,
-        Type::Array(inner)
-        | Type::Readonly(inner)
-        | Type::Ref(inner)
-        | Type::MutRef(inner)
-        | Type::Set(inner)
-        | Type::Range(inner)
-        | Type::KeyOf(inner) => contains_optional(inner),
-        Type::Result { success, error } => contains_optional(success) || contains_optional(error),
-        Type::Tuple(types) | Type::Union(types) => types.iter().any(contains_optional),
-        Type::Map(key, value) => contains_optional(key) || contains_optional(value),
-        Type::Function { params, ret } => {
-            params.iter().any(contains_optional) || contains_optional(ret)
-        }
-        Type::Object(fields) => fields.iter().any(|field| contains_optional(&field.ty)),
-        _ => false,
-    }
-}
-
 pub fn normalize_program_with_imports(
     program: &mut Program,
     imported_aliases: &HashMap<String, Type>,
+    imported_types: &HashMap<String, Type>,
 ) -> Vec<ResolveDiag> {
     let mut defs = GenericDefs::collect(program);
+    if imported_types.contains_key("Page") {
+        defs.register_db_page();
+    }
     for (alias, ty) in imported_aliases {
         if let Type::Named(canonical) = ty {
             defs.register_stream_alias(alias, canonical);
@@ -1734,6 +1745,7 @@ pub fn normalize_program_with_imports(
 
 pub fn normalize_program_for_backend(program: &mut Program) -> Vec<ResolveDiag> {
     let mut defs = GenericDefs::collect(program);
+    defs.register_db_page();
     defs.lower_unknown = true;
     normalize_program_with(program, &defs)
 }

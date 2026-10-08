@@ -33,6 +33,12 @@
     "package": "npm run check && npm run build && vsce package --no-dependencies"
   },
   "contributes": {
+    "commands": [
+      {
+        "command": "tyrus.restartLanguageServer",
+        "title": "Tyrus: Restart Language Server"
+      }
+    ],
     "languages": [
       {
         "id": "tyrus",

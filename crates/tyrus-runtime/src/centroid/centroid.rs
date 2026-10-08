@@ -1,7 +1,7 @@
 use std::ffi::CString;
 
-use crate::tyrus_panic;
 use crate::TyrusArray;
+use crate::tyrus_panic;
 
 fn panic_out_of_bounds(what: &str) -> ! {
     let message = CString::new(format!(
@@ -84,60 +84,68 @@ fn build(adjacency: &[Vec<usize>]) -> TyrusCentroidTree {
     TyrusCentroidTree { parent, depth }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_centroid_new(
     adj_data: *const TyrusArray,
     adj_length: usize,
 ) -> *mut TyrusCentroidTree {
-    let mut adjacency: Vec<Vec<usize>> = Vec::with_capacity(adj_length);
-    if !adj_data.is_null() {
-        let rows = std::slice::from_raw_parts(adj_data, adj_length);
-        for row in rows {
-            let mut neighbors = Vec::with_capacity(row.length);
-            if !row.data.is_null() {
-                let values = std::slice::from_raw_parts(row.data.cast::<usize>(), row.length);
-                neighbors.extend_from_slice(values);
+    unsafe {
+        let mut adjacency: Vec<Vec<usize>> = Vec::with_capacity(adj_length);
+        if !adj_data.is_null() {
+            let rows = std::slice::from_raw_parts(adj_data, adj_length);
+            for row in rows {
+                let mut neighbors = Vec::with_capacity(row.length);
+                if !row.data.is_null() {
+                    let values = std::slice::from_raw_parts(row.data.cast::<usize>(), row.length);
+                    neighbors.extend_from_slice(values);
+                }
+                adjacency.push(neighbors);
             }
-            adjacency.push(neighbors);
         }
+        Box::into_raw(Box::new(build(&adjacency)))
     }
-    Box::into_raw(Box::new(build(&adjacency)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_centroid_parent_of(
     ct: *const TyrusCentroidTree,
     v: usize,
     output: *mut usize,
 ) -> bool {
-    let ct = &*ct;
-    if v >= ct.parent.len() {
-        panic_out_of_bounds("v");
-    }
-    match ct.parent[v] {
-        Some(parent) => {
-            if !output.is_null() {
-                *output = parent;
-            }
-            true
+    unsafe {
+        let ct = &*ct;
+        if v >= ct.parent.len() {
+            panic_out_of_bounds("v");
         }
-        None => false,
+        match ct.parent[v] {
+            Some(parent) => {
+                if !output.is_null() {
+                    *output = parent;
+                }
+                true
+            }
+            None => false,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_centroid_depth(ct: *const TyrusCentroidTree, v: usize) -> usize {
-    let ct = &*ct;
-    if v >= ct.depth.len() {
-        panic_out_of_bounds("v");
+    unsafe {
+        let ct = &*ct;
+        if v >= ct.depth.len() {
+            panic_out_of_bounds("v");
+        }
+        ct.depth[v]
     }
-    ct.depth[v]
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_centroid_free(ct: *mut TyrusCentroidTree) {
-    if !ct.is_null() {
-        drop(Box::from_raw(ct));
+    unsafe {
+        if !ct.is_null() {
+            drop(Box::from_raw(ct));
+        }
     }
 }
 

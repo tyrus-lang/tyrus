@@ -1,15 +1,15 @@
-use super::entry_name::{normalize_entry_name, EntryNameError};
+use super::entry_name::{EntryNameError, normalize_entry_name};
 use super::format::{detect_kind, zip_declared_entries};
 use super::tar_reader::for_each_member;
 use super::{
-    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, DiskWriter,
-    EntryInfo, EntryKind, GuardedReader, Summary, UnpackOptions, DEFAULT_MAX_BYTES,
-    DEFAULT_MAX_ENTRIES, DEFAULT_MAX_RATIO, ERR_CHECKSUM_MISMATCH, ERR_DESTINATION_EXISTS,
+    ArchiveFailure, ArchiveKind, ArchiveResult, DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES,
+    DEFAULT_MAX_RATIO, Deadline, DiskWriter, ERR_CHECKSUM_MISMATCH, ERR_DESTINATION_EXISTS,
     ERR_DUPLICATE_ENTRY, ERR_ENCRYPTED, ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE,
     ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_NO_SPACE, ERR_PATH_ESCAPE, ERR_RATIO_LIMIT,
-    ERR_SIZE_LIMIT, ERR_UNSAFE_LINK, ERR_UNSUPPORTED_ENTRY,
+    ERR_SIZE_LIMIT, ERR_UNSAFE_LINK, ERR_UNSUPPORTED_ENTRY, EntryInfo, EntryKind, GuardedReader,
+    Summary, UnpackOptions, io_failure, io_failure_at,
 };
-use crate::codec::{exceeds_ratio, DecoderReader, Format};
+use crate::codec::{DecoderReader, Format, exceeds_ratio};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use std::cell::Cell;
@@ -460,7 +460,7 @@ impl Extractor {
         match kind {
             EntryKind::File | EntryKind::Directory => {}
             EntryKind::Symlink | EntryKind::HardLink => {
-                return Err(ArchiveFailure::at(ERR_UNSAFE_LINK, name))
+                return Err(ArchiveFailure::at(ERR_UNSAFE_LINK, name));
             }
             EntryKind::Other => return Err(ArchiveFailure::at(ERR_UNSUPPORTED_ENTRY, name)),
         }
@@ -469,7 +469,7 @@ impl Extractor {
             Ok(None) => return Ok(None),
             Err(EntryNameError::Escape) => return Err(ArchiveFailure::at(ERR_PATH_ESCAPE, name)),
             Err(EntryNameError::Invalid) => {
-                return Err(ArchiveFailure::at(ERR_INVALID_ENTRY_NAME, name))
+                return Err(ArchiveFailure::at(ERR_INVALID_ENTRY_NAME, name));
             }
         };
         let is_dir = kind == EntryKind::Directory;
@@ -483,7 +483,7 @@ impl Extractor {
             match self.seen.get(&key) {
                 Some(false) => return Err(ArchiveFailure::at(ERR_DUPLICATE_ENTRY, name)),
                 Some(true) if last && !is_dir => {
-                    return Err(ArchiveFailure::at(ERR_DUPLICATE_ENTRY, name))
+                    return Err(ArchiveFailure::at(ERR_DUPLICATE_ENTRY, name));
                 }
                 Some(true) => {}
                 None => {
@@ -525,7 +525,7 @@ impl Extractor {
             relative.push(component);
             match current.symlink_metadata(component) {
                 Ok(metadata) if metadata.is_symlink() => {
-                    return Err(ArchiveFailure::at(ERR_PATH_ESCAPE, name))
+                    return Err(ArchiveFailure::at(ERR_PATH_ESCAPE, name));
                 }
                 Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => return Err(ArchiveFailure::at(ERR_DESTINATION_EXISTS, name)),

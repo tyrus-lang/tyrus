@@ -25,7 +25,7 @@
 //! `setjmp`/`longjmp`: no `longjmp` ever crosses into a Rust frame, where it
 //! would be undefined behavior.
 
-use crate::promise::{wait_until_settled, TyrusPromise, TYRUS_PROMISE_REJECTED};
+use crate::promise::{TYRUS_PROMISE_REJECTED, TyrusPromise, wait_until_settled};
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,15 +37,17 @@ fn assertion_failures() -> &'static Mutex<Vec<String>> {
     FAILURES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_test_begin_assertions() {
     assertion_failures().lock().unwrap().clear();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_test_record_assertion_failure(message: TyrusString, offset: u64) {
-    let detail = format_assertion_failure(message.as_str(), offset as usize);
-    assertion_failures().lock().unwrap().push(detail);
+    unsafe {
+        let detail = format_assertion_failure(message.as_str(), offset as usize);
+        assertion_failures().lock().unwrap().push(detail);
+    }
 }
 
 fn take_assertion_failures() -> Option<String> {
@@ -190,13 +192,15 @@ impl Default for TyrusTestResult {
 }
 
 unsafe fn take_result_message(result: &mut TyrusTestResult) -> Option<String> {
-    if result.message.is_null() {
-        return None;
+    unsafe {
+        if result.message.is_null() {
+            return None;
+        }
+        let message = std::mem::replace(&mut result.message, TyrusString::null());
+        let text = message.as_str().to_string();
+        message.release();
+        Some(text)
     }
-    let message = std::mem::replace(&mut result.message, TyrusString::null());
-    let text = message.as_str().to_string();
-    message.release();
-    Some(text)
 }
 
 unsafe fn invoke_closure(closure: &TestClosure) -> Result<(), String> {
@@ -247,7 +251,7 @@ fn boot() {
     unsafe { libc::atexit(run_at_exit) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_test_describe(
     name: TyrusString,
     wrapper: unsafe extern "C" fn(*mut TyrusTestResult, *mut c_void) -> i32,
@@ -257,7 +261,7 @@ pub unsafe extern "C" fn tyrus_test_describe(
     unsafe { tyrus_test_describe_mode(0, name, wrapper, context, drop_context) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_test_describe_mode(
     mode: i32,
     name: TyrusString,
@@ -320,7 +324,7 @@ pub unsafe extern "C" fn tyrus_test_describe_mode(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_test_register(
     kind: i32,
     name: TyrusString,
@@ -662,7 +666,7 @@ fn has_any_registration(state: &TestState) -> bool {
         || !state.suites[0].after_each.is_empty()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_test_settle(promise: *mut TyrusPromise) -> i32 {
     if promise.is_null() {
         return -1;
@@ -670,7 +674,7 @@ pub unsafe extern "C" fn tyrus_test_settle(promise: *mut TyrusPromise) -> i32 {
     unsafe { wait_until_settled(promise) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_test_rejection_message(promise: *const TyrusPromise) -> TyrusString {
     if promise.is_null() {
         return TyrusString::literal("");
@@ -683,7 +687,7 @@ pub unsafe extern "C" fn tyrus_test_rejection_message(promise: *const TyrusPromi
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_test_todo(name: TyrusString) {
     boot();
     let text = if name.is_null() {

@@ -161,6 +161,8 @@ mod closures;
 mod compress_calls;
 #[path = "conversions/conversions.rs"]
 mod conversions;
+#[path = "db_calls/db_calls.rs"]
+mod db_calls;
 #[path = "field_access/field_access.rs"]
 mod field_access;
 #[path = "fn_calls/fn_calls.rs"]
@@ -3870,6 +3872,25 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.resolve_type(&inferred))
     }
 
+    pub(super) fn resolve_onfail_binding_type(
+        &self,
+        ty: &Type,
+        value: &Expr,
+        has_onfail: bool,
+    ) -> Result<Type, String> {
+        if !has_onfail || !matches!(ty, Type::Infer) {
+            return self.resolve_binding_type(ty, Some(value));
+        }
+        let source_type = self
+            .expr_type_hint(value)
+            .map(|source_type| self.resolve_type(&source_type))
+            .ok_or("internal: cannot determine the Result type used by `onfail`")?;
+        let Type::Result { success, .. } = source_type else {
+            return self.resolve_binding_type(ty, Some(value));
+        };
+        Ok(self.resolve_type(&success))
+    }
+
     pub(super) fn declare_int_pow(&mut self, int_type: IntType<'ctx>) -> FunctionValue<'ctx> {
         let name = format!("__tyrus_pow_i{}", int_type.get_bit_width());
         if let Some(function) = self.module.get_function(&name) {
@@ -4022,11 +4043,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         self.builder.build_store(ptr, result).unwrap();
-        if is_post {
-            Ok(val)
-        } else {
-            Ok(result)
-        }
+        if is_post { Ok(val) } else { Ok(result) }
     }
 
     fn ternary_arm_is_branchless(&self, expr: &Expr) -> bool {
@@ -4275,10 +4292,6 @@ impl<'ctx> Codegen<'ctx> {
         self.guard_module_runtime_error("os", "OsError", ThrownValue::Coded("OsError"), true)
     }
 
-    pub(super) fn guard_http_runtime_error(&mut self) -> Result<(), String> {
-        self.guard_module_runtime_error("http", "HttpError", ThrownValue::Coded("OsError"), true)
-    }
-
     /// The one implementation of the recoverable native error check that
     /// `AGENTS.md` mandates: take the last error the module recorded, and throw
     /// `<Module>Error` when it is present. Every `guard_<module>_runtime_error`
@@ -4411,7 +4424,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn guard_temporal_runtime_error(&mut self) -> Result<(), String> {
+    pub(crate) fn guard_temporal_runtime_error(&mut self) -> Result<(), String> {
         self.guard_module_runtime_error(
             "temporal",
             "TemporalError",

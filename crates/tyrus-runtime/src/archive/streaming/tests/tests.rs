@@ -1,6 +1,6 @@
 use super::super::ffi::*;
 use crate::executor::executor;
-use crate::stream::{read_owned_byte_stream, take_owned_readable_stream, TyrusReadableStream};
+use crate::stream::{TyrusReadableStream, read_owned_byte_stream, take_owned_readable_stream};
 use std::sync::Arc;
 use tyrus_string::TyrusString;
 

@@ -189,9 +189,11 @@ mod tests {
     fn fingerprints_are_stable_hex_sha256() {
         let fingerprint = fingerprint("age1example");
         assert_eq!(fingerprint.len(), 64);
-        assert!(fingerprint
-            .chars()
-            .all(|character| character.is_ascii_hexdigit()));
+        assert!(
+            fingerprint
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        );
         assert_eq!(fingerprint, super::fingerprint("age1example"));
     }
 }

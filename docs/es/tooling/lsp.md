@@ -18,6 +18,8 @@ El Language Server de Tyrus ofrece inteligencia compartida de editor para integr
 
 Dentro de un archivo de prueba, la completion y el hover cubren la superficie de `tyrus:test`: los matchers después de `expect(...)`, los modificadores `.not`, `.rejects` y `.resolves`, y los modificadores después de `test.`, `it.` o `describe.`.
 
+Dentro de un literal de cadena SQL de `db.query`, la completion sugiere tablas y columnas del snapshot local del schema. El hover sobre una tabla o columna muestra la información del schema, incluida la opcionalidad producida por un join externo. El compilador y el Language Server usan el mismo snapshot para los diagnósticos SQL.
+
 ## Inicia el Server
 
 <!-- @include: ../../.fragments/tooling/lsp-start-server.md -->

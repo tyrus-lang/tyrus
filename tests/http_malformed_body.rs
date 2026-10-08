@@ -157,11 +157,7 @@ fn post(port: u16, body: &str) -> Option<String> {
     socket.write_all(request.as_bytes()).ok()?;
     let mut raw = String::new();
     let _ = socket.read_to_string(&mut raw);
-    if raw.is_empty() {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw.is_empty() { None } else { Some(raw) }
 }
 
 /// Waits without sending a valid body.

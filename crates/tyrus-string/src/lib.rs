@@ -77,7 +77,7 @@
 //! `bytes` and the high half is `chars`. Both targets this language builds for
 //! are little-endian; a big-endian one would swap the halves.
 
-use std::ffi::{c_char, CString};
+use std::ffi::{CString, c_char};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[cfg(kani)]
@@ -117,7 +117,7 @@ pub struct TyrusString {
     chars: u32,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut core::ffi::c_void;
     fn free(ptr: *mut core::ffi::c_void);
 }

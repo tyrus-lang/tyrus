@@ -5,7 +5,9 @@ description: Crie um router HTTP por tyrus:http.
 
 # createRouter
 
-`createRouter` cria um router HTTP nativo. Rotas são declaradas com um objeto de rota: `response` mapeia cada status code para a interface que descreve seu payload, e `handler` recebe `(request, reply)`. Todo status que um handler envia precisa estar declarado em `response`, então `reply.status(...).send(...)` é validado contra o schema. Schemas de requisição e resposta aceitam campos escalares, interfaces aninhadas declaradas e arrays de ambos; campos de resposta podem ser opcionais e, nesse caso, um campo ausente é omitido do objeto JSON. Schemas de requisição continuam estritos e rejeitam propriedades que não são declaradas em qualquer nível do objeto.
+Para iniciar o servidor e configurar o listener, consulte [listen](./listen.md) e [ServerOptions](./server-options.md).
+
+`createRouter` cria um router HTTP nativo. Rotas são declaradas com um objeto de rota: `response` mapeia cada status code para o tipo do payload, e `handler` recebe `(request, reply)`. O tipo da resposta pode ser uma interface declarada, um array como `User[]` ou um primitivo aceito, como `string`, `boolean` ou um tipo numérico. Uma rota com apenas a resposta padrão `200` pode usar o tipo diretamente; uma rota com vários status usa um mapa, como `{ 200: User[], 500: ApiError }`. Todo status que um handler envia precisa estar declarado em `response`, então `reply.status(...).send(...)` é validado contra o schema. Schemas de requisição e resposta aceitam campos escalares, interfaces aninhadas declaradas e arrays de ambos; campos de resposta podem ser opcionais e, nesse caso, um campo ausente é omitido do objeto JSON. Schemas de requisição continuam estritos e rejeitam propriedades que não são declaradas em qualquer nível do objeto.
 
 Uma rota pode responder com texto em vez de um objeto JSON declarando `TextBody` como sua resposta, importado de `tyrus:http` como qualquer outro tipo que o módulo exporta. O `send` passa a receber uma `string`, e o corpo é essa string como foi escrita, com `content-type: text/plain; charset=utf-8` a menos que `reply.type(...)` diga outra coisa. Quem decide é a declaração, não o valor: uma rota `TextBody` recusa um objeto e uma rota de objeto recusa uma string, então o que a rota responde continua legível na rota e não na última linha do handler. `TextBody` não tem campos, porque não há o que descrever: quem dá forma ao texto é a aplicação.
 
@@ -25,6 +27,10 @@ Uma rota lê um corpo `multipart/form-data` declarando `body: MultipartBody`, e 
 ## Padrões de rota
 
 O router suporta métodos HTTP padrão e parâmetros de path:
+
+`router.query(path, options)` registra o método HTTP `QUERY`, que pode transportar critérios de busca estruturados no corpo da requisição. Os campos da query string da URL continuam disponíveis em `request.query`.
+
+Para agrupar rotas em seções nomeadas no Swagger UI, passe `tags` no objeto de opções de cada rota, por exemplo `router.get("/users", { tags: ["user"], ... })`. Rotas sem tags ficam agrupadas em `default`. As mesmas tags são gravadas no documento OpenAPI. O documento gerado usa OpenAPI 3.2, então rotas `QUERY` aparecem como operações com o corpo de requisição declarado.
 
 <!-- @include: ../../../.fragments/modules/http/create-router/route-patterns.md -->
 
@@ -56,7 +62,7 @@ Uma requisição que não se encaixa nos seus schemas é respondida com `400` e 
 
 ## Handlers em outro módulo
 
-Um handler declarado em outro lugar é referenciado por nome. O módulo que registra a rota resolve o handler pela assinatura dele, então todo tipo que essa assinatura nomeia precisa ser importado ali também, inclusive um alias de request que o arquivo de rotas nunca escreve. Quando uma rota declara mais de um status de resposta, o handler anota a união dos schemas declarados, em qualquer ordem.
+Um controller importado pode deixar sem tipo os dois parâmetros do handler. A rota fornece o formato de `req` pelos schemas da requisição e o tipo de `res` pelos status de resposta declarados, então o controller não precisa importar esses tipos de schema nem repetir a união de respostas. O controller ainda pode importar valores que usa, como `HttpStatus`, e anotações explícitas de parâmetros continuam aceitas. Um controller inferido tem um único contrato de rota; use controllers separados ou uma assinatura compartilhada explícita quando as rotas tiverem schemas diferentes.
 
 <!-- @include: ../../../.fragments/modules/http/named-handler.md -->
 
@@ -70,48 +76,15 @@ Atrás de um proxy listado o servidor lê os headers de encaminhamento no lugar:
 
 ## Ciclo de vida
 
-`app.listen(port)` bloqueia até o servidor parar. Fazer bind numa porta falha por motivos que o programa consegue prever (o endereço está ocupado, a porta é privilegiada), então uma inicialização que falha lança `HttpError` em vez de encerrar o processo: quem chamou decide entre outra porta e desistir. Importe `HttpError` para capturá-lo. Uma configuração de `app.cors(...)` rejeitada continua encerrando o processo, porque servir sem nenhuma camada de CORS não é um estado que quem chamou possa escolher.
+`app.listen(port, options?)` retorna `Result<HttpServer, HttpError>` depois de vincular a porta. Trate uma falha de inicialização com `onfail`; a variável do bloco contém o valor `HttpError`. Em uma função `void`, o bloco de falha retorna dessa função, enquanto uma chamada bem-sucedida fornece um handle `HttpServer`.
 
-<!-- @include: ../../../.fragments/modules/http/listen-catch.md -->
+<!-- @include: ../../../.fragments/modules/http/listen-example.md -->
 
-`code` é um identificador estável para comparar; `message` é a metade legível e nunca é analisada. Ambos são texto fixo, então nenhum dos dois aloca no caminho de falha. O mesmo `HttpError` é o que um `close` malsucedido rejeita, então a tabela abaixo cobre as falhas operacionais do módulo e não só as que o `listen` pode produzir.
+`server.port()` informa a porta realmente vinculada, inclusive quando a porta solicitada foi `0`. `server.close()` para de aceitar novas conexões e se resolve depois que as requisições já em andamento terminam. O runtime mantém um listener ativo depois que `main` retorna e aguarda SIGINT ou SIGTERM; o sinal fecha os servidores ativos e conclui as requisições, limitado por `shutdownTimeout`. Um segundo sinal encerra o processo imediatamente.
 
-<!-- @include: ../../../.fragments/modules/http/listen-error-codes.md -->
-
-`app.listen(port, options)` recebe um literal de `ServerOptions`. `host` é o endereço do bind, cujo padrão é todas as interfaces. `requestTimeout` limita uma requisição de ponta a ponta, cobrindo a leitura do corpo e o handler; passado esse tempo o cliente recebe `503` e o handler é abandonado. `maxConcurrentRequests` limita quantas requisições rodam ao mesmo tempo, e uma requisição que chega espera por uma vaga em vez de ser recusada, com `requestTimeout` mantendo essa espera finita. `maxConnections` limita quantas conexões ficam abertas ao mesmo tempo, que é outro número: uma conexão custa um descritor, um buffer de leitura e uma task desde o momento em que é aceita, antes de ter enviado qualquer coisa que um limite de requisições pudesse contar, e um cliente que abre sockets e não envia nada é barrado por isso e por mais nada. Passado o limite o servidor para de aceitar, então as conexões em espera ficam na fila do sistema operacional e não no servidor. Vem desligado por padrão, ao contrário do relógio e do teto de headers: aqueles têm um valor que serve para toda implantação, e este não tem, porque o número que é generoso numa máquina esgota o limite de descritores de outra. `shutdownTimeout` limita quanto tempo um fechamento espera pelas requisições ainda em andamento. `logger` vem como false; defina true para escrever um evento estruturado de acesso por resposta concluída em stderr. As opções são escritas inline porque o formato de duração delas é analisado em tempo de compilação.
-
-O rate limit do servidor não é uma dessas opções. Ele é uma política do servidor e não da conexão, então é definido no router com `app.rateLimit({ max: 100, timeWindow: "1 minute" })`, ao lado de `app.cors(...)` e `app.trustedProxies(...)`: quem lê o router vê num lugar só tudo o que o servidor aplica, enquanto o `listen` fica com o endereço e a conexão. Uma rota que declara `config.rateLimit` continua contando contra o próprio.
-
-`headerTimeout` e `maxHeaderSize` pertencem à conexão, não à requisição, e os dois já estão ativos sem serem escritos: 10 segundos e 64 KiB. Eles limitam a janela que um timeout de requisição não enxerga. Um cliente que abre uma conexão e envia os headers um byte por vez nunca produz uma requisição, então nada que uma rota ou o `requestTimeout` alcance chega a rodar, enquanto a vaga de conexão continua ocupada; algumas centenas dessas esgotam um servidor que responde tráfego real em milissegundos. O relógio cobre apenas o bloco de headers, porque um corpo lento já é limitado pelo `requestTimeout`, e o limite de tamanho cobre a linha de requisição e os headers juntos, para que o cliente não faça o servidor segurar megabytes por conexão antes de uma rota rodar.
-
-Nenhuma das duas aceita um valor que as desligue: `maxHeaderSize: "off"` é recusado, e um `headerTimeout` zero também, porque o estado desligado de cada uma é justamente o ataque que ela existe para impedir. `maxHeaderSize` ainda tem um piso de `"8kib"`, que é o menor bloco de headers com o qual o parser aceita rodar.
-
-`keepAlive` decide se uma conexão pode carregar mais de uma requisição, e vem ligado sem ser escrito. Desligá-lo responde toda requisição com `Connection: close`, o que vale a pena para um servidor atrás de um proxy que mantém o próprio pool de conexões, onde o reúso deste lado não compra nada e custa um socket ocupado. Não existe um timeout de ociosidade separado: o `headerTimeout` cobre toda requisição da conexão e não só a primeira, então ele já é o que limita uma conexão ociosa, e um segundo relógio sobre a mesma janela seria só um segundo número para errar.
-
-`tls` serve HTTPS com a cadeia de certificados e a chave privada nos caminhos indicados, ambos obrigatórios e ambos lidos quando o servidor inicia. Um arquivo que não existe, que não pode ser lido, que não contém o que deveria, ou uma chave que não pertence ao seu certificado, param o servidor com `ERR_HTTP_TLS` antes de a porta ser vinculada: o erro está em como o servidor foi iniciado, e um servidor que subisse mesmo assim estaria servindo em texto claro numa porta que deveria ser criptografada. O piso de protocolo é TLS 1.2, e isso não é uma configuração; as versões abaixo dele não são implementadas, então não há o que possa reativá-las. A conexão anuncia HTTP/2 e HTTP/1.1, e o cliente escolhe.
-
-Quando o `tyrus.json` define `"development": { "https": true }` e o programa roda com `TYRUS_ENV=development`, um servidor iniciado sem `tls` serve HTTPS mesmo assim, com um certificado para `localhost`, `127.0.0.1` e `::1` assinado por uma autoridade certificadora local de desenvolvimento. A autoridade é criada no primeiro início desse tipo, no diretório de configuração do usuário (`tyrus/dev-https`), anunciada uma vez no stderr e reutilizada depois, então confiar nela uma vez no navegador ou no sistema basta; o certificado de `localhost` é emitido de novo a cada início. Instalar a autoridade como confiável fica a cargo do desenvolvedor, porque um programa não deve adicionar sozinho um certificado raiz ao sistema. `TYRUS_DEV_HTTPS_DIR` guarda a autoridade em outro diretório. Um certificado que não pode ser criado ou lido para o servidor com `ERR_HTTP_TLS`. Um servidor que passa `tls` sempre serve o próprio certificado, e em qualquer outro ambiente a configuração não faz nada, então uma execução de produção nunca serve um certificado de desenvolvimento.
-
-<!-- @include: ../../../.fragments/modules/http/server-options.md -->
-
-### Subir sem bloquear
-
-`app.start(port, options?)` faz o bind do mesmo jeito que `listen`, e falha do mesmo jeito, mas devolve um `HttpServer` em vez de bloquear. Esse handle é o que permite parar o servidor de dentro do programa.
-
-<!-- @include: ../../../.fragments/modules/http/server-handle.md -->
-
-`server.port()` é a porta de fato vinculada, e é a única forma de descobri-la depois de pedir `0`. `server.close()` para de aceitar novas conexões e se resolve quando as requisições já em andamento terminam. `server.closed()` se resolve do mesmo jeito sem pedir o fechamento, então uma parte do programa pode esperar por uma parada que outra decide.
-
-`shutdownTimeout` limita quanto tempo o `close` espera, e limita também as próprias requisições: passado o prazo, as conexões ainda abertas são encerradas, o que trunca o que elas estivessem enviando. Esse corte é deliberado. Uma requisição que passou do prazo é, por definição, uma que não terminou no tempo que o programa permitiu, e a alternativa a cortá-la não é uma resposta íntegra, e sim um processo que um único handler travado consegue manter vivo para sempre. Sem um `shutdownTimeout` a espera é ilimitada e nada é cortado.
-
-Um fechamento que precisou cortar requisições **falha**: a promise rejeita com `HttpError` carregando `ERR_HTTP_SHUTDOWN_TIMEOUT`, porque um shutdown que encerrou requisições vivas não é a parada graciosa que o programa pediu, e um programa que define código de saída, descarrega um log ou reporta a um orquestrador não tem outro jeito de saber a diferença. Um programa que não trata isso para ali, com o código e a mensagem no stderr e status de saída diferente de zero, que é o mesmo que toda rejeição não tratada faz. Fechar um handle que nunca foi criado rejeita com `ERR_HTTP_SHUTDOWN`; reportar sucesso para um fechamento que não fechou nada deixaria o programa acreditando que seu servidor está fora do ar.
-
-Liberar o handle não para o servidor. Parar é algo que o programa pede, então um handle que sai de escopo deixa o processo servindo, exatamente como `listen` faz.
+`shutdownTimeout` limita quanto tempo `close` espera. Passado o prazo, as conexões ainda abertas são encerradas. Sem `shutdownTimeout`, a espera não tem limite. Um fechamento que encerra requisições em andamento informa `ERR_HTTP_SHUTDOWN_TIMEOUT`; fechar um handle inválido informa `ERR_HTTP_SHUTDOWN`.
 
 <!-- @include: ../../../.fragments/modules/http/create-router/error-handling.md -->
-`HEAD` responde o que o `GET` equivalente responderia: mesmo status, mesmos headers, incluindo um `Content-Length` que descreve o corpo que foi construído e retido, e nenhum corpo.
-
-Um servidor em execução também para sozinho quando o processo recebe SIGINT (Ctrl+C) ou SIGTERM, sem nada escrito para isso: todo servidor fecha do jeito que `server.close()` fecha, respondendo as requisições já em andamento, avisando os WebSockets abertos de que estão saindo e cortando o que passar de `shutdownTimeout`, e então o processo termina, com status `0` quando todas as requisições terminaram e `1` quando o prazo precisou cortar alguma. Um `listen` não retorna enquanto isso acontece, então o código depois dele não roda e não pode encerrar o processo antes da hora. Um segundo sinal encerra o processo na hora, com status `130` para SIGINT e `143` para SIGTERM, para quem não quer esperar. Um programa que não serve nada mantém o padrão, em que o sinal simplesmente o encerra.
 
 ## Configuração de rota
 
@@ -187,13 +160,7 @@ O campo e a regra que falharam vão para o stderr, onde quem opera e pode corrig
 
 As opções de rota podem incluir `preHandler`, um array literal de funções síncronas nomeadas. Importe `HttpRequest` e `HttpResponse` ao declarar um pre-handler. Ele recebe o `HttpRequest` bruto e retorna `HttpResponse | true`: `true` continua para o próximo pre-handler ou controller, enquanto um `HttpResponse` interrompe a cadeia e é enviado imediatamente. A cadeia é fixa em tempo de compilação e está disponível tanto nas rotas quanto em `fallback`.
 
-## Documentação da API
-
-`app.docs({ path?, title?, version?, description?, auth?, css?, preHandler? })` publica um documento OpenAPI 3.1 em `<path>/openapi.json` e uma página Swagger UI em `<path>`, que é `/docs` a menos que `path` diga outra coisa. Nada é publicado até o programa chamá-lo. O documento é montado durante a compilação a partir do contrato declarado de cada rota: parâmetros de caminho, os schemas de `params`, `query`, `headers` e `cookies`, o corpo por tipo de conteúdo e o tipo de cada status em `response`, com interfaces e enums como schemas nomeados. Uma rota registrada depois da chamada também aparece. `preHandler` protege a página, o documento e os arquivos do Swagger UI do mesmo jeito, e esses arquivos são servidos pelo próprio programa, então a página funciona sem acesso à internet. Os validators dos campos dos schemas aparecem no documento como os limites que impõem: `@min`, `@max`, `@range`, `@minLength`, `@maxLength`, `@length`, `@minItems`, `@maxItems`, `@unique`, `@regex`, `@email`, `@uuid`, `@url`, `@in` e afins viram palavras-chave do JSON Schema, e regras que o JSON Schema não expressa, como `@cpf`, `@cnpj`, `@e164` ou `@powerOfTwo`, são listadas em `x-tyrus-validator` exatamente como foram escritas.
-
-Todo corpo JSON do documento vem com um exemplo montado a partir do seu schema, então a página mostra um valor que respeita os limites declarados. Uma rota WebSocket aparece como um `GET` respondido com `101 Switching Protocols` e marcado com `x-tyrus-websocket`. Duas interfaces com o mesmo nome em módulos diferentes mantêm schemas próprios: a segunda vira `Name2`, e toda referência da sua rota acompanha. `auth` diz como a API é autorizada, escrito como literal porque o documento é montado durante a compilação: `bearer: true` (com `bearerFormat`, como `"JWT"`), `apiKey: { name, in }` com `in` sendo `"header"`, `"query"` ou `"cookie"`, e `oauth2: { authorizationUrl?, tokenUrl, scopes? }`. Cada esquema vira uma alternativa que a página oferece no botão Authorize, e a autorização é mantida entre recarregamentos. `auth` descreve como os clientes se autorizam; as rotas continuam impondo isso pelo seu `preHandler`. `css` acrescenta estilos à página depois da folha de estilo do Swagger UI.
-
-<!-- @include: ../../../.fragments/modules/http/create-router/api-docs.md -->
+Para geração OpenAPI e configuração do Swagger UI, incluindo autenticação, estilos personalizados e proteção da documentação, consulte [OpenAPI / Swagger](./openapi-swagger.md).
 
 ## Tratamento de erros
 

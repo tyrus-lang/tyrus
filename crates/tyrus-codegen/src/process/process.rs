@@ -1,5 +1,5 @@
-use crate::statements::ThrownValue;
 use crate::Codegen;
+use crate::statements::ThrownValue;
 use inkwell::values::BasicValueEnum;
 use tyrus_core::ast::{Expr, ExprKind, Type};
 

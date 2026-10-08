@@ -15,9 +15,16 @@ impl TypeChecker {
             ty: object_ty,
             optional: optional_receiver,
         } = receiver;
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpServer") {
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "HttpServer") {
+            if !self.interfaces.contains_key("HttpServer") {
+                self.error(
+                    "E0412",
+                    "cannot find type `HttpServer` in this scope".to_string(),
+                    Some(method),
+                );
+            }
             let return_type = match method {
-                "close" | "closed" => Some(Type::Apply {
+                "close" => Some(Type::Apply {
                     name: "Promise".to_string(),
                     args: vec![Type::Void],
                 }),
@@ -50,7 +57,7 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(return_type));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "WebSocket") {
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "WebSocket") {
             let promise_of = |payload: Type| Type::Apply {
                 name: "Promise".to_string(),
                 args: vec![payload],
@@ -141,7 +148,7 @@ impl TypeChecker {
                 optional_receiver,
             ));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "ChildProcess") {
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "ChildProcess") {
             let return_type = match method {
                 "wait" => Type::Apply {
                     name: "Promise".to_string(),
@@ -178,7 +185,7 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(return_type));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "HttpRouter") {
             let is_route = matches!(
                 method,
                 "get"
@@ -292,33 +299,12 @@ impl TypeChecker {
                 self.check_http_rate_limit(&args[0], "server");
                 return Some(ValueType::Known(Type::Void));
             }
-            if method == "start" {
-                self.check_http_listen(args);
-                if !self.interfaces.contains_key("HttpServer") {
-                    self.error(
-                        "E0412",
-                        "cannot find type `HttpServer` in this scope".to_string(),
-                        Some(method),
-                    );
-                    return Some(ValueType::Error);
-                }
-                self.check_unhandled_effect(
-                    &Type::Named("HttpError".to_string()),
-                    "call to `start`",
-                    method_span.unwrap_or(object.span),
-                    true,
-                );
-                return Some(ValueType::Known(Type::Named("HttpServer".to_string())));
-            }
             if method == "listen" {
                 self.check_http_listen(args);
-                self.check_unhandled_effect(
-                    &Type::Named("HttpError".to_string()),
-                    "call to `listen`",
-                    method_span.unwrap_or(object.span),
-                    true,
-                );
-                return Some(ValueType::Known(Type::Void));
+                return Some(ValueType::Known(Type::Result {
+                    success: Box::new(Type::Named("HttpServer".to_string())),
+                    error: Box::new(Type::Named("HttpError".to_string())),
+                }));
             }
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
@@ -400,7 +386,7 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::Void));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "FSWatcher") {
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "FSWatcher") {
             let expected: Option<Vec<Type>> = match method {
                 "close" => Some(vec![]),
                 _ => None,
@@ -440,7 +426,7 @@ impl TypeChecker {
                 optional_receiver,
             ));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpClientResponse")
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "HttpClientResponse")
         {
             if method == "json" {
                 return Some(self.check_http_client_response_json(type_args, method, args));
@@ -491,7 +477,7 @@ impl TypeChecker {
                 optional_receiver,
             ));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpClientStreamResponse")
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "HttpClientStreamResponse")
         {
             let expected: Option<Vec<Type>> = match method {
                 "status" | "ok" | "stream" | "close" => Some(Vec::new()),
@@ -544,7 +530,7 @@ impl TypeChecker {
                 optional_receiver,
             ));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpStream") {
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "TcpStream") {
             let expected = match method {
                 "read" => Some(vec![Type::U32, Type::Optional(Box::new(Type::U64))]),
                 "write" => Some(vec![
@@ -622,7 +608,7 @@ impl TypeChecker {
                 optional_receiver,
             ));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpListener") {
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "TcpListener") {
             let expected = match method {
                 "accept" => Some(vec![Type::Optional(Box::new(Type::U64))]),
                 "localAddress" => Some(Vec::<Type>::new()),
@@ -672,7 +658,7 @@ impl TypeChecker {
                 optional_receiver,
             ));
         }
-        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "UdpSocket") {
+        if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "UdpSocket") {
             let expected = match method {
                 "sendTo" => Some(vec![
                     Type::Array(Box::new(Type::U8)),

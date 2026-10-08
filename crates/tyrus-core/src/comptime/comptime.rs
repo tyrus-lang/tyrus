@@ -1,6 +1,6 @@
 use crate::ast::{
-    place_root_ident, Expr, ExprKind, Item, MatchArm, MatchPattern, Program, Stmt, StmtKind,
-    TemplatePart,
+    Expr, ExprKind, Item, MatchArm, MatchPattern, Program, Stmt, StmtKind, TemplatePart,
+    place_root_ident,
 };
 use crate::collections::{HashMap, HashSet};
 use crate::span::Span;
@@ -2390,21 +2390,27 @@ mod tests {
     fn rejects_transitive_effects_dynamic_values_and_arrow_cycles() {
         let source = "function runtime(): i32 { return 1; } comptime function helper(): i32 { return runtime(); } comptime function entry(): i32 { return helper(); } comptime const infinite = (): i32 => infinite(); let dynamic: i32 = 1; const a = comptime(entry()); const b = comptime(dynamic);";
         let facts = facts(source);
-        assert!(facts
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == INVALID_TARGET
-                && diagnostic.message.contains("runtime")));
-        assert!(facts
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == CYCLE));
-        assert!(facts
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == NON_CONSTANT
-                && diagnostic.message.contains("dynamic")
-                && diagnostic.remove_wrapper));
+        assert!(
+            facts
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == INVALID_TARGET
+                    && diagnostic.message.contains("runtime"))
+        );
+        assert!(
+            facts
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == CYCLE)
+        );
+        assert!(
+            facts
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == NON_CONSTANT
+                    && diagnostic.message.contains("dynamic")
+                    && diagnostic.remove_wrapper)
+        );
         assert!(
             !facts
                 .entities
@@ -2420,10 +2426,12 @@ mod tests {
         let source = "comptime function first(values: i32[]): i32 { match (values) { [head, ...tail] => { return head + tail[0]; } _ => { return 0; } } } const answer = comptime(first([1, 2]));";
         let facts = facts(source);
         assert!(facts.diagnostics.is_empty(), "{:#?}", facts.diagnostics);
-        assert!(facts
-            .entities
-            .iter()
-            .any(|entity| entity.name == "first" && entity.eligible));
+        assert!(
+            facts
+                .entities
+                .iter()
+                .any(|entity| entity.name == "first" && entity.eligible)
+        );
     }
 
     #[test]
@@ -2436,14 +2444,18 @@ mod tests {
             .find(|diagnostic| diagnostic.code == CYCLE)
             .unwrap_or_else(|| panic!("diagnostics: {:#?}", facts.diagnostics));
         assert!(diagnostic.message.contains("`first`"));
-        assert!(diagnostic
-            .related
-            .iter()
-            .any(|related| related.message.contains("`first`")));
-        assert!(diagnostic
-            .related
-            .iter()
-            .any(|related| related.message.contains("`second`")));
+        assert!(
+            diagnostic
+                .related
+                .iter()
+                .any(|related| related.message.contains("`first`"))
+        );
+        assert!(
+            diagnostic
+                .related
+                .iter()
+                .any(|related| related.message.contains("`second`"))
+        );
         assert!(!diagnostic.remove_wrapper);
     }
 }

@@ -44,7 +44,7 @@ impl<'ctx> Codegen<'ctx> {
                                     return Err(
                                         "error: `toggle` key requires a struct element type"
                                             .to_string(),
-                                    )
+                                    );
                                 }
                             };
                             let offset_ptr = self

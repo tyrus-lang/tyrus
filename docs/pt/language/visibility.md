@@ -51,7 +51,7 @@ O alcance para no projeto. O compilador recusa um import que resolva fora da rai
 
 <!-- @include: ../../.fragments/language/visibility/protect.md -->
 
-Os dois importadores acima estão dentro de `src/auth/`, então ambos resolvem. Um arquivo numa pasta irmã não está, e recebe `E3300` nomeando o símbolo, a pasta à qual ele está limitado e as duas saídas.
+Os dois importadores acima estão dentro de `src/auth/`, então ambos resolvem. Um arquivo numa pasta irmã não está, e recebe `E3308` nomeando o símbolo, a pasta à qual ele está limitado e as duas saídas.
 
 ::: danger error
 <!-- @include: ../../.fragments/language/visibility/protect-error.md -->
@@ -103,8 +103,8 @@ Buscar `token.sign` de `src/main.tyr` falha do mesmo jeito que falha qualquer no
 
 | Forma | Código | Por quê |
 |---|---|---|
-| `export protect default name;` | `E3301` | um export default publica um espaço anônimo, então o escopo de pasta não tem a que se ligar |
-| `export protect { name } from "./other";` | `E3302` | um re-export não declara o nome, ele encaminha um, e encaminhar preserva o escopo original |
+| `export protect default name;` | `E3309` | um export default publica um espaço anônimo, então o escopo de pasta não tem a que se ligar |
+| `export protect { name } from "./other";` | `E3310` | um re-export não declara o nome, ele encaminha um, e encaminhar preserva o escopo original |
 
 Escrever o modificador primeiro, como `protect export`, é erro de sintaxe comum. A ordem é fixa em `export protect`, então existe apenas uma grafia.
 

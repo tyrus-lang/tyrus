@@ -5,7 +5,7 @@
 //! must agree; then it is compressed and decoded back, which must give the
 //! same bytes.
 
-use crate::codec::{compress, decompress, CodecError, Decoder, Format, Limits};
+use crate::codec::{CodecError, Decoder, Format, Limits, compress, decompress};
 
 const LIMITS: Limits = Limits {
     max_output: 4 * 1024 * 1024,

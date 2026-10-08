@@ -42,6 +42,19 @@ pub struct OsErrorTaken {
 }
 
 #[repr(C)]
+#[derive(Default)]
+pub struct DbExecTaken {
+    pub rows_affected: u64,
+    pub last_insert_rowid: i64,
+}
+
+#[repr(C)]
+pub struct DbErrorTaken {
+    pub code: TyrusString,
+    pub message: TyrusString,
+}
+
+#[repr(C)]
 pub struct HttpErrorTaken {
     pub code: TyrusString,
     pub message: TyrusString,

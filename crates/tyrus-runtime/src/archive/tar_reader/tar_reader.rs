@@ -1,6 +1,6 @@
 use super::{
-    ArchiveFailure, ArchiveResult, EntryKind, ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE,
-    ERR_UNSUPPORTED_ENTRY,
+    ArchiveFailure, ArchiveResult, ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE, ERR_UNSUPPORTED_ENTRY,
+    EntryKind,
 };
 use std::io::Read;
 
@@ -48,7 +48,7 @@ pub(crate) fn tar_failure(error: &std::io::Error, entry: Option<&str>) -> Archiv
             return entry.map_or_else(
                 || super::io_failure(error),
                 |entry| super::io_failure_at(error, entry),
-            )
+            );
         }
     };
     match entry {
@@ -210,8 +210,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{for_each_member, parse_pax, MAX_EXTENSION_BYTES};
-    use crate::archive::{EntryKind, ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE, ERR_UNSUPPORTED_ENTRY};
+    use super::{MAX_EXTENSION_BYTES, for_each_member, parse_pax};
+    use crate::archive::{ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE, ERR_UNSUPPORTED_ENTRY, EntryKind};
     use std::io::Write;
 
     fn raw_header(name: &[u8], type_flag: u8, size: u64) -> [u8; 512] {

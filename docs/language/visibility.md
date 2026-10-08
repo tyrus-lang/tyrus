@@ -51,7 +51,7 @@ The reach stops at the project. The compiler refuses an import that resolves out
 
 <!-- @include: ../.fragments/language/visibility/protect.md -->
 
-Both importers above are inside `src/auth/`, so both resolve. A file in a sibling folder is not, and gets `E3300` naming the symbol, the folder it is limited to, and the two ways out.
+Both importers above are inside `src/auth/`, so both resolve. A file in a sibling folder is not, and gets `E3308` naming the symbol, the folder it is limited to, and the two ways out.
 
 ::: danger error
 <!-- @include: ../.fragments/language/visibility/protect-error.md -->
@@ -103,8 +103,8 @@ Reaching for `token.sign` from `src/main.tyr` fails the same way any name the mo
 
 | Form | Code | Why |
 |---|---|---|
-| `export protect default name;` | `E3301` | a default export publishes an anonymous slot, so folder scope has nothing to attach to |
-| `export protect { name } from "./other";` | `E3302` | a re-export does not declare the name, it forwards one, and forwarding keeps the original scope |
+| `export protect default name;` | `E3309` | a default export publishes an anonymous slot, so folder scope has nothing to attach to |
+| `export protect { name } from "./other";` | `E3310` | a re-export does not declare the name, it forwards one, and forwarding keeps the original scope |
 
 Writing the modifier first, as `protect export`, is a plain syntax error. The order is fixed at `export protect`, so there is only one spelling.
 

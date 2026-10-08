@@ -64,14 +64,27 @@ fn stdout(output: &Output) -> String {
         .collect()
 }
 
-/// The report with the timing-dependent summary suffix removed, so the rest of
-/// it can be compared exactly.
+/// Remove variable per-test and summary durations before comparing the report.
 fn report(output: &Output) -> String {
     stdout(output)
         .lines()
-        .map(|line| match line.rfind(" (") {
-            Some(index) if line.ends_with("s)") => &line[..index],
-            _ => line,
+        .map(|line| {
+            let line = match line.rfind(" (") {
+                Some(index) if line.ends_with("s)") => &line[..index],
+                _ => line,
+            };
+            let Some((text, duration)) = line.rsplit_once(' ') else {
+                return line;
+            };
+            let is_passed_test = text.trim_start().starts_with("✓ ");
+            let elapsed = duration
+                .strip_suffix("ms")
+                .or_else(|| duration.strip_suffix('s'));
+            if is_passed_test && elapsed.is_some_and(|value| value.parse::<f64>().is_ok()) {
+                text
+            } else {
+                line
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -994,7 +1007,7 @@ interface Point {
 describe("objects", () => {
     it("equal", () => {
         const left: Point = { x: 1, y: 2 };
-        const right: Point = { x: 1, y: 2 };
+        const right: Point = { y: 2, x: 1 };
         expect(left).toEqual(right);
     });
     it("differ", () => {
@@ -1160,7 +1173,7 @@ interface Point {
 describe("arrays of objects", () => {
     it("equal", () => {
         const left: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
-        const right: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+        const right: Point[] = [{ y: 2, x: 1 }, { y: 4, x: 3 }];
         expect(left).toEqual(right);
     });
     it("a field differs", () => {

@@ -31,6 +31,9 @@ impl<'ctx> Codegen<'ctx> {
             "__tyrus_process_exec" => return self.emit_process_exec(args),
             _ => {}
         }
+        if let Some(result) = self.emit_db_call(callee, type_args, args)? {
+            return Ok(result);
+        }
         if let Some(result) = self.emit_simd_call(callee, type_args, args)? {
             return Ok(result);
         }
@@ -156,8 +159,8 @@ impl<'ctx> Codegen<'ctx> {
                                     }
                                 };
                                 return Err(format!(
-                                            "error: missing required argument for `{callee}` param `{pattern_display}`"
-                                        ));
+                                    "error: missing required argument for `{callee}` param `{pattern_display}`"
+                                ));
                             }
                         } else {
                             self.emit_expr_as(

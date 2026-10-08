@@ -258,13 +258,15 @@ unsafe fn message_from_ptr(message: TyrusString, fallback: &str) -> String {
 }
 
 unsafe fn promise_ref<'a>(promise: *const TyrusPromise) -> &'a TyrusPromise {
-    if promise.is_null() {
-        crate::panic::abort_with(
-            TyrusString::null(),
-            "tyrus runtime error: null Promise handle",
-        );
+    unsafe {
+        if promise.is_null() {
+            crate::panic::abort_with(
+                TyrusString::null(),
+                "tyrus runtime error: null Promise handle",
+            );
+        }
+        &*promise
     }
-    &*promise
 }
 
 fn promise_data(promise: &TyrusPromise) -> MutexGuard<'_, PromiseData> {
@@ -281,15 +283,17 @@ fn wake_all(waiters: Vec<Waiter>) {
 }
 
 pub(crate) unsafe fn wait_until_settled(promise: *mut TyrusPromise) -> i32 {
-    let promise = promise_ref(promise);
-    let mut data = promise_data(promise);
-    while data.state == PromiseState::Pending {
-        data = promise
-            .settled
-            .wait(data)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    unsafe {
+        let promise = promise_ref(promise);
+        let mut data = promise_data(promise);
+        while data.state == PromiseState::Pending {
+            data = promise
+                .settled
+                .wait(data)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        data.state.code()
     }
-    data.state.code()
 }
 
 struct SettleSignal {
@@ -303,13 +307,17 @@ struct SettleWaiter<K> {
 }
 
 unsafe extern "C" fn wake_settle_waiter<K>(context: *mut c_void) {
-    let waiter = Box::from_raw(context.cast::<SettleWaiter<K>>());
-    waiter.signal.settled.store(true, Ordering::Release);
-    waiter.signal.notify.notify_one();
+    unsafe {
+        let waiter = Box::from_raw(context.cast::<SettleWaiter<K>>());
+        waiter.signal.settled.store(true, Ordering::Release);
+        waiter.signal.notify.notify_one();
+    }
 }
 
 unsafe extern "C" fn release_settle_waiter<K>(context: *mut c_void) {
-    drop(Box::from_raw(context.cast::<SettleWaiter<K>>()));
+    unsafe {
+        drop(Box::from_raw(context.cast::<SettleWaiter<K>>()));
+    }
 }
 
 /// Waits for `promise` to settle without occupying a thread, and yields its
@@ -334,95 +342,103 @@ pub(crate) unsafe fn settled<K: Send + 'static>(
     promise: *mut TyrusPromise,
     keep_alive: K,
 ) -> impl Future<Output = i32> + Send + 'static {
-    let signal = Arc::new(SettleSignal {
-        settled: AtomicBool::new(false),
-        notify: tokio::sync::Notify::new(),
-    });
-    let context = Box::into_raw(Box::new(SettleWaiter {
-        signal: Arc::clone(&signal),
-        _keep_alive: keep_alive,
-    }))
-    .cast::<c_void>();
-    let registered = {
-        let mut data = promise_data(promise_ref(promise));
-        if data.state == PromiseState::Pending {
-            data.waiters.push(Waiter {
-                wake: wake_settle_waiter::<K>,
-                context,
-                release: Some(release_settle_waiter::<K>),
-            });
-            true
-        } else {
-            false
+    unsafe {
+        let signal = Arc::new(SettleSignal {
+            settled: AtomicBool::new(false),
+            notify: tokio::sync::Notify::new(),
+        });
+        let context = Box::into_raw(Box::new(SettleWaiter {
+            signal: Arc::clone(&signal),
+            _keep_alive: keep_alive,
+        }))
+        .cast::<c_void>();
+        let registered = {
+            let mut data = promise_data(promise_ref(promise));
+            if data.state == PromiseState::Pending {
+                data.waiters.push(Waiter {
+                    wake: wake_settle_waiter::<K>,
+                    context,
+                    release: Some(release_settle_waiter::<K>),
+                });
+                true
+            } else {
+                false
+            }
+        };
+        if !registered {
+            wake_settle_waiter::<K>(context);
         }
-    };
-    if !registered {
-        wake_settle_waiter::<K>(context);
-    }
-    let promise = promise as usize;
-    async move {
-        while !signal.settled.load(Ordering::Acquire) {
-            signal.notify.notified().await;
+        let promise = promise as usize;
+        async move {
+            while !signal.settled.load(Ordering::Acquire) {
+                signal.notify.notified().await;
+            }
+            promise_data(promise_ref(promise as *const TyrusPromise))
+                .state
+                .code()
         }
-        promise_data(promise_ref(promise as *const TyrusPromise))
-            .state
-            .code()
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_attach_thrown(
     promise: *mut TyrusPromise,
     tag: u64,
     data: *mut c_void,
     drop_data: TyrusPromiseDrop,
 ) {
-    let cell = Arc::new(ThrownCell {
-        tag,
-        data,
-        drop_data,
-    });
-    let mut state = promise_data(promise_ref(promise));
-    if state.state == PromiseState::Rejected {
-        if let Some(error) = state.error.as_mut() {
-            error.thrown = Some(cell);
+    unsafe {
+        let cell = Arc::new(ThrownCell {
+            tag,
+            data,
+            drop_data,
+        });
+        let mut state = promise_data(promise_ref(promise));
+        if state.state == PromiseState::Rejected {
+            if let Some(error) = state.error.as_mut() {
+                error.thrown = Some(cell);
+                return;
+            }
+        }
+        if state.state == PromiseState::Pending {
+            state.pending_thrown = Some(cell);
             return;
         }
+        drop(state);
+        drop(cell);
     }
-    if state.state == PromiseState::Pending {
-        state.pending_thrown = Some(cell);
-        return;
-    }
-    drop(state);
-    drop(cell);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_error_thrown_tag(promise: *const TyrusPromise) -> u64 {
-    promise_data(promise_ref(promise))
-        .error
-        .as_ref()
-        .and_then(|error| error.thrown.as_ref())
-        .map_or(0, |cell| cell.tag)
+    unsafe {
+        promise_data(promise_ref(promise))
+            .error
+            .as_ref()
+            .and_then(|error| error.thrown.as_ref())
+            .map_or(0, |cell| cell.tag)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_error_thrown_data(
     promise: *const TyrusPromise,
 ) -> *const c_void {
-    promise_data(promise_ref(promise))
-        .error
-        .as_ref()
-        .and_then(|error| error.thrown.as_ref())
-        .map_or(std::ptr::null(), |cell| cell.data.cast_const())
+    unsafe {
+        promise_data(promise_ref(promise))
+            .error
+            .as_ref()
+            .and_then(|error| error.thrown.as_ref())
+            .map_or(std::ptr::null(), |cell| cell.data.cast_const())
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_promise_pending() -> *mut TyrusPromise {
     Arc::into_raw(Arc::new(TyrusPromise::pending())).cast_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_promise_resolve(
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
@@ -430,359 +446,402 @@ pub extern "C" fn tyrus_promise_resolve(
     Arc::into_raw(Arc::new(TyrusPromise::fulfilled(value, drop_value))).cast_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_promise_resolve_void() -> *mut TyrusPromise {
     tyrus_promise_resolve(ptr::null_mut(), None)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_reject(message: TyrusString) -> *mut TyrusPromise {
-    let message = message_from_ptr(message, "tyrus promise rejected");
-    Arc::into_raw(Arc::new(TyrusPromise::rejected(message))).cast_mut()
+    unsafe {
+        let message = message_from_ptr(message, "tyrus promise rejected");
+        Arc::into_raw(Arc::new(TyrusPromise::rejected(message))).cast_mut()
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_cancelled(message: TyrusString) -> *mut TyrusPromise {
-    let message = message_from_ptr(message, "tyrus promise cancelled");
-    Arc::into_raw(Arc::new(TyrusPromise::cancelled(message))).cast_mut()
+    unsafe {
+        let message = message_from_ptr(message, "tyrus promise cancelled");
+        Arc::into_raw(Arc::new(TyrusPromise::cancelled(message))).cast_mut()
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_retain(promise: *mut TyrusPromise) -> *mut TyrusPromise {
-    let _ = promise_ref(promise);
-    Arc::increment_strong_count(promise);
-    promise
+    unsafe {
+        let _ = promise_ref(promise);
+        Arc::increment_strong_count(promise);
+        promise
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_fulfill(
     promise: *mut TyrusPromise,
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
 ) -> i32 {
-    let promise = promise_ref(promise);
-    let waiters = {
-        let mut data = promise_data(promise);
-        if data.state != PromiseState::Pending {
-            return 0;
-        }
-        if let Some(cancellation) = data.take_requested_cancellation() {
-            data.state = PromiseState::Cancelled;
-            data.error = Some(cancellation);
-            if !value.is_null() {
-                if let Some(drop_value) = drop_value {
-                    drop_value(value);
+    unsafe {
+        let promise = promise_ref(promise);
+        let waiters = {
+            let mut data = promise_data(promise);
+            if data.state != PromiseState::Pending {
+                return 0;
+            }
+            match data.take_requested_cancellation() {
+                Some(cancellation) => {
+                    data.state = PromiseState::Cancelled;
+                    data.error = Some(cancellation);
+                    if !value.is_null() {
+                        if let Some(drop_value) = drop_value {
+                            drop_value(value);
+                        }
+                    }
+                    std::mem::take(&mut data.waiters)
+                }
+                _ => {
+                    data.state = PromiseState::Fulfilled;
+                    data.value = value;
+                    data.drop_value = drop_value;
+                    data.error = None;
+                    std::mem::take(&mut data.waiters)
                 }
             }
-            std::mem::take(&mut data.waiters)
-        } else {
-            data.state = PromiseState::Fulfilled;
-            data.value = value;
-            data.drop_value = drop_value;
-            data.error = None;
-            std::mem::take(&mut data.waiters)
-        }
-    };
-    promise.settled.notify_all();
-    wake_all(waiters);
-    1
+        };
+        promise.settled.notify_all();
+        wake_all(waiters);
+        1
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
     promise: *mut TyrusPromise,
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
 ) -> i32 {
-    let settled = tyrus_promise_fulfill(promise, value, drop_value);
-    if settled == 0 && !value.is_null() {
-        if let Some(drop_value) = drop_value {
-            drop_value(value);
+    unsafe {
+        let settled = tyrus_promise_fulfill(promise, value, drop_value);
+        if settled == 0 && !value.is_null() {
+            if let Some(drop_value) = drop_value {
+                drop_value(value);
+            }
         }
+        settled
     }
-    settled
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_reject_pending(
     promise: *mut TyrusPromise,
     message: TyrusString,
 ) -> i32 {
-    let promise = promise_ref(promise);
-    let waiters = {
-        let mut data = promise_data(promise);
-        if data.state != PromiseState::Pending {
-            return 0;
-        }
-        match data.take_requested_cancellation() {
-            Some(cancellation) => {
-                data.state = PromiseState::Cancelled;
-                data.error = Some(cancellation);
+    unsafe {
+        let promise = promise_ref(promise);
+        let waiters = {
+            let mut data = promise_data(promise);
+            if data.state != PromiseState::Pending {
+                return 0;
             }
-            None => {
-                data.state = PromiseState::Rejected;
-                let mut error =
-                    PromiseError::single(message_from_ptr(message, "tyrus promise rejected"));
-                error.thrown = data.pending_thrown.take();
-                data.error = Some(error);
+            match data.take_requested_cancellation() {
+                Some(cancellation) => {
+                    data.state = PromiseState::Cancelled;
+                    data.error = Some(cancellation);
+                }
+                None => {
+                    data.state = PromiseState::Rejected;
+                    let mut error =
+                        PromiseError::single(message_from_ptr(message, "tyrus promise rejected"));
+                    error.thrown = data.pending_thrown.take();
+                    data.error = Some(error);
+                }
             }
-        }
-        std::mem::take(&mut data.waiters)
-    };
-    promise.settled.notify_all();
-    wake_all(waiters);
-    1
+            std::mem::take(&mut data.waiters)
+        };
+        promise.settled.notify_all();
+        wake_all(waiters);
+        1
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_reject_pending_structured(
     promise: *mut TyrusPromise,
     code: TyrusString,
     message: TyrusString,
 ) -> i32 {
-    let promise_ref = promise_ref(promise);
-    let waiters = {
-        let mut data = promise_data(promise_ref);
-        if data.state != PromiseState::Pending {
-            return 0;
-        }
-        match data.take_requested_cancellation() {
-            Some(cancellation) => {
-                data.state = PromiseState::Cancelled;
-                data.error = Some(cancellation);
+    unsafe {
+        let promise_ref = promise_ref(promise);
+        let waiters = {
+            let mut data = promise_data(promise_ref);
+            if data.state != PromiseState::Pending {
+                return 0;
             }
-            None => {
-                data.state = PromiseState::Rejected;
-                let mut error = PromiseError::structured(
-                    message_from_ptr(code, "ERR_RUNTIME"),
-                    message_from_ptr(message, "tyrus promise rejected"),
-                );
-                error.thrown = data.pending_thrown.take();
-                data.error = Some(error);
+            match data.take_requested_cancellation() {
+                Some(cancellation) => {
+                    data.state = PromiseState::Cancelled;
+                    data.error = Some(cancellation);
+                }
+                None => {
+                    data.state = PromiseState::Rejected;
+                    let mut error = PromiseError::structured(
+                        message_from_ptr(code, "ERR_RUNTIME"),
+                        message_from_ptr(message, "tyrus promise rejected"),
+                    );
+                    error.thrown = data.pending_thrown.take();
+                    data.error = Some(error);
+                }
             }
-        }
-        std::mem::take(&mut data.waiters)
-    };
-    promise_ref.settled.notify_all();
-    wake_all(waiters);
-    1
+            std::mem::take(&mut data.waiters)
+        };
+        promise_ref.settled.notify_all();
+        wake_all(waiters);
+        1
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_cancel_pending(
     promise: *mut TyrusPromise,
     message: TyrusString,
 ) -> i32 {
-    let promise = promise_ref(promise);
-    let waiters = {
-        let mut data = promise_data(promise);
-        if data.state != PromiseState::Pending {
-            return 0;
-        }
-        data.state = PromiseState::Cancelled;
-        data.error = Some(PromiseError::single(message_from_ptr(
-            message,
-            "tyrus promise cancelled",
-        )));
-        std::mem::take(&mut data.waiters)
-    };
-    promise.settled.notify_all();
-    wake_all(waiters);
-    1
+    unsafe {
+        let promise = promise_ref(promise);
+        let waiters = {
+            let mut data = promise_data(promise);
+            if data.state != PromiseState::Pending {
+                return 0;
+            }
+            data.state = PromiseState::Cancelled;
+            data.error = Some(PromiseError::single(message_from_ptr(
+                message,
+                "tyrus promise cancelled",
+            )));
+            std::mem::take(&mut data.waiters)
+        };
+        promise.settled.notify_all();
+        wake_all(waiters);
+        1
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_on_cancel_request(
     promise: *mut TyrusPromise,
     hook: TyrusPromiseCancelHook,
     context: *mut c_void,
     drop_context: TyrusPromiseDrop,
 ) -> i32 {
-    let promise = promise_ref(promise);
-    let mut data = promise_data(promise);
-    if data.state != PromiseState::Pending {
-        return 0;
+    unsafe {
+        let promise = promise_ref(promise);
+        let mut data = promise_data(promise);
+        if data.state != PromiseState::Pending {
+            return 0;
+        }
+        data.cancel_hook = Some((hook, context, drop_context));
+        1
     }
-    data.cancel_hook = Some((hook, context, drop_context));
-    1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_request_cancel(
     promise: *mut TyrusPromise,
     reason: TyrusString,
 ) -> i32 {
-    let promise = promise_ref(promise);
-    let reason = message_from_ptr(reason, "tyrus promise cancelled");
-    let (hook, waiters) = {
-        let mut data = promise_data(promise);
-        if data.state != PromiseState::Pending || data.cancel_requested.is_some() {
-            return 0;
-        }
-        match data.cancel_hook.take() {
-            Some(hook) => {
-                data.cancel_requested = Some(cstring_lossy(reason));
-                (Some(hook), Vec::new())
+    unsafe {
+        let promise = promise_ref(promise);
+        let reason = message_from_ptr(reason, "tyrus promise cancelled");
+        let (hook, waiters) = {
+            let mut data = promise_data(promise);
+            if data.state != PromiseState::Pending || data.cancel_requested.is_some() {
+                return 0;
+            }
+            match data.cancel_hook.take() {
+                Some(hook) => {
+                    data.cancel_requested = Some(cstring_lossy(reason));
+                    (Some(hook), Vec::new())
+                }
+                None => {
+                    data.state = PromiseState::Cancelled;
+                    data.error = Some(PromiseError::single(reason));
+                    (None, std::mem::take(&mut data.waiters))
+                }
+            }
+        };
+        match hook {
+            Some((hook, context, drop_context)) => {
+                hook(context);
+                if let Some(drop_context) = drop_context {
+                    drop_context(context);
+                }
             }
             None => {
-                data.state = PromiseState::Cancelled;
-                data.error = Some(PromiseError::single(reason));
-                (None, std::mem::take(&mut data.waiters))
+                promise.settled.notify_all();
+                wake_all(waiters);
             }
         }
-    };
-    match hook {
-        Some((hook, context, drop_context)) => {
-            hook(context);
-            if let Some(drop_context) = drop_context {
-                drop_context(context);
-            }
-        }
-        None => {
-            promise.settled.notify_all();
-            wake_all(waiters);
-        }
+        1
     }
-    1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_cancel_requested(promise: *const TyrusPromise) -> i32 {
-    i32::from(
-        promise_data(promise_ref(promise))
-            .cancel_requested
-            .is_some(),
-    )
+    unsafe {
+        i32::from(
+            promise_data(promise_ref(promise))
+                .cancel_requested
+                .is_some(),
+        )
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_on_settle(
     promise: *mut TyrusPromise,
     wake: TyrusPromiseWake,
     context: *mut c_void,
 ) -> i32 {
-    let promise = promise_ref(promise);
-    let Some(wake) = wake else {
-        return 0;
-    };
-    {
-        let mut data = promise_data(promise);
-        if data.state == PromiseState::Pending {
-            data.waiters.push(Waiter {
-                wake,
-                context,
-                release: None,
-            });
-            return 1;
+    unsafe {
+        let promise = promise_ref(promise);
+        let Some(wake) = wake else {
+            return 0;
+        };
+        {
+            let mut data = promise_data(promise);
+            if data.state == PromiseState::Pending {
+                data.waiters.push(Waiter {
+                    wake,
+                    context,
+                    release: None,
+                });
+                return 1;
+            }
+        }
+        wake(context);
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i32 {
+    unsafe { promise_data(promise_ref(promise)).state.code() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_promise_value_ptr(promise: *const TyrusPromise) -> *mut c_void {
+    unsafe {
+        let data = promise_data(promise_ref(promise));
+        if data.state == PromiseState::Fulfilled {
+            data.value
+        } else {
+            ptr::null_mut()
         }
     }
-    wake(context);
-    0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i32 {
-    promise_data(promise_ref(promise)).state.code()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_value_ptr(promise: *const TyrusPromise) -> *mut c_void {
-    let data = promise_data(promise_ref(promise));
-    if data.state == PromiseState::Fulfilled {
-        data.value
-    } else {
-        ptr::null_mut()
-    }
-}
-
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_take_value(promise: *mut TyrusPromise) -> *mut c_void {
-    tyrus_promise_take_payload(promise).0
+    unsafe { tyrus_promise_take_payload(promise).0 }
 }
 
 pub(crate) unsafe fn tyrus_promise_take_payload(
     promise: *mut TyrusPromise,
 ) -> (*mut c_void, TyrusPromiseDrop) {
-    let mut data = promise_data(promise_ref(promise));
-    if data.state != PromiseState::Fulfilled || data.value.is_null() {
-        return (ptr::null_mut(), None);
+    unsafe {
+        let mut data = promise_data(promise_ref(promise));
+        if data.state != PromiseState::Fulfilled || data.value.is_null() {
+            return (ptr::null_mut(), None);
+        }
+        let drop_value = data.drop_value.take();
+        (
+            std::mem::replace(&mut data.value, ptr::null_mut()),
+            drop_value,
+        )
     }
-    let drop_value = data.drop_value.take();
-    (
-        std::mem::replace(&mut data.value, ptr::null_mut()),
-        drop_value,
-    )
 }
 
 pub(crate) unsafe fn promise_error_string(promise: *const TyrusPromise) -> String {
-    let data = promise_data(promise_ref(promise));
-    data.error.as_ref().map_or_else(
-        || "Promise rejected without an error message".to_string(),
-        |error| error.message.to_string_lossy().into_owned(),
-    )
+    unsafe {
+        let data = promise_data(promise_ref(promise));
+        data.error.as_ref().map_or_else(
+            || "Promise rejected without an error message".to_string(),
+            |error| error.message.to_string_lossy().into_owned(),
+        )
+    }
 }
 
 pub(crate) unsafe fn promise_error_parts(promise: *const TyrusPromise) -> (String, Vec<String>) {
-    let data = promise_data(promise_ref(promise));
-    data.error.as_ref().map_or_else(
-        || {
-            (
-                "Promise rejected without an error message".to_string(),
-                Vec::new(),
-            )
-        },
-        |error| {
-            (
-                error.message.to_string_lossy().into_owned(),
-                error
-                    .errors
-                    .iter()
-                    .map(|message| message.to_string_lossy().into_owned())
-                    .collect(),
-            )
-        },
-    )
+    unsafe {
+        let data = promise_data(promise_ref(promise));
+        data.error.as_ref().map_or_else(
+            || {
+                (
+                    "Promise rejected without an error message".to_string(),
+                    Vec::new(),
+                )
+            },
+            |error| {
+                (
+                    error.message.to_string_lossy().into_owned(),
+                    error
+                        .errors
+                        .iter()
+                        .map(|message| message.to_string_lossy().into_owned())
+                        .collect(),
+                )
+            },
+        )
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_error_message(promise: *const TyrusPromise) -> TyrusString {
-    promise_data(promise_ref(promise))
-        .error
-        .as_ref()
-        .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
-        .unwrap_or_else(TyrusString::null)
+    unsafe {
+        promise_data(promise_ref(promise))
+            .error
+            .as_ref()
+            .and_then(|error| TyrusString::lend(error.message.to_str().ok()?))
+            .unwrap_or_else(TyrusString::null)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_error_code(promise: *const TyrusPromise) -> TyrusString {
-    promise_data(promise_ref(promise))
-        .error
-        .as_ref()
-        .and_then(|error| unsafe { TyrusString::lend(error.code.as_ref()?.to_str().ok()?) })
-        .unwrap_or_else(TyrusString::null)
+    unsafe {
+        promise_data(promise_ref(promise))
+            .error
+            .as_ref()
+            .and_then(|error| TyrusString::lend(error.code.as_ref()?.to_str().ok()?))
+            .unwrap_or_else(TyrusString::null)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
     promise: *const TyrusPromise,
 ) -> usize {
-    promise_data(promise_ref(promise))
-        .error
-        .as_ref()
-        .map_or(0, |error| error.errors.len())
+    unsafe {
+        promise_data(promise_ref(promise))
+            .error
+            .as_ref()
+            .map_or(0, |error| error.errors.len())
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
     promise: *const TyrusPromise,
     index: usize,
 ) -> TyrusString {
-    promise_data(promise_ref(promise))
-        .error
-        .as_ref()
-        .and_then(|error| error.errors.get(index))
-        .and_then(|message| unsafe { TyrusString::lend(message.to_str().ok()?) })
-        .unwrap_or_else(TyrusString::null)
+    unsafe {
+        promise_data(promise_ref(promise))
+            .error
+            .as_ref()
+            .and_then(|error| error.errors.get(index))
+            .and_then(|message| TyrusString::lend(message.to_str().ok()?))
+            .unwrap_or_else(TyrusString::null)
+    }
 }
 
 pub(crate) fn rejected_aggregate(messages: Vec<String>) -> *mut TyrusPromise {
@@ -793,81 +852,87 @@ pub(crate) fn rejected_aggregate(messages: Vec<String>) -> *mut TyrusPromise {
     Arc::into_raw(Arc::new(promise)).cast_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_propagate_failure(
     source: *const TyrusPromise,
     target: *mut TyrusPromise,
 ) -> i32 {
-    let (state, error) = {
-        let source = promise_data(promise_ref(source));
-        (source.state, source.error.clone())
-    };
-    if !matches!(state, PromiseState::Rejected | PromiseState::Cancelled) {
-        return 0;
-    }
-    let target_ref = promise_ref(target);
-    let waiters = {
-        let mut target = promise_data(target_ref);
-        if target.state != PromiseState::Pending {
+    unsafe {
+        let (state, error) = {
+            let source = promise_data(promise_ref(source));
+            (source.state, source.error.clone())
+        };
+        if !matches!(state, PromiseState::Rejected | PromiseState::Cancelled) {
             return 0;
         }
-        match target.take_requested_cancellation() {
-            Some(cancellation) => {
-                target.state = PromiseState::Cancelled;
-                target.error = Some(cancellation);
+        let target_ref = promise_ref(target);
+        let waiters = {
+            let mut target = promise_data(target_ref);
+            if target.state != PromiseState::Pending {
+                return 0;
             }
-            None => {
-                target.state = state;
-                target.error = error;
+            match target.take_requested_cancellation() {
+                Some(cancellation) => {
+                    target.state = PromiseState::Cancelled;
+                    target.error = Some(cancellation);
+                }
+                None => {
+                    target.state = state;
+                    target.error = error;
+                }
             }
-        }
-        std::mem::take(&mut target.waiters)
-    };
-    target_ref.settled.notify_all();
-    wake_all(waiters);
-    1
+            std::mem::take(&mut target.waiters)
+        };
+        target_ref.settled.notify_all();
+        wake_all(waiters);
+        1
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_await(promise: *mut TyrusPromise) -> *mut c_void {
-    let data = promise_data(promise_ref(promise));
-    match data.state {
-        PromiseState::Fulfilled => data.value,
-        PromiseState::Pending => crate::panic::abort_with(
-            TyrusString::null(),
-            "tyrus runtime error: attempted to await a pending Promise before executor support is implemented",
-        ),
-        PromiseState::Rejected => {
-            let message = data
-                .error
-                .as_ref()
-                .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
-                .unwrap_or_else(TyrusString::null);
-            crate::panic::abort_with(message, "tyrus promise rejected")
-        }
-        PromiseState::Cancelled => {
-            let message = data
-                .error
-                .as_ref()
-                .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
-                .unwrap_or_else(TyrusString::null);
-            crate::panic::abort_with(message, "tyrus promise cancelled")
+    unsafe {
+        let data = promise_data(promise_ref(promise));
+        match data.state {
+            PromiseState::Fulfilled => data.value,
+            PromiseState::Pending => crate::panic::abort_with(
+                TyrusString::null(),
+                "tyrus runtime error: attempted to await a pending Promise before executor support is implemented",
+            ),
+            PromiseState::Rejected => {
+                let message = data
+                    .error
+                    .as_ref()
+                    .and_then(|error| TyrusString::lend(error.message.to_str().ok()?))
+                    .unwrap_or_else(TyrusString::null);
+                crate::panic::abort_with(message, "tyrus promise rejected")
+            }
+            PromiseState::Cancelled => {
+                let message = data
+                    .error
+                    .as_ref()
+                    .and_then(|error| TyrusString::lend(error.message.to_str().ok()?))
+                    .unwrap_or_else(TyrusString::null);
+                crate::panic::abort_with(message, "tyrus promise cancelled")
+            }
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_free(promise: *mut TyrusPromise) {
-    if !promise.is_null() {
-        Arc::decrement_strong_count(promise);
+    unsafe {
+        if !promise.is_null() {
+            Arc::decrement_strong_count(promise);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
     #[test]
@@ -1012,15 +1077,19 @@ mod tests {
     }
 
     unsafe extern "C" fn count_drop(value: *mut c_void) {
-        if !value.is_null() {
-            let value = Box::from_raw(value.cast::<DropTrackedI32>());
-            value.drops.fetch_add(1, Ordering::SeqCst);
+        unsafe {
+            if !value.is_null() {
+                let value = Box::from_raw(value.cast::<DropTrackedI32>());
+                value.drops.fetch_add(1, Ordering::SeqCst);
+            }
         }
     }
 
     unsafe extern "C" fn count_wake(context: *mut c_void) {
-        let counter = &*(context as *const AtomicUsize);
-        counter.fetch_add(1, Ordering::SeqCst);
+        unsafe {
+            let counter = &*(context as *const AtomicUsize);
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     #[test]

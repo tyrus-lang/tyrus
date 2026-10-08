@@ -1,9 +1,9 @@
-use super::entry_name::{normalize_entry_name, EntryNameError};
+use super::entry_name::{EntryNameError, normalize_entry_name};
 use super::format::kind_from_destination;
 use super::{
-    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, DiskWriter,
-    GuardedReader, PackOptions, Summary, ERR_DESTINATION_EXISTS, ERR_INVALID_COMPRESSION_LEVEL,
-    ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_PATH_ESCAPE, ERR_UNSUPPORTED_ENTRY,
+    ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, DiskWriter, ERR_DESTINATION_EXISTS,
+    ERR_INVALID_COMPRESSION_LEVEL, ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_PATH_ESCAPE,
+    ERR_UNSUPPORTED_ENTRY, GuardedReader, PackOptions, Summary, io_failure, io_failure_at,
 };
 use crate::codec::{EncoderWriter, Format};
 use std::fs::{self, File, Metadata};
@@ -238,7 +238,7 @@ fn pack_entry(name: String, path: PathBuf, metadata: &Metadata) -> ArchiveResult
         Ok(Some(_)) => {}
         Err(EntryNameError::Escape) => return Err(ArchiveFailure::at(ERR_PATH_ESCAPE, &name)),
         Ok(None) | Err(EntryNameError::Invalid) => {
-            return Err(ArchiveFailure::at(ERR_INVALID_ENTRY_NAME, &name))
+            return Err(ArchiveFailure::at(ERR_INVALID_ENTRY_NAME, &name));
         }
     }
     Ok(PackEntry {

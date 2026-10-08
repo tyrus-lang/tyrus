@@ -8,9 +8,10 @@ use tyrus_core::lexer::Token;
 pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
     match rule {
         "api-no-verb-in-path" => api_no_verb_in_path(ctx),
-        "api-prefer-plural-resources" => api_prefer_plural_resources(ctx),
         "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
         "controller-no-try-catch" => controller_no_try_catch(ctx),
+        "db-explicit-select-columns" => db_explicit_select_columns(ctx),
+        "db-no-extra-select-columns" => db_no_extra_select_columns(ctx),
         "http-no-raw-status-code" => http_no_raw_status_code(ctx),
         "export-protect-no-effect" => export_protect_no_effect(ctx),
         "no-layer-skip" => no_layer_skip(ctx),
@@ -41,6 +42,188 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
     }
 }
 
+fn db_no_extra_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for index in 0..ctx.tokens.len().saturating_sub(7) {
+        if !matches!(&ctx.tokens[index].token, Token::Ident(name) if name == "db")
+            || !matches!(ctx.tokens[index + 1].token, Token::Dot)
+            || !matches!(&ctx.tokens[index + 2].token, Token::Ident(name) if name == "query")
+            || !matches!(ctx.tokens[index + 3].token, Token::Lt)
+        {
+            continue;
+        }
+        let Token::Ident(interface_name) = &ctx.tokens[index + 4].token else {
+            continue;
+        };
+        if !matches!(ctx.tokens[index + 5].token, Token::Gt)
+            || !matches!(ctx.tokens[index + 6].token, Token::LParen)
+        {
+            continue;
+        }
+        let Some(sql_token) = ctx.tokens.get(index + 7) else {
+            continue;
+        };
+        let Token::StringLit(sql) = &sql_token.token else {
+            continue;
+        };
+        let Ok(select) = tyrus_core::db::parse_select_sql(sql) else {
+            continue;
+        };
+        if select.select_all {
+            continue;
+        }
+        let Some((fields, model)) = ctx.program.items.iter().find_map(|item| match item {
+            Item::InterfaceDecl {
+                name,
+                fields,
+                db_model,
+                ..
+            } if name == interface_name => Some((fields, db_model.as_ref())),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if fields.is_empty() {
+            continue;
+        }
+        let mapped_columns = model
+            .map(|model| {
+                model
+                    .fields
+                    .iter()
+                    .map(|metadata| (metadata.field.as_str(), metadata.column.as_str()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let outputs = fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<HashSet<_>>();
+        for projection in select.projections {
+            let output_name = projection.alias.as_deref().unwrap_or_else(|| {
+                mapped_columns
+                    .iter()
+                    .find(|(_, column)| *column == projection.name)
+                    .map_or(projection.name.as_str(), |(field, _)| *field)
+            });
+            if outputs.contains(output_name) {
+                continue;
+            }
+            let range = projection.alias_span.unwrap_or(projection.span);
+            let start = sql_token.range.start + 1 + range.start;
+            let end = sql_token.range.start + 1 + range.end;
+            diagnostics.push(RuleDiagnostic {
+                range: start..end,
+                message: format!(
+                    "SQL projection `{output_name}` is not declared by `{interface_name}`"
+                ),
+                help: Some(format!(
+                    "remove `{output_name}` from the SELECT list or add it to `{interface_name}`"
+                )),
+                note: Some(
+                    "the row decoder only retains fields declared by the result interface"
+                        .to_string(),
+                ),
+                fix: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+fn db_explicit_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for index in 0..ctx.tokens.len().saturating_sub(6) {
+        if !matches!(&ctx.tokens[index].token, Token::Ident(name) if name == "db")
+            || !matches!(ctx.tokens[index + 1].token, Token::Dot)
+            || !matches!(&ctx.tokens[index + 2].token, Token::Ident(name) if name == "query")
+            || !matches!(ctx.tokens[index + 3].token, Token::Lt)
+        {
+            continue;
+        }
+        let Token::Ident(interface_name) = &ctx.tokens[index + 4].token else {
+            continue;
+        };
+        if !matches!(ctx.tokens[index + 5].token, Token::Gt)
+            || !matches!(ctx.tokens[index + 6].token, Token::LParen)
+        {
+            continue;
+        }
+        let Some((sql, sql_range)) = ctx.tokens.get(index + 7).and_then(|token| {
+            let Token::StringLit(sql) = &token.token else {
+                return None;
+            };
+            Some((sql, token.range.clone()))
+        }) else {
+            continue;
+        };
+        let Ok(sql_tokens) = tyrus_core::db::tokenize_sql(sql) else {
+            continue;
+        };
+        if !matches!(
+            sql_tokens.as_slice(),
+            [select, star, from, ..]
+                if select.text.eq_ignore_ascii_case("SELECT")
+                    && star.kind == tyrus_core::db::SqlTokenKind::Star
+                    && from.text.eq_ignore_ascii_case("FROM")
+        ) {
+            continue;
+        }
+        let Some((fields, db_model)) = ctx.program.items.iter().find_map(|item| match item {
+            Item::InterfaceDecl {
+                name,
+                fields,
+                db_model,
+                ..
+            } if name == interface_name => Some((fields, db_model.as_ref())),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if fields.is_empty() {
+            continue;
+        }
+        let raw = ctx.source.get(sql_range.clone()).unwrap_or_default();
+        if !raw.starts_with('"') || raw.get(1..raw.len().saturating_sub(1)) != Some(sql.as_str()) {
+            continue;
+        }
+        let columns = fields
+            .iter()
+            .filter(|field| {
+                !(db_model.is_some_and(|model| model.timestamps)
+                    && matches!(field.name.as_str(), "createdAt" | "updatedAt"))
+            })
+            .map(|field| {
+                let name = db_model
+                    .and_then(|model| model.fields.iter().find(|meta| meta.field == field.name))
+                    .map_or(field.name.as_str(), |meta| meta.column.as_str());
+                format!("\"{}\"", name.replace('"', "\"\""))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let star_range = sql_range.start + 1 + sql_tokens[1].span.start
+            ..sql_range.start + 1 + sql_tokens[1].span.end;
+        let has_join = sql_tokens.iter().any(|token| {
+            token.kind == tyrus_core::db::SqlTokenKind::Word
+                && token.text.eq_ignore_ascii_case("JOIN")
+        });
+        diagnostics.push(RuleDiagnostic {
+            range: star_range.clone(),
+            message: "prefer an explicit projection over `SELECT *`".to_string(),
+            help: Some("select only the fields required by the result interface".to_string()),
+            note: Some(format!(
+                "`{interface_name}` declares the exact result fields"
+            )),
+            fix: (!has_join).then(|| LintFix {
+                message: "Replace `*` with the fields declared by the result interface".to_string(),
+                range: star_range,
+                replacement: columns,
+            }),
+        });
+    }
+    diagnostics
+}
+
 const HTTP_ROUTE_METHODS: &[&str] = &[
     "get", "post", "put", "patch", "delete", "head", "options", "connect", "trace", "all",
 ];
@@ -48,10 +231,6 @@ const HTTP_ROUTE_METHODS: &[&str] = &[
 const PATH_VERBS: &[&str] = &[
     "add", "create", "delete", "edit", "fetch", "get", "list", "remove", "save", "search", "set",
     "update",
-];
-
-const SINGLETON_RESOURCES: &[&str] = &[
-    "auth", "health", "login", "logout", "me", "metrics", "ping", "profile", "status",
 ];
 
 #[derive(Debug, Clone)]
@@ -150,31 +329,6 @@ fn api_prefer_resource_nouns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 range: route.range,
                 message: format!("HTTP route path should start with a resource noun, not `{verb}`"),
                 help: Some("prefer paths such as `/users`, `/products`, or `/orders`".to_string()),
-                note: None,
-                fix: None,
-            })
-        })
-        .collect()
-}
-
-fn api_prefer_plural_resources(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    route_paths(ctx)
-        .into_iter()
-        .filter_map(|route| {
-            let first = route_static_segments(route.path).into_iter().next()?;
-            let lower = first.to_ascii_lowercase();
-            if lower.ends_with('s')
-                || SINGLETON_RESOURCES.contains(&lower.as_str())
-                || segment_starts_with_verb(first).is_some()
-            {
-                return None;
-            }
-            Some(RuleDiagnostic {
-                range: route.range,
-                message: format!("prefer plural resource name `{first}s` in HTTP route path"),
-                help: Some(
-                    "use plural collection names such as `/users` for REST resources".to_string(),
-                ),
                 note: None,
                 fix: None,
             })
@@ -377,6 +531,114 @@ fn is_used(ctx: &LintContext, declaration: &Range<usize>) -> bool {
         .any(|reference| reference.definition.as_ref() == Some(declaration))
 }
 
+fn onfail_uses_initializer_binding(
+    ctx: &LintContext,
+    binding: &tyrus_core::analysis::Symbol,
+) -> bool {
+    fn visit(
+        ctx: &LintContext,
+        statements: &[tyrus_core::ast::Stmt],
+        binding: &tyrus_core::analysis::Symbol,
+    ) -> bool {
+        for statement in statements {
+            if let StmtKind::VarDecl {
+                name,
+                onfail: Some(onfail),
+                ..
+            } = statement.kind()
+            {
+                let statement_range = statement.span.to_range();
+                let handler_range = onfail.span.to_range();
+                if name == &binding.name
+                    && statement_range.start <= binding.declaration.start
+                    && binding.declaration.end <= statement_range.end
+                    && ctx.analysis.symbols.iter().any(|handler_binding| {
+                        handler_binding.name == binding.name
+                            && handler_binding.declaration == handler_range
+                            && is_used(ctx, &handler_binding.declaration)
+                    })
+                {
+                    return true;
+                }
+            }
+
+            let nested_used = match statement.kind() {
+                StmtKind::Defer { body, .. }
+                | StmtKind::While { body, .. }
+                | StmtKind::DoWhile { body, .. }
+                | StmtKind::ForOf { body, .. }
+                | StmtKind::ForIn { body, .. } => visit(ctx, body, binding),
+                StmtKind::For {
+                    init, update, body, ..
+                } => {
+                    visit(ctx, std::slice::from_ref(init), binding)
+                        || visit(ctx, std::slice::from_ref(update), binding)
+                        || visit(ctx, body, binding)
+                }
+                StmtKind::Switch { cases, default, .. } => {
+                    cases.iter().any(|case| visit(ctx, &case.body, binding))
+                        || default
+                            .as_ref()
+                            .is_some_and(|body| visit(ctx, body, binding))
+                }
+                StmtKind::Match { arms, default, .. } => {
+                    arms.iter().any(|arm| visit(ctx, &arm.body, binding))
+                        || default
+                            .as_ref()
+                            .is_some_and(|body| visit(ctx, body, binding))
+                }
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    visit(ctx, try_body, binding)
+                        || visit(ctx, catch_body, binding)
+                        || finally_body
+                            .as_ref()
+                            .is_some_and(|body| visit(ctx, body, binding))
+                }
+                StmtKind::Expr(Expr {
+                    kind:
+                        ExprKind::If {
+                            then_block,
+                            else_block,
+                            ..
+                        },
+                    ..
+                }) => {
+                    visit(ctx, then_block, binding)
+                        || else_block
+                            .as_ref()
+                            .is_some_and(|body| visit(ctx, body, binding))
+                }
+                _ => false,
+            };
+            if nested_used {
+                return true;
+            }
+
+            let mut arrow_used = false;
+            for_each_value_expr(statement, &mut |expr| {
+                if let ExprKind::ArrowFn { body, .. } = expr.kind() {
+                    arrow_used |= visit(ctx, body, binding);
+                }
+            });
+            if arrow_used {
+                return true;
+            }
+        }
+        false
+    }
+
+    ctx.program.items.iter().any(|item| match item {
+        Item::FnDecl { body, .. } => visit(ctx, body, binding),
+        Item::Stmt(statement) => visit(ctx, std::slice::from_ref(statement), binding),
+        _ => false,
+    })
+}
+
 fn deferred_var_names(program: &Program) -> HashSet<String> {
     let mut names = HashSet::default();
     for item in &program.items {
@@ -534,7 +796,9 @@ fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 && !symbol.name.starts_with('_')
                 && !deferred.contains(&symbol.name)
         })
-        .filter(|symbol| !is_used(ctx, &symbol.declaration))
+        .filter(|symbol| {
+            !is_used(ctx, &symbol.declaration) && !onfail_uses_initializer_binding(ctx, symbol)
+        })
         .map(|symbol| RuleDiagnostic {
             range: symbol.declaration.clone(),
             message: format!("variable `{}` is never used", symbol.name),
@@ -821,6 +1085,13 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect();
     let mut diagnostics = Vec::new();
     for inner in &bindings {
+        let is_onfail_binding = ctx
+            .source
+            .get(inner.declaration.clone())
+            .is_some_and(|text| text.trim_start().starts_with("onfail"));
+        if is_onfail_binding {
+            continue;
+        }
         let outer = bindings.iter().find(|outer| {
             outer.name == inner.name
                 && outer.declaration != inner.declaration
@@ -1393,9 +1664,13 @@ fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         let Some((open, close)) = brace_block_after(tokens, index) else {
             continue;
         };
-        let used = tokens[open + 1..close]
-            .iter()
-            .any(|token| matches!(&token.token, Token::Ident(other) if other == name));
+        let body_start = tokens[open].range.end;
+        let body_end = tokens[close].range.start;
+        let used = ctx.analysis.references.iter().any(|reference| {
+            reference.name == *name
+                && body_start <= reference.range.start
+                && reference.range.end <= body_end
+        });
         if !used {
             diagnostics.push(RuleDiagnostic {
                 range: binding.range.clone(),

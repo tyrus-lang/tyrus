@@ -1,6 +1,112 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    fn emit_http_listen_result(
+        &mut self,
+        handle: inkwell::values::PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let result_type = Type::Result {
+            success: Box::new(Type::Named("HttpServer".to_string())),
+            error: Box::new(Type::Named("HttpError".to_string())),
+        };
+        let variants = vec![
+            Type::Named("HttpServer".to_string()),
+            Type::Named("HttpError".to_string()),
+        ];
+        let slot = self.entry_alloca(self.union_llvm_type(&variants), "http.listen.result")?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: `listen` result emitted outside a function")?;
+        let failed = self
+            .context
+            .append_basic_block(function, "http.listen.error");
+        let succeeded = self
+            .context
+            .append_basic_block(function, "http.listen.success");
+        let done = self
+            .context
+            .append_basic_block(function, "http.listen.done");
+        let is_null = self
+            .builder
+            .build_is_null(handle, "http.listen.failed")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_null, failed, succeeded)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(succeeded);
+        self.store_union_variant(&variants, slot, 0, handle.into())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(failed);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let string = self.string_abi_type();
+        let taken_type = self.context.struct_type(&[string, string], false);
+        let taken_slot = self
+            .builder
+            .build_alloca(taken_type, "http.listen.error.taken")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(taken_slot, taken_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        let take_error = self.declare_libc_fn("tyrus_http_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take_error, &[taken_slot.into()], "")
+            .map_err(|error| error.to_string())?;
+        let fields = self
+            .declared_fields_with_index(&Type::Named("HttpError".to_string()))
+            .ok_or("internal: HttpError interface is unavailable")?;
+        let mut error = self
+            .llvm_type(&Type::Named("HttpError".to_string()))
+            .into_struct_type()
+            .const_zero();
+        for (index, field) in fields {
+            let source_index = match field.name.as_str() {
+                "code" => 0,
+                "message" => 1,
+                _ => continue,
+            };
+            let value = self
+                .builder
+                .build_struct_gep(
+                    taken_type,
+                    taken_slot,
+                    source_index,
+                    "http.listen.error.field",
+                )
+                .map_err(|error| error.to_string())?;
+            let value = self
+                .builder
+                .build_load(string, value, "http.listen.error.value")
+                .map_err(|error| error.to_string())?;
+            error = self
+                .builder
+                .build_insert_value(error, value, index, "http.listen.error.object")
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        self.store_union_variant(&variants, slot, 1, error.into())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        let result = self
+            .builder
+            .build_load(
+                self.union_llvm_type(&variants),
+                slot,
+                "http.listen.result.value",
+            )
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
+    }
+
     pub(crate) fn emit_http_router_new(
         &mut self,
         args: &[Expr],
@@ -17,6 +123,16 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap();
+        for route_export in self.auto_route_exports.clone() {
+            let route_fn = self.fns.get(&route_export).copied().ok_or_else(|| {
+                format!(
+                    "internal: auto-discovered route function `{route_export}` was not declared"
+                )
+            })?;
+            self.builder
+                .build_call(route_fn, &[router.into()], "http_auto_route")
+                .map_err(|error| error.to_string())?;
+        }
         if self.async_results.is_empty() {
             self.record_owned_native_result(router, Type::Named("HttpRouter".to_string()));
         }
@@ -317,11 +433,11 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_http_exit_if_negative(status, "http.trusted_proxies")?;
             return Ok(status.into());
         }
-        if method == "start" {
+        if method == "listen" {
             let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
             let options_slot = self.emit_http_server_options(args.get(1))?;
             let function = self.declare_libc_fn(
-                "tyrus_http_router_start",
+                "tyrus_http_router_listen",
                 &[pointer.into(), i32_type.into(), pointer.into()],
                 Some(pointer.into()),
             );
@@ -330,37 +446,14 @@ impl<'ctx> Codegen<'ctx> {
                 .build_call(
                     function,
                     &[router.into(), port.into(), options_slot.into()],
-                    "http_start",
+                    "http_listen",
                 )
                 .map_err(|error| error.to_string())?
                 .try_as_basic_value()
                 .basic()
-                .ok_or("internal: start did not return a server handle")?;
-            self.guard_http_runtime_error()?;
-            return Ok(handle);
-        }
-        if method == "listen" {
-            let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
-            let options_slot = self.emit_http_server_options(args.get(1))?;
-            let function = self.declare_libc_fn(
-                "tyrus_http_router_listen",
-                &[pointer.into(), i32_type.into(), pointer.into()],
-                Some(i32_type.into()),
-            );
-            let status = self
-                .builder
-                .build_call(
-                    function,
-                    &[router.into(), port.into(), options_slot.into()],
-                    "http_listen",
-                )
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_int_value();
-            self.guard_http_runtime_error()?;
-            return Ok(status.into());
+                .ok_or("internal: listen did not return a server handle")?
+                .into_pointer_value();
+            return self.emit_http_listen_result(handle);
         }
 
         let (path, handler_index, symbol) = match method {
@@ -516,6 +609,7 @@ impl<'ctx> Codegen<'ctx> {
             let description = tyrus_core::openapi::RouteDescription {
                 method,
                 path: route_path,
+                tags: contract.tags.clone(),
                 request: contract
                     .request_schemas
                     .iter()
@@ -1061,8 +1155,26 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<HttpRouteContract, String> {
         let mut request_schemas = Vec::new();
         let mut responses = Vec::new();
+        let mut tags = Vec::new();
         for (field, value) in fields {
             match field.as_str() {
+                "tags" => {
+                    let ExprKind::ArrayLit(values) = value.kind() else {
+                        return Err(
+                            "error: HTTP route `tags` must be an array of string literals"
+                                .to_string(),
+                        );
+                    };
+                    for value in values {
+                        let ExprKind::StrLit(tag) = value.kind() else {
+                            return Err(
+                                "error: HTTP route `tags` must contain only string literals"
+                                    .to_string(),
+                            );
+                        };
+                        tags.push(tag.clone());
+                    }
+                }
                 "body" | "params" | "query" | "headers" | "cookies" => {
                     let Expr {
                         kind: ExprKind::Ident(schema),
@@ -1086,7 +1198,11 @@ impl<'ctx> Codegen<'ctx> {
                     Expr {
                         kind: ExprKind::Ident(schema),
                         ..
-                    } => responses.push((200, Type::Named(schema.clone()))),
+                    } => responses.push((200, http_response_type_from_name(schema))),
+                    Expr {
+                        kind: ExprKind::TypeAssert { ty, .. },
+                        ..
+                    } => responses.push((200, ty.clone())),
                     Expr {
                         kind: ExprKind::ObjectLit(entries),
                         ..
@@ -1096,11 +1212,11 @@ impl<'ctx> Codegen<'ctx> {
                                 format!("error: HTTP response key `{status}` must be numeric")
                             })?;
                             let ty = match schema.kind() {
-                                ExprKind::Ident(schema) if schema == "void" => Type::Void,
-                                ExprKind::Ident(schema) => Type::Named(schema.clone()),
+                                ExprKind::Ident(schema) => http_response_type_from_name(schema),
+                                ExprKind::TypeAssert { ty, .. } => ty.clone(),
                                 _ => {
                                     return Err(
-                                        "error: HTTP response schema must be a named interface or `void`"
+                                        "error: HTTP response schema must be an interface, array type, supported primitive, or `void`"
                                             .to_string(),
                                     );
                                 }
@@ -1121,6 +1237,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(HttpRouteContract {
             request_schemas,
             responses,
+            tags,
         })
     }
 
@@ -1300,5 +1417,23 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(true);
         }
         Err("error: HTTP route handler must accept `(request, reply)` and return `void` or `Promise<void>`".to_string())
+    }
+}
+
+fn http_response_type_from_name(name: &str) -> Type {
+    match name {
+        "void" => Type::Void,
+        "string" => Type::Str,
+        "boolean" => Type::Bool,
+        "i32" => Type::I32,
+        "i64" => Type::I64,
+        "isize" => Type::Isize,
+        "u32" => Type::U32,
+        "u64" => Type::U64,
+        "usize" => Type::Usize,
+        "f32" => Type::F32,
+        "f64" => Type::F64,
+        "decimal" => Type::Decimal,
+        _ => Type::Named(name.to_string()),
     }
 }

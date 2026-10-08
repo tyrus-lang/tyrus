@@ -143,40 +143,42 @@ pub struct FetchPolicyOptions {
     pub deny_private: bool,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_fetch_policy(
     router: *mut c_void,
     options: *const FetchPolicyOptions,
 ) -> i32 {
-    if router.is_null() {
-        return -1;
-    }
-    let Some(options) = options.as_ref() else {
-        return -1;
-    };
-    let allow = &options.allow;
-    if allow.length > allow.capacity || (allow.length > 0 && allow.data.is_null()) {
-        eprintln!("error: fetchPolicy allow array has an invalid native layout");
-        return -1;
-    }
-    let entries = if allow.length == 0 {
-        &[][..]
-    } else {
-        std::slice::from_raw_parts(allow.data, allow.length)
-    };
-    let mut hosts = HashSet::with_capacity(entries.len());
-    for entry in entries {
-        let Ok(host) = std::str::from_utf8(entry.as_bytes()) else {
-            eprintln!("error: fetchPolicy allow contains invalid UTF-8");
+    unsafe {
+        if router.is_null() {
+            return -1;
+        }
+        let Some(options) = options.as_ref() else {
             return -1;
         };
-        hosts.insert(host.to_ascii_lowercase());
+        let allow = &options.allow;
+        if allow.length > allow.capacity || (allow.length > 0 && allow.data.is_null()) {
+            eprintln!("error: fetchPolicy allow array has an invalid native layout");
+            return -1;
+        }
+        let entries = if allow.length == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(allow.data, allow.length)
+        };
+        let mut hosts = HashSet::with_capacity(entries.len());
+        for entry in entries {
+            let Ok(host) = std::str::from_utf8(entry.as_bytes()) else {
+                eprintln!("error: fetchPolicy allow contains invalid UTF-8");
+                return -1;
+            };
+            hosts.insert(host.to_ascii_lowercase());
+        }
+        set_policy(FetchPolicy {
+            deny_private: options.deny_private,
+            allow: hosts,
+        });
+        0
     }
-    set_policy(FetchPolicy {
-        deny_private: options.deny_private,
-        allow: hosts,
-    });
-    0
 }
 
 #[cfg(test)]

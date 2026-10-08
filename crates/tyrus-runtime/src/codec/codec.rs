@@ -209,7 +209,7 @@ impl Sink {
 
 #[cfg(kani)]
 mod kani_proofs {
-    use super::{exceeds_ratio, RATIO_FLOOR_BYTES};
+    use super::{RATIO_FLOOR_BYTES, exceeds_ratio};
 
     /// For every input, including counts near `u64::MAX` where the ceiling
     /// saturates: nothing at or under the floor is refused, and anything

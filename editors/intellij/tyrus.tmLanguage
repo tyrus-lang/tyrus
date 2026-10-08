@@ -16,6 +16,8 @@
     { "include": "#extends-clause" },
     { "include": "#keywords" },
     { "include": "#generic-parameters" },
+    { "include": "#db-query-call" },
+    { "include": "#generic-calls" },
     { "include": "#types" },
     { "include": "#parameters" },
     { "include": "#type-annotations" },
@@ -60,6 +62,41 @@
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.triple.double.sql.tyr",
+          "begin": "(?<=\\bdb\\.query(?:\\s*<[^<>]*>)?\\s*\\(\\s*)\"\"\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+          "end": "\"\"\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+          "patterns": [
+            { "name": "string.quoted.single.sql.tyr", "begin": "'", "end": "'" },
+            { "name": "string.quoted.identifier.sql.tyr", "begin": "\\\"", "end": "\\\"" },
+            { "name": "keyword.control.import.tyr", "match": "\\b(?:SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|AS|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|ON|GROUP|BY|HAVING|ORDER|LIMIT|OFFSET|ASC|DESC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|RETURNING|COUNT|SUM|AVG|MIN|MAX)\\b" }
+          ]
+        },
+        {
+          "name": "string.quoted.triple.double.tyr",
+          "begin": "\"\"\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+          "end": "\"\"\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+          "patterns": [
+            { "name": "constant.character.escape.tyr", "match": "\\\\(?:[\\\\\"nrt0]|u\\{[0-9A-Fa-f]+\\})" }
+          ]
+        },
+        {
+          "name": "string.quoted.double.sql.tyr",
+          "begin": "(?<=\\bdb\\.query(?:\\s*<[^<>]*>)?\\s*\\(\\s*)\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+          "end": "\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+          "patterns": [
+            { "name": "string.quoted.single.sql.tyr", "begin": "'", "end": "'" },
+            { "name": "string.quoted.identifier.sql.tyr", "begin": "\\\"", "end": "\\\"" },
+            { "name": "keyword.control.import.tyr", "match": "\\b(?:SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|AS|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|ON|GROUP|BY|HAVING|ORDER|LIMIT|OFFSET|ASC|DESC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|RETURNING|COUNT|SUM|AVG|MIN|MAX)\\b" },
+            { "name": "constant.character.escape.tyr", "match": "\\\\(?:[\\\\\"nrt0]|u\\{[0-9A-Fa-f]+\\})" }
+          ]
+        },
+        {
           "name": "string.quoted.double.tyr",
           "begin": "\"",
           "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
@@ -91,6 +128,20 @@
     },
     "decorators": {
       "patterns": [
+        {
+          "match": "(@)(model|id|default|column|foreignKey)\\b",
+          "captures": {
+            "1": { "name": "punctuation.definition.decorator.tyr" },
+            "2": { "name": "keyword.control.import.tyr" }
+          }
+        },
+        {
+          "match": "(@)(unique)\\b(?!\\s*\\()",
+          "captures": {
+            "1": { "name": "punctuation.definition.decorator.tyr" },
+            "2": { "name": "keyword.control.import.tyr" }
+          }
+        },
         {
           "match": "(@)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
           "captures": {
@@ -224,6 +275,71 @@
         }
       ]
     },
+    "generic-calls": {
+      "patterns": [
+        {
+          "name": "meta.function-call.generic.tyr",
+          "begin": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(<)(?=\\s*(?:\"[^\"\\r\\n]*\"|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*[,<>\\[\\]?|&]))",
+          "beginCaptures": {
+            "1": { "name": "entity.name.function.tyr" },
+            "2": { "name": "entity.name.type.generic.tyr" }
+          },
+          "end": ">(?=\\s*\\()",
+          "endCaptures": { "0": { "name": "entity.name.type.generic.tyr" } },
+          "patterns": [
+            { "include": "#generic-type" },
+            { "include": "#types" },
+            { "name": "entity.name.type.tyr", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" },
+            { "name": "punctuation.separator.type.tyr", "match": "," },
+            { "name": "keyword.operator.type.tyr", "match": "[|&]" },
+            { "name": "keyword.operator.optional.tyr", "match": "\\?" }
+          ]
+        }
+      ]
+    },
+    "db-query-call": {
+      "patterns": [
+        {
+          "name": "meta.db.query.tyr",
+          "begin": "\\b(db)\\.(query)(?:\\s*(<)([^<>]*)(>))?\\s*(\\()",
+          "beginCaptures": {
+            "1": { "name": "variable.other.object.tyr" },
+            "2": { "name": "entity.name.function.tyr" },
+            "3": { "name": "entity.name.type.generic.tyr" },
+            "4": { "name": "entity.name.type.generic.tyr" },
+            "5": { "name": "entity.name.type.generic.tyr" },
+            "6": { "name": "punctuation.section.arguments.begin.tyr" }
+          },
+          "end": "(?<=[\"'])",
+          "patterns": [
+            {
+              "name": "string.quoted.triple.double.sql.tyr",
+              "begin": "\"\"\"",
+              "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+              "end": "\"\"\"",
+              "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+              "patterns": [
+                { "name": "string.quoted.single.sql.tyr", "begin": "'", "end": "'" },
+                { "name": "string.quoted.identifier.sql.tyr", "begin": "\\\"", "end": "\\\"" },
+                { "name": "keyword.control.import.tyr", "match": "\\b(?:SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|AS|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|ON|GROUP|BY|HAVING|ORDER|LIMIT|OFFSET|ASC|DESC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|RETURNING|COUNT|SUM|AVG|MIN|MAX|LIKE)\\b" }
+              ]
+            },
+            {
+              "name": "string.quoted.double.sql.tyr",
+              "begin": "\"",
+              "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+              "end": "\"",
+              "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+              "patterns": [
+                { "name": "string.quoted.single.sql.tyr", "begin": "'", "end": "'" },
+                { "name": "string.quoted.identifier.sql.tyr", "begin": "\\\"", "end": "\\\"" },
+                { "name": "keyword.control.import.tyr", "match": "\\b(?:SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|AS|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|ON|GROUP|BY|HAVING|ORDER|LIMIT|OFFSET|ASC|DESC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|RETURNING|COUNT|SUM|AVG|MIN|MAX|LIKE)\\b" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
     "type-annotations": {
       "patterns": [
         {
@@ -232,6 +348,7 @@
           "beginCaptures": { "0": { "name": "keyword.control.type.annotation.tyr" } },
           "end": "(?=\\s*(?:[,)=;{]|=>|=))",
           "patterns": [
+            { "include": "#generic-type" },
             { "include": "#types" },
             {
               "name": "meta.type.object.tyr",
@@ -260,6 +377,27 @@
             },
             { "name": "entity.name.type.tyr", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?:<[^>]+>)?(?:\\[\\])?\\??" },
             { "name": "keyword.operator.type.tyr", "match": "[|&]" },
+            { "name": "keyword.operator.optional.tyr", "match": "\\?" }
+          ]
+        }
+      ]
+    },
+    "generic-type": {
+      "patterns": [
+        {
+          "name": "meta.type.generic.tyr",
+          "begin": "\\b([A-Z][A-Za-z0-9_]*)\\s*(<)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.type.tyr" },
+            "2": { "name": "entity.name.type.generic.tyr" }
+          },
+          "end": ">",
+          "endCaptures": { "0": { "name": "entity.name.type.generic.tyr" } },
+          "patterns": [
+            { "include": "#generic-type" },
+            { "include": "#types" },
+            { "name": "entity.name.type.tyr", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" },
+            { "name": "punctuation.separator.type.tyr", "match": "," },
             { "name": "keyword.operator.optional.tyr", "match": "\\?" }
           ]
         }
@@ -330,6 +468,7 @@
         { "name": "keyword.control.exception.tyr", "match": "\\b(?:throw|throws|try|catch|finally)\\b" },
         { "name": "keyword.control.match.tyr", "match": "\\b(?:match|when)\\b" },
         { "name": "keyword.control.import.tyr", "match": "\\b(?:import|from|as)\\b" },
+        { "name": "keyword.control.import.tyr", "match": "\\bawait\\b" },
         { "name": "keyword.control.export.tyr", "match": "\\bexport\\b" },
         { "name": "keyword.control.function.tyr", "match": "\\b(?:function|async)\\b" },
         { "name": "storage.type.interface.tyr", "match": "\\b(?:interface|type|enum)\\b" },

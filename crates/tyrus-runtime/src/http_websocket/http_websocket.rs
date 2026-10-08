@@ -1,9 +1,9 @@
 use crate::abi::{TyrusArray, TyrusStringArray};
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
-use crate::types::{text, HttpRouter};
+use crate::types::{HttpRouter, text};
 use axum::extract::ws::{self as axum_ws, WebSocketUpgrade};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use std::ffi::c_void;
@@ -11,7 +11,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{Mutex, mpsc, watch};
 use tokio_tungstenite::tungstenite;
 use tyrus_string::TyrusString;
 
@@ -647,7 +647,7 @@ fn spawn_duplex_pumps(
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_stream_duplex(
     handle: *const WebSocketHandle,
 ) -> *mut TyrusPromise {
@@ -679,7 +679,7 @@ pub unsafe extern "C" fn tyrus_websocket_stream_duplex(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_receive(
     handle: *const WebSocketHandle,
 ) -> *mut TyrusPromise {
@@ -689,7 +689,7 @@ pub unsafe extern "C" fn tyrus_websocket_receive(
     unsafe { spawn_operation(async move { socket.receive().await }, fulfill_message) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_send_text(
     handle: *const WebSocketHandle,
     message: TyrusString,
@@ -710,7 +710,7 @@ pub unsafe extern "C" fn tyrus_websocket_send_text(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_send_bytes(
     handle: *const WebSocketHandle,
     data: *const TyrusArray,
@@ -732,7 +732,7 @@ pub unsafe extern "C" fn tyrus_websocket_send_bytes(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_close(
     handle: *const WebSocketHandle,
     code: i32,
@@ -764,7 +764,7 @@ pub unsafe extern "C" fn tyrus_websocket_close(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const WebSocketHandle) -> TyrusString {
     match unsafe { handle.as_ref() } {
         Some(socket) if !socket.protocol.is_empty() => {
@@ -781,14 +781,14 @@ pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const WebSocketHandle
 
 /// Returns an owned optional `i32` payload. The nullable pointer is the ABI
 /// representation of `i32?`; the code generator releases a present box.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_close_code(handle: *const WebSocketHandle) -> *mut i32 {
     unsafe { handle.as_ref() }
         .and_then(WebSocketHandle::peer_close_code)
         .map_or(std::ptr::null_mut(), |code| Box::into_raw(Box::new(code)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_retain(
     handle: *const WebSocketHandle,
 ) -> *const WebSocketHandle {
@@ -798,7 +798,7 @@ pub unsafe extern "C" fn tyrus_websocket_retain(
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_free(handle: *const WebSocketHandle) {
     if !handle.is_null() {
         drop(unsafe { Arc::from_raw(handle) });
@@ -1013,7 +1013,7 @@ async fn serve(
     drop(borrowed);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_ws(
     router: *mut HttpRouter,
     path: TyrusString,
@@ -1191,7 +1191,7 @@ unsafe fn fulfill_websocket(promise: *mut TyrusPromise, socket: Arc<WebSocketHan
     unsafe { crate::tyrus_promise_fulfill_owned(promise, payload, Some(drop_websocket_payload)) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_websocket_connect(
     url: TyrusString,
     protocols: *const TyrusStringArray,
@@ -1347,9 +1347,10 @@ mod tests {
             None
         );
         let sent = sent.lock().await;
-        assert!(sent
-            .iter()
-            .any(|frame| matches!(frame, Outgoing::Close(1000, reason) if reason.is_empty())));
+        assert!(
+            sent.iter()
+                .any(|frame| matches!(frame, Outgoing::Close(1000, reason) if reason.is_empty()))
+        );
         unsafe {
             crate::stream::tyrus_readable_stream_free(readable);
             crate::stream::tyrus_writable_stream_free(writable);

@@ -678,10 +678,18 @@ impl<'ctx> Codegen<'ctx> {
         for statement in body {
             match statement.kind() {
                 StmtKind::VarDecl {
-                    name, ty, value, ..
+                    name,
+                    ty,
+                    value,
+                    onfail,
+                    ..
                 } => {
-                    if let Ok(resolved) = self.resolve_binding_type(ty, value.as_ref()) {
-                        self.async_prescan_types.insert(name.clone(), resolved);
+                    if let Some(value) = value {
+                        if let Ok(resolved) =
+                            self.resolve_onfail_binding_type(ty, value, onfail.is_some())
+                        {
+                            self.async_prescan_types.insert(name.clone(), resolved);
+                        }
                     }
                 }
                 StmtKind::ArrayDestructure {
@@ -765,7 +773,11 @@ impl<'ctx> Codegen<'ctx> {
                 continue;
             };
             let exception = match value.kind() {
-                ExprKind::Await(_) => Some(Type::Named("Error".to_string())),
+                ExprKind::Await(_) => {
+                    let awaited_type = self.expr_type_hint(value).map(|ty| self.resolve_type(&ty));
+                    (!matches!(awaited_type, Some(Type::Result { .. })))
+                        .then(|| Type::Named("Error".to_string()))
+                }
                 ExprKind::FnCall { callee, .. } => self
                     .fn_throws
                     .get(callee)
@@ -2188,10 +2200,12 @@ impl<'ctx> Codegen<'ctx> {
     pub(crate) fn async_owned_value_supported(&self, ty: &Type) -> bool {
         let ty = self.resolve_type(ty);
         match transparent_codegen_type(&ty) {
+            Type::Void => true,
             Type::Named(name) if name == "DigestStream" => false,
             Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
+            Type::Named(name) if name == "ObjectId" => true,
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             Type::Named(name) if name == "WebSocket" => true,
             Type::Apply { name, args }

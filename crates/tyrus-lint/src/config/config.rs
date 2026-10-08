@@ -64,14 +64,6 @@ pub static RULES: &[RuleMeta] = &[
         description: "Warns when an HTTP route path uses action verbs instead of resource-oriented paths.",
     },
     RuleMeta {
-        name: "api-prefer-plural-resources",
-        default: Severity::Info,
-        category: Category::Style,
-        fixable: false,
-        implemented: true,
-        description: "Suggests plural resource names in HTTP route paths.",
-    },
-    RuleMeta {
         name: "api-prefer-resource-nouns",
         default: Severity::Warn,
         category: Category::Style,
@@ -102,6 +94,22 @@ pub static RULES: &[RuleMeta] = &[
         fixable: false,
         implemented: true,
         description: "Warns when HTTP controllers catch expected errors instead of letting services map them.",
+    },
+    RuleMeta {
+        name: "db-explicit-select-columns",
+        default: Severity::Info,
+        category: Category::Style,
+        fixable: true,
+        implemented: true,
+        description: "Encourages explicit SELECT projections and can expand them from the local result interface.",
+    },
+    RuleMeta {
+        name: "db-no-extra-select-columns",
+        default: Severity::Info,
+        category: Category::Performance,
+        fixable: false,
+        implemented: true,
+        description: "Warns when a SQL SELECT projects columns that the result interface does not use.",
     },
     RuleMeta {
         name: "exhaustive-match",
@@ -416,6 +424,9 @@ impl LintConfig {
             .map_err(|error| format!("invalid tyrus-lint.json: {error}"))?;
         let mut config = LintConfig::default();
         for (name, severity) in overrides {
+            if name == "api-prefer-plural-resources" {
+                continue;
+            }
             let Some(meta) = rule_meta(&name) else {
                 return Err(format!("unknown lint rule `{name}` in tyrus-lint.json"));
             };

@@ -115,6 +115,7 @@ fn function_export(target: &str) -> ExportInfo {
         type_alias_ty: None,
         enum_info: None,
         throws: Vec::new(),
+        db_model: None,
     }
 }
 
@@ -127,6 +128,7 @@ fn interface_export(name: &str, fields: Vec<Field>) -> ExportInfo {
         type_alias_ty: None,
         enum_info: None,
         throws: Vec::new(),
+        db_model: None,
     }
 }
 
@@ -157,6 +159,7 @@ pub(crate) fn archive_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: Some(archive_format_enum()),
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -169,6 +172,7 @@ pub(crate) fn archive_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: Some(archive_entry_kind_enum()),
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (

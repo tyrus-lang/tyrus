@@ -31,11 +31,12 @@ O arquivo é um objeto JSON plano que mapeia nomes de regras para severidades. N
 | Regra | Default | Categoria | Autofix | Resumo |
 |-------|---------|-----------|---------|--------|
 | `api-no-verb-in-path` | `warn` | style | no | Avisa quando paths de rota usam verbos de ação em vez de paths orientados a recurso. |
-| `api-prefer-plural-resources` | `info` | style | no | Sugere nomes de recurso no plural em paths de rota. |
 | `api-prefer-resource-nouns` | `warn` | style | no | Avisa quando paths de rota não parecem substantivos de recurso. |
 | `controller-must-send-response` | `error` | correctness | no | Exige que todo caminho de sucesso do controller envie uma resposta. |
 | `controller-no-db-access` | `error` | safety | no | Proíbe acesso direto ao banco em controllers. |
 | `controller-no-try-catch` | `warn` | safety | no | Avisa quando controllers capturam erros esperados em vez de delegar o mapeamento. |
+| `db-explicit-select-columns` | `info` | style | yes | Prefere projeções explícitas em `SELECT` e expande campos da interface de resultado local. |
+| `db-no-extra-select-columns` | `info` | performance | no | Avisa quando uma consulta tipada seleciona colunas que não estão declaradas na interface de resultado. |
 | `exhaustive-match` | `error` | correctness | no | Exige que `match` sobre tipos fechados cubra todos os casos. |
 | `http-no-raw-status-code` | `warn` | safety | no | Sugere `HttpStatus` em vez de códigos numéricos crus em respostas. |
 | `no-duplicate-case` | `error` | correctness | no | Detecta cases duplicados em `switch` ou `match`. |

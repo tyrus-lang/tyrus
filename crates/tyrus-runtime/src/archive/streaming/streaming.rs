@@ -4,13 +4,13 @@
 //! stream's own backpressure, bounded by the operation's deadline.
 
 use super::format::{
-    is_tar_header, read_up_to, GZIP_MAGIC, TAR_BLOCK, ZIP_EMPTY_ARCHIVE, ZIP_LOCAL_HEADER,
+    GZIP_MAGIC, TAR_BLOCK, ZIP_EMPTY_ARCHIVE, ZIP_LOCAL_HEADER, is_tar_header, read_up_to,
 };
 use super::pack::pack_into;
 use super::unpack::unpack_tar_from;
 use super::{
-    message_for, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, GuardedReader, PackOptions,
-    Summary, UnpackOptions, ERR_UNSUPPORTED_FORMAT,
+    ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, ERR_UNSUPPORTED_FORMAT, GuardedReader,
+    PackOptions, Summary, UnpackOptions, message_for,
 };
 use crate::stream::{ByteStreamProducer, StreamError, TyrusReadableStream};
 use std::io::{Read, Write};
@@ -158,7 +158,7 @@ impl Read for StreamSource {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::ConnectionAborted,
                         "the archive stream failed",
-                    ))
+                    ));
                 }
             }
         }

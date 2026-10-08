@@ -96,11 +96,7 @@ fn get(port: u16, path: &str) -> Option<String> {
         .ok()?;
     let mut raw = String::new();
     let _ = socket.read_to_string(&mut raw);
-    if raw.is_empty() {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw.is_empty() { None } else { Some(raw) }
 }
 
 /// Text, a text body with an explicit content type, and JSON on the same

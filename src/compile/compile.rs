@@ -123,8 +123,13 @@ impl ReplCompiler {
                 return Err(stderr.into_owned());
             }
             return Err(match run.status.code() {
-                Some(code) => format!("error: the compiled program exited with status {code} and wrote nothing to stderr"),
-                None => "error: the compiled program was killed by a signal and wrote nothing to stderr".to_string(),
+                Some(code) => format!(
+                    "error: the compiled program exited with status {code} and wrote nothing to stderr"
+                ),
+                None => {
+                    "error: the compiled program was killed by a signal and wrote nothing to stderr"
+                        .to_string()
+                }
             });
         }
 

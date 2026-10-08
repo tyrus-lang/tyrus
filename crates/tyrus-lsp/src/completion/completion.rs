@@ -7,7 +7,7 @@ use tyrus_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
 };
 use tyrus_core::span::Span;
-use tyrus_core::validators::{validator_info, validator_infos, validator_message, ValidatorInfo};
+use tyrus_core::validators::{ValidatorInfo, validator_info, validator_infos, validator_message};
 use tyrus_core::{ast::Item, lexer::Token, parser::Parser};
 
 pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
@@ -517,8 +517,8 @@ fn strip_chain_modifiers(prefix: &str) -> (&str, Vec<&'static str>) {
 
 fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<CompletionItem>> {
     use tyrus_core::test::{
-        chain_modifier_summary, matcher_signature, matcher_summary, modifier_help, TestModifier,
-        MATCHERS, MODULE, NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER,
+        MATCHERS, MODULE, NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER, TestModifier,
+        chain_modifier_summary, matcher_signature, matcher_summary, modifier_help,
     };
     let prefix = source.get(..offset)?.trim_end();
     let (before_dot, partial) = if let Some(before_dot) = prefix.strip_suffix('.') {
@@ -655,8 +655,8 @@ pub(super) fn test_framework_hover_at(
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
     use tyrus_core::test::{
-        chain_modifier_summary, matcher_def, matcher_signature, matcher_summary, modifier_help,
-        test_modifier, DESCRIBE_TARGET, IT_TARGET, MODULE, TEST_TARGET,
+        DESCRIBE_TARGET, IT_TARGET, MODULE, TEST_TARGET, chain_modifier_summary, matcher_def,
+        matcher_signature, matcher_summary, modifier_help, test_modifier,
     };
     let (range, member) = identifier_at(source, offset)?;
     let before = source[..range.start].trim_end();
@@ -2449,6 +2449,27 @@ pub(super) fn fn_return_type_hints(
     let mut hints = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
+        if matches!(tokens[index].0, Token::Const | Token::Let)
+            && let Some((name, name_range)) = tokens.get(index + 1)
+            && matches!(name, Token::Ident(_))
+            && matches!(tokens.get(index + 2).map(|token| &token.0), Some(Token::Eq))
+            && let Some((offset, has_return_annotation)) =
+                arrow_function_return_hint(&tokens, index + 3)
+        {
+            if !has_return_annotation {
+                let symbol = analysis.symbols.iter().find(|symbol| {
+                    matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Function)
+                        && symbol.declaration == *name_range
+                });
+                if let Some(Type::Function { ret, .. }) =
+                    symbol.and_then(|symbol| symbol.semantic_type.as_ref())
+                {
+                    hints.push((offset, ret.to_string()));
+                }
+            }
+            index += 1;
+            continue;
+        }
         if !matches!(tokens[index].0, Token::Function) {
             index += 1;
             continue;
@@ -2503,6 +2524,63 @@ pub(super) fn fn_return_type_hints(
         index = close_index + 1;
     }
     hints
+}
+
+fn arrow_function_return_hint(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    start: usize,
+) -> Option<(usize, bool)> {
+    let mut index = start;
+    if matches!(tokens.get(index).map(|token| &token.0), Some(Token::Async)) {
+        index += 1;
+    }
+    if matches!(tokens.get(index).map(|token| &token.0), Some(Token::Lt)) {
+        let mut depth = 0i32;
+        loop {
+            match tokens.get(index).map(|token| &token.0) {
+                Some(Token::Lt) => depth += 1,
+                Some(Token::Gt) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        index += 1;
+                        break;
+                    }
+                }
+                Some(_) => {}
+                None => return None,
+            }
+            index += 1;
+        }
+    }
+    if !matches!(tokens.get(index).map(|token| &token.0), Some(Token::LParen)) {
+        return None;
+    }
+    let mut depth = 0i32;
+    let close_index = loop {
+        match tokens.get(index).map(|token| &token.0) {
+            Some(Token::LParen) => depth += 1,
+            Some(Token::RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    break index;
+                }
+            }
+            Some(_) => {}
+            None => return None,
+        }
+        index += 1;
+    };
+    if !matches!(
+        tokens.get(close_index + 1).map(|token| &token.0),
+        Some(Token::Arrow | Token::Colon)
+    ) {
+        return None;
+    }
+    let has_return_annotation = matches!(
+        tokens.get(close_index + 1).map(|token| &token.0),
+        Some(Token::Colon)
+    );
+    Some((tokens[close_index].1.end, has_return_annotation))
 }
 
 pub(super) fn inferred_type_hints(
@@ -4155,9 +4233,11 @@ mod tests {
         let items = member_completion_items(source, offset, &analysis).unwrap();
         let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
         assert_eq!(labels, vec!["Success", "Error", "Pending"]);
-        assert!(items
-            .iter()
-            .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
+        assert!(
+            items
+                .iter()
+                .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER))
+        );
     }
 
     #[test]
@@ -4171,9 +4251,11 @@ mod tests {
         assert!(labels.contains(&"Ok".to_string()));
         assert!(labels.contains(&"Created".to_string()));
         assert!(labels.contains(&"NotFound".to_string()));
-        assert!(items
-            .iter()
-            .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
+        assert!(
+            items
+                .iter()
+                .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER))
+        );
     }
 
     fn test_completion_labels(source: &str) -> Option<Vec<String>> {
@@ -4402,10 +4484,12 @@ mod tests {
             .find(|item| item.label == "isAdult")
             .expect("behavior method should be offered");
         assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
-        assert!(method
-            .detail
-            .as_deref()
-            .is_some_and(|detail| detail.contains("isAdult(): boolean")));
+        assert!(
+            method
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("isAdult(): boolean"))
+        );
     }
 
     #[test]
@@ -4424,12 +4508,16 @@ mod tests {
             .expect("automatic debug method should be offered");
         assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
         assert_eq!(method.detail.as_deref(), Some("(User) toString(): string"));
-        assert!(items
-            .iter()
-            .any(|item| item.detail.as_deref() == Some("(User) copy(): User")));
-        assert!(items
-            .iter()
-            .any(|item| item.detail.as_deref() == Some("(User) equals(other: User): boolean")));
+        assert!(
+            items
+                .iter()
+                .any(|item| item.detail.as_deref() == Some("(User) copy(): User"))
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.detail.as_deref() == Some("(User) equals(other: User): boolean"))
+        );
     }
 
     #[test]
@@ -4449,10 +4537,12 @@ mod tests {
             .find(|item| item.label == "isPositive")
             .expect("primitive behavior method should be offered");
         assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
-        assert!(method
-            .detail
-            .as_deref()
-            .is_some_and(|detail| detail.contains("isPositive(): boolean")));
+        assert!(
+            method
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("isPositive(): boolean"))
+        );
     }
 
     #[test]

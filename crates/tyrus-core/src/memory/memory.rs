@@ -150,6 +150,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -162,6 +163,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("MemoryError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -174,6 +176,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -186,6 +189,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -198,6 +202,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -210,6 +215,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -222,6 +228,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
     ]

@@ -241,110 +241,118 @@ fn traceroute_ipv4(_address: Ipv4Addr, _timeout: Duration) -> Result<Vec<String>
 }
 
 unsafe fn fulfill_string_array(promise: *mut TyrusPromise, values: Vec<String>) {
-    let mut strings = Vec::<TyrusString>::with_capacity(values.len());
-    for value in values {
-        let string = alloc_string(&value);
-        if string.is_null() {
-            for previous in strings {
-                previous.release();
+    unsafe {
+        let mut strings = Vec::<TyrusString>::with_capacity(values.len());
+        for value in values {
+            let string = alloc_string(&value);
+            if string.is_null() {
+                for previous in strings {
+                    previous.release();
+                }
+                reject(promise, "ERR_NET_PROBE");
+                return;
             }
-            reject(promise, "ERR_NET_PROBE");
-            return;
+            strings.push(string);
         }
-        strings.push(string);
+        let array = Box::new(TyrusArray {
+            data: strings.as_mut_ptr().cast(),
+            length: strings.len(),
+            capacity: strings.capacity(),
+        });
+        std::mem::forget(strings);
+        crate::tyrus_promise_fulfill_owned(
+            promise,
+            Box::into_raw(array).cast(),
+            Some(crate::async_payload::tyrus_drop_async_string_array),
+        );
     }
-    let array = Box::new(TyrusArray {
-        data: strings.as_mut_ptr().cast(),
-        length: strings.len(),
-        capacity: strings.capacity(),
-    });
-    std::mem::forget(strings);
-    crate::tyrus_promise_fulfill_owned(
-        promise,
-        Box::into_raw(array).cast(),
-        Some(crate::async_payload::tyrus_drop_async_string_array),
-    );
 }
 
 unsafe fn input(address: TyrusString) -> Result<String, &'static str> {
-    if address.is_null() {
-        return Err("ERR_NET_INVALID_ADDRESS");
+    unsafe {
+        if address.is_null() {
+            return Err("ERR_NET_INVALID_ADDRESS");
+        }
+        Ok(address.as_str().to_owned())
     }
-    Ok(address.as_str().to_owned())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_ping(
     address: TyrusString,
     timeout_ms: *const u64,
 ) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
-    let address = match input(address) {
-        Ok(address) => address,
-        Err(code) => {
-            reject(promise, code);
-            return promise;
-        }
-    };
-    let timeout = probe_timeout(timeout_ms);
-    crate::tyrus_promise_retain(promise);
-    let promise_address = promise as usize;
-    executor().spawn(async move {
-        let result = tokio::task::spawn_blocking(move || {
-            resolve_ipv4(&address).and_then(|address| ping_ipv4(address, timeout))
-        })
-        .await;
-        let promise = promise_address as *mut TyrusPromise;
-        match result {
-            Ok(Ok(rtt)) => {
-                let value = Box::into_raw(Box::new(rtt));
-                crate::tyrus_promise_fulfill_owned(
-                    promise,
-                    value.cast(),
-                    Some(crate::async_payload::tyrus_drop_async_box),
-                );
+    unsafe {
+        let promise = crate::tyrus_promise_pending();
+        let address = match input(address) {
+            Ok(address) => address,
+            Err(code) => {
+                reject(promise, code);
+                return promise;
             }
-            Ok(Err(code)) => reject(promise, code),
-            Err(_) => reject(promise, "ERR_NET_PROBE"),
-        }
-        crate::tyrus_promise_free(promise);
-    });
-    promise
+        };
+        let timeout = probe_timeout(timeout_ms);
+        crate::tyrus_promise_retain(promise);
+        let promise_address = promise as usize;
+        executor().spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                resolve_ipv4(&address).and_then(|address| ping_ipv4(address, timeout))
+            })
+            .await;
+            let promise = promise_address as *mut TyrusPromise;
+            match result {
+                Ok(Ok(rtt)) => {
+                    let value = Box::into_raw(Box::new(rtt));
+                    crate::tyrus_promise_fulfill_owned(
+                        promise,
+                        value.cast(),
+                        Some(crate::async_payload::tyrus_drop_async_box),
+                    );
+                }
+                Ok(Err(code)) => reject(promise, code),
+                Err(_) => reject(promise, "ERR_NET_PROBE"),
+            }
+            crate::tyrus_promise_free(promise);
+        });
+        promise
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_traceroute(
     address: TyrusString,
     timeout_ms: *const u64,
 ) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
-    let address = match input(address) {
-        Ok(address) => address,
-        Err(code) => {
-            reject(promise, code);
-            return promise;
-        }
-    };
-    let timeout = probe_timeout(timeout_ms);
-    crate::tyrus_promise_retain(promise);
-    let promise_address = promise as usize;
-    executor().spawn(async move {
-        let result = tokio::task::spawn_blocking(move || {
-            resolve_ipv4(&address).and_then(|address| traceroute_ipv4(address, timeout))
-        })
-        .await;
-        let promise = promise_address as *mut TyrusPromise;
-        match result {
-            Ok(Ok(hops)) => fulfill_string_array(promise, hops),
-            Ok(Err(code)) => reject(promise, code),
-            Err(_) => reject(promise, "ERR_NET_PROBE"),
-        }
-        crate::tyrus_promise_free(promise);
-    });
-    promise
+    unsafe {
+        let promise = crate::tyrus_promise_pending();
+        let address = match input(address) {
+            Ok(address) => address,
+            Err(code) => {
+                reject(promise, code);
+                return promise;
+            }
+        };
+        let timeout = probe_timeout(timeout_ms);
+        crate::tyrus_promise_retain(promise);
+        let promise_address = promise as usize;
+        executor().spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                resolve_ipv4(&address).and_then(|address| traceroute_ipv4(address, timeout))
+            })
+            .await;
+            let promise = promise_address as *mut TyrusPromise;
+            match result {
+                Ok(Ok(hops)) => fulfill_string_array(promise, hops),
+                Ok(Err(code)) => reject(promise, code),
+                Err(_) => reject(promise, "ERR_NET_PROBE"),
+            }
+            crate::tyrus_promise_free(promise);
+        });
+        promise
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_net_supports_icmp() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -367,6 +375,13 @@ pub extern "C" fn tyrus_net_supports_icmp() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn promise_error_code(promise: *mut TyrusPromise) -> String {
+        let code = unsafe { crate::tyrus_promise_error_code(promise) };
+        let value = unsafe { code.as_str().to_owned() };
+        unsafe { code.release() };
+        value
+    }
 
     #[test]
     fn every_code_this_file_rejects_with_has_its_own_message() {
@@ -406,10 +421,7 @@ mod tests {
         let trace = unsafe { tyrus_net_traceroute(address.borrow(), std::ptr::null()) };
         for promise in [ping, trace] {
             unsafe { crate::wait_until_settled(promise) };
-            assert_eq!(
-                unsafe { crate::tyrus_promise_error_code(promise).as_str() },
-                "ERR_NET_RESOLVE"
-            );
+            assert_eq!(promise_error_code(promise), "ERR_NET_RESOLVE");
             unsafe { crate::tyrus_promise_free(promise) };
         }
     }

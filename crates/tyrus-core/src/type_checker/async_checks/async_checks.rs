@@ -1297,6 +1297,7 @@ impl TypeChecker {
     pub(super) fn async_owned_value_supported(&mut self, ty: &Type) -> bool {
         let ty = self.resolve_type_annotation(ty);
         match &ty {
+            Type::Void => true,
             Type::Named(name) if name == "DigestStream" => false,
             Type::Named(name)
                 if self.enums.get(name).map_or_else(
@@ -1312,6 +1313,7 @@ impl TypeChecker {
                 true
             }
             Type::Named(name) if name == "Error" => true,
+            Type::Named(name) if name == "ObjectId" => true,
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             Type::Named(name) if name == "WebSocket" => true,
             Type::Apply { name, args }

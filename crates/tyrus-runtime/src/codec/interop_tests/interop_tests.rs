@@ -63,8 +63,7 @@ const PY_RAW_COMPRESS: &str = "import zlib, sys; c = zlib.compressobj(9, zlib.DE
     sys.stdout.buffer.write(c.compress(sys.stdin.buffer.read()) + c.flush())";
 const PY_BROTLI_DECOMPRESS: &str =
     "import brotli, sys; sys.stdout.buffer.write(brotli.decompress(sys.stdin.buffer.read()))";
-const PY_BROTLI_COMPRESS: &str =
-    "import brotli, sys; sys.stdout.buffer.write(brotli.compress(sys.stdin.buffer.read(), quality=11))";
+const PY_BROTLI_COMPRESS: &str = "import brotli, sys; sys.stdout.buffer.write(brotli.compress(sys.stdin.buffer.read(), quality=11))";
 
 #[test]
 fn gzip_tools_read_tyrus_output_and_tyrus_reads_theirs() {

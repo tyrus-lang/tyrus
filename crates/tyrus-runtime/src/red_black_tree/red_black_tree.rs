@@ -113,7 +113,7 @@ fn rb_contains(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_red_black_tree_new(
     element_size: usize,
     compare: Option<unsafe extern "C" fn(*const u8, *const u8) -> i32>,
@@ -127,57 +127,63 @@ pub unsafe extern "C" fn tyrus_red_black_tree_new(
     Box::into_raw(tree)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_red_black_tree_insert(
     tree: *mut TyrusRedBlackTree,
     element: *const u8,
 ) {
-    let tree = &mut *tree;
-    let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
-        Some(f) => f(a.as_ptr(), b.as_ptr()),
-        None => 0,
-    };
-    let key = std::slice::from_raw_parts(element, tree.element_size);
-    let (root, inserted) = rb_insert(tree.root.take(), key, compare);
-    let mut root = root;
-    if let Some(root) = root.as_mut() {
-        root.color = BLACK;
-    }
-    tree.root = root;
-    if inserted {
-        tree.len += 1;
+    unsafe {
+        let tree = &mut *tree;
+        let compare_fn = tree.compare;
+        let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+            Some(f) => f(a.as_ptr(), b.as_ptr()),
+            None => 0,
+        };
+        let key = std::slice::from_raw_parts(element, tree.element_size);
+        let (root, inserted) = rb_insert(tree.root.take(), key, compare);
+        let mut root = root;
+        if let Some(root) = root.as_mut() {
+            root.color = BLACK;
+        }
+        tree.root = root;
+        if inserted {
+            tree.len += 1;
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_red_black_tree_contains(
     tree: *const TyrusRedBlackTree,
     element: *const u8,
 ) -> bool {
-    let tree = &*tree;
-    let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
-        Some(f) => f(a.as_ptr(), b.as_ptr()),
-        None => 0,
-    };
-    let key = std::slice::from_raw_parts(element, tree.element_size);
-    rb_contains(&tree.root, key, compare)
+    unsafe {
+        let tree = &*tree;
+        let compare_fn = tree.compare;
+        let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+            Some(f) => f(a.as_ptr(), b.as_ptr()),
+            None => 0,
+        };
+        let key = std::slice::from_raw_parts(element, tree.element_size);
+        rb_contains(&tree.root, key, compare)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_red_black_tree_len(tree: *const TyrusRedBlackTree) -> usize {
-    (*tree).len
+    unsafe { (*tree).len }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_red_black_tree_is_empty(tree: *const TyrusRedBlackTree) -> bool {
-    (*tree).len == 0
+    unsafe { (*tree).len == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_red_black_tree_free(tree: *mut TyrusRedBlackTree) {
-    if !tree.is_null() {
-        drop(Box::from_raw(tree));
+    unsafe {
+        if !tree.is_null() {
+            drop(Box::from_raw(tree));
+        }
     }
 }

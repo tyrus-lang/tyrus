@@ -6,142 +6,142 @@
 
 use crate::abi::TyrusArray;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_abs(x: f64) -> f64 {
     x.abs()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_sign(x: f64) -> f64 {
     x.signum()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_sqrt(x: f64) -> f64 {
     x.sqrt()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_cbrt(x: f64) -> f64 {
     x.cbrt()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_floor(x: f64) -> f64 {
     x.floor()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_ceil(x: f64) -> f64 {
     x.ceil()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_trunc(x: f64) -> f64 {
     x.trunc()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_round(x: f64) -> f64 {
     x.round()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_sin(x: f64) -> f64 {
     x.sin()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_cos(x: f64) -> f64 {
     x.cos()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_tan(x: f64) -> f64 {
     x.tan()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_asin(x: f64) -> f64 {
     x.asin()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_acos(x: f64) -> f64 {
     x.acos()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_atan(x: f64) -> f64 {
     x.atan()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_atan2(y: f64, x: f64) -> f64 {
     y.atan2(x)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_sinh(x: f64) -> f64 {
     x.sinh()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_cosh(x: f64) -> f64 {
     x.cosh()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_tanh(x: f64) -> f64 {
     x.tanh()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_exp(x: f64) -> f64 {
     x.exp()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_log(x: f64) -> f64 {
     x.ln()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_log10(x: f64) -> f64 {
     x.log10()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_log2(x: f64) -> f64 {
     x.log2()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_pow(base: f64, exp: f64) -> f64 {
     base.powf(exp)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_max(a: f64, b: f64) -> f64 {
     a.max(b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_min(a: f64, b: f64) -> f64 {
     a.min(b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_imul(a: i32, b: i32) -> i32 {
     ((a as u32).wrapping_mul(b as u32)) as i32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_clz32(x: i32) -> i32 {
     (x as u32).leading_zeros() as i32
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_math_approx_equal(a: f64, b: f64, tolerance: *const f64) -> bool {
     let tol = if tolerance.is_null() {
         f64::EPSILON * a.abs().max(b.abs())
@@ -151,27 +151,27 @@ pub unsafe extern "C" fn tyrus_math_approx_equal(a: f64, b: f64, tolerance: *con
     (a - b).abs() <= tol
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_clamp(value: f64, min: f64, max: f64) -> f64 {
     value.clamp(min, max)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_clamp_min(value: f64, min: f64) -> f64 {
     value.max(min)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_clamp_max(value: f64, max: f64) -> f64 {
     value.min(max)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_lerp(start: f64, end: f64, amount: f64) -> f64 {
     start + (end - start) * amount
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_inverse_lerp(start: f64, end: f64, value: f64) -> f64 {
     if end == start {
         return 0.0;
@@ -179,7 +179,7 @@ pub extern "C" fn tyrus_math_inverse_lerp(start: f64, end: f64, value: f64) -> f
     (value - start) / (end - start)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_remap(
     value: f64,
     in_min: f64,
@@ -193,17 +193,17 @@ pub extern "C" fn tyrus_math_remap(
     out_min + (out_max - out_min) * ((value - in_min) / (in_max - in_min))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_deg_to_rad(degrees: f64) -> f64 {
     degrees * std::f64::consts::PI / 180.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_rad_to_deg(radians: f64) -> f64 {
     radians * 180.0 / std::f64::consts::PI
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_gcd(mut a: u32, mut b: u32) -> u32 {
     while b != 0 {
         let r = a % b;
@@ -213,7 +213,7 @@ pub extern "C" fn tyrus_math_gcd(mut a: u32, mut b: u32) -> u32 {
     a
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_lcm(a: u32, b: u32) -> u32 {
     if a == 0 || b == 0 {
         return 0;
@@ -222,7 +222,7 @@ pub extern "C" fn tyrus_math_lcm(a: u32, b: u32) -> u32 {
 }
 
 #[cfg(feature = "os-entropy")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
     if min.partial_cmp(&max) != Some(std::cmp::Ordering::Less) {
         unsafe { crate::tyrus_panic(c"randomRange: min must be less than max".as_ptr()) }
@@ -233,7 +233,7 @@ pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
 }
 
 #[cfg(not(feature = "os-entropy"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -261,13 +261,13 @@ pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
     min + uniform * (max - min)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_round_to(x: f64, decimals: i32) -> f64 {
     let factor = 10_f64.powi(decimals);
     (x * factor).round() / factor
@@ -288,7 +288,7 @@ pub extern "C" fn tyrus_math_round_to(x: f64, decimals: i32) -> f64 {
 /// garbage lengths and segfaulting. The two-scalar form matches every other
 /// native call in this codebase that borrows an array's contents (see
 /// `emit_bytes_as_ptr_len` in `tyrus-codegen/src/crypto.rs`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_math_mean(data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
@@ -298,7 +298,7 @@ pub unsafe extern "C" fn tyrus_math_mean(data: *const f64, length: usize) -> f64
     sum / slice.len() as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_math_median(data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
@@ -313,7 +313,7 @@ pub unsafe extern "C" fn tyrus_math_median(data: *const f64, length: usize) -> f
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_math_mode(data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
@@ -335,7 +335,7 @@ pub unsafe extern "C" fn tyrus_math_mode(data: *const f64, length: usize) -> f64
     best_value
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_math_variance(data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
@@ -345,12 +345,12 @@ pub unsafe extern "C" fn tyrus_math_variance(data: *const f64, length: usize) ->
     slice.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / slice.len() as f64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_math_std_dev(data: *const f64, length: usize) -> f64 {
     unsafe { tyrus_math_variance(data, length) }.sqrt()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_math_percentile(p: f64, data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
@@ -368,7 +368,7 @@ pub unsafe extern "C" fn tyrus_math_percentile(p: f64, data: *const f64, length:
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_factorial(n: u128) -> u128 {
     let mut result: u128 = 1;
     for i in 2..=n {
@@ -379,7 +379,7 @@ pub extern "C" fn tyrus_math_factorial(n: u128) -> u128 {
     result
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_permutation(n: u128, k: u128) -> u128 {
     if k > n {
         return 0;
@@ -393,7 +393,7 @@ pub extern "C" fn tyrus_math_permutation(n: u128, k: u128) -> u128 {
     result
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_combination(n: u128, k: u128) -> u128 {
     if k > n {
         return 0;
@@ -463,7 +463,7 @@ fn is_prime(n: u64) -> bool {
     true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_is_prime(n: u64) -> bool {
     is_prime(n)
 }
@@ -523,7 +523,7 @@ fn factorize(n: u64, factors: &mut Vec<u64>) {
     factorize(n / divisor, factors);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_next_prime(n: u64) -> u64 {
     if n < 2 {
         return 2;
@@ -573,7 +573,7 @@ pub extern "C" fn tyrus_math_next_prime(n: u64) -> u64 {
 /// ABI, and this codegen backend does not perform that classification for
 /// a struct-by-value return, returning `TyrusArray` directly previously
 /// desynced the caller and callee's view of the struct, corrupting memory.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_math_prime_factors(n: u64, out_array: *mut TyrusArray) {
     if out_array.is_null() {
         return;
@@ -608,7 +608,7 @@ pub unsafe extern "C" fn tyrus_math_prime_factors(n: u64, out_array: *mut TyrusA
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_fibonacci(n: u64) -> u64 {
     if n > 93 {
         unsafe { crate::tyrus_panic(c"fibonacci overflow".as_ptr()) }
@@ -629,32 +629,32 @@ pub extern "C" fn tyrus_math_fibonacci(n: u64) -> u64 {
     b
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_hypot(x: f64, y: f64) -> f64 {
     x.hypot(y)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_copysign(x: f64, y: f64) -> f64 {
     x.copysign(y)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_fmod(x: f64, y: f64) -> f64 {
     x % y
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_log_base(x: f64, base: f64) -> f64 {
     x.log(base)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_powi(x: f64, exp: i32) -> f64 {
     x.powi(exp)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_to_polar(x: f64, y: f64) -> PolarCoords {
     PolarCoords {
         r: x.hypot(y),
@@ -662,7 +662,7 @@ pub extern "C" fn tyrus_math_to_polar(x: f64, y: f64) -> PolarCoords {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_math_to_cartesian(r: f64, theta: f64) -> CartesianCoords {
     CartesianCoords {
         x: r * theta.cos(),

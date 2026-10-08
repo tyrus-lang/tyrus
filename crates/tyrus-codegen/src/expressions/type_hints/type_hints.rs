@@ -6,6 +6,82 @@ mod fn_call_hints;
 mod method_call_hints;
 
 impl Codegen<'_> {
+    fn mongo_model_row_type(&self, model_name: &str) -> Option<Type> {
+        let mongodb = self
+            .database_path
+            .as_deref()
+            .and_then(|target| serde_json::from_str::<serde_json::Value>(target).ok())
+            .and_then(|target| target.get("backend")?.as_str().map(str::to_owned))
+            .is_some_and(|backend| backend == "mongodb");
+        let fields = self.declared_interfaces.get(model_name)?;
+        Some(if mongodb {
+            tyrus_core::db::mongo_model_result_type(fields)
+        } else {
+            Type::Named(model_name.to_string())
+        })
+    }
+
+    pub(super) fn db_find_many_result_type(&self, type_args: &[Type]) -> Option<Type> {
+        let Type::Named(row_type) = type_args.first()? else {
+            return None;
+        };
+        let row_type = self
+            .mongo_model_row_type(row_type)
+            .unwrap_or_else(|| Type::Named(row_type.clone()));
+        Some(Type::Result {
+            success: Box::new(Type::Array(Box::new(row_type))),
+            error: Box::new(Type::Named("DbError".to_string())),
+        })
+    }
+
+    pub(super) fn db_find_one_result_type(&self, type_args: &[Type]) -> Option<Type> {
+        let Type::Named(row_type) = type_args.first()? else {
+            return None;
+        };
+        let row_type = self
+            .mongo_model_row_type(row_type)
+            .unwrap_or_else(|| Type::Named(row_type.clone()));
+        Some(Type::Result {
+            success: Box::new(Type::Optional(Box::new(row_type))),
+            error: Box::new(Type::Named("DbError".to_string())),
+        })
+    }
+
+    pub(super) fn db_count_result_type(&self) -> Type {
+        Type::Result {
+            success: Box::new(Type::U64),
+            error: Box::new(Type::Named("DbError".to_string())),
+        }
+    }
+
+    pub(super) fn db_query_result_type(&self, type_args: &[Type], args: &[Expr]) -> Option<Type> {
+        let is_select = args
+            .first()
+            .and_then(|arg| match arg.kind() {
+                ExprKind::StrLit(sql) => Some(sql),
+                _ => None,
+            })
+            .and_then(|sql| tyrus_core::db::tokenize_sql(sql).ok())
+            .and_then(|tokens| {
+                tokens
+                    .first()
+                    .map(|token| token.text.eq_ignore_ascii_case("SELECT"))
+            })
+            .unwrap_or(false);
+        let success = if is_select {
+            let Type::Named(row_type) = type_args.first()? else {
+                return None;
+            };
+            Type::Array(Box::new(Type::Named(row_type.clone())))
+        } else {
+            Type::Void
+        };
+        Some(Type::Result {
+            success: Box::new(success),
+            error: Box::new(Type::Named("DbError".to_string())),
+        })
+    }
+
     pub(crate) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         let declared = self.declared_expr_type_hint(expr)?;
         let Type::Optional(inner) = transparent_codegen_type(&declared) else {
@@ -19,6 +95,132 @@ impl Codegen<'_> {
 
     #[allow(clippy::too_many_lines)]
     pub(crate) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        if let ExprKind::MethodCall {
+            object,
+            method,
+            args,
+            ..
+        } = expr.kind()
+        {
+            if let ExprKind::Ident(model_name) = object.kind() {
+                if self.db_models.contains_key(model_name) {
+                    let success = match method.as_str() {
+                        "findMany" => {
+                            let row = self
+                                .mongo_model_row_type(model_name)
+                                .unwrap_or_else(|| Type::Named(model_name.clone()));
+                            if args.get(1).is_some_and(|options| {
+                                matches!(options.kind(), ExprKind::ObjectLit(fields) if fields.iter().any(|(name, value)| name == "paginate" && matches!(value.kind(), ExprKind::BoolLit(true))))
+                            }) {
+                                let fields = tyrus_core::builtin_interfaces::db_page_fields()
+                                    .into_iter()
+                                    .map(|mut field| {
+                                        if field.name == "items" {
+                                            field.ty = Type::Array(Box::new(row.clone()));
+                                        }
+                                        field
+                                    })
+                                    .collect();
+                                Type::Object(fields)
+                            } else {
+                                Type::Array(Box::new(row))
+                            }
+                        }
+                        "findOne" => Type::Optional(Box::new(
+                            self.mongo_model_row_type(model_name)
+                                .unwrap_or_else(|| Type::Named(model_name.clone())),
+                        )),
+                        "count" => Type::U64,
+                        "insertOne" | "insertMany" | "updateOne" | "updateMany" | "deleteOne"
+                        | "deleteMany" => {
+                            let mongodb = self
+                                .database_path
+                                .as_deref()
+                                .and_then(|target| {
+                                    serde_json::from_str::<serde_json::Value>(target).ok()
+                                })
+                                .and_then(|target| {
+                                    target.get("backend")?.as_str().map(str::to_owned)
+                                })
+                                .is_some_and(|backend| backend == "mongodb");
+                            if mongodb {
+                                tyrus_core::db::mongo_model_mutation_result_type(
+                                    method,
+                                    self.declared_interfaces.get(model_name)?,
+                                )?
+                            } else {
+                                tyrus_core::db::model_mutation_result_type(method, model_name)?
+                            }
+                        }
+                        _ => return None,
+                    };
+                    return Some(Type::Apply {
+                        name: "DbPromise".to_string(),
+                        args: vec![Type::Result {
+                            success: Box::new(success),
+                            error: Box::new(Type::Named("DbError".to_string())),
+                        }],
+                    });
+                }
+            }
+        }
+        if let ExprKind::FnCall {
+            callee,
+            type_args,
+            args,
+        } = expr.kind()
+        {
+            let result = if callee == tyrus_core::db::QUERY_TARGET {
+                self.db_query_result_type(type_args, args)
+            } else if callee == tyrus_core::db::FIND_MANY_TARGET {
+                let Type::Named(row_type) = type_args.first()? else {
+                    return None;
+                };
+                let success = if args.get(1).is_some_and(|options| {
+                    matches!(options.kind(), ExprKind::ObjectLit(fields) if fields.iter().any(|(name, value)| name == "paginate" && matches!(value.kind(), ExprKind::BoolLit(true))))
+                }) {
+                    let fields = tyrus_core::builtin_interfaces::db_page_fields()
+                        .into_iter()
+                        .map(|mut field| {
+                            if field.name == "items" {
+                                field.ty = Type::Array(Box::new(Type::Named(row_type.clone())));
+                            }
+                            field
+                        })
+                        .collect();
+                    Type::Object(fields)
+                } else {
+                    Type::Array(Box::new(Type::Named(row_type.clone())))
+                };
+                Some(Type::Result {
+                    success: Box::new(success),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                })
+            } else if callee == tyrus_core::db::FIND_ONE_TARGET {
+                self.db_find_one_result_type(type_args)
+            } else if callee == tyrus_core::db::COUNT_TARGET {
+                Some(self.db_count_result_type())
+            } else if tyrus_core::db::model_method_name(callee).is_some() {
+                Some(Type::Result {
+                    success: Box::new(tyrus_core::db::model_mutation_result_type(
+                        tyrus_core::db::model_method_name(callee)?,
+                        type_args.first().and_then(|ty| match ty {
+                            Type::Named(name) => Some(name.as_str()),
+                            _ => None,
+                        })?,
+                    )?),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                })
+            } else {
+                None
+            };
+            if let Some(result) = result {
+                return Some(Type::Apply {
+                    name: "DbPromise".to_string(),
+                    args: vec![result],
+                });
+            }
+        }
         if let ExprKind::MethodCall { object, method, .. } = expr.kind() {
             if matches!(object.kind(), ExprKind::Ident(name) if name == "__tyrus_http_fetch")
                 && tyrus_core::http_body::fetch_verb_method(method).is_some()
@@ -203,11 +405,13 @@ impl Codegen<'_> {
                     "race" | "any" => {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![type_args
-                                .first()
-                                .cloned()
-                                .or_else(|| self.promise_combinator_payload(args))
-                                .unwrap_or(Type::Unknown)],
+                            args: vec![
+                                type_args
+                                    .first()
+                                    .cloned()
+                                    .or_else(|| self.promise_combinator_payload(args))
+                                    .unwrap_or(Type::Unknown),
+                            ],
                         });
                     }
                     "withResolvers" => {
@@ -466,7 +670,9 @@ impl Codegen<'_> {
             ExprKind::Await(inner) => {
                 let promise = self.expr_type_hint(inner)?;
                 match transparent_codegen_type(&promise) {
-                    Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
+                    Type::Apply { name, args }
+                        if matches!(name.as_str(), "Promise" | "DbPromise") && args.len() == 1 =>
+                    {
                         args.first().cloned()
                     }
                     _ => None,
@@ -548,6 +754,29 @@ impl Codegen<'_> {
             }
         }
         match value.kind() {
+            ExprKind::FnCall {
+                callee,
+                type_args,
+                args,
+                ..
+            } if callee == tyrus_core::db::QUERY_TARGET => self.db_query_result_type(type_args, args),
+            ExprKind::FnCall {
+                callee,
+                type_args,
+                ..
+            } if callee == tyrus_core::db::FIND_MANY_TARGET => {
+                self.db_find_many_result_type(type_args)
+            }
+            ExprKind::FnCall {
+                callee,
+                type_args,
+                ..
+            } if callee == tyrus_core::db::FIND_ONE_TARGET => {
+                self.db_find_one_result_type(type_args)
+            }
+            ExprKind::FnCall { callee, .. } if callee == tyrus_core::db::COUNT_TARGET => {
+                Some(self.db_count_result_type())
+            }
             ExprKind::MethodCall { object, method, .. } if method == "toJson" => self
                 .expr_type_hint(object)
                 .filter(|ty| matches!(transparent_codegen_type(ty), Type::Named(name) if self.declared_interfaces.contains_key(name)))

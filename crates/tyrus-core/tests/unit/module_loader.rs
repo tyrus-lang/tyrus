@@ -29,6 +29,7 @@ fn stream_check_diagnostics(source: &str) -> Vec<crate::type_checker::CheckDiagn
     let type_aliases = crate::collections::HashMap::default();
     let enums = crate::collections::HashMap::default();
     let throws = crate::collections::HashMap::default();
+    let db_models = crate::collections::HashMap::default();
     let reachable_interfaces = crate::collections::HashMap::default();
     TypeChecker::new()
         .analyze_program_with_imports(
@@ -40,6 +41,7 @@ fn stream_check_diagnostics(source: &str) -> Vec<crate::type_checker::CheckDiagn
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                db_models: &db_models,
                 validators: &HashMap::default(),
                 reachable_interfaces: &reachable_interfaces,
             },
@@ -185,7 +187,7 @@ fn a_protect_export_is_refused_from_a_sibling_folder() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(error.contains("error[E3300]"), "got: {error}");
+    assert!(error.contains("error[E3308]"), "got: {error}");
     assert!(
         error.contains("`verify`"),
         "the name must be cited: {error}"
@@ -217,7 +219,7 @@ fn a_protect_export_is_refused_from_the_parent_folder() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(error.contains("error[E3300]"), "got: {error}");
+    assert!(error.contains("error[E3308]"), "got: {error}");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -241,7 +243,7 @@ fn a_deeper_protect_is_not_visible_in_the_parent_folder() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(error.contains("error[E3300]"), "got: {error}");
+    assert!(error.contains("error[E3308]"), "got: {error}");
     assert!(error.contains("`secret`"), "got: {error}");
     fs::remove_dir_all(root).unwrap();
 }
@@ -264,7 +266,7 @@ fn a_named_re_export_keeps_the_protected_scope() {
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
     assert!(
-        error.contains("error[E3300]"),
+        error.contains("error[E3308]"),
         "a re-export must not widen the scope: {error}"
     );
     fs::remove_dir_all(root).unwrap();
@@ -284,7 +286,7 @@ fn a_star_re_export_keeps_the_protected_scope() {
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
     assert!(
-        error.contains("error[E3300]") && error.contains("`verify`"),
+        error.contains("error[E3308]") && error.contains("`verify`"),
         "`export *` must not widen the scope: {error}"
     );
 
@@ -414,6 +416,42 @@ fn resolves_local_and_native_named_imports() {
         value,
         Some(Expr { kind: ExprKind::FnCall { callee, .. }, .. }) if callee == "__tyrus_fs_readFileSync"
     ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn inferred_orm_onfail_exposes_db_error_fields_without_db_error_import() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-db-onfail-fields-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("user.tyr"),
+        "@model(\"users\") export interface User { name: string; }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { User } from "./user";
+            const main = async (): Promise<void> => {
+                const data = await User.insertMany([{ name: "Ada Lovelace" }]) onfail {
+                    printError(`${data.code}: ${data.message}`);
+                    return;
+                };
+            };
+        "#,
+    )
+    .unwrap();
+
+    let program = crate::module_loader::load_program_for_db_migrations(&root.join("main.tyr"));
+
+    assert!(
+        program.is_ok(),
+        "inferred DbError fields should resolve for imported ORM Models: {program:#?}"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -970,6 +1008,62 @@ fn resolves_native_http_router_import() {
 }
 
 #[test]
+fn imported_http_handler_rejects_error_body_without_required_code() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-error-handler-context-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src/controllers")).unwrap();
+    fs::create_dir_all(root.join("src/routes")).unwrap();
+    fs::write(
+        root.join("src/schemas.tyr"),
+        "export interface UserParams { id: string; }\nexport interface ApiError { code: string; message: string; }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/controllers/user.tyr"),
+        r#"
+            import { HttpStatus } from "tyrus:http";
+            export const getUser = async (req, res) => {
+                res.status(HttpStatus.InternalServerError).send({ message: "Could not load user" });
+            };
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/routes/user.tyr"),
+        r#"
+            import { HttpRouter } from "tyrus:http";
+            import { ApiError, UserParams } from "../schemas";
+            import { getUser } from "../controllers/user";
+            export const userRoutes = (router: HttpRouter): void => {
+                router.get("/users/:id", {
+                    params: UserParams,
+                    response: { 500: ApiError },
+                    handler: getUser,
+                });
+            };
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            import { userRoutes } from "./routes/user";
+            const app: HttpRouter = createRouter();
+            userRoutes(app);
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("src/main.tyr"), None).unwrap_err();
+    assert!(error.contains("E3105"), "unexpected diagnostics: {error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn resolves_public_stream_capability_imports() {
     let root =
         std::env::temp_dir().join(format!("tyrus-stream-module-test-{}", std::process::id()));
@@ -1018,9 +1112,11 @@ fn resolves_public_stream_capability_imports() {
         })
         .collect::<Vec<_>>();
     assert_eq!(aliases.len(), 4);
-    assert!(aliases
-        .iter()
-        .all(|(_, ty)| matches!(ty, Type::Apply { .. })));
+    assert!(
+        aliases
+            .iter()
+            .all(|(_, ty)| matches!(ty, Type::Apply { .. }))
+    );
     let errors = stream_check_diagnostics(&source)
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == crate::type_checker::CheckSeverity::Error)
@@ -2802,4 +2898,85 @@ fn resolves_exported_custom_validator_through_import_alias() {
         .expect("expected the imported validator target field");
     assert_eq!(field.decorators[0].name, validator_name);
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn db_error_is_an_import_only_native_interface() {
+    let (ty, fields, alias) = native_export_info("tyrus:db", "DbError").unwrap();
+    assert_eq!(ty, Type::Named("DbError".to_string()));
+    let fields = fields.unwrap();
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.ty.clone(), field.readonly))
+            .collect::<Vec<_>>(),
+        vec![("code", Type::Str, true), ("message", Type::Str, true),]
+    );
+    assert_eq!(fields, crate::builtin_interfaces::db_error_fields());
+    assert_eq!(
+        crate::builtin_interfaces::builtin_interfaces().get("DbError"),
+        Some(&fields)
+    );
+    assert!(alias.is_none());
+    assert!(native_export_info("tyrus:db", "queryOne").is_none());
+
+    let root = std::env::temp_dir().join(format!("tyrus-db-error-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { DbError as DatabaseError } from "tyrus:db";
+            function errorCode(error: DatabaseError): string {
+                return error.code;
+            }
+        "#,
+    )
+    .unwrap();
+    load_program(&root.join("main.tyr"), None).unwrap();
+
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            function errorCode(error: DbError): string {
+                return error.code;
+            }
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(error.contains("DbError"), "unexpected diagnostics: {error}");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn db_transaction_exports_are_explicit_and_query_accepts_a_transaction_context() {
+    let (transaction_type, _, transaction_alias) =
+        native_export_info("tyrus:db", "DbTransaction").unwrap();
+    assert_eq!(transaction_type, Type::Named("DbTransaction".to_string()));
+    assert_eq!(transaction_alias, Some(Type::U64));
+    for name in [
+        "beginTransaction",
+        "commitTransaction",
+        "rollbackTransaction",
+    ] {
+        assert!(
+            native_export_info("tyrus:db", name).is_some(),
+            "missing {name}"
+        );
+    }
+
+    let (query_type, _, _) = native_export_info("tyrus:db", "query").unwrap();
+    let Type::GenericFunction { params, .. } = query_type else {
+        panic!("db.query must remain generic");
+    };
+    let Some(Type::Optional(options)) = params.get(2) else {
+        panic!("db.query must accept optional transaction options");
+    };
+    let Type::Object(fields) = options.as_ref() else {
+        panic!("db.query transaction options must be an object");
+    };
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].name, "transaction");
+    assert_eq!(fields[0].ty, Type::U64);
 }

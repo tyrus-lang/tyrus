@@ -4,6 +4,40 @@ use crate::lexer::Token;
 use crate::span::Span;
 use std::ops::Range;
 
+#[path = "parser/db_model_decorators.rs"]
+mod db_model_decorators;
+use db_model_decorators::{parse_db_model_decorator, parse_db_model_field_decorators};
+
+/// A saved parser position used to backtrack speculative parses. It captures
+/// `pending_error` alongside `pos` so a reserved-keyword diagnostic stashed
+/// inside an abandoned branch does not leak into a later, unrelated error.
+#[derive(Clone)]
+struct Mark {
+    pos: usize,
+    pending_error: Option<ParseError>,
+}
+
+const READONLY_LET_MESSAGE: &str = "`readonly` qualifies `const`, not `let`: write `readonly const <name>` (a `let` can be rebound, so it cannot be readonly)";
+
+const READONLY_ORDER_MESSAGE: &str =
+    "`readonly` goes before `const`: write `readonly const <name>`, not `const readonly <name>`";
+
+const READONLY_DESTRUCTURE_MESSAGE: &str = "`readonly const` cannot destructure: name the binding (`readonly const <name> = ...`) and read its parts through it";
+
+const READONLY_FUNCTION_MESSAGE: &str =
+    "`readonly const` declares a value, not a function: drop `readonly` from this declaration";
+
+const READONLY_ANNOTATION_MESSAGE: &str =
+    "`readonly const` requires a type annotation: write `readonly const <name>: <type> = ...`";
+
+fn readonly_binding_type(ty: Type) -> Result<Type, String> {
+    match ty {
+        Type::Infer => Err(READONLY_ANNOTATION_MESSAGE.to_string()),
+        Type::Readonly(_) => Ok(ty),
+        _ => Ok(Type::Readonly(Box::new(ty))),
+    }
+}
+
 type ParsedFunctionParts = (Vec<TypeParam>, Vec<Param>, Type, Vec<Type>, Vec<Stmt>);
 
 #[derive(Debug, Clone)]
@@ -49,36 +83,6 @@ fn found<T: std::fmt::Debug>(token: &Option<T>) -> String {
     match token {
         Some(token) => format!("{token:?}"),
         None => "end of file".to_string(),
-    }
-}
-
-/// A saved parser position used to backtrack speculative parses. It captures
-/// `pending_error` alongside `pos` so a reserved-keyword diagnostic stashed
-/// inside an abandoned branch does not leak into a later, unrelated error.
-#[derive(Clone)]
-struct Mark {
-    pos: usize,
-    pending_error: Option<ParseError>,
-}
-
-const READONLY_LET_MESSAGE: &str = "`readonly` qualifies `const`, not `let`: write `readonly const <name>` (a `let` can be rebound, so it cannot be readonly)";
-
-const READONLY_ORDER_MESSAGE: &str =
-    "`readonly` goes before `const`: write `readonly const <name>`, not `const readonly <name>`";
-
-const READONLY_DESTRUCTURE_MESSAGE: &str = "`readonly const` cannot destructure: name the binding (`readonly const <name> = ...`) and read its parts through it";
-
-const READONLY_FUNCTION_MESSAGE: &str =
-    "`readonly const` declares a value, not a function: drop `readonly` from this declaration";
-
-const READONLY_ANNOTATION_MESSAGE: &str =
-    "`readonly const` requires a type annotation: write `readonly const <name>: <type> = ...`";
-
-fn readonly_binding_type(ty: Type) -> Result<Type, String> {
-    match ty {
-        Type::Infer => Err(READONLY_ANNOTATION_MESSAGE.to_string()),
-        Type::Readonly(_) => Ok(ty),
-        _ => Ok(Type::Readonly(Box::new(ty))),
     }
 }
 
@@ -328,7 +332,7 @@ impl Parser {
 
     pub(super) fn stash_protect_default_error(&mut self, span: Span) -> String {
         self.stash_coded_error(
-            "E3301",
+            "E3309",
             "`protect` cannot be combined with a default export",
             span,
             "drop `protect`, or give the value a name and write `export protect <name>;`",
@@ -337,7 +341,7 @@ impl Parser {
 
     pub(super) fn stash_protect_re_export_error(&mut self, span: Span) -> String {
         self.stash_coded_error(
-            "E3302",
+            "E3310",
             "`protect` cannot be applied to a re-export",
             span,
             "write `export protect` on the declaration in the file that owns it; a re-export keeps the scope of the original declaration",
@@ -1002,7 +1006,7 @@ impl Parser {
                 imports.push(self.parse_import()?);
                 continue;
             }
-            let mut exported = false;
+            let mut exported = matches!(self.peek(), Some(Token::AtSign));
             let mut visibility = Visibility::Public;
             let mut default_export_span = None;
             if matches!(self.peek(), Some(Token::Export)) {
@@ -1161,12 +1165,40 @@ impl Parser {
             imports,
             exports,
             items,
+            auto_route_exports: Vec::new(),
         })
     }
 
     #[allow(clippy::too_many_lines)]
     fn parse_item(&mut self) -> Result<Item, String> {
         let __stmt_start = self.start_span();
+        let mut timestamps = false;
+        let model_decorator = if matches!(self.peek(), Some(Token::AtSign)) {
+            let decorators = self.parse_decorators()?;
+            let mut model = None;
+            for decorator in decorators {
+                match decorator.name.as_str() {
+                    "model" if model.is_none() => model = Some(decorator),
+                    "timestamps" if decorator.args.is_empty() && !timestamps => {
+                        timestamps = true;
+                    }
+                    _ => {
+                        return Err(
+                            "interfaces accept `@model(\"table\")` and optional `@timestamps` metadata".to_string(),
+                        );
+                    }
+                }
+            }
+            model
+        } else {
+            None
+        };
+        if model_decorator.is_some() && matches!(self.peek(), Some(Token::Export)) {
+            self.advance();
+        }
+        if model_decorator.is_some() && !matches!(self.peek(), Some(Token::Interface)) {
+            return Err("`@model` must be followed by an interface declaration".to_string());
+        }
         if matches!(self.peek(), Some(Token::Type)) {
             self.advance();
             let name = self.expect_binding_ident(BindingKind::Type)?;
@@ -1187,6 +1219,7 @@ impl Parser {
                     type_params,
                     extends: operands,
                     fields: Vec::new(),
+                    db_model: None,
                     from_type_alias: true,
                     span: self.finish_span(__stmt_start),
                 });
@@ -1208,6 +1241,7 @@ impl Parser {
                         type_params,
                         extends: Vec::new(),
                         fields,
+                        db_model: None,
                         from_type_alias: true,
                         span: self.finish_span(__stmt_start),
                     });
@@ -1391,9 +1425,11 @@ impl Parser {
                 });
             }
             let mut fields = Vec::new();
+            let mut db_model_fields = Vec::new();
+            let mut db_model_relations = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
                 let field_start = self.start_span();
-                let decorators = self.parse_decorators()?;
+                let mut decorators = self.parse_decorators()?;
                 let readonly = matches!(self.peek(), Some(Token::Readonly))
                     && !matches!(self.peek2(), Some(Token::Colon | Token::Question));
                 if readonly {
@@ -1415,6 +1451,16 @@ impl Parser {
                 self.expect(&Token::Colon)?;
                 let ty = self.parse_annotation_type()?;
                 let span = self.finish_span(field_start);
+                if model_decorator.is_some() {
+                    let (remaining, metadata, relation) =
+                        parse_db_model_field_decorators(decorators, &field_name, &ty, span)?;
+                    decorators = remaining;
+                    if let Some(relation) = relation {
+                        db_model_relations.push(relation);
+                    } else {
+                        db_model_fields.push(metadata);
+                    }
+                }
                 self.skip_semicolon();
                 if matches!(self.peek(), Some(Token::Comma)) {
                     self.advance();
@@ -1431,11 +1477,25 @@ impl Parser {
             self.expect(&Token::RBrace)?;
             self.skip_semicolon();
             self.type_parameter_scopes.pop();
+            let mut db_model = model_decorator
+                .map(|decorator| {
+                    parse_db_model_decorator(
+                        decorator,
+                        timestamps,
+                        db_model_fields,
+                        db_model_relations,
+                    )
+                })
+                .transpose()?;
+            if let Some(model) = &mut db_model {
+                add_synthetic_timestamp_fields(model, &mut fields)?;
+            }
             return Ok(Item::InterfaceDecl {
                 name,
                 type_params,
                 extends,
                 fields,
+                db_model,
                 from_type_alias: false,
                 span: self.finish_span(__stmt_start),
             });
@@ -2387,6 +2447,37 @@ impl Parser {
                 }
                 Some(Token::LBracket) => {
                     self.advance();
+                    if matches!(self.peek(), Some(Token::RBracket)) {
+                        self.advance();
+                        let element_type = match expr.kind() {
+                            ExprKind::TypeAssert { ty, .. } => ty.clone(),
+                            ExprKind::Ident(name) => match name.as_str() {
+                                "string" => Type::Str,
+                                "boolean" => Type::Bool,
+                                "i32" => Type::I32,
+                                "i64" => Type::I64,
+                                "isize" => Type::Isize,
+                                "u32" => Type::U32,
+                                "u64" => Type::U64,
+                                "usize" => Type::Usize,
+                                "f32" => Type::F32,
+                                "f64" => Type::F64,
+                                "decimal" => Type::Decimal,
+                                _ => Type::Named(name.clone()),
+                            },
+                            _ => {
+                                return Err(
+                                    "an array response type must start with a type name".into()
+                                );
+                            }
+                        };
+                        expr = ExprKind::TypeAssert {
+                            value: Box::new(expr),
+                            ty: Type::Array(Box::new(element_type)),
+                        }
+                        .spanned(self.finish_span(__start));
+                        continue;
+                    }
                     if let Some((start, end, inclusive)) = self.try_parse_slice_spec() {
                         self.advance();
                         let args = match (start, end) {
@@ -2648,6 +2739,60 @@ impl Parser {
 
         Ok(params)
     }
+}
+
+fn add_synthetic_timestamp_fields(
+    model: &mut DbModelMetadata,
+    fields: &mut Vec<Field>,
+) -> Result<(), String> {
+    if !model.timestamps {
+        return Ok(());
+    }
+    for (name, column) in [
+        (
+            "createdAt",
+            if model.snake_case {
+                "created_at"
+            } else {
+                "createdAt"
+            },
+        ),
+        (
+            "updatedAt",
+            if model.snake_case {
+                "updated_at"
+            } else {
+                "updatedAt"
+            },
+        ),
+    ] {
+        if fields.iter().any(|field| field.name == name) {
+            return Err(format!(
+                "Model field `{name}` is generated automatically by `@model` timestamps; remove its declaration"
+            ));
+        }
+        let ty = Type::Named("Instant".to_string());
+        fields.push(Field {
+            name: name.to_string(),
+            ty: ty.clone(),
+            readonly: false,
+            optional: false,
+            decorators: Vec::new(),
+            span: model.span,
+        });
+        model.fields.push(DbModelFieldMetadata {
+            field: name.to_string(),
+            column: column.to_string(),
+            ty,
+            id: false,
+            id_strategy: None,
+            unique: false,
+            default_value: None,
+            foreign_key: None,
+            span: model.span,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

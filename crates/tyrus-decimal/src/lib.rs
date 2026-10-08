@@ -430,11 +430,7 @@ fn scale_by_power_of_ten(coefficient: i128, power: u32) -> Result<i128, DecimalE
         .ok_or(DecimalError::OutOfRange)
 }
 fn decimal_digits(value: u128) -> u32 {
-    if value == 0 {
-        0
-    } else {
-        value.ilog10() + 1
-    }
+    if value == 0 { 0 } else { value.ilog10() + 1 }
 }
 
 #[derive(Clone, Copy)]

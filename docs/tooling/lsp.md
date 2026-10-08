@@ -18,6 +18,8 @@ The Tyrus Language Server provides shared editor intelligence for VS Code, Neovi
 
 Inside a test file, completion and hover cover the `tyrus:test` surface: the matchers after `expect(...)`, the `.not`, `.rejects` and `.resolves` modifiers, and the modifiers after `test.`, `it.` or `describe.`.
 
+Inside a `db.query` SQL string literal, completion suggests tables and columns from the local schema snapshot. Hover on a table or column shows its schema information, including optionality introduced by an outer join. The compiler and Language Server use the same snapshot for SQL diagnostics.
+
 ## Start the Server
 
 <!-- @include: ../.fragments/tooling/lsp-start-server.md -->

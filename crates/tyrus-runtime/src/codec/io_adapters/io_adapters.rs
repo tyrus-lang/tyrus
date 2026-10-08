@@ -1,7 +1,7 @@
 //! `Read` and `Write` over the incremental codecs, for code that already
 //! speaks `std::io`, such as the TAR reader and writer of `tyrus:archive`.
 
-use super::{CodecError, Decoder, Encoder, Format, Limits, CHUNK};
+use super::{CHUNK, CodecError, Decoder, Encoder, Format, Limits};
 use std::io::{Read, Write};
 
 fn io_error(error: CodecError) -> std::io::Error {

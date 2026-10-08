@@ -1,4 +1,4 @@
-use super::{CodecError, Sink, CHUNK};
+use super::{CHUNK, CodecError, Sink};
 use brotli::{BrotliDecompressStream, BrotliResult, BrotliState, HeapAlloc, HuffmanCode};
 use std::io::Write;
 

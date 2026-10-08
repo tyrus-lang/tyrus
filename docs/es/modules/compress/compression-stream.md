@@ -19,4 +19,4 @@ description: Comprime un stream de bytes de cualquier tamaño con memoria consta
 
 ## Errores
 
-Un fallo llega a ambos lados como un [`CompressError`](./types.md#compresserror): `read()` en la salida y `write()` o `close()` en la entrada rechazan con él, y `catch (error: CompressError)` lo recibe. Un `level` fuera del rango del formato hace que el stream falle en su primer uso con `ERR_COMPRESS_INVALID_LEVEL`; uno literal se rechaza al compilar (`E3304`).
+Un fallo llega a ambos lados como un [`CompressError`](./types.md#compresserror): `read()` en la salida y `write()` o `close()` en la entrada rechazan con él, y `catch (error: CompressError)` lo recibe. Un `level` fuera del rango del formato hace que el stream falle en su primer uso con `ERR_COMPRESS_INVALID_LEVEL`; uno literal se rechaza al compilar (`E3312`).

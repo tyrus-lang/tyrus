@@ -162,6 +162,49 @@ pub struct ValidatorDecorator {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DbModelMetadata {
+    pub table: String,
+    pub span: Span,
+    pub timestamps: bool,
+    pub snake_case: bool,
+    pub fields: Vec<DbModelFieldMetadata>,
+    pub relations: Vec<DbModelRelationMetadata>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbModelRelationKind {
+    BelongsTo,
+    HasOne,
+    HasMany,
+    ManyToMany,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DbModelRelationMetadata {
+    pub field: String,
+    pub target_model: String,
+    pub foreign_key_field: String,
+    pub pivot_table: Option<String>,
+    pub pivot_source_column: Option<String>,
+    pub pivot_target_column: Option<String>,
+    pub kind: DbModelRelationKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DbModelFieldMetadata {
+    pub field: String,
+    pub column: String,
+    pub ty: Type,
+    pub id: bool,
+    pub id_strategy: Option<String>,
+    pub unique: bool,
+    pub default_value: Option<Expr>,
+    pub foreign_key: Option<(String, String)>,
+    pub span: Span,
+}
+
 impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -271,6 +314,7 @@ impl std::fmt::Display for Type {
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(", ");
+                let name = if name == "DbPromise" { "Promise" } else { name };
                 write!(f, "{name}<{args}>")
             }
             Type::KeyOf(inner) => write!(f, "keyof {inner}"),
@@ -1273,6 +1317,7 @@ pub enum Item {
         type_params: Vec<TypeParam>,
         extends: Vec<Type>,
         fields: Vec<Field>,
+        db_model: Option<DbModelMetadata>,
         from_type_alias: bool,
         span: Span,
     },
@@ -1332,6 +1377,7 @@ pub struct Program {
     pub imports: Vec<ImportDecl>,
     pub exports: Vec<ExportDecl>,
     pub items: Vec<Item>,
+    pub auto_route_exports: Vec<String>,
 }
 
 pub const DEFAULT_EXPORT: &str = "default";

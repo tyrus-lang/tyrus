@@ -5,7 +5,9 @@ description: Create an HTTP router through tyrus:http.
 
 # createRouter
 
-`createRouter` creates a native HTTP router. Routes are declared with a route object: `response` maps each status code to the interface that describes its payload, and `handler` receives `(request, reply)`. Every status a handler sends must be declared in `response`, so `reply.status(...).send(...)` is validated against the schema. Request and response schemas accept scalar fields, declared nested interfaces, and arrays of either; response fields may be optional, in which case an absent field is omitted from the JSON object. Request schemas remain strict and reject properties that are not declared at any object level.
+For listener startup and configuration, see [listen](./listen.md) and [ServerOptions](./server-options.md).
+
+`createRouter` creates a native HTTP router. Routes are declared with a route object: `response` maps each status code to the type of its payload, and `handler` receives `(request, reply)`. A response type can be a declared interface, an array such as `User[]`, or a supported primitive such as `string`, `boolean`, or a numeric type. A route with only the default `200` response may use that type directly, while a route with multiple statuses uses a status map such as `{ 200: User[], 500: ApiError }`. Every status a handler sends must be declared in `response`, so `reply.status(...).send(...)` is validated against the schema. Request and response schemas accept scalar fields, declared nested interfaces, and arrays of either; response fields may be optional, in which case an absent field is omitted from the JSON object. Request schemas remain strict and reject properties that are not declared at any object level.
 
 A route may answer with text instead of a JSON object by declaring `TextBody` as its response, imported from `tyrus:http` like any other type the module exports. `send` then takes a `string`, and the body is that string as it was written, with `content-type: text/plain; charset=utf-8` unless `reply.type(...)` says otherwise. The declaration is what decides, not the value: a `TextBody` route refuses an object and an object route refuses a string, so what a route answers with stays readable from the route rather than from the handler's last line. `TextBody` has no fields, because there is nothing to describe: what shapes the text is the application.
 
@@ -25,6 +27,10 @@ A route reads a `multipart/form-data` body by declaring `body: MultipartBody`, a
 ## Route Patterns
 
 The router supports standard HTTP methods and path parameters:
+
+`router.query(path, options)` registers the HTTP `QUERY` method, which can carry structured search criteria in a request body. URL query-string fields remain available as `request.query`.
+
+To group routes into named sections in Swagger UI, pass `tags` in each route's options object, for example `router.get("/users", { tags: ["user"], ... })`. Routes without tags are grouped under `default`. The same tags are written to the OpenAPI document. The generated document uses OpenAPI 3.2, so `QUERY` routes appear as operations with their declared request body.
 
 <!-- @include: ../../.fragments/modules/http/create-router/route-patterns.md -->
 
@@ -56,7 +62,7 @@ A request that does not fit its schemas is answered with `400` and a body carryi
 
 ## Handlers in another module
 
-A handler declared elsewhere is referenced by name. The module that registers the route resolves the handler against its own signature, so every type that signature names must be imported there as well, including a request type alias the route file never writes. When a route declares more than one response status, the handler annotates the union of the declared schemas, in any order.
+An imported controller can leave its two handler parameter types out. The route supplies the `req` shape from its request schemas and the `res` type from its declared response statuses, so the controller does not need to import those schema types or repeat the response union. The controller may still import values it uses, such as `HttpStatus`, and explicit parameter annotations remain supported. An inferred controller has one route contract; use separate controllers or an explicit shared signature when routes have different schemas.
 
 <!-- @include: ../../.fragments/modules/http/named-handler.md -->
 
@@ -70,48 +76,15 @@ Behind a listed proxy the server reads the forwarding headers instead: it walks 
 
 ## Lifecycle
 
-`app.listen(port)` blocks until the server stops. Binding a port fails for reasons a program can see coming (the address is taken, the port is privileged), so a failed start throws `HttpError` rather than ending the process: the caller decides between another port and giving up. Import `HttpError` to catch it. A rejected `app.cors(...)` configuration still ends the process, because serving with no CORS layer is not a state the caller can choose.
+`app.listen(port, options?)` returns `Result<HttpServer, HttpError>` after binding. Handle a startup failure with `onfail`; its binding is the `HttpError` value. In a `void` function the failure branch returns from that function, while a successful call gives the program an `HttpServer` handle.
 
-<!-- @include: ../../.fragments/modules/http/listen-catch.md -->
+<!-- @include: ../../.fragments/modules/http/listen-example.md -->
 
-`code` is a stable identifier to compare against; `message` is the readable half and is never parsed. Both are fixed text, so neither allocates on the failure path. The same `HttpError` is what a failed `close` rejects with, so the table below covers the module's operational failures rather than only the ones `listen` can produce.
+`server.port()` reports the port actually bound, including when the requested port was `0`. `server.close()` stops accepting new connections and settles after requests already running finish. The runtime keeps a listener alive after `main` returns and waits for SIGINT or SIGTERM; the signal closes active servers and drains requests, bounded by `shutdownTimeout`. A second signal ends the process immediately.
 
-<!-- @include: ../../.fragments/modules/http/listen-error-codes.md -->
-
-`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface. `requestTimeout` bounds one request end to end, covering the body read and the handler; past it the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once, and an arriving request waits for a permit rather than being refused, with `requestTimeout` keeping that wait finite. `maxConnections` bounds how many connections are open at once, which is a different number: a connection costs a descriptor, a read buffer and a task from the moment it is accepted, before it has sent anything a request limit could count, and a client that opens sockets and sends nothing is stopped by this and by nothing else. Past the limit the server stops accepting, so the waiting connections stay in the operating system's backlog rather than in the server. It is unset by default, unlike the header clock and the header cap: those have a value that is right for every deployment, and this one does not, because the number that is generous on one machine exhausts the descriptor limit on another. `shutdownTimeout` bounds how long a close waits for the requests still running. `logger` is false by default; set it to true to write one structured access event per completed response to stderr. The options are written inline because their duration format is parsed during compilation.
-
-The server-wide rate limit is not one of these options. It is a policy of the server rather than of the connection, so it is set on the router with `app.rateLimit({ max: 100, timeWindow: "1 minute" })`, beside `app.cors(...)` and `app.trustedProxies(...)`: a reader of the router sees everything the server enforces in one place, while `listen` keeps to the address and the connection. A route that declares `config.rateLimit` still counts against its own.
-
-`headerTimeout` and `maxHeaderSize` belong to a connection rather than to a request, and both are already on without being written: 10 seconds and 64 KiB. They bound the window a request timeout cannot see. A client that opens a connection and sends its headers one byte at a time never produces a request, so nothing a route or `requestTimeout` can reach ever runs, while the connection slot stays occupied; a few hundred of those exhaust a server that answers real traffic in milliseconds. The clock covers only the header block, because a slow body is already bounded by `requestTimeout`, and the size cap bounds the request line and the headers together, so a client cannot make the server hold megabytes per connection before a route has run.
-
-Neither option accepts a value that turns it off: `maxHeaderSize: "off"` is refused, and so is a zero `headerTimeout`, because the disabled state of each is the attack it exists to stop. `maxHeaderSize` also has a floor of `"8kib"`, which is the smallest header block the parser will run with at all.
-
-`keepAlive` decides whether a connection may carry more than one request, and is on without being written. Turning it off answers every request with `Connection: close`, which is worth doing for a server behind a proxy that pools its own connections, where reuse on this side buys nothing and costs a held socket. There is no separate idle timeout: `headerTimeout` covers every request on a connection rather than only the first, so it is already what bounds an idle one, and a second clock over the same window would only be a second number to get wrong.
-
-`tls` serves HTTPS with the certificate chain and private key at the paths it names, both required and both read when the server starts. A file that is missing, unreadable, empty of what it should hold, or a key that does not belong to its certificate stops the server with `ERR_HTTP_TLS` before the port is bound: the mistake is in how the server was started, and a server that started anyway would be one serving in the clear on a port meant to be encrypted. The protocol floor is TLS 1.2, which is not a setting; the versions below it are not implemented, so there is nothing that could turn them back on. The connection announces HTTP/2 and HTTP/1.1, and the client picks.
-
-When `tyrus.json` sets `"development": { "https": true }` and the program runs with `TYRUS_ENV=development`, a server started without `tls` serves HTTPS anyway, with a certificate for `localhost`, `127.0.0.1` and `::1` signed by a local development certificate authority. The authority is created on the first such start in the user configuration directory (`tyrus/dev-https`), announced once on stderr, and reused afterwards, so trusting it once in the browser or the system is enough; the `localhost` certificate is issued again on every start. Installing the authority as trusted is left to the developer, because a program should not add a root certificate to the system on its own. `TYRUS_DEV_HTTPS_DIR` keeps the authority in another directory. A certificate that cannot be created or read stops the server with `ERR_HTTP_TLS`. A server that passes `tls` always serves its own certificate, and in any other environment the setting does nothing, so a production run never serves a development certificate.
-
-<!-- @include: ../../.fragments/modules/http/server-options.md -->
-
-### Starting without blocking
-
-`app.start(port, options?)` binds the same way `listen` does, and fails the same way, but returns an `HttpServer` instead of blocking. That handle is what makes a server stoppable from inside the program.
-
-<!-- @include: ../../.fragments/modules/http/server-handle.md -->
-
-`server.port()` is the port actually bound, which is the only way to learn it after asking for `0`. `server.close()` stops accepting new connections and settles once the requests already running have finished. `server.closed()` settles the same way without asking for the close, so one part of a program can wait for a stop another part decides.
-
-`shutdownTimeout` bounds how long `close` waits, and it bounds the requests themselves: past the deadline the connections still open are ended, which truncates whatever they were sending. That cut is deliberate. A request that has passed the deadline is by definition one that did not finish in the time the program allowed, and the alternative to cutting it is not a clean response but a process that a single stuck handler can keep alive forever. Without a `shutdownTimeout` the wait is unbounded and nothing is ever cut.
-
-A close that had to cut requests **fails**: the promise rejects with `HttpError` carrying `ERR_HTTP_SHUTDOWN_TIMEOUT`, because a shutdown that ended live requests is not the graceful stop the program asked for, and a program setting an exit code, flushing a log or reporting to an orchestrator has no other way to learn the difference. A program that does not catch it stops there, with the code and message on stderr and a non-zero exit status, which is the same thing every uncaught rejection does. Closing a handle that was never created rejects with `ERR_HTTP_SHUTDOWN`; reporting success for a close that closed nothing would leave the program believing its server was down.
-
-Releasing the handle does not stop the server. Stopping is something a program asks for, so a handle that goes out of scope leaves the process serving, exactly as `listen` does.
+`shutdownTimeout` bounds how long `close` waits. Past the deadline, connections still open are ended. Without a `shutdownTimeout`, the wait is unbounded. A close that cuts live requests reports `ERR_HTTP_SHUTDOWN_TIMEOUT`; closing an invalid handle reports `ERR_HTTP_SHUTDOWN`.
 
 <!-- @include: ../../.fragments/modules/http/create-router/error-handling.md -->
-`HEAD` answers what the equivalent `GET` would: the same status, the same headers including a `Content-Length` describing the body that was built and withheld, and no body.
-
-A running server also stops on its own when the process receives SIGINT (Ctrl+C) or SIGTERM, with nothing written for it: every server closes the way `server.close()` closes, answering the requests already running, telling open WebSockets they are going away and cutting whatever outlasts `shutdownTimeout`, and then the process ends, with status `0` when every request finished and `1` when the deadline had to cut some. A `listen` does not return while that happens, so the code after it does not run and cannot end the process early. A second signal ends the process at once, with status `130` for SIGINT and `143` for SIGTERM, for an operator who does not want to wait. A program that serves nothing keeps the default, where the signal simply ends it.
 
 ## Route configuration
 
@@ -187,13 +160,7 @@ The field and the rule that failed go to stderr instead, where the operator who 
 
 Route options may include `preHandler`, an array literal of named synchronous functions. Import `HttpRequest` and `HttpResponse` when declaring a pre-handler. It receives the raw `HttpRequest` and returns `HttpResponse | true`: `true` continues to the next pre-handler or controller, while an `HttpResponse` stops the chain and is sent immediately. The chain is fixed at compile time and is available on both routes and `fallback`.
 
-## API documentation
-
-`app.docs({ path?, title?, version?, description?, auth?, css?, preHandler? })` publishes an OpenAPI 3.1 document at `<path>/openapi.json` and a Swagger UI page at `<path>`, which is `/docs` unless `path` says otherwise. Nothing is published until the program calls it. The document is built during compilation from each route's declared contract: path parameters, the `params`, `query`, `headers` and `cookies` schemas, the body by content type, and the type of every status in `response`, with interfaces and enums as named schemas. A route registered after the call still appears. `preHandler` guards the page, the document and the Swagger UI files alike, and those files are served by the program itself, so the page works without internet access. Validator decorations on schema fields appear in the document as the limits they enforce: `@min`, `@max`, `@range`, `@minLength`, `@maxLength`, `@length`, `@minItems`, `@maxItems`, `@unique`, `@regex`, `@email`, `@uuid`, `@url`, `@in` and the like become JSON Schema keywords, and rules JSON Schema cannot express, such as `@cpf`, `@cnpj`, `@e164` or `@powerOfTwo`, are listed under `x-tyrus-validator` exactly as written.
-
-Every JSON body in the document comes with an example built from its schema, so the page shows a value that satisfies the declared limits. A WebSocket route appears as a `GET` answered with `101 Switching Protocols` and marked `x-tyrus-websocket`. Two interfaces with the same name in different modules keep their own schemas: the second becomes `Name2`, and every reference in its route follows. `auth` names how the API is authorized, written as a literal because the document is built during compilation: `bearer: true` (with `bearerFormat`, such as `"JWT"`), `apiKey: { name, in }` with `in` one of `"header"`, `"query"` or `"cookie"`, and `oauth2: { authorizationUrl?, tokenUrl, scopes? }`. Each scheme becomes an alternative the page offers behind its Authorize button, and the authorization is kept across reloads. `auth` describes how clients authorize; the routes still enforce it through their `preHandler`. `css` adds styles to the page after the Swagger UI stylesheet.
-
-<!-- @include: ../../.fragments/modules/http/create-router/api-docs.md -->
+For OpenAPI generation and Swagger UI configuration, including authentication, custom styles and protected documentation routes, see [OpenAPI / Swagger](./openapi-swagger.md).
 
 ## Error Handling
 

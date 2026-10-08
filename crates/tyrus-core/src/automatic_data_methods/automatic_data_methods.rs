@@ -411,7 +411,7 @@ fn supports_debug_inner(
 
 #[cfg(test)]
 mod tests {
-    use super::{supports_debug, AutomaticDataMethod};
+    use super::{AutomaticDataMethod, supports_debug};
     use crate::ast::{Field, Type};
     use crate::collections::HashMap;
 

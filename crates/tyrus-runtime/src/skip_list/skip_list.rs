@@ -2,7 +2,7 @@ use super::*;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -74,7 +74,7 @@ impl TyrusSkipList {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_skip_list_new(
     element_size: usize,
     compare: Option<unsafe extern "C" fn(*const u8, *const u8) -> i32>,
@@ -101,105 +101,111 @@ pub unsafe extern "C" fn tyrus_skip_list_new(
     Box::into_raw(list)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::needless_range_loop)]
 pub unsafe extern "C" fn tyrus_skip_list_insert(
     list: *mut TyrusSkipList,
     element: *const u8,
 ) -> bool {
-    let list = &mut *list;
-    let key = std::slice::from_raw_parts(element, list.element_size);
-    let mut update = [list.head; MAX_LEVEL + 1];
-    let mut current = list.head;
-    for i in (0..=list.level).rev() {
-        loop {
-            let next = list.nodes[current].next[i];
-            if next == NONE || !list.node_less(next, key) {
-                break;
+    unsafe {
+        let list = &mut *list;
+        let key = std::slice::from_raw_parts(element, list.element_size);
+        let mut update = [list.head; MAX_LEVEL + 1];
+        let mut current = list.head;
+        for i in (0..=list.level).rev() {
+            loop {
+                let next = list.nodes[current].next[i];
+                if next == NONE || !list.node_less(next, key) {
+                    break;
+                }
+                current = next;
             }
-            current = next;
+            update[i] = current;
         }
-        update[i] = current;
-    }
-    let first = list.nodes[current].next[0];
-    if first != NONE && list.compare_bytes(&list.nodes[first].key, key) == 0 {
-        return false;
-    }
-    let new_level = list.random_level();
-    if new_level > list.level {
-        for i in list.level + 1..=new_level {
-            update[i] = list.head;
+        let first = list.nodes[current].next[0];
+        if first != NONE && list.compare_bytes(&list.nodes[first].key, key) == 0 {
+            return false;
         }
-        list.level = new_level;
+        let new_level = list.random_level();
+        if new_level > list.level {
+            for i in list.level + 1..=new_level {
+                update[i] = list.head;
+            }
+            list.level = new_level;
+        }
+        let idx = list.allocate_node(key, new_level);
+        for i in 0..=new_level {
+            let upd = update[i];
+            let link = list.nodes[upd].next[i];
+            list.nodes[idx].next[i] = link;
+            list.nodes[upd].next[i] = idx;
+        }
+        list.len += 1;
+        true
     }
-    let idx = list.allocate_node(key, new_level);
-    for i in 0..=new_level {
-        let upd = update[i];
-        let link = list.nodes[upd].next[i];
-        list.nodes[idx].next[i] = link;
-        list.nodes[upd].next[i] = idx;
-    }
-    list.len += 1;
-    true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::needless_range_loop)]
 pub unsafe extern "C" fn tyrus_skip_list_remove(
     list: *mut TyrusSkipList,
     element: *const u8,
 ) -> bool {
-    let list = &mut *list;
-    let key = std::slice::from_raw_parts(element, list.element_size);
-    let mut update = [list.head; MAX_LEVEL + 1];
-    let mut current = list.head;
-    for i in (0..=list.level).rev() {
-        loop {
-            let next = list.nodes[current].next[i];
-            if next == NONE || !list.node_less(next, key) {
-                break;
+    unsafe {
+        let list = &mut *list;
+        let key = std::slice::from_raw_parts(element, list.element_size);
+        let mut update = [list.head; MAX_LEVEL + 1];
+        let mut current = list.head;
+        for i in (0..=list.level).rev() {
+            loop {
+                let next = list.nodes[current].next[i];
+                if next == NONE || !list.node_less(next, key) {
+                    break;
+                }
+                current = next;
             }
-            current = next;
+            update[i] = current;
         }
-        update[i] = current;
-    }
-    let target = list.nodes[current].next[0];
-    if target == NONE || list.compare_bytes(&list.nodes[target].key, key) != 0 {
-        return false;
-    }
-    for i in 0..=list.level {
-        if list.nodes[update[i]].next[i] == target {
-            let link = list.nodes[target].next[i];
-            list.nodes[update[i]].next[i] = link;
+        let target = list.nodes[current].next[0];
+        if target == NONE || list.compare_bytes(&list.nodes[target].key, key) != 0 {
+            return false;
         }
+        for i in 0..=list.level {
+            if list.nodes[update[i]].next[i] == target {
+                let link = list.nodes[target].next[i];
+                list.nodes[update[i]].next[i] = link;
+            }
+        }
+        while list.level > 0 && list.nodes[list.head].next[list.level] == NONE {
+            list.level -= 1;
+        }
+        list.free.push(target);
+        list.len -= 1;
+        true
     }
-    while list.level > 0 && list.nodes[list.head].next[list.level] == NONE {
-        list.level -= 1;
-    }
-    list.free.push(target);
-    list.len -= 1;
-    true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_skip_list_contains(
     list: *const TyrusSkipList,
     element: *const u8,
 ) -> bool {
-    let list = &*list;
-    let key = std::slice::from_raw_parts(element, list.element_size);
-    let mut current = list.head;
-    for i in (0..=list.level).rev() {
-        loop {
-            let next = list.nodes[current].next[i];
-            if next == NONE || !list.node_less(next, key) {
-                break;
+    unsafe {
+        let list = &*list;
+        let key = std::slice::from_raw_parts(element, list.element_size);
+        let mut current = list.head;
+        for i in (0..=list.level).rev() {
+            loop {
+                let next = list.nodes[current].next[i];
+                if next == NONE || !list.node_less(next, key) {
+                    break;
+                }
+                current = next;
             }
-            current = next;
         }
+        let first = list.nodes[current].next[0];
+        first != NONE && list.compare_bytes(&list.nodes[first].key, key) == 0
     }
-    let first = list.nodes[current].next[0];
-    first != NONE && list.compare_bytes(&list.nodes[first].key, key) == 0
 }
 
 fn extreme(list: &TyrusSkipList, want_max: bool) -> *mut u8 {
@@ -226,42 +232,46 @@ fn extreme(list: &TyrusSkipList, want_max: bool) -> *mut u8 {
     storage
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_skip_list_min(list: *const TyrusSkipList) -> *mut u8 {
-    extreme(&*list, false)
+    unsafe { extreme(&*list, false) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_skip_list_max(list: *const TyrusSkipList) -> *mut u8 {
-    extreme(&*list, true)
+    unsafe { extreme(&*list, true) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_skip_list_len(list: *const TyrusSkipList) -> usize {
-    (*list).len
+    unsafe { (*list).len }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_skip_list_is_empty(list: *const TyrusSkipList) -> bool {
-    (*list).len == 0
+    unsafe { (*list).len == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_skip_list_clear(list: *mut TyrusSkipList) {
-    let list = &mut *list;
-    list.nodes.clear();
-    list.free.clear();
-    list.nodes.push(SkipNode {
-        key: Vec::new(),
-        next: vec![NONE; MAX_LEVEL + 1],
-    });
-    list.level = 0;
-    list.len = 0;
+    unsafe {
+        let list = &mut *list;
+        list.nodes.clear();
+        list.free.clear();
+        list.nodes.push(SkipNode {
+            key: Vec::new(),
+            next: vec![NONE; MAX_LEVEL + 1],
+        });
+        list.level = 0;
+        list.len = 0;
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_skip_list_free(list: *mut TyrusSkipList) {
-    if !list.is_null() {
-        drop(Box::from_raw(list));
+    unsafe {
+        if !list.is_null() {
+            drop(Box::from_raw(list));
+        }
     }
 }

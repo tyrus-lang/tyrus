@@ -51,7 +51,7 @@ El alcance termina en el proyecto. El compilador rechaza una importación que re
 
 <!-- @include: ../../.fragments/language/visibility/protect.md -->
 
-Los dos importadores anteriores están dentro de `src/auth/`, por lo que ambos resuelven. Un archivo en una carpeta hermana no lo está, y recibe `E3300` nombrando el símbolo, la carpeta a la que está limitado y las dos salidas.
+Los dos importadores anteriores están dentro de `src/auth/`, por lo que ambos resuelven. Un archivo en una carpeta hermana no lo está, y recibe `E3308` nombrando el símbolo, la carpeta a la que está limitado y las dos salidas.
 
 ::: danger error
 <!-- @include: ../../.fragments/language/visibility/protect-error.md -->
@@ -103,8 +103,8 @@ Buscar `token.sign` desde `src/main.tyr` falla igual que falla cualquier nombre 
 
 | Forma | Código | Por qué |
 |---|---|---|
-| `export protect default name;` | `E3301` | una exportación default publica un espacio anónimo, así que el ámbito de carpeta no tiene a qué unirse |
-| `export protect { name } from "./other";` | `E3302` | una reexportación no declara el nombre, reenvía uno, y reenviar preserva el ámbito original |
+| `export protect default name;` | `E3309` | una exportación default publica un espacio anónimo, así que el ámbito de carpeta no tiene a qué unirse |
+| `export protect { name } from "./other";` | `E3310` | una reexportación no declara el nombre, reenvía uno, y reenviar preserva el ámbito original |
 
 Escribir el modificador primero, como `protect export`, es un error de sintaxis común. El orden es fijo en `export protect`, por lo que existe una sola escritura.
 

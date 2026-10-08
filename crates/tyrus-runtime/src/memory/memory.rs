@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::ffi::CStr;
 use tyrus_string::{TyrusString, ZeroizeError};
 
-extern "C" {
+unsafe extern "C" {
     fn free(pointer: *mut c_void);
 }
 
@@ -28,12 +28,12 @@ unsafe fn volatile_zero_bytes(pointer: *mut u8, length: usize) {
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_memory_clear_error() {
     LAST_MEMORY_ERROR.with(|slot| slot.set(None));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_memory_take_error(out: *mut MemoryErrorTaken) {
     LAST_MEMORY_ERROR.with(|slot| {
         if let Some((code, message)) = slot.take() {
@@ -48,7 +48,7 @@ pub unsafe extern "C" fn tyrus_memory_take_error(out: *mut MemoryErrorTaken) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_memory_zeroize_string(value: TyrusString) -> i32 {
     match unsafe { value.zeroize_and_release() } {
         Ok(()) => 0,
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn tyrus_memory_zeroize_string(value: TyrusString) -> i32 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_memory_zeroize_u8_array(array: *mut TyrusArray) -> i32 {
     let Some(array) = (unsafe { array.as_mut() }) else {
         set_memory_error(
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn tyrus_memory_zeroize_u8_array(array: *mut TyrusArray) -
 mod tests {
     use super::*;
 
-    extern "C" {
+    unsafe extern "C" {
         fn malloc(size: usize) -> *mut c_void;
     }
 

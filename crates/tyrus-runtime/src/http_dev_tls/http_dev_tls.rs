@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
@@ -14,7 +14,7 @@ const CA_KEY: &str = "ca.key.pem";
 const LEAF_CERT: &str = "localhost.cert.pem";
 const LEAF_KEY: &str = "localhost.key.pem";
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_configure_development_https(enabled: i32) {
     DEVELOPMENT_HTTPS.store(enabled != 0, Ordering::Release);
 }

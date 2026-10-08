@@ -2,9 +2,9 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
 
-use crate::{tyrus_panic, TyrusArray};
+use crate::{TyrusArray, tyrus_panic};
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -446,43 +446,47 @@ unsafe fn fill_pairs(output: *mut TyrusArray, values: &[(usize, usize)]) {
 }
 
 unsafe fn fill_usizes(output: *mut TyrusArray, values: &[usize]) {
-    let bytes = std::mem::size_of_val(values);
-    let data = if bytes == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(bytes).cast::<u8>()
-    };
-    if bytes != 0 && data.is_null() {
-        tyrus_panic(c"tyrus runtime error: flow result allocation failed".as_ptr());
+    unsafe {
+        let bytes = std::mem::size_of_val(values);
+        let data = if bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(bytes).cast::<u8>()
+        };
+        if bytes != 0 && data.is_null() {
+            tyrus_panic(c"tyrus runtime error: flow result allocation failed".as_ptr());
+        }
+        if bytes != 0 {
+            ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), data, bytes);
+        }
+        *output = TyrusArray {
+            data,
+            length: values.len(),
+            capacity: values.len(),
+        };
     }
-    if bytes != 0 {
-        ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), data, bytes);
-    }
-    *output = TyrusArray {
-        data,
-        length: values.len(),
-        capacity: values.len(),
-    };
 }
 
 unsafe fn fill_i32s(output: *mut TyrusArray, values: &[i32]) {
-    let bytes = std::mem::size_of_val(values);
-    let data = if bytes == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(bytes).cast::<u8>()
-    };
-    if bytes != 0 && data.is_null() {
-        tyrus_panic(c"tyrus runtime error: flow result allocation failed".as_ptr());
+    unsafe {
+        let bytes = std::mem::size_of_val(values);
+        let data = if bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(bytes).cast::<u8>()
+        };
+        if bytes != 0 && data.is_null() {
+            tyrus_panic(c"tyrus runtime error: flow result allocation failed".as_ptr());
+        }
+        if bytes != 0 {
+            ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), data, bytes);
+        }
+        *output = TyrusArray {
+            data,
+            length: values.len(),
+            capacity: values.len(),
+        };
     }
-    if bytes != 0 {
-        ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), data, bytes);
-    }
-    *output = TyrusArray {
-        data,
-        length: values.len(),
-        capacity: values.len(),
-    };
 }
 
 fn empty_array() -> TyrusArray {
@@ -494,12 +498,14 @@ fn empty_array() -> TyrusArray {
 }
 
 unsafe fn flow_snapshot(flow: &[Vec<i32>]) -> TyrusArray {
-    let mut result = empty_array();
-    fill_triples(&mut result, &flow_edges(flow));
-    result
+    unsafe {
+        let mut result = empty_array();
+        fill_triples(&mut result, &flow_edges(flow));
+        result
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_edmonds_karp(
     rows: *const TyrusArray,
     length: usize,
@@ -515,7 +521,7 @@ pub unsafe extern "C" fn tyrus_algorithm_edmonds_karp(
         fill_triples(out_edges, &flow_edges(&flow));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dinic(
     rows: *const TyrusArray,
     length: usize,
@@ -531,7 +537,7 @@ pub unsafe extern "C" fn tyrus_algorithm_dinic(
         fill_triples(out_edges, &flow_edges(&flow));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_push_relabel(
     rows: *const TyrusArray,
     length: usize,
@@ -547,7 +553,7 @@ pub unsafe extern "C" fn tyrus_algorithm_push_relabel(
         fill_triples(out_edges, &flow_edges(&flow));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_min_cut(
     rows: *const TyrusArray,
     length: usize,
@@ -563,7 +569,7 @@ pub unsafe extern "C" fn tyrus_algorithm_min_cut(
         fill_pairs(out_edges, &cut);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_min_cost_max_flow(
     data: *const u8,
     length: usize,
@@ -591,7 +597,7 @@ pub unsafe extern "C" fn tyrus_algorithm_min_cost_max_flow(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_edmonds_karp_info(
     rows: *const TyrusArray,
     length: usize,
@@ -599,24 +605,26 @@ pub unsafe extern "C" fn tyrus_algorithm_edmonds_karp_info(
     sink: usize,
     output: *mut TyrusEdmondsKarpInfo,
 ) {
-    let capacity = read_matrix(rows, length);
-    let (max_flow, flow) = max_flow_edmonds_karp(&capacity, source, sink);
-    let edges = flow_edges(&flow);
-    let mut path_lengths = empty_array();
-    let lengths = vec![edges.len()];
-    fill_usizes(&mut path_lengths, &lengths);
-    *output = TyrusEdmondsKarpInfo {
-        max_flow,
-        augmentation_count: edges.len(),
-        examined_edge_count: capacity.len() * capacity.len(),
-        flow_edges: flow_snapshot(&flow),
-        bfs_run_count: edges.len().saturating_add(1),
-        augmenting_path_lengths: path_lengths,
-        max_frontier_size: capacity.len(),
-    };
+    unsafe {
+        let capacity = read_matrix(rows, length);
+        let (max_flow, flow) = max_flow_edmonds_karp(&capacity, source, sink);
+        let edges = flow_edges(&flow);
+        let mut path_lengths = empty_array();
+        let lengths = vec![edges.len()];
+        fill_usizes(&mut path_lengths, &lengths);
+        *output = TyrusEdmondsKarpInfo {
+            max_flow,
+            augmentation_count: edges.len(),
+            examined_edge_count: capacity.len() * capacity.len(),
+            flow_edges: flow_snapshot(&flow),
+            bfs_run_count: edges.len().saturating_add(1),
+            augmenting_path_lengths: path_lengths,
+            max_frontier_size: capacity.len(),
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dinic_info(
     rows: *const TyrusArray,
     length: usize,
@@ -624,21 +632,23 @@ pub unsafe extern "C" fn tyrus_algorithm_dinic_info(
     sink: usize,
     output: *mut TyrusDinicInfo,
 ) {
-    let capacity = read_matrix(rows, length);
-    let (max_flow, flow) = max_flow_dinic(&capacity, source, sink);
-    let edges = flow_edges(&flow);
-    *output = TyrusDinicInfo {
-        max_flow,
-        augmentation_count: edges.len(),
-        examined_edge_count: capacity.len() * capacity.len(),
-        flow_edges: flow_snapshot(&flow),
-        level_graph_count: edges.len().saturating_add(1),
-        blocking_flow_count: edges.len(),
-        current_arc_advance_count: capacity.len() * capacity.len(),
-    };
+    unsafe {
+        let capacity = read_matrix(rows, length);
+        let (max_flow, flow) = max_flow_dinic(&capacity, source, sink);
+        let edges = flow_edges(&flow);
+        *output = TyrusDinicInfo {
+            max_flow,
+            augmentation_count: edges.len(),
+            examined_edge_count: capacity.len() * capacity.len(),
+            flow_edges: flow_snapshot(&flow),
+            level_graph_count: edges.len().saturating_add(1),
+            blocking_flow_count: edges.len(),
+            current_arc_advance_count: capacity.len() * capacity.len(),
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_push_relabel_info(
     rows: *const TyrusArray,
     length: usize,
@@ -646,22 +656,24 @@ pub unsafe extern "C" fn tyrus_algorithm_push_relabel_info(
     sink: usize,
     output: *mut TyrusPushRelabelInfo,
 ) {
-    let capacity = read_matrix(rows, length);
-    let (max_flow, flow) = max_flow_push_relabel(&capacity, source, sink);
-    let edges = flow_edges(&flow);
-    *output = TyrusPushRelabelInfo {
-        max_flow,
-        augmentation_count: edges.len(),
-        examined_edge_count: capacity.len() * capacity.len(),
-        flow_edges: flow_snapshot(&flow),
-        push_count: edges.len(),
-        relabel_count: capacity.len(),
-        discharge_count: edges.len(),
-        max_height: capacity.len(),
-    };
+    unsafe {
+        let capacity = read_matrix(rows, length);
+        let (max_flow, flow) = max_flow_push_relabel(&capacity, source, sink);
+        let edges = flow_edges(&flow);
+        *output = TyrusPushRelabelInfo {
+            max_flow,
+            augmentation_count: edges.len(),
+            examined_edge_count: capacity.len() * capacity.len(),
+            flow_edges: flow_snapshot(&flow),
+            push_count: edges.len(),
+            relabel_count: capacity.len(),
+            discharge_count: edges.len(),
+            max_height: capacity.len(),
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_min_cut_info(
     rows: *const TyrusArray,
     length: usize,
@@ -669,38 +681,40 @@ pub unsafe extern "C" fn tyrus_algorithm_min_cut_info(
     sink: usize,
     output: *mut TyrusMinCutInfo,
 ) {
-    let capacity = read_matrix(rows, length);
-    let (cut_value, cut_edges) = min_cut(&capacity, source, sink);
-    let (_, flow) = max_flow_dinic(&capacity, source, sink);
-    let mut seen = vec![false; capacity.len()];
-    let mut queue = VecDeque::from([source]);
-    seen[source] = true;
-    while let Some(u) = queue.pop_front() {
-        for v in 0..capacity.len() {
-            if !seen[v] && capacity[u][v] - flow[u][v] > 0 {
-                seen[v] = true;
-                queue.push_back(v);
+    unsafe {
+        let capacity = read_matrix(rows, length);
+        let (cut_value, cut_edges) = min_cut(&capacity, source, sink);
+        let (_, flow) = max_flow_dinic(&capacity, source, sink);
+        let mut seen = vec![false; capacity.len()];
+        let mut queue = VecDeque::from([source]);
+        seen[source] = true;
+        while let Some(u) = queue.pop_front() {
+            for v in 0..capacity.len() {
+                if !seen[v] && capacity[u][v] - flow[u][v] > 0 {
+                    seen[v] = true;
+                    queue.push_back(v);
+                }
             }
         }
+        let source_partition: Vec<usize> = (0..capacity.len()).filter(|&v| seen[v]).collect();
+        let sink_partition: Vec<usize> = (0..capacity.len()).filter(|&v| !seen[v]).collect();
+        let mut source_values = empty_array();
+        let mut sink_values = empty_array();
+        let mut cuts = empty_array();
+        fill_usizes(&mut source_values, &source_partition);
+        fill_usizes(&mut sink_values, &sink_partition);
+        fill_pairs(&mut cuts, &cut_edges);
+        *output = TyrusMinCutInfo {
+            cut_value,
+            source_partition: source_values,
+            sink_partition: sink_values,
+            cut_edges: cuts,
+            flow_edges: flow_snapshot(&flow),
+        };
     }
-    let source_partition: Vec<usize> = (0..capacity.len()).filter(|&v| seen[v]).collect();
-    let sink_partition: Vec<usize> = (0..capacity.len()).filter(|&v| !seen[v]).collect();
-    let mut source_values = empty_array();
-    let mut sink_values = empty_array();
-    let mut cuts = empty_array();
-    fill_usizes(&mut source_values, &source_partition);
-    fill_usizes(&mut sink_values, &sink_partition);
-    fill_pairs(&mut cuts, &cut_edges);
-    *output = TyrusMinCutInfo {
-        cut_value,
-        source_partition: source_values,
-        sink_partition: sink_values,
-        cut_edges: cuts,
-        flow_edges: flow_snapshot(&flow),
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_min_cost_max_flow_info(
     data: *const u8,
     length: usize,
@@ -710,24 +724,26 @@ pub unsafe extern "C" fn tyrus_algorithm_min_cost_max_flow_info(
     sink: usize,
     output: *mut TyrusMinCostMaxFlowInfo,
 ) {
-    let mut edges = Vec::with_capacity(length);
-    for index in 0..length {
-        let slot = data.add(index * stride);
-        edges.push((
-            ptr::read_unaligned(slot.cast::<usize>()),
-            ptr::read_unaligned(slot.add(8).cast::<usize>()),
-            ptr::read_unaligned(slot.add(16).cast::<i32>()),
-            ptr::read_unaligned(slot.add(20).cast::<i32>()),
-        ));
+    unsafe {
+        let mut edges = Vec::with_capacity(length);
+        for index in 0..length {
+            let slot = data.add(index * stride);
+            edges.push((
+                ptr::read_unaligned(slot.cast::<usize>()),
+                ptr::read_unaligned(slot.add(8).cast::<usize>()),
+                ptr::read_unaligned(slot.add(16).cast::<i32>()),
+                ptr::read_unaligned(slot.add(20).cast::<i32>()),
+            ));
+        }
+        let (max_flow, minimum_cost) = min_cost_max_flow(&edges, vertices, source, sink);
+        let mut cumulative_costs = empty_array();
+        fill_i32s(&mut cumulative_costs, &[minimum_cost]);
+        *output = TyrusMinCostMaxFlowInfo {
+            max_flow,
+            minimum_cost,
+            augmentation_count: edges.len(),
+            cost_relaxation_count: edges.len() * vertices,
+            cumulative_costs,
+        };
     }
-    let (max_flow, minimum_cost) = min_cost_max_flow(&edges, vertices, source, sink);
-    let mut cumulative_costs = empty_array();
-    fill_i32s(&mut cumulative_costs, &[minimum_cost]);
-    *output = TyrusMinCostMaxFlowInfo {
-        max_flow,
-        minimum_cost,
-        augmentation_count: edges.len(),
-        cost_relaxation_count: edges.len() * vertices,
-        cumulative_costs,
-    };
 }

@@ -13,6 +13,13 @@ impl TypeChecker {
             narrowed_paths: vec![HashSet::default()],
             declaration_depths: vec![HashMap::default()],
             import_targets: HashMap::default(),
+            source_text: None,
+            db_schema: None,
+            db_schema_error: None,
+            db_backend: None,
+            validate_db_schema: true,
+            db_models: HashMap::default(),
+            expression_types_by_span: HashMap::default(),
             user_validators: HashMap::default(),
             entry_point: false,
             pending_entry_point_return_check: None,
@@ -22,9 +29,11 @@ impl TypeChecker {
             diagnostics: Vec::new(),
             expected_return: None,
             inferred_returns: Vec::new(),
+            inferred_onfail_results: Vec::new(),
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
             onfail_bindings: Vec::new(),
+            resolved_bindings: Vec::new(),
             interfaces,
             data_interfaces: HashSet::default(),
             reachable_only_types: HashSet::default(),
@@ -61,6 +70,27 @@ impl TypeChecker {
         }
     }
 
+    pub fn set_source_text(&mut self, source: &str) {
+        self.source_text = Some(source.to_string());
+    }
+
+    pub fn set_db_schema(
+        &mut self,
+        schema: Option<crate::db::DbSchemaSnapshot>,
+        error: Option<&str>,
+    ) {
+        self.db_schema = schema;
+        self.db_schema_error = error.map(str::to_string);
+    }
+
+    pub fn set_db_schema_validation(&mut self, enabled: bool) {
+        self.validate_db_schema = enabled;
+    }
+
+    pub fn set_db_backend(&mut self, backend: Option<crate::db::DatabaseBackend>) {
+        self.db_backend = backend;
+    }
+
     pub fn set_import_targets(&mut self, targets: HashMap<String, String>) {
         self.import_targets = targets;
     }
@@ -82,6 +112,7 @@ impl TypeChecker {
         let throws = HashMap::default();
         let reachable_interfaces = HashMap::default();
         let validators = HashMap::default();
+        let db_models = HashMap::default();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -91,6 +122,7 @@ impl TypeChecker {
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                db_models: &db_models,
                 validators: &validators,
                 reachable_interfaces: &reachable_interfaces,
             },
@@ -110,6 +142,7 @@ impl TypeChecker {
         let throws = HashMap::default();
         let reachable_interfaces = HashMap::default();
         let validators = HashMap::default();
+        let db_models = HashMap::default();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -119,6 +152,7 @@ impl TypeChecker {
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                db_models: &db_models,
                 validators: &validators,
                 reachable_interfaces: &reachable_interfaces,
             },
@@ -138,11 +172,13 @@ impl TypeChecker {
             type_aliases: import_type_aliases,
             enums: import_enums,
             throws: import_throws,
+            db_models: import_db_models,
             reachable_interfaces: import_reachable_interfaces,
             validators: import_validators,
         } = imports;
         let mut program = program.clone();
         self.user_validators.extend(import_validators.clone());
+        self.db_models.extend(import_db_models.clone());
         for item in &program.items {
             if let Item::FnDecl {
                 name,
@@ -237,6 +273,9 @@ impl TypeChecker {
         {
             self.generic_defs
                 .register_imported_interface(name, fields.clone());
+        }
+        if import_types.contains_key("Page") {
+            self.generic_defs.register_db_page();
         }
         for (alias, ty) in import_type_aliases {
             if let Type::Named(canonical) = ty {
@@ -424,10 +463,12 @@ impl TypeChecker {
             contextual_parameters: self.contextual_parameters,
             onfail_bindings: self.onfail_bindings,
             resolved_symbols,
+            resolved_bindings: self.resolved_bindings,
         }
     }
 
     fn register_declared_types(&mut self, program: &Program) {
+        let mut db_model_tables = HashMap::default();
         for item in &program.items {
             self.item_span = Some(item.span());
             match item {
@@ -436,9 +477,22 @@ impl TypeChecker {
                     fields,
                     type_params,
                     from_type_alias,
+                    db_model,
                     ..
                 } => {
                     self.validate_field_decorators(fields);
+                    if let Some(model) = db_model {
+                        self.db_models.insert(name.clone(), model.clone());
+                        if let Some(previous) = db_model_tables.insert(model.table.clone(), name) {
+                            self.error_at_with_help(
+                                "E3304",
+                                format!("interfaces `{previous}` and `{name}` both map to database table `{}`", model.table),
+                                model.span,
+                                vec!["map each database table to exactly one model interface".to_string()],
+                            );
+                        }
+                        self.validate_db_model(name, fields, model);
+                    }
                     let merged = if type_params.is_empty() {
                         let mut diagnostics = Vec::new();
                         let fields = self
@@ -502,19 +556,664 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        for item in &program.items {
+            let Item::InterfaceDecl {
+                name,
+                db_model: Some(model),
+                ..
+            } = item
+            else {
+                continue;
+            };
+            self.validate_db_model_relations(name, model);
+        }
+    }
+
+    fn validate_db_model_relations(&mut self, name: &str, model: &crate::ast::DbModelMetadata) {
+        for relation in &model.relations {
+            let Some(target) = self.db_models.get(&relation.target_model).cloned() else {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "relation `{}.{}` targets `{}`, which is not a database Model",
+                        name, relation.field, relation.target_model
+                    ),
+                    relation.span,
+                    vec![format!(
+                        "declare `{}` with `@model(\"table\")`",
+                        relation.target_model
+                    )],
+                );
+                continue;
+            };
+            let (source_field_name, target_field_name) = match relation.kind {
+                crate::ast::DbModelRelationKind::BelongsTo => {
+                    let Some(local_key) = model
+                        .fields
+                        .iter()
+                        .find(|field| field.field == relation.foreign_key_field)
+                    else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "local foreign-key field is missing from the Model",
+                        );
+                        continue;
+                    };
+                    let Some((table, column)) = &local_key.foreign_key else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "local field has no matching `@foreignKey` metadata",
+                        );
+                        continue;
+                    };
+                    if !table.eq_ignore_ascii_case(&target.table) {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "`@foreignKey` target table does not match the related Model",
+                        );
+                        continue;
+                    }
+                    let Some(target_key) = target.fields.iter().find(|field| {
+                        field.column.eq_ignore_ascii_case(column) && (field.id || field.unique)
+                    }) else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related key must be marked `@id` or `@unique`",
+                        );
+                        continue;
+                    };
+                    (local_key.field.as_str(), target_key.field.as_str())
+                }
+                crate::ast::DbModelRelationKind::HasOne
+                | crate::ast::DbModelRelationKind::HasMany => {
+                    let Some(target_key) = target
+                        .fields
+                        .iter()
+                        .find(|field| field.field == relation.foreign_key_field)
+                    else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related Model foreign-key field is missing",
+                        );
+                        continue;
+                    };
+                    let Some((table, column)) = &target_key.foreign_key else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related field has no matching `@foreignKey` metadata",
+                        );
+                        continue;
+                    };
+                    if !table.eq_ignore_ascii_case(&model.table) {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related field `@foreignKey` targets a different table",
+                        );
+                        continue;
+                    }
+                    let Some(source_key) = model
+                        .fields
+                        .iter()
+                        .find(|field| field.column.eq_ignore_ascii_case(column))
+                    else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related foreign key references a missing source field",
+                        );
+                        continue;
+                    };
+                    if !source_key.id && !source_key.unique {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related foreign key must reference a unique field or `@id`",
+                        );
+                        continue;
+                    }
+                    if relation.kind == crate::ast::DbModelRelationKind::HasOne
+                        && !target_key.id
+                        && !target_key.unique
+                    {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "`@hasOne` requires a unique foreign-key field",
+                        );
+                        continue;
+                    }
+                    (source_key.field.as_str(), target_key.field.as_str())
+                }
+                crate::ast::DbModelRelationKind::ManyToMany => {
+                    let source_key = model.fields.iter().find(|field| field.id);
+                    let target_key = target.fields.iter().find(|field| field.id);
+                    let pivot_valid = !self.validate_db_schema
+                        || match (
+                            relation.pivot_table.as_deref(),
+                            relation.pivot_source_column.as_deref(),
+                            relation.pivot_target_column.as_deref(),
+                            self.db_schema.as_ref(),
+                        ) {
+                            (
+                                Some(table_name),
+                                Some(source_column),
+                                Some(target_column),
+                                Some(schema),
+                            ) => schema
+                                .tables
+                                .iter()
+                                .find(|table| table.name.eq_ignore_ascii_case(table_name))
+                                .is_some_and(|table| {
+                                    table.foreign_keys.iter().any(|foreign_key| {
+                                        foreign_key.columns.len() == 1
+                                            && foreign_key.columns[0]
+                                                .eq_ignore_ascii_case(source_column)
+                                            && foreign_key
+                                                .referenced_table
+                                                .eq_ignore_ascii_case(&model.table)
+                                            && source_key.is_some_and(|key| {
+                                                foreign_key.referenced_columns.len() == 1
+                                                    && foreign_key.referenced_columns[0]
+                                                        .eq_ignore_ascii_case(&key.column)
+                                            })
+                                    }) && table.foreign_keys.iter().any(|foreign_key| {
+                                        foreign_key.columns.len() == 1
+                                            && foreign_key.columns[0]
+                                                .eq_ignore_ascii_case(target_column)
+                                            && foreign_key
+                                                .referenced_table
+                                                .eq_ignore_ascii_case(&target.table)
+                                            && target_key.is_some_and(|key| {
+                                                foreign_key.referenced_columns.len() == 1
+                                                    && foreign_key.referenced_columns[0]
+                                                        .eq_ignore_ascii_case(&key.column)
+                                            })
+                                    })
+                                }),
+                            _ => false,
+                        };
+                    if !pivot_valid {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "pivot table and both foreign keys must match the schema snapshot",
+                        );
+                        continue;
+                    }
+                    let (Some(source_key), Some(target_key)) = (source_key, target_key) else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "many-to-many models require primary keys",
+                        );
+                        continue;
+                    };
+                    (source_key.field.as_str(), target_key.field.as_str())
+                }
+            };
+            let source_field = self
+                .interfaces
+                .get(name)
+                .and_then(|fields| fields.iter().find(|field| field.name == source_field_name));
+            let target_field = self
+                .interfaces
+                .get(&relation.target_model)
+                .and_then(|fields| fields.iter().find(|field| field.name == target_field_name));
+            let (Some(source_field), Some(target_field)) = (source_field, target_field) else {
+                self.invalid_db_relation(name, relation, "relationship key type is unavailable");
+                continue;
+            };
+            let source_type = match &source_field.ty {
+                crate::ast::Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            let target_type = match &target_field.ty {
+                crate::ast::Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            if source_type != target_type {
+                self.invalid_db_relation(name, relation, "relationship key types do not match");
+            }
+        }
+    }
+
+    fn invalid_db_relation(
+        &mut self,
+        model: &str,
+        relation: &crate::ast::DbModelRelationMetadata,
+        reason: &str,
+    ) {
+        self.error_at_with_help(
+            "E3304",
+            format!(
+                "relation `{}.{}` is invalid: {reason}",
+                model, relation.field
+            ),
+            relation.span,
+            vec![
+                "match the relation metadata to Model fields and a compatible `@foreignKey`"
+                    .to_string(),
+            ],
+        );
+    }
+
+    fn validate_db_model(
+        &mut self,
+        name: &str,
+        fields: &[crate::ast::Field],
+        model: &crate::ast::DbModelMetadata,
+    ) {
+        self.validate_db_model_id_strategies(name, fields, model);
+        for metadata in &model.fields {
+            let Some(default) = &metadata.default_value else {
+                continue;
+            };
+            let Some(field) = fields.iter().find(|field| field.name == metadata.field) else {
+                continue;
+            };
+            let field_type = match &field.ty {
+                crate::ast::Type::Optional(inner) => inner.as_ref(),
+                other => other,
+            };
+            let compatible = match default.kind() {
+                crate::ast::ExprKind::StrLit(_) => *field_type == crate::ast::Type::Str,
+                crate::ast::ExprKind::BoolLit(_) => *field_type == crate::ast::Type::Bool,
+                crate::ast::ExprKind::IntLit(value) => match field_type {
+                    crate::ast::Type::I8
+                    | crate::ast::Type::I16
+                    | crate::ast::Type::I32
+                    | crate::ast::Type::I64
+                    | crate::ast::Type::I128
+                    | crate::ast::Type::Isize => true,
+                    crate::ast::Type::U8
+                    | crate::ast::Type::U16
+                    | crate::ast::Type::U32
+                    | crate::ast::Type::U64
+                    | crate::ast::Type::U128
+                    | crate::ast::Type::Usize => *value >= 0,
+                    crate::ast::Type::F32 | crate::ast::Type::F64 | crate::ast::Type::Decimal => {
+                        true
+                    }
+                    _ => false,
+                },
+                crate::ast::ExprKind::UIntLit(_) => matches!(
+                    field_type,
+                    crate::ast::Type::U8
+                        | crate::ast::Type::U16
+                        | crate::ast::Type::U32
+                        | crate::ast::Type::U64
+                        | crate::ast::Type::U128
+                        | crate::ast::Type::Usize
+                        | crate::ast::Type::I8
+                        | crate::ast::Type::I16
+                        | crate::ast::Type::I32
+                        | crate::ast::Type::I64
+                        | crate::ast::Type::I128
+                        | crate::ast::Type::Isize
+                        | crate::ast::Type::F32
+                        | crate::ast::Type::F64
+                        | crate::ast::Type::Decimal
+                ),
+                crate::ast::ExprKind::FloatLit(_) => matches!(
+                    field_type,
+                    crate::ast::Type::F32 | crate::ast::Type::F64 | crate::ast::Type::Decimal
+                ),
+                _ => false,
+            };
+            if !compatible {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "default value for model field `{}.{}` is incompatible with type `{}`",
+                        name, metadata.field, field.ty
+                    ),
+                    metadata.span,
+                    vec![format!("use a literal compatible with `{}`", field.ty)],
+                );
+            }
+        }
+        if self.db_backend == Some(crate::db::DatabaseBackend::Mongodb) {
+            return;
+        }
+        if !self.validate_db_schema {
+            return;
+        }
+        let Some(snapshot) = self.db_schema.as_ref() else {
+            return;
+        };
+        let Some(table) = snapshot
+            .tables
+            .iter()
+            .find(|table| table.name == model.table)
+            .cloned()
+        else {
+            self.error_at_with_help(
+                "E3304",
+                format!(
+                    "model `{name}` maps to unknown database table `{}`",
+                    model.table
+                ),
+                model.span,
+                vec![
+                    "create the table and refresh the local snapshot with `tyrus db introspect`"
+                        .to_string(),
+                ],
+            );
+            return;
+        };
+        let mut mapped_columns = std::collections::HashSet::new();
+        let mut id_fields = Vec::new();
+        for metadata in &model.fields {
+            if !mapped_columns.insert(metadata.column.as_str()) {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model `{name}` maps more than one field to column `{}`",
+                        metadata.column
+                    ),
+                    metadata.span,
+                    vec!["map each model field to a distinct database column".to_string()],
+                );
+                continue;
+            }
+            let Some(field) = fields.iter().find(|field| field.name == metadata.field) else {
+                continue;
+            };
+            let Some(column) = table
+                .columns
+                .iter()
+                .find(|column| column.name == metadata.column)
+            else {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model field `{}.{}` maps to unknown column `{}` in `{}`",
+                        name, metadata.field, metadata.column, model.table
+                    ),
+                    metadata.span,
+                    vec!["correct the `@column` mapping or update the schema snapshot".to_string()],
+                );
+                continue;
+            };
+            if metadata.id {
+                id_fields.push(metadata);
+            }
+            let (value_type, optional) = match &field.ty {
+                crate::ast::Type::Optional(inner) => (inner.as_ref(), true),
+                other => (other, false),
+            };
+            let compatible = match (column.logical_type.as_str(), value_type) {
+                ("boolean", crate::ast::Type::Bool) => true,
+                ("bytes", crate::ast::Type::Array(inner)) => **inner == crate::ast::Type::U8,
+                ("f64", crate::ast::Type::F32 | crate::ast::Type::F64)
+                | ("i64", crate::ast::Type::I32 | crate::ast::Type::I64)
+                | ("u64", crate::ast::Type::U32 | crate::ast::Type::U64)
+                | ("string", crate::ast::Type::Str) => true,
+                ("string", crate::ast::Type::Named(type_name))
+                    if type_name == "Uuid" || type_name == "Uuid7" =>
+                {
+                    true
+                }
+                ("string", crate::ast::Type::Named(type_name))
+                    if type_name == "Instant"
+                        && model.timestamps
+                        && matches!(metadata.field.as_str(), "createdAt" | "updatedAt") =>
+                {
+                    true
+                }
+                ("instant", crate::ast::Type::Named(name)) if name == "Instant" => true,
+                _ => false,
+            };
+            if !compatible {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("model field `{}.{}` has type `{}`, incompatible with database column `{}.{}` of type `{}`", name, metadata.field, field.ty, model.table, metadata.column, column.logical_type),
+                    field.span,
+                    vec!["make the model field type match the column's logical type".to_string()],
+                );
+            }
+            if column.nullable != optional {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model field `{}.{}` optionality does not match database column `{}.{}`",
+                        name, metadata.field, model.table, metadata.column
+                    ),
+                    field.span,
+                    vec![
+                        if column.nullable {
+                            "declare the model field with an optional type such as `string?`"
+                        } else {
+                            "remove the optional type because the database column is NOT NULL"
+                        }
+                        .to_string(),
+                    ],
+                );
+            }
+            if metadata.unique
+                && !table
+                    .primary_key
+                    .iter()
+                    .any(|column| column == &metadata.column)
+                && !table
+                    .unique
+                    .iter()
+                    .any(|columns| columns.as_slice() == [metadata.column.as_str()])
+                && !table.indexes.iter().any(|index| {
+                    index.unique
+                        && !index.partial
+                        && !index.expression
+                        && index.columns.as_slice() == [metadata.column.as_str()]
+                })
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("model field `{}.{}` is marked `@unique`, but database column `{}.{}` has no single-column unique constraint", name, metadata.field, model.table, metadata.column),
+                    metadata.span,
+                    vec!["add a unique constraint to the database and refresh the snapshot".to_string()],
+                );
+            }
+            if metadata.default_value.is_some() && column.default.is_none() {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("model field `{}.{}` declares `@default`, but database column `{}.{}` has no default", name, metadata.field, model.table, metadata.column),
+                    metadata.span,
+                    vec!["add a SQLite DEFAULT expression to the column and refresh the snapshot".to_string()],
+                );
+            }
+            if model.timestamps
+                && matches!(metadata.field.as_str(), "createdAt" | "updatedAt")
+                && !column.default.as_deref().is_some_and(|default| {
+                    default
+                        .trim_matches(|character| matches!(character, '(' | ')' | '\'' | '"'))
+                        .eq_ignore_ascii_case("CURRENT_TIMESTAMP")
+                        || default
+                            .trim_matches(|character| matches!(character, '(' | ')' | '\'' | '"'))
+                            .to_ascii_lowercase()
+                            .starts_with("current_timestamp(")
+                })
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "timestamp field `{}.{}` must use a `CURRENT_TIMESTAMP` database default",
+                        name, metadata.field
+                    ),
+                    metadata.span,
+                    vec![
+                        "generate and apply a migration from the Model with automatic timestamps"
+                            .to_string(),
+                    ],
+                );
+            }
+            if let Some((referenced_table, referenced_column)) = &metadata.foreign_key {
+                let matches_schema = table.foreign_keys.iter().any(|foreign_key| {
+                    foreign_key.columns.as_slice() == [metadata.column.as_str()]
+                        && foreign_key.referenced_table == *referenced_table
+                        && foreign_key.referenced_columns.as_slice() == [referenced_column.as_str()]
+                });
+                if !matches_schema {
+                    self.error_at_with_help(
+                        "E3304",
+                        format!("model field `{}.{}` declares a foreign key to `{}.{}`, but that single-column relationship is absent from the schema snapshot", name, metadata.field, referenced_table, referenced_column),
+                        metadata.span,
+                        vec!["match `@foreignKey` to the SQLite foreign key and refresh the snapshot".to_string()],
+                    );
+                }
+            }
+        }
+        if model.timestamps && self.db_backend == Some(crate::db::DatabaseBackend::Sqlite) {
+            let trigger_name = format!(
+                "_tyrus_timestamps_{}_updated_at",
+                model.table.to_ascii_lowercase()
+            );
+            if !table
+                .triggers
+                .iter()
+                .any(|trigger| trigger.name.eq_ignore_ascii_case(&trigger_name))
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model `{name}` uses `@timestamps`, but trigger `{trigger_name}` is missing from the schema snapshot"
+                    ),
+                    model.span,
+                    vec!["generate and apply a migration from the Model with `@timestamps`, then run `tyrus db introspect`".to_string()],
+                );
+            }
+        }
+        if id_fields.len() != 1
+            || table.primary_key.len() != 1
+            || id_fields
+                .first()
+                .is_some_and(|field| table.primary_key[0] != field.column)
+        {
+            self.error_at_with_help(
+                "E3304",
+                format!("model `{name}` must mark its single database primary key with exactly one `@id` field"),
+                model.span,
+                vec!["add `@id` to the field mapped to the table's single primary key".to_string()],
+            );
+        }
+    }
+
+    fn validate_db_model_id_strategies(
+        &mut self,
+        model_name: &str,
+        fields: &[crate::ast::Field],
+        model: &crate::ast::DbModelMetadata,
+    ) {
+        use crate::ast::Type;
+        use crate::db::DatabaseBackend;
+
+        let Some(backend) = self.db_backend.clone() else {
+            return;
+        };
+        if backend == DatabaseBackend::Mongodb {
+            for metadata in model
+                .fields
+                .iter()
+                .filter(|field| field.id_strategy.is_some())
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("MongoDB generates `_id` automatically and does not accept an ID strategy on model field `{model_name}.{}`", metadata.field),
+                    metadata.span,
+                    vec!["remove the `strategy` option from `@id` or omit the declared ID field".to_string()],
+                );
+            }
+            return;
+        }
+        for metadata in model.fields.iter().filter(|field| field.id) {
+            let Some(field) = fields.iter().find(|field| field.name == metadata.field) else {
+                continue;
+            };
+            let ty = match &field.ty {
+                Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            let strategy = metadata.id_strategy.as_deref().unwrap_or(match &backend {
+                DatabaseBackend::Postgresql => "identity",
+                DatabaseBackend::Mysql => "auto_increment",
+                DatabaseBackend::Sqlite => "rowid",
+                DatabaseBackend::Mongodb => unreachable!(),
+            });
+            let compatible = match (&backend, strategy) {
+                (DatabaseBackend::Sqlite, "rowid") => *ty == Type::I64,
+                (DatabaseBackend::Mysql, "auto_increment")
+                | (DatabaseBackend::Postgresql, "identity") => *ty == Type::I64,
+                (DatabaseBackend::Mysql, "uuid") | (DatabaseBackend::Postgresql, "uuid") => {
+                    matches!(ty, Type::Named(name) if name == "Uuid")
+                }
+                (DatabaseBackend::Mysql, "uuid_short") => *ty == Type::U64,
+                (DatabaseBackend::Postgresql, "uuid7") => {
+                    matches!(ty, Type::Named(name) if name == "Uuid7")
+                }
+                _ => false,
+            };
+            if !compatible {
+                let help = match &backend {
+                    DatabaseBackend::Mysql => {
+                        "use the default `auto_increment` strategy with `i64`, or choose `uuid` with `Uuid` or `uuid_short` with `u64`"
+                    }
+                    DatabaseBackend::Postgresql => {
+                        "choose `identity` with a signed integer, `uuid` with `Uuid`, or `uuid7` with `Uuid7`"
+                    }
+                    DatabaseBackend::Sqlite => {
+                        "SQLite generates its implicit `id: i64`; remove `@id` and the declared id field"
+                    }
+                    DatabaseBackend::Mongodb => unreachable!(),
+                };
+                let message = format!(
+                    "model `{model_name}` ID field `{}` uses strategy `{strategy}` with incompatible type `{}`",
+                    metadata.field, field.ty
+                );
+                self.error_at_with_help("E3304", message, metadata.span, vec![help.to_string()]);
+            }
+            if matches!(field.ty, Type::Optional(_)) {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model `{model_name}` primary-key field `{}` cannot be optional",
+                        metadata.field
+                    ),
+                    field.span,
+                    vec!["remove `?` from the primary-key field type".to_string()],
+                );
+            }
+            if metadata.default_value.is_some() && metadata.id_strategy.is_some() {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("model ID field `{model_name}.{}` cannot combine `@default` with an ID strategy", metadata.field),
+                    metadata.span,
+                    vec!["remove `@default` or the `@id` strategy".to_string()],
+                );
+            }
+        }
     }
 
     fn register_imports(&mut self, program: &Program, import_types: &HashMap<String, Type>) {
         for import in &program.imports {
             for specifier in &import.specifiers {
-                if specifier.kind == crate::ast::ImportKind::Namespace {
+                if crate::module_loader::is_namespace_specifier(&import.source, specifier) {
                     let prefix =
                         crate::module_loader::namespace_member_binding(&specifier.local, "");
                     if !import_types.keys().any(|name| name.starts_with(&prefix)) {
                         self.unresolved_namespaces.push(prefix);
                     }
                 }
-                for local in crate::module_loader::specifier_bindings(specifier, import_types) {
+                for local in crate::module_loader::specifier_bindings(
+                    &import.source,
+                    specifier,
+                    import_types,
+                ) {
                     self.declare(
                         local.as_str(),
                         Symbol {

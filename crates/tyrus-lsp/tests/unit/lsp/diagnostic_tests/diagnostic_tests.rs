@@ -81,8 +81,8 @@ pub(super) fn quick_fixes_for_diagnostics_dispatches_lint_fixes_and_skips_unknow
 }
 
 #[test]
-pub(super) fn defer_control_flow_diagnostics_publish_related_information_without_unsafe_quick_fixes(
-) {
+pub(super) fn defer_control_flow_diagnostics_publish_related_information_without_unsafe_quick_fixes()
+ {
     let source = "const run = (): void => { defer { return; } };";
     let analysis = analyze(source);
     let diagnostic = analysis
@@ -160,10 +160,12 @@ pub(super) fn array_match_rest_parser_diagnostic_publishes_range_and_help_to_lsp
         lsp_diagnostic.range,
         byte_range_to_lsp(source, rest..rest + "...rest".len())
     );
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help == "move the rest pattern to the end of the array pattern"));
+    assert!(
+        diagnostic
+            .help
+            .iter()
+            .any(|help| help == "move the rest pattern to the end of the array pattern")
+    );
 }
 
 #[test]
@@ -280,10 +282,12 @@ pub(super) fn the_new_invalid_target_diagnostics_can_be_fixed_by_removing_the_de
         let end = position_to_byte_offset(source, edit.range.end);
         applied.replace_range(start..end, &edit.new_text);
         assert_eq!(applied, fixed);
-        assert!(tyrus_core::analysis::analyze(&applied)
-            .diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "E3161"));
+        assert!(
+            tyrus_core::analysis::analyze(&applied)
+                .diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "E3161")
+        );
     }
 }
 
@@ -719,9 +723,10 @@ pub(super) fn reference_type_mismatch_diagnostics_include_related_information() 
     );
     assert!(!lsp.message.contains("change the annotation to `&string`"));
     assert!(!lsp.message.contains("line "));
-    assert!(!lsp
-        .message
-        .contains("const copyBorrowedNewName: string = &copyNewName;"));
+    assert!(
+        !lsp.message
+            .contains("const copyBorrowedNewName: string = &copyNewName;")
+    );
     assert!(!lsp.message.contains("^^^^"));
     assert!(!lsp.message.contains(" --> "));
     assert!(!lsp.message.contains(" | "));
@@ -815,8 +820,8 @@ pub(super) fn figlet_diagnostics_point_at_the_erroring_source() {
 
 #[test]
 pub(super) fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_lsp() {
-    use tyrus_core::analysis::{analyze_with_context, AnalyzeContext};
-    use tyrus_core::test::{test_type, TEST_TARGET};
+    use tyrus_core::analysis::{AnalyzeContext, analyze_with_context};
+    use tyrus_core::test::{TEST_TARGET, test_type};
 
     let source = "import { test } from \"tyrus:test\";\n\ntest.wat(\"unknown\", () => {});\ntest(\"later\", () => {});\n";
     let import_types = [("test".to_string(), test_type())].into_iter().collect();

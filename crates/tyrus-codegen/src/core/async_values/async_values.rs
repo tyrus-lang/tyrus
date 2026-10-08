@@ -411,25 +411,21 @@ impl<'ctx> Codegen<'ctx> {
                         .build_conditional_branch(is_variant, clone, otherwise)
                         .unwrap();
                     self.builder.position_at_end(clone);
-                    // `Ok()` of a `Result<void, E>` has no payload to copy.
-                    if matches!(variant, Type::Void) {
-                        self.builder.build_unconditional_branch(merge).unwrap();
-                        next = otherwise;
-                        continue;
+                    if !matches!(variant, Type::Void) {
+                        let source_value = self.load_union_payload(
+                            variants,
+                            source,
+                            variant,
+                            "async.union.clone.source",
+                        )?;
+                        let destination_value = self.union_payload_slot(
+                            variants,
+                            destination,
+                            variant,
+                            "async.union.clone.destination",
+                        )?;
+                        self.emit_async_clone_value_into(destination_value, source_value, variant)?;
                     }
-                    let source_value = self.load_union_payload(
-                        variants,
-                        source,
-                        variant,
-                        "async.union.clone.source",
-                    )?;
-                    let destination_value = self.union_payload_slot(
-                        variants,
-                        destination,
-                        variant,
-                        "async.union.clone.destination",
-                    )?;
-                    self.emit_async_clone_value_into(destination_value, source_value, variant)?;
                     if !self.current_block_terminated() {
                         self.builder.build_unconditional_branch(merge).unwrap();
                     }
@@ -437,7 +433,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(merge);
             }
-            Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {
+            Type::Named(name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {
                 self.builder
                     .build_store(destination, value)
                     .map_err(|error| error.to_string())?;
@@ -746,7 +742,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
             }
             Type::Apply { name, args }
-                if (name == "Promise" || name == "JoinHandle")
+                if (name == "Promise" || name == "DbPromise" || name == "JoinHandle")
                     && args.len() == 1
                     && (self.owned_promise_expression(expression)
                         || self.owned_join_handle_expression(expression)) =>
@@ -1487,14 +1483,11 @@ impl<'ctx> Codegen<'ctx> {
                         .build_conditional_branch(is_variant, release, otherwise)
                         .unwrap();
                     self.builder.position_at_end(release);
-                    if matches!(variant, Type::Void) {
-                        self.builder.build_unconditional_branch(merge).unwrap();
-                        next = otherwise;
-                        continue;
+                    if !matches!(variant, Type::Void) {
+                        let variant_slot =
+                            self.union_payload_slot(variants, slot, variant, "drop.union.payload")?;
+                        self.emit_async_drop_value_in_place(function, variant_slot, variant)?;
                     }
-                    let variant_slot =
-                        self.union_payload_slot(variants, slot, variant, "drop.union.payload")?;
-                    self.emit_async_drop_value_in_place(function, variant_slot, variant)?;
                     if !self.current_block_terminated() {
                         self.builder.build_unconditional_branch(merge).unwrap();
                     }
@@ -1513,7 +1506,7 @@ impl<'ctx> Codegen<'ctx> {
             // through to here left it with no owner at all, which cost a leak
             // per router created in an `async` function. Reaching this arm is a
             // claim that some other call releases the handle, not a default.
-            Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {}
+            Type::Named(name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {}
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
                     format!("internal: async object payload `{ty}` has no fields")

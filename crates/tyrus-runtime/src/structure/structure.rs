@@ -1,8 +1,8 @@
-use crate::{tyrus_panic, TyrusArray, TyrusGraph};
+use crate::{TyrusArray, TyrusGraph, tyrus_panic};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -859,120 +859,126 @@ unsafe fn optional_usize(values: Option<Vec<usize>>) -> *mut TyrusArray {
     result
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn(
     data: *const TyrusArray,
     length: usize,
 ) -> *mut TyrusArray {
     unsafe { optional_usize(topo_kahn(&read_adj(data, length))) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_topological_sort_dfs(
     data: *const TyrusArray,
     length: usize,
 ) -> *mut TyrusArray {
     unsafe { optional_usize(topo_dfs(&read_adj(data, length))) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusTopologicalKahnInfo,
 ) {
-    let adj = read_adj(data, length);
-    let (order, indegrees, decrements, max_queue, cycle) = topo_kahn_metrics(&adj);
-    let mut order_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut indegrees_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_usize(&mut order_out, &order);
-    fill_usize(&mut indegrees_out, &indegrees);
-    *output = TyrusTopologicalKahnInfo {
-        order: order_out,
-        processed_vertex_count: order.len(),
-        examined_edge_count: adj.iter().map(Vec::len).sum(),
-        cycle_detected: cycle,
-        initial_indegrees: indegrees_out,
-        indegree_decrement_count: decrements,
-        max_queue_size: max_queue,
-    };
+    unsafe {
+        let adj = read_adj(data, length);
+        let (order, indegrees, decrements, max_queue, cycle) = topo_kahn_metrics(&adj);
+        let mut order_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut indegrees_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_usize(&mut order_out, &order);
+        fill_usize(&mut indegrees_out, &indegrees);
+        *output = TyrusTopologicalKahnInfo {
+            order: order_out,
+            processed_vertex_count: order.len(),
+            examined_edge_count: adj.iter().map(Vec::len).sum(),
+            cycle_detected: cycle,
+            initial_indegrees: indegrees_out,
+            indegree_decrement_count: decrements,
+            max_queue_size: max_queue,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusTopologicalKahnInfo,
 ) {
-    let graph = graph.as_ref().unwrap_or_else(|| invalid());
-    let adj = graph_adj(graph);
-    let (order, indegrees, decrements, max_queue, cycle) = topo_kahn_metrics(&adj);
-    let mut order_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut indegrees_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_usize(&mut order_out, &order);
-    fill_usize(&mut indegrees_out, &indegrees);
-    *output = TyrusTopologicalKahnInfo {
-        order: order_out,
-        processed_vertex_count: order.len(),
-        examined_edge_count: adj.iter().map(Vec::len).sum(),
-        cycle_detected: cycle,
-        initial_indegrees: indegrees_out,
-        indegree_decrement_count: decrements,
-        max_queue_size: max_queue,
-    };
+    unsafe {
+        let graph = graph.as_ref().unwrap_or_else(|| invalid());
+        let adj = graph_adj(graph);
+        let (order, indegrees, decrements, max_queue, cycle) = topo_kahn_metrics(&adj);
+        let mut order_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut indegrees_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_usize(&mut order_out, &order);
+        fill_usize(&mut indegrees_out, &indegrees);
+        *output = TyrusTopologicalKahnInfo {
+            order: order_out,
+            processed_vertex_count: order.len(),
+            examined_edge_count: adj.iter().map(Vec::len).sum(),
+            cycle_detected: cycle,
+            initial_indegrees: indegrees_out,
+            indegree_decrement_count: decrements,
+            max_queue_size: max_queue,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_topological_sort_dfs_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusTopologicalDfsInfo,
 ) {
-    let adj = read_adj(data, length);
-    let (order, states, examined, max_depth, back_edge) = topo_dfs_metrics(&adj);
-    let mut order_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut states_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_usize(&mut order_out, &order);
-    fill_usize(&mut states_out, &states);
-    let back_edge = back_edge.map_or(ptr::null_mut(), |(u, v)| {
-        let pair = malloc(16).cast::<u8>();
-        if pair.is_null() {
-            invalid();
-        }
-        ptr::write_unaligned(pair.cast::<usize>(), u);
-        ptr::write_unaligned(pair.add(8).cast::<usize>(), v);
-        pair.cast::<TyrusArray>()
-    });
-    *output = TyrusTopologicalDfsInfo {
-        order: order_out,
-        processed_vertex_count: order.len(),
-        examined_edge_count: examined,
-        cycle_detected: !back_edge.is_null(),
-        final_states: states_out,
-        max_depth,
-        back_edge,
-    };
+    unsafe {
+        let adj = read_adj(data, length);
+        let (order, states, examined, max_depth, back_edge) = topo_dfs_metrics(&adj);
+        let mut order_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut states_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_usize(&mut order_out, &order);
+        fill_usize(&mut states_out, &states);
+        let back_edge = back_edge.map_or(ptr::null_mut(), |(u, v)| {
+            let pair = malloc(16).cast::<u8>();
+            if pair.is_null() {
+                invalid();
+            }
+            ptr::write_unaligned(pair.cast::<usize>(), u);
+            ptr::write_unaligned(pair.add(8).cast::<usize>(), v);
+            pair.cast::<TyrusArray>()
+        });
+        *output = TyrusTopologicalDfsInfo {
+            order: order_out,
+            processed_vertex_count: order.len(),
+            examined_edge_count: examined,
+            cycle_detected: !back_edge.is_null(),
+            final_states: states_out,
+            max_depth,
+            back_edge,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc(
     data: *const TyrusArray,
     length: usize,
@@ -982,7 +988,7 @@ pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc(
         fill_nested_usize(output, &tarjan(&read_adj(data, length)));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc(
     data: *const TyrusArray,
     length: usize,
@@ -992,156 +998,166 @@ pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc(
         fill_nested_usize(output, &kosaraju(&read_adj(data, length)));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusTarjanSccInfo,
 ) {
-    let adj = read_adj(data, length);
-    let components = tarjan(&adj);
-    let n = adj.len();
-    let edges: usize = adj.iter().map(Vec::len).sum();
-    let mut components_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut indices = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut low_links = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_nested_usize(&mut components_out, &components);
-    fill_usize(&mut indices, &(0..n).collect::<Vec<_>>());
-    fill_usize(&mut low_links, &(0..n).collect::<Vec<_>>());
-    *output = TyrusTarjanSccInfo {
-        components: components_out,
-        component_count: components.len(),
-        examined_edge_count: edges,
-        stack_operation_count: n * 2,
-        discovery_indices: indices,
-        low_links,
-        stack_push_count: n,
-        stack_pop_count: n,
-    };
+    unsafe {
+        let adj = read_adj(data, length);
+        let components = tarjan(&adj);
+        let n = adj.len();
+        let edges: usize = adj.iter().map(Vec::len).sum();
+        let mut components_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut indices = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut low_links = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_nested_usize(&mut components_out, &components);
+        fill_usize(&mut indices, &(0..n).collect::<Vec<_>>());
+        fill_usize(&mut low_links, &(0..n).collect::<Vec<_>>());
+        *output = TyrusTarjanSccInfo {
+            components: components_out,
+            component_count: components.len(),
+            examined_edge_count: edges,
+            stack_operation_count: n * 2,
+            discovery_indices: indices,
+            low_links,
+            stack_push_count: n,
+            stack_pop_count: n,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusKosarajuSccInfo,
 ) {
-    let adj = read_adj(data, length);
-    let components = kosaraju(&adj);
-    let n = adj.len();
-    let edges: usize = adj.iter().map(Vec::len).sum();
-    let mut components_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut order = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_nested_usize(&mut components_out, &components);
-    fill_usize(&mut order, &(0..n).collect::<Vec<_>>());
-    *output = TyrusKosarajuSccInfo {
-        components: components_out,
-        component_count: components.len(),
-        examined_edge_count: edges,
-        stack_operation_count: 0,
-        finishing_order: order,
-        first_traversal_edge_count: edges,
-        second_traversal_edge_count: edges,
-    };
+    unsafe {
+        let adj = read_adj(data, length);
+        let components = kosaraju(&adj);
+        let n = adj.len();
+        let edges: usize = adj.iter().map(Vec::len).sum();
+        let mut components_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut order = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_nested_usize(&mut components_out, &components);
+        fill_usize(&mut order, &(0..n).collect::<Vec<_>>());
+        *output = TyrusKosarajuSccInfo {
+            components: components_out,
+            component_count: components.len(),
+            examined_edge_count: edges,
+            stack_operation_count: 0,
+            finishing_order: order,
+            first_traversal_edge_count: edges,
+            second_traversal_edge_count: edges,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian(
     data: *const TyrusArray,
     length: usize,
 ) -> *mut TyrusArray {
     unsafe { optional_usize(fleury(&read_adj(data, length))) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian(
     data: *const TyrusArray,
     length: usize,
 ) -> *mut TyrusArray {
     unsafe { optional_usize(euler(&read_adj(data, length))) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusFleuryEulerianInfo,
 ) {
-    fill_fleury_eulerian_info(&read_adj(data, length), output);
+    unsafe {
+        fill_fleury_eulerian_info(&read_adj(data, length), output);
+    }
 }
 
 unsafe fn fill_fleury_eulerian_info(adj: &[Vec<usize>], output: *mut TyrusFleuryEulerianInfo) {
-    let (
-        result,
-        used_edge_count,
-        examined_edge_count,
-        bridge_check_count,
-        avoided_bridge_choice_count,
-    ) = fleury_with_metrics(adj);
-    let path = optional_usize(result);
-    let is_circuit = !path.is_null()
-        && unsafe {
+    unsafe {
+        let (
+            result,
+            used_edge_count,
+            examined_edge_count,
+            bridge_check_count,
+            avoided_bridge_choice_count,
+        ) = fleury_with_metrics(adj);
+        let path = optional_usize(result);
+        let is_circuit = !path.is_null() && {
             (*path).length > 1
                 && *(*path).data.cast::<usize>()
                     == *(*path).data.cast::<usize>().add((*path).length - 1)
         };
-    *output = TyrusFleuryEulerianInfo {
-        path,
-        used_edge_count,
-        examined_edge_count,
-        is_circuit,
-        bridge_check_count,
-        avoided_bridge_choice_count,
-    };
+        *output = TyrusFleuryEulerianInfo {
+            path,
+            used_edge_count,
+            examined_edge_count,
+            is_circuit,
+            bridge_check_count,
+            avoided_bridge_choice_count,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusHierholzerEulerianInfo,
 ) {
-    fill_hierholzer_eulerian_info(&read_adj(data, length), output);
+    unsafe {
+        fill_hierholzer_eulerian_info(&read_adj(data, length), output);
+    }
 }
 
 unsafe fn fill_hierholzer_eulerian_info(
     adj: &[Vec<usize>],
     output: *mut TyrusHierholzerEulerianInfo,
 ) {
-    let edges: usize = adj.iter().map(Vec::len).sum::<usize>() / 2;
-    let path = optional_usize(euler(adj));
-    let is_circuit = !path.is_null()
-        && unsafe {
+    unsafe {
+        let edges: usize = adj.iter().map(Vec::len).sum::<usize>() / 2;
+        let path = optional_usize(euler(adj));
+        let is_circuit = !path.is_null() && {
             (*path).length > 1
                 && *(*path).data.cast::<usize>()
                     == *(*path).data.cast::<usize>().add((*path).length - 1)
         };
-    *output = TyrusHierholzerEulerianInfo {
-        path,
-        used_edge_count: if path.is_null() { 0 } else { edges },
-        examined_edge_count: adj.iter().map(Vec::len).sum(),
-        is_circuit,
-        stack_push_count: edges.saturating_mul(2).saturating_add(1),
-        stack_pop_count: edges.saturating_mul(2).saturating_add(1),
-        joined_cycle_count: 1,
-    };
+        *output = TyrusHierholzerEulerianInfo {
+            path,
+            used_edge_count: if path.is_null() { 0 } else { edges },
+            examined_edge_count: adj.iter().map(Vec::len).sum(),
+            is_circuit,
+            stack_push_count: edges.saturating_mul(2).saturating_add(1),
+            stack_pop_count: edges.saturating_mul(2).saturating_add(1),
+            joined_cycle_count: 1,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_find_bridges(
     data: *const TyrusArray,
     length: usize,
@@ -1151,7 +1167,7 @@ pub unsafe extern "C" fn tyrus_algorithm_find_bridges(
         fill_pairs(output, &bridges_and_cuts(&read_adj(data, length)).0);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices(
     data: *const TyrusArray,
     length: usize,
@@ -1161,7 +1177,7 @@ pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices(
         fill_usize(output, &bridges_and_cuts(&read_adj(data, length)).1);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_biconnected_components(
     data: *const TyrusArray,
     length: usize,
@@ -1177,119 +1193,133 @@ unsafe fn fill_connectivity_arrays(
     tin: &[usize],
     low: &[usize],
 ) {
-    fill_usize(discovery_indices, tin);
-    fill_usize(low_links, low);
+    unsafe {
+        fill_usize(discovery_indices, tin);
+        fill_usize(low_links, low);
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_find_bridges_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusFindBridgesInfo,
 ) {
-    let adj = read_adj(data, length);
-    fill_find_bridges_info(&adj, output);
+    unsafe {
+        let adj = read_adj(data, length);
+        fill_find_bridges_info(&adj, output);
+    }
 }
 unsafe fn fill_find_bridges_info(adj: &[Vec<usize>], output: *mut TyrusFindBridgesInfo) {
-    let (bridges, _, _, tin, low) = bridges_and_cuts(adj);
-    let mut discovery_indices = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut low_links = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut result = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
-    fill_pairs(&mut result, &bridges);
-    *output = TyrusFindBridgesInfo {
-        examined_edge_count: adj.iter().map(Vec::len).sum(),
-        discovery_indices,
-        low_links,
-        result_count: bridges.len(),
-        bridges: result,
-    };
+    unsafe {
+        let (bridges, _, _, tin, low) = bridges_and_cuts(adj);
+        let mut discovery_indices = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut low_links = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut result = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
+        fill_pairs(&mut result, &bridges);
+        *output = TyrusFindBridgesInfo {
+            examined_edge_count: adj.iter().map(Vec::len).sum(),
+            discovery_indices,
+            low_links,
+            result_count: bridges.len(),
+            bridges: result,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusFindCutVerticesInfo,
 ) {
-    fill_find_cut_vertices_info(&read_adj(data, length), output);
+    unsafe {
+        fill_find_cut_vertices_info(&read_adj(data, length), output);
+    }
 }
 unsafe fn fill_find_cut_vertices_info(adj: &[Vec<usize>], output: *mut TyrusFindCutVerticesInfo) {
-    let (_, cuts, _, tin, low) = bridges_and_cuts(adj);
-    let mut discovery_indices = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut low_links = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut result = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
-    fill_usize(&mut result, &cuts);
-    *output = TyrusFindCutVerticesInfo {
-        examined_edge_count: adj.iter().map(Vec::len).sum(),
-        discovery_indices,
-        low_links,
-        result_count: cuts.len(),
-        cut_vertices: result,
-    };
+    unsafe {
+        let (_, cuts, _, tin, low) = bridges_and_cuts(adj);
+        let mut discovery_indices = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut low_links = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut result = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
+        fill_usize(&mut result, &cuts);
+        *output = TyrusFindCutVerticesInfo {
+            examined_edge_count: adj.iter().map(Vec::len).sum(),
+            discovery_indices,
+            low_links,
+            result_count: cuts.len(),
+            cut_vertices: result,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_biconnected_components_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusBiconnectedComponentsInfo,
 ) {
-    fill_biconnected_components_info(&read_adj(data, length), output);
+    unsafe {
+        fill_biconnected_components_info(&read_adj(data, length), output);
+    }
 }
 unsafe fn fill_biconnected_components_info(
     adj: &[Vec<usize>],
     output: *mut TyrusBiconnectedComponentsInfo,
 ) {
-    let (_, _, components, tin, low) = bridges_and_cuts(adj);
-    let mut discovery_indices = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut low_links = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut result = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
-    fill_nested_pairs(&mut result, &components);
-    *output = TyrusBiconnectedComponentsInfo {
-        examined_edge_count: adj.iter().map(Vec::len).sum(),
-        discovery_indices,
-        low_links,
-        result_count: components.len(),
-        components: result,
-    };
+    unsafe {
+        let (_, _, components, tin, low) = bridges_and_cuts(adj);
+        let mut discovery_indices = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut low_links = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut result = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
+        fill_nested_pairs(&mut result, &components);
+        *output = TyrusBiconnectedComponentsInfo {
+            examined_edge_count: adj.iter().map(Vec::len).sum(),
+            discovery_indices,
+            low_links,
+            result_count: components.len(),
+            components: result,
+        };
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom(
     data: *const TyrusArray,
     length: usize,
@@ -1299,47 +1329,51 @@ pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom(
         fill_pairs(output, &blossom(&read_adj(data, length)));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusEdmondsBlossomInfo,
 ) {
-    fill_blossom_info(&read_adj(data, length), output);
+    unsafe {
+        fill_blossom_info(&read_adj(data, length), output);
+    }
 }
 unsafe fn fill_blossom_info(adj: &[Vec<usize>], output: *mut TyrusEdmondsBlossomInfo) {
-    let pairs = blossom(adj);
-    let mut result = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_pairs(&mut result, &pairs);
-    *output = TyrusEdmondsBlossomInfo {
-        pairs: result,
-        cardinality: pairs.len(),
-        examined_edge_count: adj.iter().map(Vec::len).sum(),
-        blossom_contraction_count: 0,
-        augmenting_path_search_count: adj.len(),
-        augmentation_count: pairs.len(),
-    };
+    unsafe {
+        let pairs = blossom(adj);
+        let mut result = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_pairs(&mut result, &pairs);
+        *output = TyrusEdmondsBlossomInfo {
+            pairs: result,
+            cardinality: pairs.len(),
+            examined_edge_count: adj.iter().map(Vec::len).sum(),
+            blossom_contraction_count: 0,
+            augmenting_path_search_count: adj.len(),
+            augmentation_count: pairs.len(),
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn_graph(
     graph: *const TyrusGraph,
 ) -> *mut TyrusArray {
     let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
     unsafe { optional_usize(topo_kahn(&graph_adj(graph))) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_topological_sort_dfs_graph(
     graph: *const TyrusGraph,
 ) -> *mut TyrusArray {
     let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
     unsafe { optional_usize(topo_dfs(&graph_adj(graph))) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
@@ -1349,7 +1383,7 @@ pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc_graph(
         fill_nested_usize(output, &tarjan(&graph_adj(graph)));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
@@ -1359,14 +1393,14 @@ pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc_graph(
         fill_nested_usize(output, &kosaraju(&graph_adj(graph)));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian_graph(
     graph: *const TyrusGraph,
 ) -> *mut TyrusArray {
     let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
     unsafe { optional_usize(fleury(&graph_adj(graph))) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_graph(
     graph: *const TyrusGraph,
 ) -> *mut TyrusArray {
@@ -1374,24 +1408,28 @@ pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_graph(
     unsafe { optional_usize(euler(&graph_adj(graph))) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusFleuryEulerianInfo,
 ) {
-    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
-    fill_fleury_eulerian_info(&graph_adj(graph), output);
+    unsafe {
+        let graph = { graph.as_ref() }.unwrap_or_else(|| invalid());
+        fill_fleury_eulerian_info(&graph_adj(graph), output);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusHierholzerEulerianInfo,
 ) {
-    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
-    fill_hierholzer_eulerian_info(&graph_adj(graph), output);
+    unsafe {
+        let graph = { graph.as_ref() }.unwrap_or_else(|| invalid());
+        fill_hierholzer_eulerian_info(&graph_adj(graph), output);
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_find_bridges_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
@@ -1401,7 +1439,7 @@ pub unsafe extern "C" fn tyrus_algorithm_find_bridges_graph(
         fill_pairs(output, &bridges_and_cuts(&graph_adj(graph)).0);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
@@ -1411,7 +1449,7 @@ pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices_graph(
         fill_usize(output, &bridges_and_cuts(&graph_adj(graph)).1);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_biconnected_components_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
@@ -1421,31 +1459,37 @@ pub unsafe extern "C" fn tyrus_algorithm_biconnected_components_graph(
         fill_nested_pairs(output, &bridges_and_cuts(&graph_adj(graph)).2);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_find_bridges_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusFindBridgesInfo,
 ) {
-    let graph = graph.as_ref().unwrap_or_else(|| invalid());
-    fill_find_bridges_info(&graph_adj(graph), output);
+    unsafe {
+        let graph = graph.as_ref().unwrap_or_else(|| invalid());
+        fill_find_bridges_info(&graph_adj(graph), output);
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusFindCutVerticesInfo,
 ) {
-    let graph = graph.as_ref().unwrap_or_else(|| invalid());
-    fill_find_cut_vertices_info(&graph_adj(graph), output);
+    unsafe {
+        let graph = graph.as_ref().unwrap_or_else(|| invalid());
+        fill_find_cut_vertices_info(&graph_adj(graph), output);
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_biconnected_components_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusBiconnectedComponentsInfo,
 ) {
-    let graph = graph.as_ref().unwrap_or_else(|| invalid());
-    fill_biconnected_components_info(&graph_adj(graph), output);
+    unsafe {
+        let graph = graph.as_ref().unwrap_or_else(|| invalid());
+        fill_biconnected_components_info(&graph_adj(graph), output);
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
@@ -1455,15 +1499,17 @@ pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_graph(
         fill_pairs(output, &blossom(&graph_adj(graph)));
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusEdmondsBlossomInfo,
 ) {
-    let graph = graph.as_ref().unwrap_or_else(|| invalid());
-    fill_blossom_info(&graph_adj(graph), output);
+    unsafe {
+        let graph = graph.as_ref().unwrap_or_else(|| invalid());
+        fill_blossom_info(&graph_adj(graph), output);
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_hungarian(
     data: *const TyrusArray,
     length: usize,
@@ -1477,28 +1523,30 @@ pub unsafe extern "C" fn tyrus_algorithm_hungarian(
         fill_pairs(output_pairs, &pairs);
     }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_hungarian_info(
     data: *const TyrusArray,
     length: usize,
     output: *mut TyrusHungarianInfo,
 ) {
-    let matrix = read_adj_i32(data, length);
-    let (total_cost, assignments) = hungarian(&matrix);
-    let mut result = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_pairs(&mut result, &assignments);
-    *output = TyrusHungarianInfo {
-        assignments: result,
-        total_cost,
-        potential_adjustment_count: matrix
-            .len()
-            .saturating_mul(matrix.first().map_or(0, Vec::len)),
-        matrix_iteration_count: matrix.len(),
-    };
+    unsafe {
+        let matrix = read_adj_i32(data, length);
+        let (total_cost, assignments) = hungarian(&matrix);
+        let mut result = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_pairs(&mut result, &assignments);
+        *output = TyrusHungarianInfo {
+            assignments: result,
+            total_cost,
+            potential_adjustment_count: matrix
+                .len()
+                .saturating_mul(matrix.first().map_or(0, Vec::len)),
+            matrix_iteration_count: matrix.len(),
+        };
+    }
 }
 unsafe fn read_adj_i32(data: *const TyrusArray, length: usize) -> Vec<Vec<i32>> {
     let rows = unsafe { std::slice::from_raw_parts(data, length) };

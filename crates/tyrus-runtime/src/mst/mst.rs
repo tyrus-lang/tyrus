@@ -3,9 +3,9 @@ use std::collections::BinaryHeap;
 use std::ffi::c_void;
 use std::ptr;
 
-use crate::{tyrus_panic, TyrusArray, TyrusGraph};
+use crate::{TyrusArray, TyrusGraph, tyrus_panic};
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -505,26 +505,30 @@ unsafe fn fill_edges(output: *mut TyrusArray, edges: &[Edge]) {
 }
 
 unsafe fn fill_usize_array(output: *mut TyrusArray, values: &[usize]) {
-    let bytes = values
-        .len()
-        .checked_mul(std::mem::size_of::<usize>())
-        .unwrap_or_else(|| tyrus_panic(c"tyrus runtime error: MST result is too large".as_ptr()));
-    let data = if bytes == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(bytes).cast::<u8>()
-    };
-    if bytes != 0 && data.is_null() {
-        tyrus_panic(c"tyrus runtime error: MST result allocation failed".as_ptr());
+    unsafe {
+        let bytes = values
+            .len()
+            .checked_mul(std::mem::size_of::<usize>())
+            .unwrap_or_else(|| {
+                tyrus_panic(c"tyrus runtime error: MST result is too large".as_ptr())
+            });
+        let data = if bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(bytes).cast::<u8>()
+        };
+        if bytes != 0 && data.is_null() {
+            tyrus_panic(c"tyrus runtime error: MST result allocation failed".as_ptr());
+        }
+        if bytes != 0 {
+            ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), data, bytes);
+        }
+        *output = TyrusArray {
+            data,
+            length: values.len(),
+            capacity: values.len(),
+        };
     }
-    if bytes != 0 {
-        ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), data, bytes);
-    }
-    *output = TyrusArray {
-        data,
-        length: values.len(),
-        capacity: values.len(),
-    };
 }
 
 fn total_weight(edges: &[Edge]) -> i32 {
@@ -537,80 +541,86 @@ unsafe fn fill_kruskal_info(
     output: *mut TyrusKruskalInfo,
     result: (Vec<Edge>, usize, usize, usize, usize),
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut edges = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_edges(&mut edges, &result.0);
-    *output = TyrusKruskalInfo {
-        edges,
-        total_weight: total_weight(&result.0),
-        component_count: result.1,
-        examined_edge_count: result.2,
-        accepted_edge_count: result.0.len(),
-        union_attempt_count: result.3,
-        successful_union_count: result.0.len(),
-        sorted_edge_examination_count: result.4,
-    };
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut edges = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_edges(&mut edges, &result.0);
+        *output = TyrusKruskalInfo {
+            edges,
+            total_weight: total_weight(&result.0),
+            component_count: result.1,
+            examined_edge_count: result.2,
+            accepted_edge_count: result.0.len(),
+            union_attempt_count: result.3,
+            successful_union_count: result.0.len(),
+            sorted_edge_examination_count: result.4,
+        };
+    }
 }
 
 unsafe fn fill_prim_info(
     output: *mut TyrusPrimInfo,
     result: (Vec<Edge>, usize, usize, usize, usize),
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut edges = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_edges(&mut edges, &result.0);
-    *output = TyrusPrimInfo {
-        edges,
-        total_weight: total_weight(&result.0),
-        component_count: result.1,
-        examined_edge_count: result.2,
-        accepted_edge_count: result.0.len(),
-        heap_push_count: result.3,
-        heap_pop_count: result.4,
-        key_update_count: result.3,
-    };
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut edges = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_edges(&mut edges, &result.0);
+        *output = TyrusPrimInfo {
+            edges,
+            total_weight: total_weight(&result.0),
+            component_count: result.1,
+            examined_edge_count: result.2,
+            accepted_edge_count: result.0.len(),
+            heap_push_count: result.3,
+            heap_pop_count: result.4,
+            key_update_count: result.3,
+        };
+    }
 }
 
 unsafe fn fill_boruvka_info(
     output: *mut TyrusBoruvkaInfo,
     result: (Vec<Edge>, usize, usize, usize, Vec<usize>),
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut edges = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut components_after_phase = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_edges(&mut edges, &result.0);
-    fill_usize_array(&mut components_after_phase, &result.4);
-    *output = TyrusBoruvkaInfo {
-        edges,
-        total_weight: total_weight(&result.0),
-        component_count: result.1,
-        examined_edge_count: result.2,
-        accepted_edge_count: result.0.len(),
-        phase_count: result.3,
-        component_counts_after_phase: components_after_phase,
-    };
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut edges = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut components_after_phase = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_edges(&mut edges, &result.0);
+        fill_usize_array(&mut components_after_phase, &result.4);
+        *output = TyrusBoruvkaInfo {
+            edges,
+            total_weight: total_weight(&result.0),
+            component_count: result.1,
+            examined_edge_count: result.2,
+            accepted_edge_count: result.0.len(),
+            phase_count: result.3,
+            component_counts_after_phase: components_after_phase,
+        };
+    }
 }
 
 unsafe fn fill_steiner_tree_info(
@@ -619,38 +629,40 @@ unsafe fn fill_steiner_tree_info(
     vertices: usize,
     terminals: &[usize],
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let within_terminal_limit = terminals.len() <= 20;
-    let mut tree = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut terminal_values = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_edges(&mut tree, &edges);
-    fill_usize_array(&mut terminal_values, terminals);
-    *output = TyrusSteinerTreeInfo {
-        edges: tree,
-        total_weight: total_weight(&edges),
-        terminals: terminal_values,
-        evaluated_subset_count: if within_terminal_limit {
-            (1usize << terminals.len()).saturating_sub(1)
-        } else {
-            0
-        },
-        vertex_count: vertices,
-        max_terminal_count: 20,
-        within_terminal_limit,
-    };
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let within_terminal_limit = terminals.len() <= 20;
+        let mut tree = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut terminal_values = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_edges(&mut tree, &edges);
+        fill_usize_array(&mut terminal_values, terminals);
+        *output = TyrusSteinerTreeInfo {
+            edges: tree,
+            total_weight: total_weight(&edges),
+            terminals: terminal_values,
+            evaluated_subset_count: if within_terminal_limit {
+                (1usize << terminals.len()).saturating_sub(1)
+            } else {
+                0
+            },
+            vertex_count: vertices,
+            max_terminal_count: 20,
+            within_terminal_limit,
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kruskal(
     data: *const u8,
     length: usize,
@@ -663,7 +675,7 @@ pub unsafe extern "C" fn tyrus_algorithm_kruskal(
     unsafe { fill_edges(output, &result) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_prim(
     rows: *const TyrusArray,
     length: usize,
@@ -676,7 +688,7 @@ pub unsafe extern "C" fn tyrus_algorithm_prim(
     unsafe { fill_edges(output, &result) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_boruvka(
     data: *const u8,
     length: usize,
@@ -689,7 +701,7 @@ pub unsafe extern "C" fn tyrus_algorithm_boruvka(
     unsafe { fill_edges(output, &result) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_steiner_tree(
     data: *const u8,
     length: usize,
@@ -705,7 +717,7 @@ pub unsafe extern "C" fn tyrus_algorithm_steiner_tree(
     unsafe { fill_edges(output, &result) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kruskal_info(
     data: *const u8,
     length: usize,
@@ -713,11 +725,13 @@ pub unsafe extern "C" fn tyrus_algorithm_kruskal_info(
     vertices: usize,
     output: *mut TyrusKruskalInfo,
 ) {
-    let edges = read_edges(data, length, stride);
-    fill_kruskal_info(output, kruskal_info_impl(edges, vertices));
+    unsafe {
+        let edges = read_edges(data, length, stride);
+        fill_kruskal_info(output, kruskal_info_impl(edges, vertices));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_prim_info(
     rows: *const TyrusArray,
     length: usize,
@@ -725,11 +739,13 @@ pub unsafe extern "C" fn tyrus_algorithm_prim_info(
     origin: usize,
     output: *mut TyrusPrimInfo,
 ) {
-    let adjacency = read_adjacency(rows, length, stride);
-    fill_prim_info(output, prim_info_impl(&adjacency, origin));
+    unsafe {
+        let adjacency = read_adjacency(rows, length, stride);
+        fill_prim_info(output, prim_info_impl(&adjacency, origin));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_boruvka_info(
     data: *const u8,
     length: usize,
@@ -737,11 +753,13 @@ pub unsafe extern "C" fn tyrus_algorithm_boruvka_info(
     vertices: usize,
     output: *mut TyrusBoruvkaInfo,
 ) {
-    let edges = read_edges(data, length, stride);
-    fill_boruvka_info(output, boruvka_info_impl(&edges, vertices));
+    unsafe {
+        let edges = read_edges(data, length, stride);
+        fill_boruvka_info(output, boruvka_info_impl(&edges, vertices));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_steiner_tree_info(
     data: *const u8,
     length: usize,
@@ -751,43 +769,51 @@ pub unsafe extern "C" fn tyrus_algorithm_steiner_tree_info(
     terminal_count: usize,
     output: *mut TyrusSteinerTreeInfo,
 ) {
-    let edges = read_edges(data, length, stride);
-    let terminals = std::slice::from_raw_parts(terminals, terminal_count);
-    let result = steiner_impl(&edges, vertices, terminals);
-    fill_steiner_tree_info(output, result, vertices, terminals);
+    unsafe {
+        let edges = read_edges(data, length, stride);
+        let terminals = std::slice::from_raw_parts(terminals, terminal_count);
+        let result = steiner_impl(&edges, vertices, terminals);
+        fill_steiner_tree_info(output, result, vertices, terminals);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kruskal_graph(
     graph: *const TyrusGraph,
     vertices: usize,
     output: *mut TyrusArray,
 ) {
-    let graph = &*graph;
-    fill_edges(output, &kruskal_impl(graph_edges(graph), vertices));
+    unsafe {
+        let graph = &*graph;
+        fill_edges(output, &kruskal_impl(graph_edges(graph), vertices));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_prim_graph(
     graph: *const TyrusGraph,
     origin: usize,
     output: *mut TyrusArray,
 ) {
-    let adjacency = graph_adjacency(&*graph);
-    fill_edges(output, &prim_impl(&adjacency, origin));
+    unsafe {
+        let adjacency = graph_adjacency(&*graph);
+        fill_edges(output, &prim_impl(&adjacency, origin));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_boruvka_graph(
     graph: *const TyrusGraph,
     vertices: usize,
     output: *mut TyrusArray,
 ) {
-    let graph = &*graph;
-    fill_edges(output, &boruvka_impl(&graph_edges(graph), vertices));
+    unsafe {
+        let graph = &*graph;
+        fill_edges(output, &boruvka_impl(&graph_edges(graph), vertices));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_steiner_tree_graph(
     graph: *const TyrusGraph,
     vertices: usize,
@@ -795,43 +821,51 @@ pub unsafe extern "C" fn tyrus_algorithm_steiner_tree_graph(
     terminal_count: usize,
     output: *mut TyrusArray,
 ) {
-    let graph = &*graph;
-    let terminals = std::slice::from_raw_parts(terminals, terminal_count);
-    fill_edges(
-        output,
-        &steiner_impl(&graph_edges(graph), vertices, terminals),
-    );
+    unsafe {
+        let graph = &*graph;
+        let terminals = std::slice::from_raw_parts(terminals, terminal_count);
+        fill_edges(
+            output,
+            &steiner_impl(&graph_edges(graph), vertices, terminals),
+        );
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kruskal_info_graph(
     graph: *const TyrusGraph,
     vertices: usize,
     output: *mut TyrusKruskalInfo,
 ) {
-    fill_kruskal_info(output, kruskal_info_impl(graph_edges(&*graph), vertices));
+    unsafe {
+        fill_kruskal_info(output, kruskal_info_impl(graph_edges(&*graph), vertices));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_prim_info_graph(
     graph: *const TyrusGraph,
     origin: usize,
     output: *mut TyrusPrimInfo,
 ) {
-    let adjacency = graph_adjacency(&*graph);
-    fill_prim_info(output, prim_info_impl(&adjacency, origin));
+    unsafe {
+        let adjacency = graph_adjacency(&*graph);
+        fill_prim_info(output, prim_info_impl(&adjacency, origin));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_boruvka_info_graph(
     graph: *const TyrusGraph,
     vertices: usize,
     output: *mut TyrusBoruvkaInfo,
 ) {
-    fill_boruvka_info(output, boruvka_info_impl(&graph_edges(&*graph), vertices));
+    unsafe {
+        fill_boruvka_info(output, boruvka_info_impl(&graph_edges(&*graph), vertices));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_steiner_tree_info_graph(
     graph: *const TyrusGraph,
     vertices: usize,
@@ -839,7 +873,9 @@ pub unsafe extern "C" fn tyrus_algorithm_steiner_tree_info_graph(
     terminal_count: usize,
     output: *mut TyrusSteinerTreeInfo,
 ) {
-    let terminals = std::slice::from_raw_parts(terminals, terminal_count);
-    let result = steiner_impl(&graph_edges(&*graph), vertices, terminals);
-    fill_steiner_tree_info(output, result, vertices, terminals);
+    unsafe {
+        let terminals = std::slice::from_raw_parts(terminals, terminal_count);
+        let result = steiner_impl(&graph_edges(&*graph), vertices, terminals);
+        fill_steiner_tree_info(output, result, vertices, terminals);
+    }
 }

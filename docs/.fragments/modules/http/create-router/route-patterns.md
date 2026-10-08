@@ -1,56 +1,40 @@
 ```tyrus
-import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
+export const userRoutes = (router: HttpRouter): void => {
+    router.get("/users", {
+        response: { 200: UserResponse[], 400: ValidationError, 500: ApiError },
+        handler: listUsersController,
+    });
 
-interface UserResponse {
-    id: i64;
-    name: string;
-}
+    router.post("/users", {
+        body: CreateUserBody,
+        response: { 201: UserResponse, 409: ConflictError, 500: ApiError },
+        handler: createUserController,
+    });
 
-interface CreateUserInput {
-    @minLength(2)
-    name: string;
+    router.patch("/users/:id", {
+        params: UserParams,
+        body: PatchUserBody,
+        response: { 200: UserResponse, 400: ValidationError, 404: NotFoundError, 409: ConflictError, 500: ApiError },
+        handler: patchUserController,
+    });
 
-    @email()
-    email: string;
-}
+    router.put("/users/:id", {
+        params: UserParams,
+        body: ReplaceUserBody,
+        response: { 200: UserResponse, 400: ValidationError, 404: NotFoundError, 409: ConflictError, 500: ApiError },
+        handler: replaceUserController,
+    });
 
-interface ApiError {
-    message: string;
-}
+    router.query("/users/search", {
+        body: SearchUsersBody,
+        response: { 200: UserResponse[], 400: ValidationError, 403: ForbiddenError, 500: ApiError },
+        handler: searchUsersController,
+    });
 
-const app: HttpRouter = createRouter();
-
-// GET with path parameter
-app.get("/users/:id", {
-    response: { 200: UserResponse, 404: ApiError },
-    handler: (request, reply) => {
-        const userId: i64 = request.params.id;
-        const user: UserResponse = { id: userId, name: "Ada" };
-        reply.status(HttpStatus.Ok).send(user);
-    },
-});
-
-// POST with validated body
-app.post("/users", {
-    response: { 201: UserResponse, 422: ApiError },
-    handler: (request, reply) => {
-        const input: CreateUserInput = request.body;
-        const created: UserResponse = { id: 1, name: input.name };
-        reply.status(HttpStatus.Created).send(created);
-    },
-});
-
-// DELETE with no content
-app.delete("/users/:id", {
-    response: { 204: void },
-    handler: (request, reply) => {
-        reply.status(HttpStatus.NoContent).send();
-    },
-});
-
-try {
-    app.listen(3000);
-} catch (error: HttpError) {
-    printError(`${error.code}: ${error.message}`);
-}
+    router.delete("/users/:id", {
+        params: UserParams,
+        response: { 204: void, 400: ValidationError, 404: NotFoundError, 500: ApiError },
+        handler: deleteUserController,
+    });
+};
 ```

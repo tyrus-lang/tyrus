@@ -1,9 +1,9 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::ffi::{c_void, CString};
+use std::ffi::{CString, c_void};
 use std::ptr;
 
-use crate::{tyrus_panic, TyrusArray, TyrusGraph};
+use crate::{TyrusArray, TyrusGraph, tyrus_panic};
 use tyrus_string::TyrusString;
 
 #[repr(C)]
@@ -100,7 +100,7 @@ pub struct TyrusFloydWarshallInfo {
     pub negative_cycle_detected: bool,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -132,7 +132,7 @@ pub struct AlgorithmErrorTaken {
     pub message: TyrusString,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_take_error(out: *mut AlgorithmErrorTaken) {
     LAST_ALGORITHM_ERROR.with(|slot| {
         if let Some((code, message)) = slot.take() {
@@ -1234,15 +1234,17 @@ unsafe fn fill_optional_matrix(output: *mut TyrusArray, matrix: &[Vec<Option<i32
 }
 
 unsafe fn optional_i32(value: Option<i32>) -> *mut i32 {
-    let Some(value) = value else {
-        return ptr::null_mut();
-    };
-    let output = malloc(std::mem::size_of::<i32>()).cast::<i32>();
-    if output.is_null() {
-        allocation_failed();
+    unsafe {
+        let Some(value) = value else {
+            return ptr::null_mut();
+        };
+        let output = malloc(std::mem::size_of::<i32>()).cast::<i32>();
+        if output.is_null() {
+            allocation_failed();
+        }
+        *output = value;
+        output
     }
-    *output = value;
-    output
 }
 
 unsafe fn fill_shortest_path_arrays(
@@ -1250,162 +1252,176 @@ unsafe fn fill_shortest_path_arrays(
     predecessors: *mut TyrusArray,
     study: &ShortestPathStudy,
 ) {
-    fill_i32_array(distances, &study.distances);
-    fill_optional_usize_array(predecessors, &study.predecessors);
+    unsafe {
+        fill_i32_array(distances, &study.distances);
+        fill_optional_usize_array(predecessors, &study.predecessors);
+    }
 }
 
 unsafe fn fill_dijkstra_info(output: *mut TyrusDijkstraInfo, study: DijkstraStudy) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut result = TyrusDijkstraInfo {
-        distances: TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        predecessors: TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        relaxation_count: study.base.relaxation_count,
-        processed_vertex_count: study.base.processed_vertex_count,
-        examined_edge_count: study.base.examined_edge_count,
-        heap_extraction_count: study.heap_extraction_count,
-        accepted_relaxation_count: study.base.relaxation_count,
-        finalized_vertex_count: study.finalized_vertex_count,
-    };
-    fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
-    *output = result;
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut result = TyrusDijkstraInfo {
+            distances: TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            predecessors: TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            relaxation_count: study.base.relaxation_count,
+            processed_vertex_count: study.base.processed_vertex_count,
+            examined_edge_count: study.base.examined_edge_count,
+            heap_extraction_count: study.heap_extraction_count,
+            accepted_relaxation_count: study.base.relaxation_count,
+            finalized_vertex_count: study.finalized_vertex_count,
+        };
+        fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
+        *output = result;
+    }
 }
 
 unsafe fn fill_a_star_info(output: *mut TyrusAStarInfo, study: AStarStudy) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut result = TyrusAStarInfo {
-        distances: TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        predecessors: TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        relaxation_count: study.base.relaxation_count,
-        processed_vertex_count: study.base.processed_vertex_count,
-        examined_edge_count: study.base.examined_edge_count,
-        heuristic_evaluation_count: study.heuristic_evaluation_count,
-        opened_vertex_count: study.opened_vertex_count,
-        closed_vertex_count: study.closed_vertex_count,
-        final_cost: optional_i32(study.final_cost),
-    };
-    fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
-    *output = result;
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut result = TyrusAStarInfo {
+            distances: TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            predecessors: TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            relaxation_count: study.base.relaxation_count,
+            processed_vertex_count: study.base.processed_vertex_count,
+            examined_edge_count: study.base.examined_edge_count,
+            heuristic_evaluation_count: study.heuristic_evaluation_count,
+            opened_vertex_count: study.opened_vertex_count,
+            closed_vertex_count: study.closed_vertex_count,
+            final_cost: optional_i32(study.final_cost),
+        };
+        fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
+        *output = result;
+    }
 }
 
 unsafe fn fill_bellman_ford_info(output: *mut TyrusBellmanFordInfo, study: BellmanFordStudy) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let negative_cycle_edge = study.negative_cycle_edge.map_or(ptr::null_mut(), |edge| {
-        Box::into_raw(Box::new(TyrusWeightedEdge {
-            from: edge.0,
-            to: edge.1,
-            weight: edge.2,
-        }))
-    });
-    let mut result = TyrusBellmanFordInfo {
-        distances: TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        predecessors: TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        relaxation_count: study.base.relaxation_count,
-        processed_vertex_count: study.base.processed_vertex_count,
-        examined_edge_count: study.base.examined_edge_count,
-        pass_count: study.pass_count,
-        negative_cycle_detected: study.negative_cycle_edge.is_some(),
-        negative_cycle_edge,
-    };
-    fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
-    *output = result;
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let negative_cycle_edge = study.negative_cycle_edge.map_or(ptr::null_mut(), |edge| {
+            Box::into_raw(Box::new(TyrusWeightedEdge {
+                from: edge.0,
+                to: edge.1,
+                weight: edge.2,
+            }))
+        });
+        let mut result = TyrusBellmanFordInfo {
+            distances: TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            predecessors: TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            relaxation_count: study.base.relaxation_count,
+            processed_vertex_count: study.base.processed_vertex_count,
+            examined_edge_count: study.base.examined_edge_count,
+            pass_count: study.pass_count,
+            negative_cycle_detected: study.negative_cycle_edge.is_some(),
+            negative_cycle_edge,
+        };
+        fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
+        *output = result;
+    }
 }
 
 unsafe fn fill_spfa_info(output: *mut TyrusSpfaInfo, study: SpfaStudy) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut result = TyrusSpfaInfo {
-        distances: TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        predecessors: TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        relaxation_count: study.base.relaxation_count,
-        processed_vertex_count: study.base.processed_vertex_count,
-        examined_edge_count: study.base.examined_edge_count,
-        queue_push_count: study.queue_push_count,
-        queue_pop_count: study.queue_pop_count,
-        max_queue_size: study.max_queue_size,
-    };
-    fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
-    *output = result;
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut result = TyrusSpfaInfo {
+            distances: TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            predecessors: TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            relaxation_count: study.base.relaxation_count,
+            processed_vertex_count: study.base.processed_vertex_count,
+            examined_edge_count: study.base.examined_edge_count,
+            queue_push_count: study.queue_push_count,
+            queue_pop_count: study.queue_pop_count,
+            max_queue_size: study.max_queue_size,
+        };
+        fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
+        *output = result;
+    }
 }
 
 unsafe fn fill_johnson_info(
     output: *mut TyrusJohnsonInfo,
     study: (Vec<Vec<Option<i32>>>, usize, usize, usize),
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut distances = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_optional_matrix(&mut distances, &study.0);
-    *output = TyrusJohnsonInfo {
-        distances,
-        reweighting_count: study.1,
-        bellman_ford_relaxation_count: study.2,
-        dijkstra_execution_count: study.3,
-    };
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut distances = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_optional_matrix(&mut distances, &study.0);
+        *output = TyrusJohnsonInfo {
+            distances,
+            reweighting_count: study.1,
+            bellman_ford_relaxation_count: study.2,
+            dijkstra_execution_count: study.3,
+        };
+    }
 }
 
 unsafe fn fill_floyd_warshall_info(
     output: *mut TyrusFloydWarshallInfo,
     study: (Vec<Vec<Option<i32>>>, usize, usize, bool),
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut distances = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_optional_matrix(&mut distances, &study.0);
-    *output = TyrusFloydWarshallInfo {
-        distances,
-        k_pass_count: study.1,
-        distance_update_count: study.2,
-        negative_cycle_detected: study.3,
-    };
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut distances = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_optional_matrix(&mut distances, &study.0);
+        *output = TyrusFloydWarshallInfo {
+            distances,
+            k_pass_count: study.1,
+            distance_update_count: study.2,
+            negative_cycle_detected: study.3,
+        };
+    }
 }
 
 #[repr(C)]
@@ -1416,7 +1432,7 @@ pub struct PathResult {
 
 // ─── Unweighted traversal ABI ───
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bfs(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1429,7 +1445,7 @@ pub unsafe extern "C" fn tyrus_algorithm_bfs(
     unsafe { fill_usize_array(output, &order) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bfs_graph(
     graph: *const TyrusGraph,
     start: usize,
@@ -1446,52 +1462,58 @@ unsafe fn fill_traversal_info(
     start: usize,
     result: (Vec<usize>, usize, usize, usize),
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let (order, examined_edges, max_frontier_size, max_depth) = result;
-    let mut visit_order = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    fill_usize_array(&mut visit_order, &order);
-    *output = TyrusTraversalInfo {
-        start,
-        visit_order,
-        visited_count: order.len(),
-        examined_edges,
-        max_frontier_size,
-        max_depth,
-    };
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let (order, examined_edges, max_frontier_size, max_depth) = result;
+        let mut visit_order = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        fill_usize_array(&mut visit_order, &order);
+        *output = TyrusTraversalInfo {
+            start,
+            visit_order,
+            visited_count: order.len(),
+            examined_edges,
+            max_frontier_size,
+            max_depth,
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bfs_info(
     adj_data: *const TyrusArray,
     adj_length: usize,
     start: usize,
     output: *mut TyrusTraversalInfo,
 ) {
-    let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
-    fill_traversal_info(output, start, bfs_info(&adjacency, start));
+    unsafe {
+        let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
+        fill_traversal_info(output, start, bfs_info(&adjacency, start));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bfs_info_graph(
     graph: *const TyrusGraph,
     start: usize,
     output: *mut TyrusTraversalInfo,
 ) {
-    let adjacency = graph_unweighted_adjacency(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    fill_traversal_info(output, start, bfs_info(&adjacency, start));
+    unsafe {
+        let adjacency = graph_unweighted_adjacency(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        fill_traversal_info(output, start, bfs_info(&adjacency, start));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dfs(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1504,7 +1526,7 @@ pub unsafe extern "C" fn tyrus_algorithm_dfs(
     unsafe { fill_usize_array(output, &order) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dfs_graph(
     graph: *const TyrusGraph,
     start: usize,
@@ -1516,32 +1538,36 @@ pub unsafe extern "C" fn tyrus_algorithm_dfs_graph(
     unsafe { fill_usize_array(output, &order) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dfs_info(
     adj_data: *const TyrusArray,
     adj_length: usize,
     start: usize,
     output: *mut TyrusTraversalInfo,
 ) {
-    let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
-    fill_traversal_info(output, start, dfs_info(&adjacency, start));
+    unsafe {
+        let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
+        fill_traversal_info(output, start, dfs_info(&adjacency, start));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dfs_info_graph(
     graph: *const TyrusGraph,
     start: usize,
     output: *mut TyrusTraversalInfo,
 ) {
-    let adjacency = graph_unweighted_adjacency(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    fill_traversal_info(output, start, dfs_info(&adjacency, start));
+    unsafe {
+        let adjacency = graph_unweighted_adjacency(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        fill_traversal_info(output, start, dfs_info(&adjacency, start));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_iddfs(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1555,7 +1581,7 @@ pub unsafe extern "C" fn tyrus_algorithm_iddfs(
     unsafe { fill_usize_array(output, &order) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_iddfs_graph(
     graph: *const TyrusGraph,
     start: usize,
@@ -1573,37 +1599,39 @@ unsafe fn fill_iddfs_info(
     start: usize,
     result: (Vec<usize>, usize, usize, usize, Vec<usize>),
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let (order, examined_edges, max_frontier_size, max_depth, limits) = result;
-    let (mut visit_order, mut depth_limits_tried) = (
-        TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-    );
-    fill_usize_array(&mut visit_order, &order);
-    fill_usize_array(&mut depth_limits_tried, &limits);
-    *output = TyrusIddfsInfo {
-        start,
-        visit_order,
-        visited_count: order.len(),
-        examined_edges,
-        max_frontier_size,
-        max_depth,
-        depth_limits_tried,
-        iterations: limits.len(),
-    };
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let (order, examined_edges, max_frontier_size, max_depth, limits) = result;
+        let (mut visit_order, mut depth_limits_tried) = (
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+        );
+        fill_usize_array(&mut visit_order, &order);
+        fill_usize_array(&mut depth_limits_tried, &limits);
+        *output = TyrusIddfsInfo {
+            start,
+            visit_order,
+            visited_count: order.len(),
+            examined_edges,
+            max_frontier_size,
+            max_depth,
+            depth_limits_tried,
+            iterations: limits.len(),
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_iddfs_info(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1611,28 +1639,32 @@ pub unsafe extern "C" fn tyrus_algorithm_iddfs_info(
     max_depth: usize,
     output: *mut TyrusIddfsInfo,
 ) {
-    let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
-    fill_iddfs_info(output, start, iddfs_info(&adjacency, start, max_depth));
+    unsafe {
+        let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
+        fill_iddfs_info(output, start, iddfs_info(&adjacency, start, max_depth));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_iddfs_info_graph(
     graph: *const TyrusGraph,
     start: usize,
     max_depth: usize,
     output: *mut TyrusIddfsInfo,
 ) {
-    let adjacency = graph_unweighted_adjacency(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    fill_iddfs_info(output, start, iddfs_info(&adjacency, start, max_depth));
+    unsafe {
+        let adjacency = graph_unweighted_adjacency(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        fill_iddfs_info(output, start, iddfs_info(&adjacency, start, max_depth));
+    }
 }
 
 // ─── Shortest-path ABI ───
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dijkstra(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1645,7 +1677,7 @@ pub unsafe extern "C" fn tyrus_algorithm_dijkstra(
     path_result(dijkstra(&adjacency, start, end))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dijkstra_graph(
     graph: *const TyrusGraph,
     start: usize,
@@ -1656,7 +1688,7 @@ pub unsafe extern "C" fn tyrus_algorithm_dijkstra_graph(
     path_result(dijkstra(&adjacency, start, end))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_a_star(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1672,7 +1704,7 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star(
     path_result(a_star(&adjacency, start, end, h))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_a_star_graph(
     graph: *const TyrusGraph,
     start: usize,
@@ -1686,7 +1718,7 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star_graph(
     path_result(a_star(&adjacency, start, end, h))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dijkstra_info(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1695,29 +1727,33 @@ pub unsafe extern "C" fn tyrus_algorithm_dijkstra_info(
     end: usize,
     output: *mut TyrusDijkstraInfo,
 ) {
-    let adjacency = read_weighted_adjacency(
-        std::slice::from_raw_parts(adj_data, adj_length),
-        tuple_stride,
-    );
-    fill_dijkstra_info(output, dijkstra_info(&adjacency, start, end));
+    unsafe {
+        let adjacency = read_weighted_adjacency(
+            std::slice::from_raw_parts(adj_data, adj_length),
+            tuple_stride,
+        );
+        fill_dijkstra_info(output, dijkstra_info(&adjacency, start, end));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_dijkstra_info_graph(
     graph: *const TyrusGraph,
     start: usize,
     end: usize,
     output: *mut TyrusDijkstraInfo,
 ) {
-    let adjacency = graph_weighted_adjacency(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    fill_dijkstra_info(output, dijkstra_info(&adjacency, start, end));
+    unsafe {
+        let adjacency = graph_weighted_adjacency(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        fill_dijkstra_info(output, dijkstra_info(&adjacency, start, end));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_a_star_info(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1728,15 +1764,17 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star_info(
     h_length: usize,
     output: *mut TyrusAStarInfo,
 ) {
-    let adjacency = read_weighted_adjacency(
-        std::slice::from_raw_parts(adj_data, adj_length),
-        tuple_stride,
-    );
-    let heuristic = std::slice::from_raw_parts(h_data, h_length);
-    fill_a_star_info(output, a_star_info(&adjacency, start, end, heuristic));
+    unsafe {
+        let adjacency = read_weighted_adjacency(
+            std::slice::from_raw_parts(adj_data, adj_length),
+            tuple_stride,
+        );
+        let heuristic = std::slice::from_raw_parts(h_data, h_length);
+        fill_a_star_info(output, a_star_info(&adjacency, start, end, heuristic));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_a_star_info_graph(
     graph: *const TyrusGraph,
     start: usize,
@@ -1745,13 +1783,15 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star_info_graph(
     h_length: usize,
     output: *mut TyrusAStarInfo,
 ) {
-    let adjacency = graph_weighted_adjacency(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    let heuristic = std::slice::from_raw_parts(h_data, h_length);
-    fill_a_star_info(output, a_star_info(&adjacency, start, end, heuristic));
+    unsafe {
+        let adjacency = graph_weighted_adjacency(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        let heuristic = std::slice::from_raw_parts(h_data, h_length);
+        fill_a_star_info(output, a_star_info(&adjacency, start, end, heuristic));
+    }
 }
 
 fn path_result(found: Option<(Vec<usize>, i32)>) -> *mut PathResult {
@@ -1776,7 +1816,7 @@ fn path_result(found: Option<(Vec<usize>, i32)>) -> *mut PathResult {
 
 // ─── Negative-weight ABI ───
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bellman_ford(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1805,7 +1845,7 @@ pub unsafe extern "C" fn tyrus_algorithm_bellman_ford(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_graph(
     graph: *const TyrusGraph,
     start: usize,
@@ -1832,7 +1872,7 @@ pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_graph(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_spfa(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1861,7 +1901,7 @@ pub unsafe extern "C" fn tyrus_algorithm_spfa(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_spfa_graph(
     graph: *const TyrusGraph,
     start: usize,
@@ -1888,7 +1928,7 @@ pub unsafe extern "C" fn tyrus_algorithm_spfa_graph(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_info(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1896,28 +1936,32 @@ pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_info(
     start: usize,
     output: *mut TyrusBellmanFordInfo,
 ) {
-    let adjacency = read_weighted_adjacency(
-        std::slice::from_raw_parts(adj_data, adj_length),
-        tuple_stride,
-    );
-    fill_bellman_ford_info(output, bellman_ford_info(&adjacency, start));
+    unsafe {
+        let adjacency = read_weighted_adjacency(
+            std::slice::from_raw_parts(adj_data, adj_length),
+            tuple_stride,
+        );
+        fill_bellman_ford_info(output, bellman_ford_info(&adjacency, start));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_info_graph(
     graph: *const TyrusGraph,
     start: usize,
     output: *mut TyrusBellmanFordInfo,
 ) {
-    let adjacency = graph_weighted_adjacency(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    fill_bellman_ford_info(output, bellman_ford_info(&adjacency, start));
+    unsafe {
+        let adjacency = graph_weighted_adjacency(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        fill_bellman_ford_info(output, bellman_ford_info(&adjacency, start));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_spfa_info(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -1925,42 +1969,46 @@ pub unsafe extern "C" fn tyrus_algorithm_spfa_info(
     start: usize,
     output: *mut TyrusSpfaInfo,
 ) {
-    let adjacency = read_weighted_adjacency(
-        std::slice::from_raw_parts(adj_data, adj_length),
-        tuple_stride,
-    );
-    match spfa_info(&adjacency, start) {
-        Ok(study) => fill_spfa_info(output, study),
-        Err(NegativeCycle) => set_algorithm_error(
-            "ERR_ALGORITHM_NEGATIVE_CYCLE",
-            "negative-weight cycle detected",
-        ),
+    unsafe {
+        let adjacency = read_weighted_adjacency(
+            std::slice::from_raw_parts(adj_data, adj_length),
+            tuple_stride,
+        );
+        match spfa_info(&adjacency, start) {
+            Ok(study) => fill_spfa_info(output, study),
+            Err(NegativeCycle) => set_algorithm_error(
+                "ERR_ALGORITHM_NEGATIVE_CYCLE",
+                "negative-weight cycle detected",
+            ),
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_spfa_info_graph(
     graph: *const TyrusGraph,
     start: usize,
     output: *mut TyrusSpfaInfo,
 ) {
-    let adjacency = graph_weighted_adjacency(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    match spfa_info(&adjacency, start) {
-        Ok(study) => fill_spfa_info(output, study),
-        Err(NegativeCycle) => set_algorithm_error(
-            "ERR_ALGORITHM_NEGATIVE_CYCLE",
-            "negative-weight cycle detected",
-        ),
+    unsafe {
+        let adjacency = graph_weighted_adjacency(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        match spfa_info(&adjacency, start) {
+            Ok(study) => fill_spfa_info(output, study),
+            Err(NegativeCycle) => set_algorithm_error(
+                "ERR_ALGORITHM_NEGATIVE_CYCLE",
+                "negative-weight cycle detected",
+            ),
+        }
     }
 }
 
 // ─── All-pairs ABI ───
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall(
     matrix_data: *const TyrusArray,
     matrix_length: usize,
@@ -1972,7 +2020,7 @@ pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall(
     unsafe { fill_optional_matrix(output, &result) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
@@ -1983,7 +2031,7 @@ pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall_graph(
     unsafe { fill_optional_matrix(output, &result) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_johnson(
     adj_data: *const TyrusArray,
     adj_length: usize,
@@ -2004,7 +2052,7 @@ pub unsafe extern "C" fn tyrus_algorithm_johnson(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_johnson_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
@@ -2023,65 +2071,73 @@ pub unsafe extern "C" fn tyrus_algorithm_johnson_graph(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall_info(
     matrix_data: *const TyrusArray,
     matrix_length: usize,
     output: *mut TyrusFloydWarshallInfo,
 ) {
-    let matrix = read_weight_matrix(std::slice::from_raw_parts(matrix_data, matrix_length));
-    fill_floyd_warshall_info(output, floyd_warshall_info(&matrix));
+    unsafe {
+        let matrix = read_weight_matrix(std::slice::from_raw_parts(matrix_data, matrix_length));
+        fill_floyd_warshall_info(output, floyd_warshall_info(&matrix));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusFloydWarshallInfo,
 ) {
-    let matrix = graph_weight_matrix(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    fill_floyd_warshall_info(output, floyd_warshall_info(&matrix));
+    unsafe {
+        let matrix = graph_weight_matrix(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        fill_floyd_warshall_info(output, floyd_warshall_info(&matrix));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_johnson_info(
     adj_data: *const TyrusArray,
     adj_length: usize,
     tuple_stride: usize,
     output: *mut TyrusJohnsonInfo,
 ) {
-    let adjacency = read_weighted_adjacency(
-        std::slice::from_raw_parts(adj_data, adj_length),
-        tuple_stride,
-    );
-    match johnson_info(&adjacency) {
-        Ok(study) => fill_johnson_info(output, study),
-        Err(NegativeCycle) => set_algorithm_error(
-            "ERR_ALGORITHM_NEGATIVE_CYCLE",
-            "negative-weight cycle detected",
-        ),
+    unsafe {
+        let adjacency = read_weighted_adjacency(
+            std::slice::from_raw_parts(adj_data, adj_length),
+            tuple_stride,
+        );
+        match johnson_info(&adjacency) {
+            Ok(study) => fill_johnson_info(output, study),
+            Err(NegativeCycle) => set_algorithm_error(
+                "ERR_ALGORITHM_NEGATIVE_CYCLE",
+                "negative-weight cycle detected",
+            ),
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_johnson_info_graph(
     graph: *const TyrusGraph,
     output: *mut TyrusJohnsonInfo,
 ) {
-    let adjacency = graph_weighted_adjacency(
-        graph
-            .as_ref()
-            .expect("tyrus runtime error: null Graph handle"),
-    );
-    match johnson_info(&adjacency) {
-        Ok(study) => fill_johnson_info(output, study),
-        Err(NegativeCycle) => set_algorithm_error(
-            "ERR_ALGORITHM_NEGATIVE_CYCLE",
-            "negative-weight cycle detected",
-        ),
+    unsafe {
+        let adjacency = graph_weighted_adjacency(
+            graph
+                .as_ref()
+                .expect("tyrus runtime error: null Graph handle"),
+        );
+        match johnson_info(&adjacency) {
+            Ok(study) => fill_johnson_info(output, study),
+            Err(NegativeCycle) => set_algorithm_error(
+                "ERR_ALGORITHM_NEGATIVE_CYCLE",
+                "negative-weight cycle detected",
+            ),
+        }
     }
 }
 

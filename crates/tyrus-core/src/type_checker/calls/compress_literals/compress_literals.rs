@@ -51,7 +51,7 @@ impl TypeChecker {
         };
         if !(*lowest..=*highest).contains(&value) {
             self.error_at_with_help(
-                "E3304",
+                "E3312",
                 format!(
                     "compression level `{value}` is outside the range `{lowest}` to `{highest}` of `{enum_name}.{field}`"
                 ),

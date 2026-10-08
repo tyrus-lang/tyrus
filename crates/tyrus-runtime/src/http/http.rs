@@ -20,6 +20,7 @@ const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
 const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+static SIGNAL_SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
 #[derive(Clone)]
 pub(crate) struct RequestId(pub(crate) String);
 
@@ -121,6 +122,31 @@ impl ResponseObservation {
 struct ObservedBody {
     body: Body,
     observation: Option<ResponseObservation>,
+}
+
+struct InFlightBody {
+    body: Body,
+    _guard: crate::types::InFlightGuard,
+}
+
+impl AxumHttpBody for InFlightBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        Pin::new(&mut self.get_mut().body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
 }
 
 impl ObservedBody {
@@ -255,7 +281,7 @@ impl ResponseSlot {
     }
 
     unsafe fn take(&self) -> HttpResponse {
-        std::ptr::replace(self.response.get(), HttpResponse::empty())
+        unsafe { std::ptr::replace(self.response.get(), HttpResponse::empty()) }
     }
 }
 
@@ -837,7 +863,7 @@ fn set_http_error(code: &'static str, message: &'static str) {
     LAST_HTTP_ERROR.with(|slot| slot.set(Some((code, message))));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_http_clear_error() {
     LAST_HTTP_ERROR.with(|slot| slot.set(None));
 }
@@ -854,7 +880,7 @@ pub extern "C" fn tyrus_http_clear_error() {
 ///
 /// `out` must point at a writable, zeroed `HttpErrorTaken`, or be null (a null
 /// `out` still consumes the pending error, discarding it).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_take_error(out: *mut crate::abi::HttpErrorTaken) {
     LAST_HTTP_ERROR.with(|slot| {
         if let Some((code, message)) = slot.take() {
@@ -869,16 +895,18 @@ pub unsafe extern "C" fn tyrus_http_take_error(out: *mut crate::abi::HttpErrorTa
 }
 
 unsafe fn server_host(options: *const HttpServerOptions) -> Result<IpAddr, String> {
-    let Some(options) = options.as_ref() else {
-        return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    };
-    let Ok(host) = text(&options.host) else {
-        return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    };
-    if host.trim().is_empty() {
-        return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    unsafe {
+        let Some(options) = options.as_ref() else {
+            return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        };
+        let Ok(host) = text(&options.host) else {
+            return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        };
+        if host.trim().is_empty() {
+            return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        }
+        host.trim().parse().map_err(|_| host)
     }
-    host.trim().parse().map_err(|_| host)
 }
 
 fn bind_failure_message(kind: std::io::ErrorKind) -> &'static str {
@@ -916,98 +944,100 @@ pub(crate) unsafe fn apply_server_options(
     router: &HttpRouter,
     options: *const HttpServerOptions,
 ) -> i32 {
-    let Some(options) = options.as_ref() else {
-        return match crate::http_dev_tls::development_acceptor() {
-            Ok(Some(tls)) => {
-                let mut config = match router.config.write() {
-                    Ok(config) => config,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                config.tls = Some(tls);
-                0
-            }
-            Ok(None) => 0,
-            Err(message) => {
-                set_http_error("ERR_HTTP_TLS", message);
-                -1
-            }
+    unsafe {
+        let Some(options) = options.as_ref() else {
+            return match crate::http_dev_tls::development_acceptor() {
+                Ok(Some(tls)) => {
+                    let mut config = match router.config.write() {
+                        Ok(config) => config,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    config.tls = Some(tls);
+                    0
+                }
+                Ok(None) => 0,
+                Err(message) => {
+                    set_http_error("ERR_HTTP_TLS", message);
+                    -1
+                }
+            };
         };
-    };
-    let request_timeout = match options.request_timeout_millis {
-        millis if millis > 0 => Some(Duration::from_millis(millis as u64)),
-        0 => {
-            set_http_error(
-                "ERR_HTTP_LISTEN",
-                "`requestTimeout` must be greater than zero",
-            );
-            return -1;
-        }
-        _ => None,
-    };
-    let concurrency = match options.max_concurrent_requests {
-        limit if limit > 0 => {
-            let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-            Some(std::sync::Arc::new(tokio::sync::Semaphore::new(limit)))
-        }
-        0 => {
-            set_http_error(
-                "ERR_HTTP_LISTEN",
-                "`maxConcurrentRequests` must be greater than zero",
-            );
-            return -1;
-        }
-        _ => None,
-    };
-    let max_connections = match options.max_connections {
-        limit if limit > 0 => {
-            let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-            Some(std::sync::Arc::new(tokio::sync::Semaphore::new(limit)))
-        }
-        0 => {
-            set_http_error(
-                "ERR_HTTP_LISTEN",
-                "`maxConnections` must be greater than zero",
-            );
-            return -1;
-        }
-        _ => None,
-    };
-    let keep_alive = options.keep_alive != 0;
-    let tls = match unsafe { server_tls(options) } {
-        Ok(Some(tls)) => Some(tls),
-        Ok(None) => match crate::http_dev_tls::development_acceptor() {
-            Ok(tls) => tls,
+        let request_timeout = match options.request_timeout_millis {
+            millis if millis > 0 => Some(Duration::from_millis(millis as u64)),
+            0 => {
+                set_http_error(
+                    "ERR_HTTP_LISTEN",
+                    "`requestTimeout` must be greater than zero",
+                );
+                return -1;
+            }
+            _ => None,
+        };
+        let concurrency = match options.max_concurrent_requests {
+            limit if limit > 0 => {
+                let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+                Some(std::sync::Arc::new(tokio::sync::Semaphore::new(limit)))
+            }
+            0 => {
+                set_http_error(
+                    "ERR_HTTP_LISTEN",
+                    "`maxConcurrentRequests` must be greater than zero",
+                );
+                return -1;
+            }
+            _ => None,
+        };
+        let max_connections = match options.max_connections {
+            limit if limit > 0 => {
+                let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+                Some(std::sync::Arc::new(tokio::sync::Semaphore::new(limit)))
+            }
+            0 => {
+                set_http_error(
+                    "ERR_HTTP_LISTEN",
+                    "`maxConnections` must be greater than zero",
+                );
+                return -1;
+            }
+            _ => None,
+        };
+        let keep_alive = options.keep_alive != 0;
+        let tls = match { server_tls(options) } {
+            Ok(Some(tls)) => Some(tls),
+            Ok(None) => match crate::http_dev_tls::development_acceptor() {
+                Ok(tls) => tls,
+                Err(message) => {
+                    set_http_error("ERR_HTTP_TLS", message);
+                    return -1;
+                }
+            },
             Err(message) => {
                 set_http_error("ERR_HTTP_TLS", message);
                 return -1;
             }
-        },
-        Err(message) => {
-            set_http_error("ERR_HTTP_TLS", message);
-            return -1;
+        };
+        let mut config = match router.config.write() {
+            Ok(config) => config,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        config.request_timeout = request_timeout;
+        config.concurrency = concurrency;
+        config.max_connections = max_connections;
+        config.keep_alive = keep_alive;
+        config.logger = options.logger == 1;
+        config.tls = tls;
+        if let Ok(millis) = u64::try_from(options.header_timeout_millis) {
+            if millis > 0 {
+                config.header_read_timeout = Duration::from_millis(millis);
+            }
         }
-    };
-    let mut config = match router.config.write() {
-        Ok(config) => config,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    config.request_timeout = request_timeout;
-    config.concurrency = concurrency;
-    config.max_connections = max_connections;
-    config.keep_alive = keep_alive;
-    config.logger = options.logger == 1;
-    config.tls = tls;
-    if let Ok(millis) = u64::try_from(options.header_timeout_millis) {
-        if millis > 0 {
-            config.header_read_timeout = Duration::from_millis(millis);
+        if let Ok(bytes) = usize::try_from(options.max_header_bytes) {
+            if bytes > 0 {
+                config.max_header_bytes = bytes.max(MIN_MAX_HEADER_BYTES);
+            }
         }
+        0
     }
-    if let Ok(bytes) = usize::try_from(options.max_header_bytes) {
-        if bytes > 0 {
-            config.max_header_bytes = bytes.max(MIN_MAX_HEADER_BYTES);
-        }
-    }
-    0
 }
 
 async fn acquire_permit(
@@ -1300,14 +1330,13 @@ async fn invoke_with_timeout(
     request: Request,
 ) -> Response<Body> {
     let is_head = request.method() == Method::HEAD;
-    let (limit, in_flight) = match config.read() {
-        Ok(config) => (config.request_timeout, Arc::clone(&config.in_flight)),
+    let limit = match config.read() {
+        Ok(config) => config.request_timeout,
         Err(poisoned) => {
             let config = poisoned.into_inner();
-            (config.request_timeout, Arc::clone(&config.in_flight))
+            config.request_timeout
         }
     };
-    let _counted = in_flight.enter();
     let running = invoke(
         handler,
         route_params,
@@ -2136,8 +2165,8 @@ fn reply_header_key(response: *const HttpResponse) -> usize {
     response as usize
 }
 
-fn reply_headers_lock(
-) -> std::sync::MutexGuard<'static, HashMap<usize, Vec<(HeaderName, HeaderValue)>>> {
+fn reply_headers_lock()
+-> std::sync::MutexGuard<'static, HashMap<usize, Vec<(HeaderName, HeaderValue)>>> {
     match REPLY_HEADERS.lock() {
         Ok(headers) => headers,
         Err(poisoned) => poisoned.into_inner(),
@@ -2175,7 +2204,7 @@ fn http_status_forbids_body(status: StatusCode) -> bool {
         )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     Box::into_raw(Box::new(HttpRouter {
         router: Router::new(),
@@ -2186,37 +2215,43 @@ pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
-    if !router.is_null() {
-        drop(Box::from_raw(router));
+    unsafe {
+        if !router.is_null() {
+            drop(Box::from_raw(router));
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_on_response(
     router: *mut HttpRouter,
     hook: Option<HttpResponseHook>,
 ) -> i32 {
-    let (Some(router), Some(hook)) = (router.as_mut(), hook) else {
-        return -1;
-    };
-    let mut hooks = match router.response_hooks.lock() {
-        Ok(hooks) => hooks,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    hooks.push(hook);
-    0
+    unsafe {
+        let (Some(router), Some(hook)) = (router.as_mut(), hook) else {
+            return -1;
+        };
+        let mut hooks = match router.response_hooks.lock() {
+            Ok(hooks) => hooks,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        hooks.push(hook);
+        0
+    }
 }
 
 unsafe fn collect_pre_handlers(
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
 ) -> Vec<HttpPreHandler> {
-    if pre_handlers.is_null() || pre_handlers_len == 0 {
-        return Vec::new();
+    unsafe {
+        if pre_handlers.is_null() || pre_handlers_len == 0 {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(pre_handlers, pre_handlers_len).to_vec()
     }
-    std::slice::from_raw_parts(pre_handlers, pre_handlers_len).to_vec()
 }
 
 const ROUTE_EXPECTS_JSON_BODY: i64 = 1;
@@ -2241,101 +2276,104 @@ unsafe fn add_route(
     pre_handlers_len: usize,
     method: Method,
 ) -> i32 {
-    let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(&path)) else {
-        return -1;
-    };
-    if !path.starts_with('/') {
-        eprintln!("error: HTTP route `{path}` must start with `/`");
-        return -1;
-    }
-    const KNOWN_ROUTE_FLAGS: i64 =
-        ROUTE_EXPECTS_JSON_BODY | ROUTE_EXPECTS_MULTIPART_BODY | ROUTE_EXPECTS_STREAM_BODY;
-    if route_flags & !KNOWN_ROUTE_FLAGS != 0 {
-        eprintln!(
-            "error: HTTP route `{path}` was registered with unknown body flags `{route_flags}`"
-        );
-        return -1;
-    }
-    let route_params = std::sync::Arc::new(RouteParams::parse(&path));
-    let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0).then(|| {
-        RateLimiter::new_with_ban(
-            rate_limit_max,
-            rate_limit_window_millis,
-            rate_limit_global_max,
-            rate_limit_ban,
-            rate_limit_ban_window_millis,
-        )
-    });
-    let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
-    let config = Arc::clone(&router.config);
-    let query_route_params = route_params.clone();
-    let query_rate_limiter = rate_limiter.clone();
-    let query_pre_handlers = pre_handlers.clone();
-    let query_config = Arc::clone(&config);
-    let service = move |request| {
-        invoke_with_timeout(
-            handler,
-            route_params.clone(),
-            body_limit,
-            route_flags,
-            rate_limiter.clone(),
-            pre_handlers.clone(),
-            Arc::clone(&config),
-            request,
-        )
-    };
-    let current = std::mem::take(&mut router.router);
-    let axum_path = axum_route_path(&path);
-    router.router = if is_query_method(&method) {
-        current.route(
-            &axum_path,
-            MethodRouter::new().fallback(move |request: Request| {
-                let route_params = query_route_params.clone();
-                let rate_limiter = query_rate_limiter.clone();
-                let pre_handlers = query_pre_handlers.clone();
-                let config = Arc::clone(&query_config);
-                async move {
-                    if is_query_method(request.method()) {
-                        invoke_with_timeout(
-                            handler,
-                            route_params,
-                            body_limit,
-                            route_flags,
-                            rate_limiter,
-                            pre_handlers,
-                            config,
-                            request,
-                        )
-                        .await
-                    } else {
-                        Response::builder()
-                            .status(StatusCode::METHOD_NOT_ALLOWED)
-                            .body(Body::empty())
-                            .expect("valid empty method-not-allowed response")
-                    }
-                }
-            }),
-        )
-    } else {
-        match method {
-            Method::GET => current.route(&axum_path, get(service)),
-            Method::POST => current.route(&axum_path, post(service)),
-            Method::PUT => current.route(&axum_path, put(service)),
-            Method::PATCH => current.route(&axum_path, patch(service)),
-            Method::DELETE => current.route(&axum_path, delete(service)),
-            Method::HEAD => current.route(&axum_path, head(service)),
-            Method::OPTIONS => current.route(&axum_path, options(service)),
-            Method::CONNECT => current.route(&axum_path, connect(service)),
-            Method::TRACE => current.route(&axum_path, trace(service)),
-            _ => return -1,
+    unsafe {
+        let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(&path))
+        else {
+            return -1;
+        };
+        if !path.starts_with('/') {
+            eprintln!("error: HTTP route `{path}` must start with `/`");
+            return -1;
         }
-    };
-    0
+        const KNOWN_ROUTE_FLAGS: i64 =
+            ROUTE_EXPECTS_JSON_BODY | ROUTE_EXPECTS_MULTIPART_BODY | ROUTE_EXPECTS_STREAM_BODY;
+        if route_flags & !KNOWN_ROUTE_FLAGS != 0 {
+            eprintln!(
+                "error: HTTP route `{path}` was registered with unknown body flags `{route_flags}`"
+            );
+            return -1;
+        }
+        let route_params = std::sync::Arc::new(RouteParams::parse(&path));
+        let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0).then(|| {
+            RateLimiter::new_with_ban(
+                rate_limit_max,
+                rate_limit_window_millis,
+                rate_limit_global_max,
+                rate_limit_ban,
+                rate_limit_ban_window_millis,
+            )
+        });
+        let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
+        let config = Arc::clone(&router.config);
+        let query_route_params = route_params.clone();
+        let query_rate_limiter = rate_limiter.clone();
+        let query_pre_handlers = pre_handlers.clone();
+        let query_config = Arc::clone(&config);
+        let service = move |request| {
+            invoke_with_timeout(
+                handler,
+                route_params.clone(),
+                body_limit,
+                route_flags,
+                rate_limiter.clone(),
+                pre_handlers.clone(),
+                Arc::clone(&config),
+                request,
+            )
+        };
+        let current = std::mem::take(&mut router.router);
+        let axum_path = axum_route_path(&path);
+        router.router = if is_query_method(&method) {
+            current.route(
+                &axum_path,
+                MethodRouter::new().fallback(move |request: Request| {
+                    let route_params = query_route_params.clone();
+                    let rate_limiter = query_rate_limiter.clone();
+                    let pre_handlers = query_pre_handlers.clone();
+                    let config = Arc::clone(&query_config);
+                    async move {
+                        if is_query_method(request.method()) {
+                            invoke_with_timeout(
+                                handler,
+                                route_params,
+                                body_limit,
+                                route_flags,
+                                rate_limiter,
+                                pre_handlers,
+                                config,
+                                request,
+                            )
+                            .await
+                        } else {
+                            Response::builder()
+                                .status(StatusCode::METHOD_NOT_ALLOWED)
+                                .body(Body::empty())
+                                .expect("valid empty method-not-allowed response")
+                        }
+                    }
+                }),
+            )
+        } else {
+            match method {
+                Method::GET => current.route(&axum_path, get(service)),
+                Method::POST => current.route(&axum_path, post(service)),
+                Method::PUT => current.route(&axum_path, put(service)),
+                Method::PATCH => current.route(&axum_path, patch(service)),
+                Method::DELETE => current.route(&axum_path, delete(service)),
+                Method::HEAD => current.route(&axum_path, head(service)),
+                Method::OPTIONS => current.route(&axum_path, options(service)),
+                Method::CONNECT => current.route(&axum_path, connect(service)),
+                Method::TRACE => current.route(&axum_path, trace(service)),
+                _ => return -1,
+            }
+        };
+        0
+    }
 }
 
 macro_rules! route_function {
-    ($name:ident, $method:expr) => {
-        #[no_mangle]
+    ($name:ident, $method:expr_2021) => {
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(
             router: *mut HttpRouter,
             path: TyrusString,
@@ -2350,21 +2388,23 @@ macro_rules! route_function {
             pre_handlers: *const HttpPreHandler,
             pre_handlers_len: usize,
         ) -> i32 {
-            add_route(
-                router,
-                path,
-                handler,
-                body_limit,
-                rate_limit_max,
-                rate_limit_window_millis,
-                rate_limit_global_max,
-                rate_limit_ban,
-                rate_limit_ban_window_millis,
-                route_flags,
-                pre_handlers,
-                pre_handlers_len,
-                $method,
-            )
+            unsafe {
+                add_route(
+                    router,
+                    path,
+                    handler,
+                    body_limit,
+                    rate_limit_max,
+                    rate_limit_window_millis,
+                    rate_limit_global_max,
+                    rate_limit_ban,
+                    rate_limit_ban_window_millis,
+                    route_flags,
+                    pre_handlers,
+                    pre_handlers_len,
+                    $method,
+                )
+            }
         }
     };
 }
@@ -2380,7 +2420,7 @@ route_function!(tyrus_http_router_connect, Method::CONNECT);
 route_function!(tyrus_http_router_query, query_method());
 route_function!(tyrus_http_router_trace, Method::TRACE);
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_rate_limit(
     router: *mut HttpRouter,
     max: i64,
@@ -2389,144 +2429,152 @@ pub unsafe extern "C" fn tyrus_http_router_rate_limit(
     ban: i64,
     ban_window_millis: i64,
 ) -> i32 {
-    let Some(router) = router.as_mut() else {
-        return -1;
-    };
-    if max <= 0
-        || window_millis <= 0
-        || global_max == 0
-        || global_max < -1
-        || ban < -1
-        || (ban >= 0 && ban_window_millis != -1 && ban_window_millis <= 0)
-    {
-        return -1;
+    unsafe {
+        let Some(router) = router.as_mut() else {
+            return -1;
+        };
+        if max <= 0
+            || window_millis <= 0
+            || global_max == 0
+            || global_max < -1
+            || ban < -1
+            || (ban >= 0 && ban_window_millis != -1 && ban_window_millis <= 0)
+        {
+            return -1;
+        }
+        let mut config = match router.config.write() {
+            Ok(config) => config,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        config.rate_limit = Some(RateLimiter::new_with_ban(
+            max,
+            window_millis,
+            global_max,
+            ban,
+            ban_window_millis,
+        ));
+        0
     }
-    let mut config = match router.config.write() {
-        Ok(config) => config,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    config.rate_limit = Some(RateLimiter::new_with_ban(
-        max,
-        window_millis,
-        global_max,
-        ban,
-        ban_window_millis,
-    ));
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
     router: *mut HttpRouter,
     proxies: *const TyrusStringArray,
     identity_header: *const TyrusString,
 ) -> i32 {
-    let (Some(router), Some(proxies)) = (router.as_mut(), proxies.as_ref()) else {
-        return -1;
-    };
-    let length = proxies.length;
-    if length > proxies.capacity || (length > 0 && proxies.data.is_null()) {
-        eprintln!("error: trustedProxies array has an invalid native layout");
-        return -1;
-    }
-    let values = if length == 0 {
-        &[][..]
-    } else {
-        std::slice::from_raw_parts(proxies.data, length)
-    };
-    let mut parsed = Vec::with_capacity(values.len());
-    for value in values {
-        let Ok(value) = text(value) else {
-            eprintln!("error: trustedProxies contains invalid UTF-8");
+    unsafe {
+        let (Some(router), Some(proxies)) = (router.as_mut(), proxies.as_ref()) else {
             return -1;
         };
-        let Some(proxy) = TrustedProxy::parse(&value) else {
-            eprintln!(
-                "error: `{value}` is not a valid trusted proxy; use an address like `10.0.0.1` or a network like `10.0.0.0/8`"
-            );
+        let length = proxies.length;
+        if length > proxies.capacity || (length > 0 && proxies.data.is_null()) {
+            eprintln!("error: trustedProxies array has an invalid native layout");
             return -1;
+        }
+        let values = if length == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(proxies.data, length)
         };
-        parsed.push(proxy);
-    }
-    let identity_header = match identity_header.as_ref() {
-        None => None,
-        Some(value) if value.is_null() => None,
-        Some(value) => {
+        let mut parsed = Vec::with_capacity(values.len());
+        for value in values {
             let Ok(value) = text(value) else {
-                eprintln!("error: trustedProxies identity header contains invalid UTF-8");
+                eprintln!("error: trustedProxies contains invalid UTF-8");
                 return -1;
             };
-            if axum::http::header::HeaderName::from_bytes(value.as_bytes()).is_err() {
-                eprintln!("error: `{value}` is not a valid HTTP header name");
+            let Some(proxy) = TrustedProxy::parse(&value) else {
+                eprintln!(
+                    "error: `{value}` is not a valid trusted proxy; use an address like `10.0.0.1` or a network like `10.0.0.0/8`"
+                );
                 return -1;
+            };
+            parsed.push(proxy);
+        }
+        let identity_header = match identity_header.as_ref() {
+            None => None,
+            Some(value) if value.is_null() => None,
+            Some(value) => {
+                let Ok(value) = text(value) else {
+                    eprintln!("error: trustedProxies identity header contains invalid UTF-8");
+                    return -1;
+                };
+                if axum::http::header::HeaderName::from_bytes(value.as_bytes()).is_err() {
+                    eprintln!("error: `{value}` is not a valid HTTP header name");
+                    return -1;
+                }
+                Some(value.to_ascii_lowercase())
             }
-            Some(value.to_ascii_lowercase())
+        };
+        match router.config.write() {
+            Ok(mut config) => {
+                config.trusted_proxies = parsed;
+                config.trusted_proxy_identity_header = identity_header;
+            }
+            Err(poisoned) => {
+                let mut config = poisoned.into_inner();
+                config.trusted_proxies = parsed;
+                config.trusted_proxy_identity_header = identity_header;
+            }
         }
-    };
-    match router.config.write() {
-        Ok(mut config) => {
-            config.trusted_proxies = parsed;
-            config.trusted_proxy_identity_header = identity_header;
-        }
-        Err(poisoned) => {
-            let mut config = poisoned.into_inner();
-            config.trusted_proxies = parsed;
-            config.trusted_proxy_identity_header = identity_header;
-        }
+        0
     }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_csrf(
     router: *mut HttpRouter,
     options: *const CsrfOptions,
 ) -> i32 {
-    let (Some(router), Some(options)) = (router.as_mut(), options.as_ref()) else {
-        return -1;
-    };
-    let (Ok(cookie), Ok(header)) = (text(&options.cookie), text(&options.header)) else {
-        return -1;
-    };
-    let Ok(header) = axum::http::HeaderName::from_bytes(header.as_bytes()) else {
-        return -1;
-    };
-    if !valid_cookie_name(&cookie) {
-        return -1;
+    unsafe {
+        let (Some(router), Some(options)) = (router.as_mut(), options.as_ref()) else {
+            return -1;
+        };
+        let (Ok(cookie), Ok(header)) = (text(&options.cookie), text(&options.header)) else {
+            return -1;
+        };
+        let Ok(header) = axum::http::HeaderName::from_bytes(header.as_bytes()) else {
+            return -1;
+        };
+        if !valid_cookie_name(&cookie) {
+            return -1;
+        }
+        match router.config.write() {
+            Ok(mut config) => config.csrf = Some(CsrfConfig { cookie, header }),
+            Err(poisoned) => poisoned.into_inner().csrf = Some(CsrfConfig { cookie, header }),
+        }
+        0
     }
-    match router.config.write() {
-        Ok(mut config) => config.csrf = Some(CsrfConfig { cookie, header }),
-        Err(poisoned) => poisoned.into_inner().csrf = Some(CsrfConfig { cookie, header }),
-    }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_fallback(
     router: *mut HttpRouter,
     handler: Option<HttpHandler>,
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
 ) -> i32 {
-    let (Some(router), Some(handler)) = (router.as_mut(), handler) else {
-        return -1;
-    };
-    let current = std::mem::take(&mut router.router);
-    let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
-    let config = Arc::clone(&router.config);
-    router.router = current.fallback(move |request| {
-        invoke_with_timeout(
-            handler,
-            std::sync::Arc::new(RouteParams::default()),
-            -1,
-            0,
-            None,
-            pre_handlers.clone(),
-            Arc::clone(&config),
-            request,
-        )
-    });
-    0
+    unsafe {
+        let (Some(router), Some(handler)) = (router.as_mut(), handler) else {
+            return -1;
+        };
+        let current = std::mem::take(&mut router.router);
+        let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
+        let config = Arc::clone(&router.config);
+        router.router = current.fallback(move |request| {
+            invoke_with_timeout(
+                handler,
+                std::sync::Arc::new(RouteParams::default()),
+                -1,
+                0,
+                None,
+                pre_handlers.clone(),
+                Arc::clone(&config),
+                request,
+            )
+        });
+        0
+    }
 }
 
 pub struct TyrusHttpServer {
@@ -2599,11 +2647,13 @@ async fn serve_http_connection(
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     settings: ConnectionSettings,
+    in_flight: Arc<crate::types::InFlight>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
     mut hard_stop: tokio::sync::watch::Receiver<bool>,
 ) {
     let _permit = permit;
-    let connection = serve_one_http_connection(app, response_hooks, stream, peer, settings);
+    let connection =
+        serve_one_http_connection(app, response_hooks, stream, peer, settings, in_flight);
     tokio::select! {
         () = connection => {}
         _ = hard_stop.changed() => {}
@@ -2616,6 +2666,7 @@ async fn serve_one_http_connection(
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     settings: ConnectionSettings,
+    in_flight: Arc<crate::types::InFlight>,
 ) {
     match settings.tls.clone() {
         Some(acceptor) => {
@@ -2624,9 +2675,9 @@ async fn serve_one_http_connection(
             let Ok(Ok(stream)) = handshake.await else {
                 return;
             };
-            serve_http_io(app, response_hooks, stream, peer, settings).await;
+            serve_http_io(app, response_hooks, stream, peer, settings, in_flight).await;
         }
-        None => serve_http_io(app, response_hooks, stream, peer, settings).await,
+        None => serve_http_io(app, response_hooks, stream, peer, settings, in_flight).await,
     }
 }
 
@@ -2636,11 +2687,13 @@ async fn serve_http_io<I>(
     io: I,
     peer: SocketAddr,
     settings: ConnectionSettings,
+    in_flight: Arc<crate::types::InFlight>,
 ) where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let logger = settings.logger;
     let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
+        let counted = Arc::clone(&in_flight).enter();
         let request_id = next_request_id();
         let observe = should_observe_response(logger, &response_hooks);
         let observation = observe.then(|| {
@@ -2659,6 +2712,14 @@ async fn serve_http_io<I>(
         let app = app.clone();
         async move {
             let response = tower::Service::call(&mut app.clone(), request).await?;
+            let (parts, body) = response.into_parts();
+            let response = Response::from_parts(
+                parts,
+                Body::new(InFlightBody {
+                    body,
+                    _guard: counted,
+                }),
+            );
             let response = match observation {
                 Some((started, method, path, hooks)) => observe_response(
                     response,
@@ -2735,6 +2796,7 @@ unsafe fn spawn_http_server(
     let (stopped_tx, _) = tokio::sync::watch::channel(false);
     let (hard_stop_tx, hard_stop_rx) = tokio::sync::watch::channel(false);
     let stopped_for_task = stopped_tx.clone();
+    let server_in_flight = Arc::clone(&in_flight);
     let task = executor().spawn(async move {
         let listener = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => listener,
@@ -2794,6 +2856,7 @@ unsafe fn spawn_http_server(
                 stream,
                 peer,
                 settings.clone(),
+                Arc::clone(&in_flight),
                 permit,
                 hard_stop_rx.clone(),
             ));
@@ -2809,7 +2872,7 @@ unsafe fn spawn_http_server(
         _task: task,
         hard_stop: hard_stop_tx,
         shutdown_timeout,
-        in_flight,
+        in_flight: server_in_flight,
         websocket_going_away,
         port: address.port(),
     });
@@ -2825,25 +2888,7 @@ unsafe fn server_shutdown_timeout(options: *const HttpServerOptions) -> Option<D
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_start(
-    router: *mut HttpRouter,
-    port: i32,
-    options: *const HttpServerOptions,
-) -> *const TyrusHttpServer {
-    let Some(router) = (unsafe { router.as_ref() }) else {
-        set_http_error("ERR_HTTP_LISTEN", "the router was not created");
-        return std::ptr::null();
-    };
-    let Some((listener, address)) = (unsafe { bind_http_server(router, port, options) }) else {
-        return std::ptr::null();
-    };
-    let shutdown_timeout = unsafe { server_shutdown_timeout(options) };
-    let server = unsafe { spawn_http_server(router, listener, address, shutdown_timeout, None) };
-    Arc::into_raw(server)
-}
-
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_server_port(server: *const TyrusHttpServer) -> i32 {
     let Some(server) = (unsafe { server.as_ref() }) else {
         return -1;
@@ -2851,7 +2896,7 @@ pub unsafe extern "C" fn tyrus_http_server_port(server: *const TyrusHttpServer) 
     i32::from(server.port)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_server_retain(
     server: *const TyrusHttpServer,
 ) -> *const TyrusHttpServer {
@@ -2861,38 +2906,11 @@ pub unsafe extern "C" fn tyrus_http_server_retain(
     server
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_server_free(server: *const TyrusHttpServer) {
     if !server.is_null() {
         drop(unsafe { Arc::from_raw(server) });
     }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_server_closed(
-    server: *const TyrusHttpServer,
-) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
-    unsafe { crate::tyrus_promise_retain(promise) };
-    let owner = crate::executor::PromiseTaskOwner {
-        promise: promise as usize,
-    };
-    let Some(handle) = (unsafe { server.as_ref() }) else {
-        unsafe {
-            owner.reject_structured("ERR_HTTP_SHUTDOWN", "the server handle was not created");
-        };
-        return promise;
-    };
-    let mut stopped = handle.stopped.subscribe();
-    executor().spawn(async move {
-        while !*stopped.borrow_and_update() {
-            if stopped.changed().await.is_err() {
-                break;
-            }
-        }
-        unsafe { owner.fulfill_void() };
-    });
-    promise
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2903,7 +2921,7 @@ enum CloseOutcome {
 
 fn begin_close(
     handle: &TyrusHttpServer,
-) -> impl std::future::Future<Output = CloseOutcome> + Send + 'static {
+) -> impl std::future::Future<Output = CloseOutcome> + Send + 'static + use<> {
     let signal = match handle.shutdown.lock() {
         Ok(mut slot) => slot.take(),
         Err(poisoned) => poisoned.into_inner().take(),
@@ -2941,10 +2959,8 @@ fn begin_close(
     }
 }
 
-static RUNNING_SERVERS: LazyLock<Mutex<Vec<std::sync::Weak<TyrusHttpServer>>>> =
+static RUNNING_SERVERS: LazyLock<Mutex<Vec<Arc<TyrusHttpServer>>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
-
-static SHUTTING_DOWN_ON_SIGNAL: AtomicBool = AtomicBool::new(false);
 
 fn register_for_shutdown_signals(server: &Arc<TyrusHttpServer>) {
     {
@@ -2952,8 +2968,8 @@ fn register_for_shutdown_signals(server: &Arc<TyrusHttpServer>) {
             Ok(servers) => servers,
             Err(poisoned) => poisoned.into_inner(),
         };
-        servers.retain(|server| server.strong_count() > 0);
-        servers.push(Arc::downgrade(server));
+        servers.retain(|server| !*server.stopped.borrow());
+        servers.push(Arc::clone(server));
     }
     static WATCHER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     WATCHER.get_or_init(|| {
@@ -2968,6 +2984,27 @@ fn exit_now(code: i32) -> ! {
     std::process::exit(code)
 }
 
+pub(crate) fn wait_for_servers() {
+    loop {
+        if SIGNAL_SHUTDOWN_STARTED.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+        let running = {
+            let mut servers = match RUNNING_SERVERS.lock() {
+                Ok(servers) => servers,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            servers.retain(|server| !*server.stopped.borrow());
+            !servers.is_empty()
+        };
+        if !running {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 async fn shut_down_on_signal<F>(name: &str, second: F)
 where
     F: std::future::Future<Output = i32>,
@@ -2977,15 +3014,11 @@ where
             Ok(servers) => servers,
             Err(poisoned) => poisoned.into_inner(),
         };
-        servers
-            .iter()
-            .filter_map(std::sync::Weak::upgrade)
-            .collect()
+        servers.clone()
     };
     if servers.is_empty() {
         exit_now(if name == "SIGTERM" { 143 } else { 130 });
     }
-    SHUTTING_DOWN_ON_SIGNAL.store(true, Ordering::Release);
     eprintln!("Received {name}, shutting down");
     let closing: Vec<_> = servers.iter().map(|server| begin_close(server)).collect();
     drop(servers);
@@ -3000,7 +3033,7 @@ where
 
 #[cfg(unix)]
 async fn watch_shutdown_signals() {
-    use tokio::signal::unix::{signal, SignalKind};
+    use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut interrupt), Ok(mut terminate)) = (
         signal(SignalKind::interrupt()),
         signal(SignalKind::terminate()),
@@ -3011,6 +3044,7 @@ async fn watch_shutdown_signals() {
         _ = interrupt.recv() => "SIGINT",
         _ = terminate.recv() => "SIGTERM",
     };
+    SIGNAL_SHUTDOWN_STARTED.store(true, Ordering::Release);
     let second = async move {
         tokio::select! {
             _ = interrupt.recv() => 130,
@@ -3025,6 +3059,7 @@ async fn watch_shutdown_signals() {
     if tokio::signal::ctrl_c().await.is_err() {
         return;
     }
+    SIGNAL_SHUTDOWN_STARTED.store(true, Ordering::Release);
     let second = async {
         let _ = tokio::signal::ctrl_c().await;
         130
@@ -3032,7 +3067,7 @@ async fn watch_shutdown_signals() {
     shut_down_on_signal("Ctrl+C", second).await;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_server_close(
     server: *const TyrusHttpServer,
 ) -> *mut TyrusPromise {
@@ -3060,45 +3095,23 @@ pub unsafe extern "C" fn tyrus_http_server_close(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_listen(
     router: *mut HttpRouter,
     port: i32,
     options: *const HttpServerOptions,
-) -> i32 {
+) -> *const TyrusHttpServer {
+    LAST_HTTP_ERROR.with(|slot| slot.set(None));
     let Some(router) = (unsafe { router.as_ref() }) else {
         set_http_error("ERR_HTTP_LISTEN", "the router was not created");
-        return -1;
+        return std::ptr::null();
     };
     let Some((listener, address)) = (unsafe { bind_http_server(router, port, options) }) else {
-        return -1;
+        return std::ptr::null();
     };
-    let scheme = match router.config.read() {
-        Ok(config) => config.tls.is_some(),
-        Err(poisoned) => poisoned.into_inner().tls.is_some(),
-    };
-    let scheme = if scheme { "https" } else { "http" };
-    eprintln!("Server started at {scheme}://{address}");
     let shutdown_timeout = unsafe { server_shutdown_timeout(options) };
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    let server =
-        unsafe { spawn_http_server(router, listener, address, shutdown_timeout, Some(stop_tx)) };
-    let _ = stop_rx.recv();
-    while SHUTTING_DOWN_ON_SIGNAL.load(Ordering::Acquire) {
-        std::thread::park_timeout(Duration::from_millis(200));
-    }
-    drop(server);
-    let failed = LAST_HTTP_ERROR.with(|slot| {
-        let pending = slot.take();
-        let failed = pending.is_some();
-        slot.set(pending);
-        failed
-    });
-    if failed {
-        -1
-    } else {
-        0
-    }
+    let server = unsafe { spawn_http_server(router, listener, address, shutdown_timeout, None) };
+    Arc::into_raw(server)
 }
 
 /// Allocates the optional `content_type` box the response ABI expects.
@@ -3108,177 +3121,96 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
 /// with libc's: it happens to work while the global allocator is the system
 /// one, and is undefined behaviour the moment it is not.
 unsafe fn alloc_content_type(value: &'static str) -> *const TyrusString {
-    let storage = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
-    if storage.is_null() {
-        return std::ptr::null();
+    unsafe {
+        let storage = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+        if storage.is_null() {
+            return std::ptr::null();
+        }
+        storage.write(TyrusString::literal(value));
+        storage
     }
-    storage.write(TyrusString::literal(value));
-    storage
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_set_response_error(
     response: *mut HttpResponse,
     status: i32,
     message: TyrusString,
 ) {
-    let Some(response) = response.as_mut() else {
-        return;
-    };
-    let message = text(&message).unwrap_or_else(|()| "response validation failed".to_string());
-    let issues = crate::validation::take_validation_issues();
-    if issues.is_empty() {
-        eprintln!("error: HTTP response does not match its declared schema: {message}");
-    } else {
-        eprintln!("error: HTTP response does not match its declared schema: {message}");
-        for (field, validator, detail) in &issues {
-            eprintln!("  field `{field}` failed `{validator}`: {detail}");
-        }
-    }
-    let body = http_error_json(status, "internal_server_error", "Internal server error");
-    response.status = status;
-    response.body = HttpBody::empty_text();
     unsafe {
-        *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
-            crate::strings::alloc_string(&body);
+        let Some(response) = response.as_mut() else {
+            return;
+        };
+        let message = text(&message).unwrap_or_else(|()| "response validation failed".to_string());
+        let issues = crate::validation::take_validation_issues();
+        if issues.is_empty() {
+            eprintln!("error: HTTP response does not match its declared schema: {message}");
+        } else {
+            eprintln!("error: HTTP response does not match its declared schema: {message}");
+            for (field, validator, detail) in &issues {
+                eprintln!("  field `{field}` failed `{validator}`: {detail}");
+            }
+        }
+        let body = http_error_json(status, "internal_server_error", "Internal server error");
+        response.status = status;
+        response.body = HttpBody::empty_text();
+        {
+            *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
+                crate::strings::alloc_string(&body);
+        }
+        response.content_type = alloc_content_type("application/json; charset=utf-8");
     }
-    response.content_type = alloc_content_type("application/json; charset=utf-8");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_set_validation_error(
     response: *mut HttpResponse,
     status: i32,
     message: TyrusString,
 ) {
-    let Some(response) = response.as_mut() else {
-        return;
-    };
-    let message = text(&message).unwrap_or_else(|()| "validation failed".to_string());
-    let issues = crate::validation::take_validation_issues()
-        .into_iter()
-        .map(|(field, validator, message)| {
-            serde_json::json!({
-                "field": field,
-                "validator": validator,
-                "message": message,
-            })
-        })
-        .collect::<Vec<_>>();
-    let body = serde_json::json!({
-        "code": "validation",
-        "issues": issues,
-        "message": message,
-        "statusCode": status,
-    })
-    .to_string();
-    response.status = status;
-    response.body = HttpBody::empty_text();
     unsafe {
-        *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
-            crate::strings::alloc_string(&body);
+        let Some(response) = response.as_mut() else {
+            return;
+        };
+        let message = text(&message).unwrap_or_else(|()| "validation failed".to_string());
+        let issues = crate::validation::take_validation_issues()
+            .into_iter()
+            .map(|(field, validator, message)| {
+                serde_json::json!({
+                    "field": field,
+                    "validator": validator,
+                    "message": message,
+                })
+            })
+            .collect::<Vec<_>>();
+        let body = serde_json::json!({
+            "code": "validation",
+            "issues": issues,
+            "message": message,
+            "statusCode": status,
+        })
+        .to_string();
+        response.status = status;
+        response.body = HttpBody::empty_text();
+        {
+            *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
+                crate::strings::alloc_string(&body);
+        }
+        response.content_type = alloc_content_type("application/json; charset=utf-8");
     }
-    response.content_type = alloc_content_type("application/json; charset=utf-8");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
     response: *mut HttpResponse,
     name: TyrusString,
     value: TyrusString,
 ) -> i32 {
-    let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
-    else {
-        return reject_reply(format_args!(
-            "`setCookie` received an unreadable name or value"
-        ));
-    };
-    if !valid_cookie_name(&name) {
-        return reject_reply(format_args!("`{name}` is not a valid cookie name"));
-    }
-    if invalid_cookie_value(&value) {
-        return reject_reply(format_args!(
-            "the value of cookie `{name}` contains a character a cookie cannot carry"
-        ));
-    }
-    append_cookie(response, format!("{name}={value}"));
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_set_cookie_with_options(
-    response: *mut HttpResponse,
-    name: TyrusString,
-    value: TyrusString,
-    options: *const CookieOptions,
-) -> i32 {
-    let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
-    else {
-        return reject_reply(format_args!(
-            "`setCookie` received an unreadable name or value"
-        ));
-    };
-    if !valid_cookie_name(&name) {
-        return reject_reply(format_args!("`{name}` is not a valid cookie name"));
-    }
-    if invalid_cookie_value(&value) {
-        return reject_reply(format_args!(
-            "the value of cookie `{name}` contains a character a cookie cannot carry"
-        ));
-    }
-    let Ok(cookie) = format_cookie_with_options(&name, &value, options) else {
-        return reject_reply(format_args!(
-            "the options of cookie `{name}` are not a valid combination; \
-             `sameSite: \"none\"` requires `secure: true`, `maxAge` cannot be negative, \
-             and `domain` and `path` must be well formed"
-        ));
-    };
-    append_cookie(response, cookie);
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
-    response: *mut HttpResponse,
-    name: TyrusString,
-) -> i32 {
-    let (Some(response), Ok(name)) = (response.as_mut(), text(&name)) else {
-        return reject_reply(format_args!("`clearCookie` received an unreadable name"));
-    };
-    if !valid_cookie_name(&name) {
-        return reject_reply(format_args!("`{name}` is not a valid cookie name"));
-    }
-    append_cookie(response, expired_cookie(&name));
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
-    response: *mut HttpResponse,
-    cookies: *const TyrusArray,
-) -> i32 {
-    let (Some(response), Some(cookies)) = (response.as_mut(), cookies.as_ref()) else {
-        return reject_reply(format_args!(
-            "`setCookies` received an unreadable list of cookies"
-        ));
-    };
-    if cookies.length == 0 {
-        return 0;
-    }
-    if cookies.data.is_null() {
-        return reject_reply(format_args!(
-            "`setCookies` received an unreadable list of cookies"
-        ));
-    }
-    let entries = std::slice::from_raw_parts(
-        cookies.data.cast::<crate::types::HttpCookie>(),
-        cookies.length,
-    );
-    let mut lines = String::new();
-    for entry in entries {
-        let (Ok(name), Ok(value)) = (text(&entry.name), text(&entry.value)) else {
+    unsafe {
+        let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
+        else {
             return reject_reply(format_args!(
-                "`setCookies` received an unreadable name or value"
+                "`setCookie` received an unreadable name or value"
             ));
         };
         if !valid_cookie_name(&name) {
@@ -3289,289 +3221,404 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
                 "the value of cookie `{name}` contains a character a cookie cannot carry"
             ));
         }
-        let Ok(cookie) = format_cookie_with_options(&name, &value, entry.options) else {
-            return reject_reply(format_args!(
-                "the options of cookie `{name}` are not a valid combination; \
-                 `sameSite: \"none\"` requires `secure: true`, `maxAge` cannot be negative, \
-                 and `domain` and `path` must be well formed"
-            ));
-        };
-        if !lines.is_empty() {
-            lines.push('\n');
-        }
-        lines.push_str(&cookie);
+        append_cookie(response, format!("{name}={value}"));
+        0
     }
-    append_cookie(response, lines);
-    0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_clear_cookies(response: *mut HttpResponse) -> i32 {
-    let key = reply_header_key(response);
-    let Some(response) = response.as_mut() else {
-        return reject_reply(format_args!("`clearCookies` received an unreadable reply"));
-    };
-    let Some(names) = request_cookie_names_lock().get(&key).cloned() else {
-        return 0;
-    };
-    let mut lines = String::new();
-    for name in names.iter() {
-        if !lines.is_empty() {
-            lines.push('\n');
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_http_reply_set_cookie_with_options(
+    response: *mut HttpResponse,
+    name: TyrusString,
+    value: TyrusString,
+    options: *const CookieOptions,
+) -> i32 {
+    unsafe {
+        let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
+        else {
+            return reject_reply(format_args!(
+                "`setCookie` received an unreadable name or value"
+            ));
+        };
+        if !valid_cookie_name(&name) {
+            return reject_reply(format_args!("`{name}` is not a valid cookie name"));
         }
-        lines.push_str(&expired_cookie(name));
+        if invalid_cookie_value(&value) {
+            return reject_reply(format_args!(
+                "the value of cookie `{name}` contains a character a cookie cannot carry"
+            ));
+        }
+        let Ok(cookie) = format_cookie_with_options(&name, &value, options) else {
+            return reject_reply(format_args!(
+                "the options of cookie `{name}` are not a valid combination; \
+             `sameSite: \"none\"` requires `secure: true`, `maxAge` cannot be negative, \
+             and `domain` and `path` must be well formed"
+            ));
+        };
+        append_cookie(response, cookie);
+        0
     }
-    append_cookie(response, lines);
-    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
+    response: *mut HttpResponse,
+    name: TyrusString,
+) -> i32 {
+    unsafe {
+        let (Some(response), Ok(name)) = (response.as_mut(), text(&name)) else {
+            return reject_reply(format_args!("`clearCookie` received an unreadable name"));
+        };
+        if !valid_cookie_name(&name) {
+            return reject_reply(format_args!("`{name}` is not a valid cookie name"));
+        }
+        append_cookie(response, expired_cookie(&name));
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
+    response: *mut HttpResponse,
+    cookies: *const TyrusArray,
+) -> i32 {
+    unsafe {
+        let (Some(response), Some(cookies)) = (response.as_mut(), cookies.as_ref()) else {
+            return reject_reply(format_args!(
+                "`setCookies` received an unreadable list of cookies"
+            ));
+        };
+        if cookies.length == 0 {
+            return 0;
+        }
+        if cookies.data.is_null() {
+            return reject_reply(format_args!(
+                "`setCookies` received an unreadable list of cookies"
+            ));
+        }
+        let entries = std::slice::from_raw_parts(
+            cookies.data.cast::<crate::types::HttpCookie>(),
+            cookies.length,
+        );
+        let mut lines = String::new();
+        for entry in entries {
+            let (Ok(name), Ok(value)) = (text(&entry.name), text(&entry.value)) else {
+                return reject_reply(format_args!(
+                    "`setCookies` received an unreadable name or value"
+                ));
+            };
+            if !valid_cookie_name(&name) {
+                return reject_reply(format_args!("`{name}` is not a valid cookie name"));
+            }
+            if invalid_cookie_value(&value) {
+                return reject_reply(format_args!(
+                    "the value of cookie `{name}` contains a character a cookie cannot carry"
+                ));
+            }
+            let Ok(cookie) = format_cookie_with_options(&name, &value, entry.options) else {
+                return reject_reply(format_args!(
+                    "the options of cookie `{name}` are not a valid combination; \
+                 `sameSite: \"none\"` requires `secure: true`, `maxAge` cannot be negative, \
+                 and `domain` and `path` must be well formed"
+                ));
+            };
+            if !lines.is_empty() {
+                lines.push('\n');
+            }
+            lines.push_str(&cookie);
+        }
+        append_cookie(response, lines);
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_http_reply_clear_cookies(response: *mut HttpResponse) -> i32 {
+    unsafe {
+        let key = reply_header_key(response);
+        let Some(response) = response.as_mut() else {
+            return reject_reply(format_args!("`clearCookies` received an unreadable reply"));
+        };
+        let Some(names) = request_cookie_names_lock().get(&key).cloned() else {
+            return 0;
+        };
+        let mut lines = String::new();
+        for name in names.iter() {
+            if !lines.is_empty() {
+                lines.push('\n');
+            }
+            lines.push_str(&expired_cookie(name));
+        }
+        append_cookie(response, lines);
+        0
+    }
 }
 
 fn expired_cookie(name: &str) -> String {
     format!("{name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_header(
     response: *mut HttpResponse,
     name: TyrusString,
     value: TyrusString,
 ) -> i32 {
-    set_reply_header(response, name, value, false)
+    unsafe { set_reply_header(response, name, value, false) }
 }
 
 unsafe fn set_reply_etag(response: *mut HttpResponse, value: &TyrusString, weak: bool) -> i32 {
-    let (Some(response), Ok(value)) = (response.as_mut(), text(value)) else {
-        return reject_reply(format_args!("the cache options carry an unreadable ETag"));
-    };
-    if value
-        .bytes()
-        .any(|byte| byte < 0x21 || byte == b'"' || byte == 0x7f)
-    {
-        return reject_reply(format_args!(
-            "`{value}` is not a valid ETag; the runtime supplies the quotes, so the value \
+    unsafe {
+        let (Some(response), Ok(value)) = (response.as_mut(), text(value)) else {
+            return reject_reply(format_args!("the cache options carry an unreadable ETag"));
+        };
+        if value
+            .bytes()
+            .any(|byte| byte < 0x21 || byte == b'"' || byte == 0x7f)
+        {
+            return reject_reply(format_args!(
+                "`{value}` is not a valid ETag; the runtime supplies the quotes, so the value \
              itself cannot contain a quote, a space or a control character"
-        ));
+            ));
+        }
+        let value = if weak {
+            format!("W/\"{value}\"")
+        } else {
+            format!("\"{value}\"")
+        };
+        let Ok(value) = HeaderValue::from_str(&value) else {
+            return reject_reply(format_args!("`{value}` is not a valid ETag header value"));
+        };
+        let mut headers = reply_headers_lock();
+        let entries = headers.entry(reply_header_key(response)).or_default();
+        entries.retain(|(name, _)| *name != axum::http::header::ETAG);
+        entries.push((axum::http::header::ETAG, value));
+        0
     }
-    let value = if weak {
-        format!("W/\"{value}\"")
-    } else {
-        format!("\"{value}\"")
-    };
-    let Ok(value) = HeaderValue::from_str(&value) else {
-        return reject_reply(format_args!("`{value}` is not a valid ETag header value"));
-    };
-    let mut headers = reply_headers_lock();
-    let entries = headers.entry(reply_header_key(response)).or_default();
-    entries.retain(|(name, _)| *name != axum::http::header::ETAG);
-    entries.push((axum::http::header::ETAG, value));
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_apply_options(
     response: *mut HttpResponse,
     options: *const HttpReplyOptions,
 ) -> i32 {
-    let Some(options) = options.as_ref() else {
-        return 0;
-    };
-    let Some(cache) = options.cache.as_ref() else {
-        return 0;
-    };
-    let weak = cache.weak.as_ref().is_some_and(|weak| *weak);
-    if set_reply_etag(response, &cache.etag, weak) != 0 {
-        return -1;
-    }
-    if let Some(last_modified) = cache.last_modified.as_ref() {
-        if set_reply_last_modified(response, *last_modified) != 0 {
+    unsafe {
+        let Some(options) = options.as_ref() else {
+            return 0;
+        };
+        let Some(cache) = options.cache.as_ref() else {
+            return 0;
+        };
+        let weak = cache.weak.as_ref().is_some_and(|weak| *weak);
+        if set_reply_etag(response, &cache.etag, weak) != 0 {
             return -1;
         }
-    }
-    if let Some(control) = cache.control.as_ref() {
-        if set_reply_cache_control(response, control) != 0 {
-            return -1;
+        if let Some(last_modified) = cache.last_modified.as_ref() {
+            if set_reply_last_modified(response, *last_modified) != 0 {
+                return -1;
+            }
         }
+        if let Some(control) = cache.control.as_ref() {
+            if set_reply_cache_control(response, control) != 0 {
+                return -1;
+            }
+        }
+        0
     }
-    0
 }
 
 unsafe fn set_reply_last_modified(response: *mut HttpResponse, value: Instant) -> i32 {
-    let timestamp = if value.seconds >= 0 {
-        UNIX_EPOCH.checked_add(Duration::from_secs(value.seconds as u64))
-    } else {
-        UNIX_EPOCH.checked_sub(Duration::from_secs(value.seconds.unsigned_abs()))
-    };
-    let Some(timestamp) = timestamp else {
-        return reject_reply(format_args!(
-            "`lastModified` is outside the range an HTTP date can express"
-        ));
-    };
-    let Ok(header_value) = HeaderValue::from_str(&httpdate::fmt_http_date(timestamp)) else {
-        return reject_reply(format_args!("`lastModified` is not a valid HTTP date"));
-    };
-    let Some(response) = response.as_mut() else {
-        return reject_reply(format_args!("`lastModified` has no response to apply to"));
-    };
-    let mut headers = reply_headers_lock();
-    let entries = headers.entry(reply_header_key(response)).or_default();
-    entries.retain(|(name, _)| *name != axum::http::header::LAST_MODIFIED);
-    entries.push((axum::http::header::LAST_MODIFIED, header_value));
-    0
+    unsafe {
+        let timestamp = if value.seconds >= 0 {
+            UNIX_EPOCH.checked_add(Duration::from_secs(value.seconds as u64))
+        } else {
+            UNIX_EPOCH.checked_sub(Duration::from_secs(value.seconds.unsigned_abs()))
+        };
+        let Some(timestamp) = timestamp else {
+            return reject_reply(format_args!(
+                "`lastModified` is outside the range an HTTP date can express"
+            ));
+        };
+        let Ok(header_value) = HeaderValue::from_str(&httpdate::fmt_http_date(timestamp)) else {
+            return reject_reply(format_args!("`lastModified` is not a valid HTTP date"));
+        };
+        let Some(response) = response.as_mut() else {
+            return reject_reply(format_args!("`lastModified` has no response to apply to"));
+        };
+        let mut headers = reply_headers_lock();
+        let entries = headers.entry(reply_header_key(response)).or_default();
+        entries.retain(|(name, _)| *name != axum::http::header::LAST_MODIFIED);
+        entries.push((axum::http::header::LAST_MODIFIED, header_value));
+        0
+    }
 }
 
 unsafe fn set_reply_cache_control(response: *mut HttpResponse, value: &TyrusString) -> i32 {
-    let (Some(response), Ok(value)) = (response.as_mut(), text(value)) else {
-        return reject_reply(format_args!(
-            "the cache options carry an unreadable `control` value"
-        ));
-    };
-    let Ok(value) = HeaderValue::from_str(&value) else {
-        return reject_reply(format_args!(
-            "`{value}` is not a valid `Cache-Control` header value"
-        ));
-    };
-    let mut headers = reply_headers_lock();
-    let entries = headers.entry(reply_header_key(response)).or_default();
-    entries.retain(|(name, _)| *name != axum::http::header::CACHE_CONTROL);
-    entries.push((axum::http::header::CACHE_CONTROL, value));
-    0
+    unsafe {
+        let (Some(response), Ok(value)) = (response.as_mut(), text(value)) else {
+            return reject_reply(format_args!(
+                "the cache options carry an unreadable `control` value"
+            ));
+        };
+        let Ok(value) = HeaderValue::from_str(&value) else {
+            return reject_reply(format_args!(
+                "`{value}` is not a valid `Cache-Control` header value"
+            ));
+        };
+        let mut headers = reply_headers_lock();
+        let entries = headers.entry(reply_header_key(response)).or_default();
+        entries.retain(|(name, _)| *name != axum::http::header::CACHE_CONTROL);
+        entries.push((axum::http::header::CACHE_CONTROL, value));
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_append_header(
     response: *mut HttpResponse,
     name: TyrusString,
     value: TyrusString,
 ) -> i32 {
-    set_reply_header(response, name, value, true)
+    unsafe { set_reply_header(response, name, value, true) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_remove_header(
     response: *mut HttpResponse,
     name: TyrusString,
 ) -> i32 {
-    let (Some(response), Ok(name)) = (response.as_mut(), text(&name)) else {
-        return reject_reply(format_args!("`removeHeader` received an unreadable name"));
-    };
-    let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
-        return reject_reply(format_args!("`{name}` is not a valid header name"));
-    };
-    if protected_reply_header(&name) {
-        return reject_reply(format_args!(
-            "`{name}` is set by the runtime and cannot be removed by a handler"
-        ));
+    unsafe {
+        let (Some(response), Ok(name)) = (response.as_mut(), text(&name)) else {
+            return reject_reply(format_args!("`removeHeader` received an unreadable name"));
+        };
+        let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+            return reject_reply(format_args!("`{name}` is not a valid header name"));
+        };
+        if protected_reply_header(&name) {
+            return reject_reply(format_args!(
+                "`{name}` is set by the runtime and cannot be removed by a handler"
+            ));
+        }
+        let mut headers = reply_headers_lock();
+        if let Some(entries) = headers.get_mut(&reply_header_key(response)) {
+            entries.retain(|(entry_name, _)| *entry_name != name);
+        }
+        0
     }
-    let mut headers = reply_headers_lock();
-    if let Some(entries) = headers.get_mut(&reply_header_key(response)) {
-        entries.retain(|(entry_name, _)| *entry_name != name);
-    }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_type(
     response: *mut HttpResponse,
     value: TyrusString,
 ) -> i32 {
-    set_reply_header(response, TyrusString::literal("content-type"), value, false)
+    unsafe { set_reply_header(response, TyrusString::literal("content-type"), value, false) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_request_body_bytes(
     data: *const u8,
     length: usize,
     output: *mut TyrusArray,
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    if data.is_null() || length == 0 {
-        *output = TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        return;
+        if data.is_null() || length == 0 {
+            *output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return;
+        }
+        let allocation = libc::malloc(length).cast::<u8>();
+        if allocation.is_null() {
+            crate::panic::tyrus_panic(c"a request body did not fit in memory".as_ptr());
+        }
+        std::ptr::copy_nonoverlapping(data, allocation, length);
+        *output = TyrusArray {
+            data: allocation,
+            length,
+            capacity: length,
+        };
     }
-    let allocation = libc::malloc(length).cast::<u8>();
-    if allocation.is_null() {
-        crate::panic::tyrus_panic(c"a request body did not fit in memory".as_ptr());
-    }
-    std::ptr::copy_nonoverlapping(data, allocation, length);
-    *output = TyrusArray {
-        data: allocation,
-        length,
-        capacity: length,
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_request_multipart_parts(
     parts: *const crate::types::MultipartPart,
     length: usize,
     output: *mut TyrusArray,
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let element_size = std::mem::size_of::<crate::types::MultipartPart>();
-    if parts.is_null() || length == 0 {
-        *output = TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        return;
+        let element_size = std::mem::size_of::<crate::types::MultipartPart>();
+        if parts.is_null() || length == 0 {
+            *output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return;
+        }
+        let storage = libc::malloc(length * element_size).cast::<crate::types::MultipartPart>();
+        if storage.is_null() {
+            crate::panic::tyrus_panic(c"a multipart body did not fit in memory".as_ptr());
+        }
+        for index in 0..length {
+            let source = &*parts.add(index);
+            storage.add(index).write(crate::types::MultipartPart {
+                name: source.name.share(),
+                file_name: clone_optional_string(source.file_name),
+                content_type: clone_optional_string(source.content_type),
+                bytes: clone_owned_bytes(&source.bytes),
+            });
+        }
+        *output = TyrusArray {
+            data: storage.cast::<u8>(),
+            length,
+            capacity: length,
+        };
     }
-    let storage = libc::malloc(length * element_size).cast::<crate::types::MultipartPart>();
-    if storage.is_null() {
-        crate::panic::tyrus_panic(c"a multipart body did not fit in memory".as_ptr());
-    }
-    for index in 0..length {
-        let source = &*parts.add(index);
-        storage.add(index).write(crate::types::MultipartPart {
-            name: source.name.share(),
-            file_name: clone_optional_string(source.file_name),
-            content_type: clone_optional_string(source.content_type),
-            bytes: clone_owned_bytes(&source.bytes),
-        });
-    }
-    *output = TyrusArray {
-        data: storage.cast::<u8>(),
-        length,
-        capacity: length,
-    };
 }
 
 unsafe fn clone_optional_string(value: *const TyrusString) -> *const TyrusString {
-    if value.is_null() {
-        return std::ptr::null();
+    unsafe {
+        if value.is_null() {
+            return std::ptr::null();
+        }
+        let boxed = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+        if boxed.is_null() {
+            return std::ptr::null();
+        }
+        boxed.write((*value).share());
+        boxed
     }
-    let boxed = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
-    if boxed.is_null() {
-        return std::ptr::null();
-    }
-    boxed.write((*value).share());
-    boxed
 }
 
 unsafe fn clone_owned_bytes(source: &TyrusArray) -> TyrusArray {
-    if source.data.is_null() || source.length == 0 {
-        return TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        };
-    }
-    let data = libc::malloc(source.length).cast::<u8>();
-    if data.is_null() {
-        crate::panic::tyrus_panic(c"a multipart part did not fit in memory".as_ptr());
-    }
-    std::ptr::copy_nonoverlapping(source.data, data, source.length);
-    TyrusArray {
-        data,
-        length: source.length,
-        capacity: source.length,
+    unsafe {
+        if source.data.is_null() || source.length == 0 {
+            return TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+        }
+        let data = libc::malloc(source.length).cast::<u8>();
+        if data.is_null() {
+            crate::panic::tyrus_panic(c"a multipart part did not fit in memory".as_ptr());
+        }
+        std::ptr::copy_nonoverlapping(source.data, data, source.length);
+        TyrusArray {
+            data,
+            length: source.length,
+            capacity: source.length,
+        }
     }
 }
 
@@ -3584,63 +3631,69 @@ unsafe fn clone_owned_bytes(source: &TyrusArray) -> TyrusArray {
 /// read-only memory. Freeing any of those would be wrong, and freeing none of
 /// them would leak every body a handler allocates. Copying costs one pass over
 /// bytes the runtime is about to write to a socket anyway.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_bytes(
     response: *mut HttpResponse,
     data: *const u8,
     length: usize,
 ) -> i32 {
-    let Some(response) = response.as_mut() else {
-        return reject_reply(format_args!("a reply body has no response to store it in"));
-    };
-    response.body.release();
-    if length == 0 || data.is_null() {
-        response.body = HttpBody::from_owned_bytes(std::ptr::null_mut(), 0);
-        return 0;
+    unsafe {
+        let Some(response) = response.as_mut() else {
+            return reject_reply(format_args!("a reply body has no response to store it in"));
+        };
+        response.body.release();
+        if length == 0 || data.is_null() {
+            response.body = HttpBody::from_owned_bytes(std::ptr::null_mut(), 0);
+            return 0;
+        }
+        let copy = libc::malloc(length).cast::<u8>();
+        if copy.is_null() {
+            return reject_reply(format_args!(
+                "a reply body of {length} byte(s) did not fit in memory"
+            ));
+        }
+        std::ptr::copy_nonoverlapping(data, copy, length);
+        response.body = HttpBody::from_owned_bytes(copy, length);
+        0
     }
-    let copy = libc::malloc(length).cast::<u8>();
-    if copy.is_null() {
-        return reject_reply(format_args!(
-            "a reply body of {length} byte(s) did not fit in memory"
-        ));
-    }
-    std::ptr::copy_nonoverlapping(data, copy, length);
-    response.body = HttpBody::from_owned_bytes(copy, length);
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_stream(
     response: *mut HttpResponse,
     stream: *const crate::stream::TyrusReadableStream,
 ) -> i32 {
-    let Some(response) = response.as_mut() else {
-        return reject_reply(format_args!("a reply body has no response to store it in"));
-    };
-    if stream.is_null() {
-        return reject_reply(format_args!("a reply stream has no readable source"));
+    unsafe {
+        let Some(response) = response.as_mut() else {
+            return reject_reply(format_args!("a reply body has no response to store it in"));
+        };
+        if stream.is_null() {
+            return reject_reply(format_args!("a reply stream has no readable source"));
+        }
+        response.body.release();
+        response.body = HttpBody::from_stream(crate::stream::tyrus_readable_stream_retain(stream));
+        0
     }
-    response.body.release();
-    response.body = HttpBody::from_stream(crate::stream::tyrus_readable_stream_retain(stream));
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_writable_stream(
     response: *mut HttpResponse,
     out: *mut *const crate::stream::TyrusWritableStream,
 ) -> i32 {
-    let (Some(response), Some(out)) = (response.as_mut(), out.as_mut()) else {
-        return reject_reply(format_args!(
-            "a writable reply stream needs a response and output"
-        ));
-    };
-    let (writer, consumer) = crate::stream::byte_writable_stream(HTTP_STREAM_BUFFER_BYTES);
-    response.body.release();
-    response.body = HttpBody::from_writable_stream(consumer);
-    *out = writer;
-    notify_reply_writable(response);
-    0
+    unsafe {
+        let (Some(response), Some(out)) = (response.as_mut(), out.as_mut()) else {
+            return reject_reply(format_args!(
+                "a writable reply stream needs a response and output"
+            ));
+        };
+        let (writer, consumer) = crate::stream::byte_writable_stream(HTTP_STREAM_BUFFER_BYTES);
+        response.body.release();
+        response.body = HttpBody::from_writable_stream(consumer);
+        *out = writer;
+        notify_reply_writable(response);
+        0
+    }
 }
 
 unsafe fn set_reply_header(
@@ -3649,33 +3702,35 @@ unsafe fn set_reply_header(
     value: TyrusString,
     append: bool,
 ) -> i32 {
-    let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
-    else {
-        return reject_reply(format_args!(
-            "a reply header has an unreadable name or value"
-        ));
-    };
-    let Ok(header_name) = HeaderName::from_bytes(name.as_bytes()) else {
-        return reject_reply(format_args!("`{name}` is not a valid header name"));
-    };
-    let Ok(value) = HeaderValue::from_str(&value) else {
-        return reject_reply(format_args!(
-            "the value of header `{name}` contains a character a header cannot carry"
-        ));
-    };
-    let name = header_name;
-    if protected_reply_header(&name) {
-        return reject_reply(format_args!(
-            "`{name}` is set by the runtime and cannot be set by a handler"
-        ));
+    unsafe {
+        let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
+        else {
+            return reject_reply(format_args!(
+                "a reply header has an unreadable name or value"
+            ));
+        };
+        let Ok(header_name) = HeaderName::from_bytes(name.as_bytes()) else {
+            return reject_reply(format_args!("`{name}` is not a valid header name"));
+        };
+        let Ok(value) = HeaderValue::from_str(&value) else {
+            return reject_reply(format_args!(
+                "the value of header `{name}` contains a character a header cannot carry"
+            ));
+        };
+        let name = header_name;
+        if protected_reply_header(&name) {
+            return reject_reply(format_args!(
+                "`{name}` is set by the runtime and cannot be set by a handler"
+            ));
+        }
+        let mut headers = reply_headers_lock();
+        let entries = headers.entry(reply_header_key(response)).or_default();
+        if !append {
+            entries.retain(|(entry_name, _)| *entry_name != name);
+        }
+        entries.push((name, value));
+        0
     }
-    let mut headers = reply_headers_lock();
-    let entries = headers.entry(reply_header_key(response)).or_default();
-    if !append {
-        entries.retain(|(entry_name, _)| *entry_name != name);
-    }
-    entries.push((name, value));
-    0
 }
 
 fn protected_reply_header(name: &HeaderName) -> bool {
@@ -3686,16 +3741,18 @@ fn protected_reply_header(name: &HeaderName) -> bool {
 }
 
 unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
-    let mut current = text(&response.cookies).unwrap_or_default();
-    if !current.is_empty() {
-        current.push('\n');
+    unsafe {
+        let mut current = text(&response.cookies).unwrap_or_default();
+        if !current.is_empty() {
+            current.push('\n');
+        }
+        current.push_str(&cookie);
+        let previous = std::mem::replace(
+            &mut response.cookies,
+            crate::strings::alloc_string(&current),
+        );
+        previous.release();
     }
-    current.push_str(&cookie);
-    let previous = std::mem::replace(
-        &mut response.cookies,
-        crate::strings::alloc_string(&current),
-    );
-    previous.release();
 }
 
 unsafe fn format_cookie_with_options(
@@ -3703,66 +3760,70 @@ unsafe fn format_cookie_with_options(
     value: &str,
     options: *const CookieOptions,
 ) -> Result<String, ()> {
-    let mut cookie = format!("{name}={value}");
-    if options.is_null() {
-        return Ok(cookie);
-    }
-    let options = &*options;
-    let domain = optional_cookie_string(options.domain)?;
-    let path = optional_cookie_string(options.path)?;
-    let same_site = optional_cookie_string(options.same_site)?;
-    let max_age = options.max_age.as_ref().copied();
-    let secure = options.secure.as_ref().copied().unwrap_or(false);
-    let http_only = options.http_only.as_ref().copied().unwrap_or(false);
+    unsafe {
+        let mut cookie = format!("{name}={value}");
+        if options.is_null() {
+            return Ok(cookie);
+        }
+        let options = &*options;
+        let domain = optional_cookie_string(options.domain)?;
+        let path = optional_cookie_string(options.path)?;
+        let same_site = optional_cookie_string(options.same_site)?;
+        let max_age = options.max_age.as_ref().copied();
+        let secure = options.secure.as_ref().copied().unwrap_or(false);
+        let http_only = options.http_only.as_ref().copied().unwrap_or(false);
 
-    if let Some(domain) = domain {
-        if !valid_cookie_domain(&domain) {
-            return Err(());
+        if let Some(domain) = domain {
+            if !valid_cookie_domain(&domain) {
+                return Err(());
+            }
+            cookie.push_str("; Domain=");
+            cookie.push_str(&domain);
         }
-        cookie.push_str("; Domain=");
-        cookie.push_str(&domain);
-    }
-    if let Some(path) = path {
-        if !valid_cookie_path(&path) {
-            return Err(());
+        if let Some(path) = path {
+            if !valid_cookie_path(&path) {
+                return Err(());
+            }
+            cookie.push_str("; Path=");
+            cookie.push_str(&path);
         }
-        cookie.push_str("; Path=");
-        cookie.push_str(&path);
-    }
-    if let Some(max_age) = max_age {
-        if max_age < 0 {
-            return Err(());
+        if let Some(max_age) = max_age {
+            if max_age < 0 {
+                return Err(());
+            }
+            cookie.push_str("; Max-Age=");
+            cookie.push_str(&max_age.to_string());
         }
-        cookie.push_str("; Max-Age=");
-        cookie.push_str(&max_age.to_string());
-    }
-    if let Some(same_site) = same_site.as_deref() {
-        if !matches!(same_site, "lax" | "strict" | "none") || (same_site == "none" && !secure) {
-            return Err(());
+        if let Some(same_site) = same_site.as_deref() {
+            if !matches!(same_site, "lax" | "strict" | "none") || (same_site == "none" && !secure) {
+                return Err(());
+            }
+            cookie.push_str("; SameSite=");
+            cookie.push_str(match same_site {
+                "lax" => "Lax",
+                "strict" => "Strict",
+                "none" => "None",
+                _ => unreachable!("same-site values are validated above"),
+            });
         }
-        cookie.push_str("; SameSite=");
-        cookie.push_str(match same_site {
-            "lax" => "Lax",
-            "strict" => "Strict",
-            "none" => "None",
-            _ => unreachable!("same-site values are validated above"),
-        });
+        if secure {
+            cookie.push_str("; Secure");
+        }
+        if http_only {
+            cookie.push_str("; HttpOnly");
+        }
+        HeaderValue::from_str(&cookie).map_err(|_| ())?;
+        Ok(cookie)
     }
-    if secure {
-        cookie.push_str("; Secure");
-    }
-    if http_only {
-        cookie.push_str("; HttpOnly");
-    }
-    HeaderValue::from_str(&cookie).map_err(|_| ())?;
-    Ok(cookie)
 }
 
 unsafe fn optional_cookie_string(value: *const TyrusString) -> Result<Option<String>, ()> {
-    if value.is_null() {
-        return Ok(None);
+    unsafe {
+        if value.is_null() {
+            return Ok(None);
+        }
+        text(&*value).map(Some)
     }
-    text(&*value).map(Some)
 }
 
 fn valid_cookie_domain(domain: &str) -> bool {
@@ -4155,12 +4216,16 @@ mod route_params_tests {
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let start = StdInstant::now();
         assert!(limiter.allow_at(peer, start).is_ok());
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(999))
-            .is_err());
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(1_000))
-            .is_ok());
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(999))
+                .is_err()
+        );
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(1_000))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -4170,15 +4235,21 @@ mod route_params_tests {
         let start = StdInstant::now();
         assert!(limiter.allow_at(peer, start).is_ok());
         assert!(limiter.allow_at(peer, start).is_ok());
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(500))
-            .is_ok());
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(999))
-            .is_err());
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(1_000))
-            .is_ok());
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(500))
+                .is_ok()
+        );
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(999))
+                .is_err()
+        );
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(1_000))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -4249,9 +4320,11 @@ mod route_params_tests {
         let state = limiter.state.lock().unwrap();
         assert_eq!(state.buckets.get(&second).unwrap().credit, limiter.capacity);
         drop(state);
-        assert!(limiter
-            .allow_at(second, start + Duration::from_millis(1_000))
-            .is_ok());
+        assert!(
+            limiter
+                .allow_at(second, start + Duration::from_millis(1_000))
+                .is_ok()
+        );
     }
 
     #[test]

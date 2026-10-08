@@ -43,9 +43,11 @@ fn emits_vector_add_with_scalar_tail_and_recoverable_errors() {
         })
         .collect::<Vec<_>>();
     assert_eq!(vector_memory_instructions.len(), 6);
-    assert!(vector_memory_instructions
-        .iter()
-        .all(|instruction| instruction.contains("align 1")));
+    assert!(
+        vector_memory_instructions
+            .iter()
+            .all(|instruction| instruction.contains("align 1"))
+    );
     let integer_vector_memory_instructions = ir
         .lines()
         .filter(|line| {
@@ -60,9 +62,11 @@ fn emits_vector_add_with_scalar_tail_and_recoverable_errors() {
         })
         .collect::<Vec<_>>();
     assert_eq!(integer_vector_memory_instructions.len(), 24);
-    assert!(integer_vector_memory_instructions
-        .iter()
-        .all(|instruction| instruction.contains("align 1")));
+    assert!(
+        integer_vector_memory_instructions
+            .iter()
+            .all(|instruction| instruction.contains("align 1"))
+    );
     assert!(ir.contains("ERR_SIMD_LENGTH_MISMATCH"));
     assert!(ir.contains("ERR_SIMD_OUT_OF_MEMORY"));
 }

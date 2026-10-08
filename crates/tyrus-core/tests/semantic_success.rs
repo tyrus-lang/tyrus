@@ -43,6 +43,109 @@ fn assert_has_error(source: &str, expected_code: &str) {
     );
 }
 
+fn assert_db_backend_well_typed(source: &str, backend: tyrus_core::db::DatabaseBackend) {
+    let source = format!("interface Instant {{ seconds: i64; nanoseconds: u32; }}\n{source}");
+    let tokens = tyrus_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = TypeChecker::new();
+    checker.set_db_backend(Some(backend));
+    let errors = checker
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn accepts_native_identifier_declarations_for_each_database_backend() {
+    assert_db_backend_well_typed(
+        r#"@model("users") interface User { name: string; }"#,
+        tyrus_core::db::DatabaseBackend::Sqlite,
+    );
+    assert_db_backend_well_typed(
+        r#"@model("users") interface User { name: string; }"#,
+        tyrus_core::db::DatabaseBackend::Mongodb,
+    );
+    assert_db_backend_well_typed(
+        r#"interface Uuid {}
+@model("auto_users") interface AutoUser { @id({ strategy: "auto_increment" }) id: i64; }
+@model("uuid_users") interface UuidUser { @id({ strategy: "uuid" }) id: Uuid; }
+@model("short_users") interface ShortUser { @id({ strategy: "uuid_short" }) id: u64; }"#,
+        tyrus_core::db::DatabaseBackend::Mysql,
+    );
+    assert_db_backend_well_typed(
+        r#"@model("users") interface User { name: string; }"#,
+        tyrus_core::db::DatabaseBackend::Mysql,
+    );
+    assert_db_backend_well_typed(
+        r#"interface Uuid {}
+interface Uuid7 {}
+@model("identity_users") interface IdentityUser { @id id: i64; }
+@model("uuid_users") interface UuidUser { @id({ strategy: "uuid" }) id: Uuid; }
+@model("uuid7_users") interface Uuid7User { @id({ strategy: "uuid7" }) id: Uuid7; }"#,
+        tyrus_core::db::DatabaseBackend::Postgresql,
+    );
+    assert_db_backend_well_typed(
+        r#"@model("users") interface User { name: string; }"#,
+        tyrus_core::db::DatabaseBackend::Postgresql,
+    );
+}
+
+#[test]
+fn direct_analysis_applies_sqlite_implicit_model_id_before_schema_validation() {
+    use tyrus_core::analysis::{AnalyzeContext, analyze_with_context};
+    use tyrus_core::db::{DatabaseBackend, DbColumnSchema, DbSchemaSnapshot, DbTableSchema};
+
+    let schema = DbSchemaSnapshot::new_for_backend(
+        DatabaseBackend::Sqlite,
+        "data/app.db".to_string(),
+        1,
+        vec![DbTableSchema {
+            name: "users".to_string(),
+            engine: None,
+            columns: vec![
+                DbColumnSchema {
+                    name: "id".to_string(),
+                    logical_type: "i64".to_string(),
+                    nullable: false,
+                    ordinal: 0,
+                    default: None,
+                    native_type: Some("INTEGER".to_string()),
+                },
+                DbColumnSchema {
+                    name: "name".to_string(),
+                    logical_type: "string".to_string(),
+                    nullable: false,
+                    ordinal: 1,
+                    default: None,
+                    native_type: Some("TEXT".to_string()),
+                },
+            ],
+            primary_key: vec!["id".to_string()],
+            unique: Vec::new(),
+            foreign_keys: Vec::new(),
+            indexes: Vec::new(),
+            triggers: Vec::new(),
+        }],
+    );
+    let source = "@model(\"users\", { timestamps: false }) export interface User { name: string; }";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            db_schema: Some(&schema),
+            db_backend: Some(&DatabaseBackend::Sqlite),
+            ..AnalyzeContext::default()
+        },
+    );
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "SQLite Models may omit the generated id field: {:#?}",
+        analysis.diagnostics
+    );
+}
+
 #[test]
 fn accepts_none_as_explicit_optional_absence() {
     assert_well_typed(
@@ -416,12 +519,12 @@ fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
             interface HttpRouter {}
             interface UserParams { id: string; }
             interface UserResponse { id: string; }
-            interface ApiError { message: string; }
+            interface ApiError { code: string; message: string; }
             type GetUserRequest = { params: UserParams };
             enum HttpStatus { Ok = 200, NotFound = 404 }
             const getUser = (request: GetUserRequest, reply: HttpReply<UserResponse | ApiError>): void => {
                 if (request.params.id === "user-404") {
-                    return reply.status(HttpStatus.NotFound).send({ message: "User not found" });
+                    return reply.status(HttpStatus.NotFound).send({ code: "user_not_found", message: "User not found" });
                 }
                 reply.status(HttpStatus.Ok).send({ id: request.params.id });
             };
@@ -431,6 +534,45 @@ fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
                     params: UserParams,
                     response: { 404: ApiError, 200: UserResponse },
                     handler: getUser
+                });
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_array_and_primitive_http_response_schemas() {
+    assert_well_typed(
+        r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface User { id: i64; name: string; }
+            interface Health { ok: boolean; }
+            interface ApiError { code: string; message: string; }
+            enum HttpStatus { Ok = 200, InternalServerError = 500 }
+            const listUsers = (request: {}, reply: HttpReply<User[]>): void => {
+                reply.status(HttpStatus.Ok).send([]);
+            };
+            const getHealth = (request: {}, reply: HttpReply<string>): void => {
+                reply.status(HttpStatus.Ok).send("ok");
+            };
+            const listUsersWithError = (
+                request: {},
+                reply: HttpReply<User[] | ApiError>
+            ): void => {
+                reply.status(HttpStatus.Ok).send([]);
+            };
+            const main = (): void => {
+                const app: HttpRouter = __tyrus_http_createRouter();
+                app.get("/users", { response: { 200: User[] }, handler: listUsers });
+                app.get("/users-with-error", {
+                    response: { 200: User[], 500: ApiError },
+                    handler: listUsersWithError
+                });
+                app.get("/health", { response: { 200: string }, handler: getHealth });
+                app.get("/health-object", {
+                    response: { 200: Health },
+                    handler: (request, reply) => reply.status(HttpStatus.Ok).send({ ok: true })
                 });
             };
         "#,
@@ -489,6 +631,7 @@ fn accepts_http_router_configuration() {
             interface RateLimit { max: i32; timeWindow: string; }
             interface TlsOptions { cert: string; key: string; }
             interface HttpError { code: string; message: string; }
+            interface HttpServer {}
             interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }
             interface HttpReply<T> {}
             interface HttpRouter {}
@@ -527,22 +670,14 @@ fn accepts_http_router_configuration() {
                 config: { bodyLimit: "off" },
                 handler: health
             });
-            try {
-                app.rateLimit({ max: 100, globalMax: 500, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" });
-                app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, headerTimeout: "10s", maxHeaderSize: "32kib", maxConnections: 512, keepAlive: true, tls: { cert: "certs/server.crt", key: "certs/server.key" } });
-            } catch (error: HttpError) {
-                console.log(error.code);
-            }
+            app.rateLimit({ max: 100, globalMax: 500, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" });
+            app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, headerTimeout: "10s", maxHeaderSize: "32kib", maxConnections: 512, keepAlive: true, tls: { cert: "certs/server.crt", key: "certs/server.key" } });
             app.head("/health", { response: { 200: HealthResponse }, handler: health });
             app.options("/health", { response: { 200: HealthResponse }, handler: health });
             app.connect("/health", { response: { 200: HealthResponse }, handler: health });
             app.query("/health", { response: { 200: HealthResponse }, handler: health });
             app.trace("/health", { response: { 200: HealthResponse }, handler: health });
-            try {
-                app.listen(3000);
-            } catch (error: HttpError) {
-                console.log(error.message);
-            }
+            app.listen(3000);
         "#,
     );
 }
@@ -562,20 +697,13 @@ fn accepts_the_http_server_lifecycle_handle() {
                 reply.status(HttpStatus.Ok).send({ status: "ok" });
             };
             interface HealthRequest {}
-            const start = (): HttpServer => {
+            const run = async (): Promise<void> => {
                 const app: HttpRouter = __tyrus_http_createRouter();
                 app.get("/health", { response: { 200: HealthResponse }, handler: health });
-                try {
-                    return app.start(3000, { host: "127.0.0.1", shutdownTimeout: "10s" });
-                } catch (error: HttpError) {
-                    console.error(error.code);
-                    process.exit(1);
-                }
-            };
-            const run = async (): Promise<void> => {
-                const server: HttpServer = start();
+                const server = app.listen(3000, { host: "127.0.0.1", shutdownTimeout: "10s" }) onfail {
+                    printError(server.code);
+                };
                 console.log(server.port());
-                await server.closed();
                 await server.close();
             };
         "#,
@@ -839,6 +967,7 @@ fn accepts_application_error_reply_paths() {
                 id: string;
             }
             interface ApiError {
+                code: string;
                 message: string;
             }
             const app: HttpRouter = __tyrus_http_createRouter();
@@ -847,7 +976,7 @@ fn accepts_application_error_reply_paths() {
                 handler: (request, reply) => {
                     const missing: boolean = true;
                     if (missing) {
-                        return reply.status(HttpStatus.NotFound).send({ message: "User not found" });
+                        return reply.status(HttpStatus.NotFound).send({ code: "not_found", message: "User not found" });
                     }
                     reply.status(HttpStatus.Ok).send({ id: "user-1" });
                 }
@@ -855,7 +984,7 @@ fn accepts_application_error_reply_paths() {
             app.post("/users", {
                 response: { 200: UserResponse, 409: ApiError },
                 handler: (request, reply) => {
-                    return reply.status(HttpStatus.Conflict).send({ message: "Email already exists" });
+                    return reply.status(HttpStatus.Conflict).send({ code: "email_in_use", message: "Email already exists" });
                 }
             });
         "#,

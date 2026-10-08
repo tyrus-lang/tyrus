@@ -1,5 +1,5 @@
-use crate::config::{Category, Severity, RULES};
-use crate::{lint_paths, lint_source, LintConfig};
+use crate::config::{Category, RULES, Severity};
+use crate::{LintConfig, lint_paths, lint_source};
 
 #[test]
 fn default_config_includes_all_rules() {
@@ -105,6 +105,55 @@ fn project_lint_resolves_native_imports_before_reporting_compiler_diagnostics() 
 }
 
 #[test]
+fn project_lint_resolves_implicit_model_timestamp_types() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-lint-implicit-model-timestamps-{}",
+        std::process::id()
+    ));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("main.tyr"),
+        "@model(\"users\")\nexport interface User {\n    @id id: i64;\n    name: string;\n}\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0412"),
+        "implicit Model timestamps should resolve `Instant` without a user import: {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn no_shadow_does_not_report_the_onfail_error_binding() {
+    let source = r#"
+const load = async (): Promise<Result<i32, string>> => Ok(1);
+export const seed = async (): Promise<Result<i32, string>> => {
+    const data = await load() onfail {
+        return Err(data);
+    };
+    return Ok(data);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "no-shadow"),
+        "the `onfail` payload intentionally reuses its initializer binding name: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn project_lint_resolves_native_enums_and_imported_http_handlers() {
     let root = std::env::temp_dir().join(format!("tyrus-lint-http-imports-{}", std::process::id()));
     let src = root.join("src");
@@ -207,20 +256,6 @@ const describe = (): string => {
     assert!(
         codes(&diagnostics, "no-unused-vars").is_empty(),
         "template interpolation must count as use: {diagnostics:#?}"
-    );
-}
-
-#[test]
-fn ordinary_get_calls_are_not_treated_as_http_routes() {
-    let source = r#"
-const readScore = (scores: Map<string, i32>): i32? => {
-    return scores.get("ada");
-};
-"#;
-    let diagnostics = lint_source(source, &LintConfig::default());
-    assert!(
-        codes(&diagnostics, "api-prefer-plural-resources").is_empty(),
-        "ordinary collection getters must not be interpreted as routes: {diagnostics:#?}"
     );
 }
 
@@ -368,11 +403,13 @@ const getUserController = (reply: HttpReply<UserResponse>): void => {
     let hits = codes(&diagnostics, "http-no-raw-status-code");
     assert_eq!(hits.len(), 1);
     assert_eq!(&source[hits[0].range.clone()], "200");
-    assert!(hits[0]
-        .help
-        .as_deref()
-        .unwrap_or("")
-        .contains("HttpStatus.Ok"));
+    assert!(
+        hits[0]
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("HttpStatus.Ok")
+    );
 }
 
 #[test]
@@ -387,12 +424,14 @@ const registerRoutes = (app: HttpRouter): void => {
     let diagnostics = lint_source(source, &LintConfig::default());
     let hits = codes(&diagnostics, "api-no-verb-in-path");
     assert_eq!(hits.len(), 2, "diagnostics: {diagnostics:#?}");
-    assert!(hits
-        .iter()
-        .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/getUsers\""));
-    assert!(hits
-        .iter()
-        .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/users/create\""));
+    assert!(
+        hits.iter()
+            .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/getUsers\"")
+    );
+    assert!(
+        hits.iter()
+            .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/users/create\"")
+    );
 }
 
 #[test]
@@ -407,21 +446,6 @@ const registerRoutes = (app: HttpRouter): void => {
     let hits = codes(&diagnostics, "api-prefer-resource-nouns");
     assert_eq!(hits.len(), 1);
     assert_eq!(&source[hits[0].range.clone()], "\"/createUser\"");
-}
-
-#[test]
-fn api_prefer_plural_resources_fires_on_singular_resource() {
-    let source = r#"
-const registerRoutes = (app: HttpRouter): void => {
-    app.get("/user/:id", { response: { 200: UserResponse }, handler: getUserController });
-    app.get("/users", { response: { 200: UserResponse }, handler: listUsersController });
-    app.get("/health", { response: { 200: HealthResponse }, handler: healthController });
-};
-"#;
-    let diagnostics = lint_source(source, &LintConfig::default());
-    let hits = codes(&diagnostics, "api-prefer-plural-resources");
-    assert_eq!(hits.len(), 1, "diagnostics: {diagnostics:#?}");
-    assert_eq!(&source[hits[0].range.clone()], "\"/user/:id\"");
 }
 
 #[test]
@@ -548,9 +572,11 @@ export const getUserController = (): void => {
     let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
     let diagnostics = project_rule_diagnostics(&reports, "controller-no-try-catch");
     assert_eq!(diagnostics.len(), 2);
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| matches!(&source[diagnostic.range.clone()], "try" | "catch")));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| matches!(&source[diagnostic.range.clone()], "try" | "catch"))
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -579,9 +605,11 @@ export const findUserRepository = (reply: HttpReply<UserResponse>): void => {
     let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
     let diagnostics = project_rule_diagnostics(&reports, "repository-no-http-error");
     assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpReply"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpReply")
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -622,9 +650,11 @@ const main = (): void => {
 };
 "#;
     let diagnostics = lint_source(used_before, &LintConfig::default());
-    assert!(diagnostics
-        .iter()
-        .any(|d| d.code == "no-uninitialized-variable" && d.message.contains("used before")));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "no-uninitialized-variable" && d.message.contains("used before"))
+    );
 }
 
 #[test]
@@ -667,9 +697,11 @@ const main = (value: string?): void => {
 };
 "#;
     let diagnostics = lint_source(source, &LintConfig::default());
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code != "no-force-unwrap"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "no-force-unwrap")
+    );
 }
 
 #[test]
@@ -707,10 +739,48 @@ const main = (): void => {
 }
 
 #[test]
+fn no_unused_vars_counts_a_used_onfail_error_as_use_of_its_initializer_binding() {
+    let used_in_handler = r#"
+function load(): Result<i32, string> { return Ok(1); }
+function run(): void {
+    const data = load() onfail {
+        console.log(data);
+    };
+}
+"#;
+    let diagnostics = lint_source(used_in_handler, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-unused-vars").is_empty(),
+        "the initializer binding is used as the `onfail` error payload: {diagnostics:#?}"
+    );
+
+    let unused_in_handler = r#"
+function load(): Result<i32, string> { return Ok(1); }
+function run(): void {
+    const data = load() onfail {
+        console.log("failed");
+    };
+}
+"#;
+    let diagnostics = lint_source(unused_in_handler, &LintConfig::default());
+    assert!(
+        !codes(&diagnostics, "no-unused-vars").is_empty(),
+        "an unused initializer result should still be reported: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn unknown_rule_name_rejected() {
     let result = LintConfig::from_json(r#"{"does-not-exist": "warn"}"#);
     assert!(result.is_err(), "expected error for unknown rule");
     assert!(result.unwrap_err().contains("unknown"));
+}
+
+#[test]
+fn removed_route_plural_rule_setting_is_ignored() {
+    let config = LintConfig::from_json(r#"{"api-prefer-plural-resources": "info"}"#)
+        .expect("a removed rule setting should not break existing project configs");
+    assert!(!config.is_enabled("api-prefer-plural-resources"));
 }
 
 #[test]
@@ -924,6 +994,27 @@ const main = (): void => {
 "#;
     let diagnostics = lint_source(used, &LintConfig::default());
     assert!(codes(&diagnostics, "use-caught-error").is_empty());
+}
+
+#[test]
+fn use_caught_error_recognizes_template_interpolation_not_property_names() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        printError(`${error.code}: ${error.message}`);
+    }
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        console.error("failed");
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let caught_error = codes(&diagnostics, "use-caught-error");
+    assert_eq!(caught_error.len(), 1);
 }
 
 #[test]
@@ -1154,7 +1245,7 @@ fn the_linter_matches_the_compiler_on_protected_imports() {
             report
                 .diagnostics
                 .iter()
-                .any(|diagnostic| diagnostic.code == "E3300")
+                .any(|diagnostic| diagnostic.code == "E3308")
         })
         .map(|report| report.path.clone())
         .collect::<Vec<_>>();
@@ -1171,7 +1262,7 @@ fn the_linter_matches_the_compiler_on_protected_imports() {
     let diagnostic = reports
         .iter()
         .flat_map(|report| &report.diagnostics)
-        .find(|diagnostic| diagnostic.code == "E3300")
+        .find(|diagnostic| diagnostic.code == "E3308")
         .expect("the sibling import must be reported");
     assert!(
         diagnostic.message.contains("auth/token.tyr")
@@ -1187,4 +1278,96 @@ fn the_linter_matches_the_compiler_on_protected_imports() {
         "the first help entry must be the actionable one: {diagnostic:?}"
     );
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn db_explicit_select_fix_uses_model_column_mappings() {
+    let source = r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @column("email_address")
+    email: string;
+}
+
+const users = db.query<User>("SELECT * FROM users", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "db-explicit-select-columns");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "*");
+    let fix = hits[0].fix.as_ref().unwrap();
+    assert_eq!(fix.replacement, "\"id\", \"email_address\"");
+    assert_eq!(&source[fix.range.clone()], "*");
+}
+
+#[test]
+fn db_explicit_select_does_not_offer_ambiguous_join_fix() {
+    let source = r#"interface JoinedUser {
+    userId: i64;
+    roleId: i64;
+}
+const rows = db.query<JoinedUser>("SELECT * FROM users JOIN roles ON users.role_id = roles.id", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "db-explicit-select-columns");
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].fix.is_none());
+    assert!(
+        hits[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("select only the fields")
+    );
+}
+
+#[test]
+fn db_extra_select_column_reports_precise_projection_range() {
+    let source = r#"interface UserRow {
+    id: i64;
+    email: string;
+}
+
+const users = db.query<UserRow>("SELECT id, email, password_hash FROM users", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "db-no-extra-select-columns");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "password_hash");
+    assert!(
+        hits[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("remove `password_hash`")
+    );
+}
+
+#[test]
+fn db_extra_select_column_respects_model_mappings_and_aliases() {
+    let source = r#"@model("users")
+interface UserRow {
+    @column("user_id")
+    id: i64;
+    @column("email_address")
+    email: string;
+}
+
+const users = db.query<UserRow>("SELECT user_id, email_address AS email, internal_note FROM users", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "db-no-extra-select-columns");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "internal_note");
+}
+
+#[test]
+fn db_extra_select_column_skips_select_star_and_unknown_queries() {
+    let source = r#"interface UserRow { id: i64; }
+const all = db.query<UserRow>("SELECT * FROM users", []);
+const malformed = db.query<UserRow>("SELECT id FROM", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(codes(&diagnostics, "db-no-extra-select-columns").is_empty());
 }

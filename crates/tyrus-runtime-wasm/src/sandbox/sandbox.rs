@@ -34,14 +34,16 @@ impl ErrorSlot {
         code_out: *mut TyrusString,
         message_out: *mut TyrusString,
     ) {
-        let Some(error) = self.0.take() else {
-            return;
-        };
-        if !code_out.is_null() {
-            *code_out = TyrusString::literal(error.code);
-        }
-        if !message_out.is_null() {
-            *message_out = TyrusString::literal(error.message);
+        unsafe {
+            let Some(error) = self.0.take() else {
+                return;
+            };
+            if !code_out.is_null() {
+                *code_out = TyrusString::literal(error.code);
+            }
+            if !message_out.is_null() {
+                *message_out = TyrusString::literal(error.message);
+            }
         }
     }
 }
@@ -75,7 +77,7 @@ macro_rules! sandbox_error {
 }
 
 macro_rules! unavailable {
-    ($slot:expr, $code:literal, $api:literal) => {{
+    ($slot:expr_2021, $code:literal, $api:literal) => {{
         $slot.set($crate::sandbox::sandbox_error!($code, $api));
     }};
 }

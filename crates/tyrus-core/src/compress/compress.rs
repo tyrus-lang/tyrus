@@ -107,6 +107,7 @@ fn export(
         type_alias_ty: None,
         enum_info,
         throws: Vec::new(),
+        db_model: None,
     }
 }
 

@@ -66,7 +66,7 @@ impl TypeChecker {
                 Some(extension) => Some(extension),
                 None => {
                     self.error_at_with_help(
-                        "E3303",
+                        "E3311",
                         format!(
                             "`pack` cannot tell the archive format of `{destination}`: the destination must end with `.zip`, `.tar`, `.tar.gz` or `.tgz`"
                         ),
@@ -121,7 +121,7 @@ impl TypeChecker {
         };
         match extension {
             Some(ArchiveExtension::Tar) => self.error_at_with_help(
-                "E3304",
+                "E3312",
                 "`level` has no effect on a `.tar` archive, which is never compressed".to_string(),
                 level.span,
                 vec![format!(
@@ -129,7 +129,7 @@ impl TypeChecker {
                 )],
             ),
             _ if !(0..=9).contains(&value) => self.error_at_with_help(
-                "E3304",
+                "E3312",
                 format!("compression level `{value}` is outside the range `0` to `9`"),
                 level.span,
                 vec!["use a `level` from `0` (store only) to `9` (smallest output)".to_string()],

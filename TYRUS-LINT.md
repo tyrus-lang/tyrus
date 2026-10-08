@@ -57,11 +57,12 @@ Example:
 ---
 
 - [`api-no-verb-in-path`](#api-no-verb-in-path)
-- [`api-prefer-plural-resources`](#api-prefer-plural-resources)
 - [`api-prefer-resource-nouns`](#api-prefer-resource-nouns)
 - [`controller-must-send-response`](#controller-must-send-response)
 - [`controller-no-db-access`](#controller-no-db-access)
 - [`controller-no-try-catch`](#controller-no-try-catch)
+- [`db-explicit-select-columns`](#db-explicit-select-columns)
+- [`db-no-extra-select-columns`](#db-no-extra-select-columns)
 - [`exhaustive-match`](#exhaustive-match)
 - [`export-protect-no-effect`](#export-protect-no-effect)
 - [`http-no-raw-status-code`](#http-no-raw-status-code)
@@ -110,16 +111,6 @@ Warns when an HTTP route path uses action verbs instead of resource-oriented pat
 
 ---
 
-## `api-prefer-plural-resources`
-
-Suggests plural resource names in HTTP route paths.
-
-| Default | Category      | Autofix |
-|---------|---------------|---------|
-| `info`  | style         | no      |
-
----
-
 ## `api-prefer-resource-nouns`
 
 Warns when HTTP route paths do not look like resource nouns.
@@ -157,6 +148,26 @@ Warns when HTTP controllers catch expected errors instead of letting services ma
 | Default | Category      | Autofix |
 |---------|---------------|---------|
 | `warn`  | safety        | no      |
+
+---
+
+## `db-explicit-select-columns`
+
+Encourages explicit `SELECT` projections and can expand them from the local result interface.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `info`  | style         | yes     |
+
+---
+
+## `db-no-extra-select-columns`
+
+Warns when a SQL `SELECT` projects columns that the result interface does not use.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `info`  | performance   | no      |
 
 ---
 

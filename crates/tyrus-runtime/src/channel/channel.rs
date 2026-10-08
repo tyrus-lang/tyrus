@@ -1,12 +1,12 @@
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
 
+use crate::TyrusPromise;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
-use crate::TyrusPromise;
 use tyrus_string::TyrusString;
 
 struct ChannelMessage {
@@ -130,7 +130,7 @@ unsafe fn new_pair(capacity: Option<usize>, out: *mut TyrusChannelPair) {
 ///
 /// `out` must point to a valid, writable `TyrusChannelPair`. `capacity` must
 /// be null or point to a valid `usize`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_new(capacity: *const usize, out: *mut TyrusChannelPair) {
     let capacity = if capacity.is_null() {
         None
@@ -140,37 +140,45 @@ pub unsafe extern "C" fn tyrus_channel_new(capacity: *const usize, out: *mut Tyr
     unsafe { new_pair(capacity, out) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_sender_retain(
     sender: *const TyrusChannelSender,
 ) -> *const TyrusChannelSender {
-    Arc::increment_strong_count(sender);
-    sender
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_channel_sender_free(sender: *const TyrusChannelSender) {
-    if !sender.is_null() {
-        drop(Arc::from_raw(sender));
+    unsafe {
+        Arc::increment_strong_count(sender);
+        sender
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_channel_sender_free(sender: *const TyrusChannelSender) {
+    unsafe {
+        if !sender.is_null() {
+            drop(Arc::from_raw(sender));
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_receiver_retain(
     receiver: *const TyrusChannelReceiver,
 ) -> *const TyrusChannelReceiver {
-    Arc::increment_strong_count(receiver);
-    receiver
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_channel_receiver_free(receiver: *const TyrusChannelReceiver) {
-    if !receiver.is_null() {
-        drop(Arc::from_raw(receiver));
+    unsafe {
+        Arc::increment_strong_count(receiver);
+        receiver
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_channel_receiver_free(receiver: *const TyrusChannelReceiver) {
+    unsafe {
+        if !receiver.is_null() {
+            drop(Arc::from_raw(receiver));
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_send(
     sender: *const TyrusChannelSender,
     value: *mut c_void,
@@ -204,7 +212,7 @@ pub unsafe extern "C" fn tyrus_channel_send(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_try_send(
     sender: *const TyrusChannelSender,
     value: *mut c_void,
@@ -219,7 +227,7 @@ pub unsafe extern "C" fn tyrus_channel_try_send(
     i32::from(result)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_recv(
     receiver: *const TyrusChannelReceiver,
 ) -> *mut TyrusPromise {
@@ -252,7 +260,7 @@ pub unsafe extern "C" fn tyrus_channel_recv(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_try_recv(
     receiver: *const TyrusChannelReceiver,
 ) -> *mut c_void {
@@ -273,7 +281,7 @@ pub unsafe extern "C" fn tyrus_channel_try_recv(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_close(receiver: *const TyrusChannelReceiver) {
     let receiver = unsafe { &*receiver };
     let Ok(mut guard) = receiver.kind.try_lock() else {

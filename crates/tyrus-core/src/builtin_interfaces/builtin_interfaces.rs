@@ -180,6 +180,13 @@ pub fn compress_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn db_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
 pub fn compress_options_fields() -> Vec<Field> {
     vec![optional_field("level", Type::I32)]
 }
@@ -189,6 +196,21 @@ pub fn decompress_options_fields() -> Vec<Field> {
         optional_field("format", Type::Named("CompressFormat".to_string())),
         optional_field("maxOutputBytes", Type::U64),
         optional_field("maxRatio", Type::U32),
+    ]
+}
+
+pub fn db_page_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "items",
+            Type::Array(Box::new(Type::Generic("T".to_string()))),
+        ),
+        readonly_field("total", Type::U64),
+        readonly_field("pageSize", Type::U64),
+        optional_field("page", Type::U64),
+        optional_field("totalPages", Type::U64),
+        optional_field("nextCursor", Type::Str),
+        optional_field("hasMore", Type::Bool),
     ]
 }
 
@@ -1434,6 +1456,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("CompressError".to_string(), compress_error_fields());
     interfaces.insert("CompressOptions".to_string(), compress_options_fields());
     interfaces.insert("DecompressOptions".to_string(), decompress_options_fields());
+    interfaces.insert("DbError".to_string(), db_error_fields());
+    interfaces.insert("Page".to_string(), db_page_fields());
     interfaces.insert("SimdError".to_string(), simd_error_fields());
     interfaces.insert("EncodingError".to_string(), encoding_error_fields());
     interfaces.insert("MemoryError".to_string(), memory_error_fields());

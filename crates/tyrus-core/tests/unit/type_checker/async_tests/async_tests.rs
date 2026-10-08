@@ -497,9 +497,11 @@ pub(super) fn accepts_recursive_owned_async_parameter_frames() {
             .any(|diagnostic| diagnostic.code == "E3086"),
         "{diagnostics:#?}"
     );
-    assert!(!diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "E3087"));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3087")
+    );
 }
 
 #[test]

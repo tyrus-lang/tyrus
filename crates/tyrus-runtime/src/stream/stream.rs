@@ -10,11 +10,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::Notify;
 
+use crate::TyrusPromise;
 use crate::abi::TyrusArray;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
-use crate::TyrusPromise;
 use tyrus_string::TyrusString;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -924,7 +924,7 @@ fn record_first_failure(slot: &mut u8, error: u8) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_stream_new(capacity_bytes: usize, out: *mut TyrusStreamPair) {
     let (readable, writable, _controller) = bounded_stream(capacity_bytes.max(1));
     unsafe {
@@ -941,15 +941,17 @@ pub unsafe extern "C" fn tyrus_stream_new(capacity_bytes: usize, out: *mut Tyrus
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_retain(
     stream: *const TyrusReadableStream,
 ) -> *const TyrusReadableStream {
-    Arc::increment_strong_count(stream);
-    stream
+    unsafe {
+        Arc::increment_strong_count(stream);
+        stream
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_free(stream: *const TyrusReadableStream) {
     if !stream.is_null() {
         drop(unsafe { Arc::from_raw(stream) });
@@ -969,22 +971,24 @@ pub(crate) unsafe fn readable_stream_has_other_owner(stream: *const TyrusReadabl
     retained
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_writable_stream_retain(
     stream: *const TyrusWritableStream,
 ) -> *const TyrusWritableStream {
-    Arc::increment_strong_count(stream);
-    stream
+    unsafe {
+        Arc::increment_strong_count(stream);
+        stream
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_writable_stream_free(stream: *const TyrusWritableStream) {
     if !stream.is_null() {
         drop(unsafe { Arc::from_raw(stream) });
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_new(
     readable: *const TyrusReadableStream,
     writable: *const TyrusWritableStream,
@@ -995,36 +999,38 @@ pub unsafe extern "C" fn tyrus_duplex_stream_new(
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_retain(
     stream: *const TyrusDuplexStream,
 ) -> *const TyrusDuplexStream {
-    Arc::increment_strong_count(stream);
-    stream
+    unsafe {
+        Arc::increment_strong_count(stream);
+        stream
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_free(stream: *const TyrusDuplexStream) {
     if !stream.is_null() {
         drop(unsafe { Arc::from_raw(stream) });
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_readable(
     stream: *const TyrusDuplexStream,
 ) -> *const TyrusReadableStream {
     Arc::into_raw(Arc::clone(&unsafe { &*stream }.readable))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_writable(
     stream: *const TyrusDuplexStream,
 ) -> *const TyrusWritableStream {
     Arc::into_raw(Arc::clone(&unsafe { &*stream }.writable))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_close(
     stream: *const TyrusDuplexStream,
 ) -> *mut TyrusPromise {
@@ -1032,7 +1038,7 @@ pub unsafe extern "C" fn tyrus_duplex_stream_close(
     close_composite_stream(Arc::clone(&stream.readable), Arc::clone(&stream.writable))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_new(
     readable: *const TyrusReadableStream,
     writable: *const TyrusWritableStream,
@@ -1043,36 +1049,38 @@ pub unsafe extern "C" fn tyrus_transform_stream_new(
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_retain(
     stream: *const TyrusTransformStream,
 ) -> *const TyrusTransformStream {
-    Arc::increment_strong_count(stream);
-    stream
+    unsafe {
+        Arc::increment_strong_count(stream);
+        stream
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_free(stream: *const TyrusTransformStream) {
     if !stream.is_null() {
         drop(unsafe { Arc::from_raw(stream) });
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_readable(
     stream: *const TyrusTransformStream,
 ) -> *const TyrusReadableStream {
     Arc::into_raw(Arc::clone(&unsafe { &*stream }.readable))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_writable(
     stream: *const TyrusTransformStream,
 ) -> *const TyrusWritableStream {
     Arc::into_raw(Arc::clone(&unsafe { &*stream }.writable))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_close(
     stream: *const TyrusTransformStream,
 ) -> *mut TyrusPromise {
@@ -1117,7 +1125,7 @@ fn close_composite_stream(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_read(
     stream: *const TyrusReadableStream,
 ) -> *mut TyrusPromise {
@@ -1154,7 +1162,7 @@ pub unsafe extern "C" fn tyrus_readable_stream_read(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_writable_stream_write(
     stream: *const TyrusWritableStream,
     value: *mut c_void,
@@ -1192,7 +1200,7 @@ pub unsafe extern "C" fn tyrus_writable_stream_write(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_close(
     stream: *const TyrusReadableStream,
 ) -> *mut TyrusPromise {
@@ -1207,7 +1215,7 @@ pub unsafe extern "C" fn tyrus_readable_stream_close(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_writable_stream_close(
     stream: *const TyrusWritableStream,
 ) -> *mut TyrusPromise {
@@ -1234,7 +1242,7 @@ pub unsafe extern "C" fn tyrus_writable_stream_close(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
     source: *const TyrusReadableStream,
     destination: *const TyrusWritableStream,
@@ -1298,6 +1306,13 @@ fn payload_bytes(payload: &StreamPayload) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn promise_error_code(promise: *mut TyrusPromise) -> String {
+        let code = unsafe { crate::tyrus_promise_error_code(promise) };
+        let value = unsafe { code.as_str().to_owned() };
+        unsafe { code.release() };
+        value
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1491,17 +1506,14 @@ mod tests {
             )
         };
         unsafe { crate::wait_until_settled(oversized) };
-        assert_eq!(
-            unsafe { crate::tyrus_promise_error_code(oversized).as_str() },
-            "ERR_STREAM_CHUNK_TOO_LARGE"
-        );
+        assert_eq!(promise_error_code(oversized), "ERR_STREAM_CHUNK_TOO_LARGE");
         unsafe { crate::tyrus_promise_free(oversized) };
 
         let first = unsafe { tyrus_readable_stream_read(pair.readable) };
         let second = unsafe { tyrus_readable_stream_read(pair.readable) };
         unsafe { crate::wait_until_settled(second) };
         assert_eq!(
-            unsafe { crate::tyrus_promise_error_code(second).as_str() },
+            promise_error_code(second),
             "ERR_STREAM_CONCURRENT_OPERATION"
         );
         let close = unsafe { tyrus_writable_stream_close(pair.writable) };
@@ -1591,17 +1603,11 @@ mod tests {
             )
         };
         unsafe { crate::wait_until_settled(write) };
-        assert_eq!(
-            unsafe { crate::tyrus_promise_error_code(write).as_str() },
-            "ERR_STREAM_CANCELLED"
-        );
+        assert_eq!(promise_error_code(write), "ERR_STREAM_CANCELLED");
 
         let read = unsafe { tyrus_readable_stream_read(destination.readable) };
         unsafe { crate::wait_until_settled(read) };
-        assert_eq!(
-            unsafe { crate::tyrus_promise_error_code(read).as_str() },
-            "ERR_STREAM_CANCELLED"
-        );
+        assert_eq!(promise_error_code(read), "ERR_STREAM_CANCELLED");
         unsafe {
             crate::tyrus_promise_free(pipe);
             crate::tyrus_promise_free(write);
@@ -1774,9 +1780,11 @@ mod tests {
         )
         .await
         .expect("the input learns that the output reader is gone");
-        assert!(write_owned_byte_stream(&writable, vec![1], 64)
-            .await
-            .is_err());
+        assert!(
+            write_owned_byte_stream(&writable, vec![1], 64)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

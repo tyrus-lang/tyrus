@@ -1,3 +1,4 @@
+use inkwell::IntPredicate;
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
@@ -14,7 +15,6 @@ use inkwell::values::{
     AsValueRef, BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, GlobalValue,
     IntValue, PointerValue, StructValue,
 };
-use inkwell::IntPredicate;
 use std::path::Path;
 use tyrus_core::ast::*;
 use tyrus_core::collections::{HashMap, HashSet};
@@ -203,12 +203,14 @@ pub struct Codegen<'ctx> {
     /// skipped the claim for a buffer that ended up on the heap would leak it.
     array_literal_on_stack: bool,
     fns: HashMap<String, FunctionValue<'ctx>>,
+    auto_route_exports: Vec<String>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
     user_validator_names: HashSet<String>,
     extension_methods: Vec<ExtensionMethod>,
     behavior_targets: HashMap<String, Vec<Type>>,
     fn_owned_returns: HashSet<String>,
     fn_conditionally_owned_returns: HashSet<String>,
+    fn_db_async_returns: HashSet<String>,
     fn_throws: HashMap<String, Vec<Type>>,
     /// Local closures declared with `throws`, whose variable type does not
     /// carry it. Only decides where a call gets a throw landing, so a stale
@@ -238,6 +240,7 @@ pub struct Codegen<'ctx> {
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     declared_interfaces: HashMap<String, Vec<Field>>,
+    db_models: HashMap<String, tyrus_core::ast::DbModelMetadata>,
     /// Interfaces whose field order is an ABI contract with the runtime, and so
     /// must never be permuted. Captured from whatever `Codegen::new` seeded
     /// before any user interface is registered, which is exactly the native
@@ -269,6 +272,7 @@ pub struct Codegen<'ctx> {
     env_startup: Option<EnvStartup>,
     worker_threads: Option<u32>,
     development_https: bool,
+    database_path: Option<String>,
     env_var_types: HashMap<String, Type>,
     env_validation_mode: bool,
     validation_target_path: Vec<String>,
@@ -448,6 +452,7 @@ pub fn compile_with_env_options_and_target(
         target,
         None,
         false,
+        None,
     )
 }
 
@@ -462,6 +467,7 @@ pub fn compile_with_runtime_options(
     target: CompileTarget,
     worker_threads: Option<u32>,
     development_https: bool,
+    database_path: Option<&str>,
 ) -> Result<(), String> {
     let context = Context::create();
     let mut codegen = Codegen::new(&context, project_name, optimize, target);
@@ -470,6 +476,9 @@ pub fn compile_with_runtime_options(
     }
     if development_https {
         codegen.set_development_https();
+    }
+    if let Some(path) = database_path {
+        codegen.set_database_path(path);
     }
     if let Some(schema) = env_schema {
         if let Some(sealed) = sealed_env {

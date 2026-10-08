@@ -344,6 +344,9 @@ impl TypeChecker {
             ordinal,
             ty: recorded,
         });
+        if let Some(inferred) = value_type_to_type(&ty) {
+            self.expression_types_by_span.insert(expr.span, inferred);
+        }
         ty
     }
 
@@ -798,7 +801,9 @@ impl TypeChecker {
                         "!=="
                     };
                     let help = if has_equals {
-                        format!("compare them with `left.equals(right)`, which compares {kind} by their contents")
+                        format!(
+                            "compare them with `left.equals(right)`, which compares {kind} by their contents"
+                        )
                     } else {
                         "compare the fields that matter, one by one".to_string()
                     };

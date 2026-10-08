@@ -367,18 +367,22 @@ impl Codegen<'_> {
                     name,
                     ty,
                     value: Some(value),
+                    onfail,
                     ..
                 } => match value.kind() {
                     ExprKind::Await(dependency) if first_await_expression(dependency).is_none() => {
-                        self.resolve_binding_type(ty, Some(value))
+                        self.resolve_onfail_binding_type(ty, value, onfail.is_some())
                             .ok()
-                            .map(|ty| {
+                            .map(|binding_ty| {
                                 vec![AsyncAwaitSite {
                                     outer_index,
                                     dependency: dependency.as_ref().clone(),
                                     kind: AsyncAwaitKind::Binding {
                                         name: name.clone(),
-                                        ty,
+                                        ty: binding_ty,
+                                        onfail: onfail.clone(),
+                                        declared_ty: onfail.as_ref().map(|_| ty.clone()),
+                                        value: onfail.as_ref().map(|_| value.clone()),
                                     },
                                 }]
                             })

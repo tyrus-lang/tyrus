@@ -1,12 +1,58 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    pub(crate) fn emit_automatic_json_value_encode(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<StructValue<'ctx>, String> {
+        let ty = self.resolve_type(ty);
+        if let Type::Named(name) = transparent_codegen_type(&ty)
+            && let Some(repr) = self.http_schema_enum_repr(name)
+        {
+            return self.emit_automatic_json_value_encode(value, &repr);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let create =
+            self.declare_libc_fn("tyrus_json_array_builder_new", &[], Some(pointer.into()));
+        let builder = self
+            .builder
+            .build_call(create, &[], "automatic.json.value.builder")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: automatic JSON value builder did not return a handle")?
+            .into_pointer_value();
+        self.emit_automatic_json_array_add(builder, value, &ty)?;
+        let finish = self.declare_libc_fn(
+            "tyrus_json_array_builder_finish_value",
+            &[pointer.into()],
+            Some(self.string_abi_type()),
+        );
+        let text = self
+            .builder
+            .build_call(finish, &[builder.into()], "automatic.json.value.finish")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: automatic JSON value encoder did not return text")?
+            .into_struct_value();
+        let free = self.declare_libc_fn("tyrus_json_array_builder_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[builder.into()], "automatic.json.value.builder.free")
+            .map_err(|error| error.to_string())?;
+        Ok(text)
+    }
+
     pub(crate) fn emit_automatic_json_encode(
         &mut self,
         value: StructValue<'ctx>,
         ty: &Type,
         pretty: bool,
     ) -> Result<StructValue<'ctx>, String> {
+        if matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Instant") {
+            return self.emit_automatic_json_value_encode(value.into(), ty);
+        }
         let fields = self
             .declared_fields_with_index(ty)
             .ok_or_else(|| format!("error: `{ty}` has no fields to encode as a JSON object"))?;
@@ -95,6 +141,7 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
+        let ty = &self.resolve_type(ty);
         if let Type::Named(name) = transparent_codegen_type(ty) {
             if let Some(repr) = self.http_schema_enum_repr(name) {
                 return self.emit_automatic_json_builder_add(builder, field, value, &repr);
@@ -175,11 +222,7 @@ impl<'ctx> Codegen<'ctx> {
                         variant,
                         "automatic.json.union.value",
                     )?;
-                    let text = self.emit_automatic_json_encode(
-                        payload.into_struct_value(),
-                        variant,
-                        false,
-                    )?;
+                    let text = self.emit_automatic_json_value_encode(payload, variant)?;
                     let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                     let add = self.declare_libc_fn(
                         "tyrus_json_builder_add_raw",
@@ -357,13 +400,31 @@ impl<'ctx> Codegen<'ctx> {
         Ok(text)
     }
 
-    pub(super) fn emit_automatic_json_array_add(
+    pub(crate) fn emit_automatic_json_array_add(
         &mut self,
         builder: PointerValue<'ctx>,
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
+        let ty = &self.resolve_type(ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        if matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Instant") {
+            let text = self.emit_automatic_json_instant_string(value)?;
+            let add = self.declare_libc_fn(
+                "tyrus_json_array_builder_add_string",
+                &[pointer.into(), self.string_abi_type()],
+                Some(self.context.i32_type().into()),
+            );
+            self.builder
+                .build_call(
+                    add,
+                    &[builder.into(), text.into()],
+                    "automatic.json.instant.add",
+                )
+                .map_err(|error| error.to_string())?;
+            self.emit_string_release(text)?;
+            return Ok(());
+        }
         let (runtime, value, value_type): (
             &str,
             BasicMetadataValueEnum<'ctx>,
@@ -497,11 +558,7 @@ impl<'ctx> Codegen<'ctx> {
                         variant,
                         "automatic.json.union.value",
                     )?;
-                    let text = self.emit_automatic_json_encode(
-                        payload.into_struct_value(),
-                        variant,
-                        false,
-                    )?;
+                    let text = self.emit_automatic_json_value_encode(payload, variant)?;
                     let add = self.declare_libc_fn(
                         "tyrus_json_array_builder_add_raw",
                         &[pointer.into(), self.string_abi_type()],
@@ -574,6 +631,33 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    fn emit_automatic_json_instant_string(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<StructValue<'ctx>, String> {
+        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+        let input = self.entry_alloca(instant_type, "automatic.json.instant.input")?;
+        self.builder
+            .build_store(input, value)
+            .map_err(|error| error.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let format = self.declare_libc_fn(
+            "tyrus_temporal_instant_to_string",
+            &[pointer.into()],
+            Some(self.string_abi_type()),
+        );
+        let text = self
+            .builder
+            .build_call(format, &[input.into()], "automatic.json.instant.string")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: Instant JSON formatter returned no value")?
+            .into_struct_value();
+        self.guard_temporal_runtime_error()?;
+        Ok(text)
+    }
+
     pub(super) fn emit_automatic_json_decode(
         &mut self,
         type_name: &str,
@@ -591,7 +675,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    pub(super) fn emit_automatic_json_decode_value(
+    pub(crate) fn emit_automatic_json_decode_value(
         &mut self,
         type_name: &str,
         input: StructValue<'ctx>,
@@ -600,7 +684,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn emit_automatic_json_decode_type(
+    pub(crate) fn emit_automatic_json_decode_type(
         &mut self,
         value_type: &Type,
         input: StructValue<'ctx>,
@@ -673,62 +757,64 @@ impl<'ctx> Codegen<'ctx> {
             .map(|(_, field)| field.name.as_str())
             .collect::<Vec<_>>()
             .join(",");
-        let unknown_field = self.const_string_abi(&known_fields, "automatic.json.known_fields");
-        let unknown = self.declare_libc_fn(
-            "tyrus_json_document_unknown_field",
-            &[pointer.into(), self.string_abi_type()],
-            Some(self.string_abi_type()),
-        );
-        let unexpected = self
-            .builder
-            .build_call(
-                unknown,
-                &[document.into(), unknown_field.into()],
-                "automatic.json.unexpected_field",
-            )
-            .map_err(|error| error.to_string())?
-            .try_as_basic_value()
-            .basic()
-            .ok_or("internal: JSON unknown-field checker did not return a string")?
-            .into_struct_value();
-        let unexpected_data = self
-            .builder
-            .build_extract_value(unexpected, 0, "automatic.json.unexpected_field.data")
-            .map_err(|error| error.to_string())?
-            .into_pointer_value();
-        let has_unexpected = self
-            .builder
-            .build_is_not_null(unexpected_data, "automatic.json.has_unexpected_field")
-            .map_err(|error| error.to_string())?;
-        let unknown_error = self
-            .context
-            .append_basic_block(function, "automatic.json.unknown_field");
         let known = self
             .context
             .append_basic_block(function, "automatic.json.known_fields");
-        self.builder
-            .build_conditional_branch(has_unexpected, unknown_error, known)
-            .map_err(|error| error.to_string())?;
+        {
+            let unknown_field = self.const_string_abi(&known_fields, "automatic.json.known_fields");
+            let unknown = self.declare_libc_fn(
+                "tyrus_json_document_unknown_field",
+                &[pointer.into(), self.string_abi_type()],
+                Some(self.string_abi_type()),
+            );
+            let unexpected = self
+                .builder
+                .build_call(
+                    unknown,
+                    &[document.into(), unknown_field.into()],
+                    "automatic.json.unexpected_field",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: JSON unknown-field checker did not return a string")?
+                .into_struct_value();
+            let unexpected_data = self
+                .builder
+                .build_extract_value(unexpected, 0, "automatic.json.unexpected_field.data")
+                .map_err(|error| error.to_string())?
+                .into_pointer_value();
+            let has_unexpected = self
+                .builder
+                .build_is_not_null(unexpected_data, "automatic.json.has_unexpected_field")
+                .map_err(|error| error.to_string())?;
+            let unknown_error = self
+                .context
+                .append_basic_block(function, "automatic.json.unknown_field");
+            self.builder
+                .build_conditional_branch(has_unexpected, unknown_error, known)
+                .map_err(|error| error.to_string())?;
 
-        self.builder.position_at_end(unknown_error);
-        self.emit_automatic_json_error_with_path(
-            result_slot,
-            &variants,
-            "ERR_JSON_UNKNOWN_FIELD",
-            "JSON contains a field that is not declared by this interface",
-            unexpected,
-        )?;
-        let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
-        self.builder
-            .build_call(
-                free,
-                &[document.into()],
-                "automatic.json.document.free.unknown",
-            )
-            .map_err(|error| error.to_string())?;
-        self.builder
-            .build_unconditional_branch(done)
-            .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(unknown_error);
+            self.emit_automatic_json_error_with_path(
+                result_slot,
+                &variants,
+                "ERR_JSON_UNKNOWN_FIELD",
+                "JSON contains a field that is not declared by this interface",
+                unexpected,
+            )?;
+            let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
+            self.builder
+                .build_call(
+                    free,
+                    &[document.into()],
+                    "automatic.json.document.free.unknown",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+        }
 
         self.builder.position_at_end(known);
         let mut decoded = self.llvm_type(&value_type).into_struct_type().const_zero();
@@ -1069,6 +1155,10 @@ impl<'ctx> Codegen<'ctx> {
         field: &str,
         ty: &Type,
     ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        let ty = &self.resolve_type(ty);
+        if let Type::Optional(inner) = transparent_codegen_type(ty) {
+            return self.emit_automatic_json_optional_field(document, field, inner);
+        }
         let out = self.entry_alloca(self.llvm_type(ty), "automatic.json.field.out")?;
         let key = self.const_string_abi(field, "automatic.json.field.key");
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -1087,6 +1177,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Named(name) => {
                 return self.emit_automatic_json_nested_field(document, field, name);
+            }
+            Type::Object(_) => {
+                return self.emit_automatic_json_nested_typed_field(document, field, ty);
             }
             Type::Union(variants) => {
                 let variants = variants.clone();
@@ -1122,16 +1215,204 @@ impl<'ctx> Codegen<'ctx> {
         Ok((out, status))
     }
 
+    fn emit_automatic_json_optional_field(
+        &mut self,
+        document: PointerValue<'ctx>,
+        field: &str,
+        inner: &Type,
+    ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let out = self.entry_alloca(pointer, "automatic.json.optional.out")?;
+        let status_slot = self.entry_alloca(i32_type, "automatic.json.optional.status")?;
+        let key = self.const_string_abi(field, "automatic.json.optional.key");
+        let raw_get = self.declare_libc_fn(
+            "tyrus_json_document_get_raw",
+            &[pointer.into(), self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        let raw = self
+            .builder
+            .build_call(
+                raw_get,
+                &[document.into(), key.into()],
+                "automatic.json.optional.raw",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON optional getter did not return text")?
+            .into_struct_value();
+        let raw_data = self
+            .builder
+            .build_extract_value(raw, 0, "automatic.json.optional.raw.data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: optional JSON decoding outside a function")?;
+        let missing = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.missing");
+        let present = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.present");
+        let null = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.null");
+        let decode = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.decode");
+        let decoded = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.decoded");
+        let invalid = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.invalid");
+        let done = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.done");
+        let exists = self
+            .builder
+            .build_is_not_null(raw_data, "automatic.json.optional.exists")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(exists, present, missing)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(missing);
+        self.builder
+            .build_store(out, pointer.const_null())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_slot, i32_type.const_int(1, false))
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(present);
+        let is_null = self
+            .builder
+            .build_call(
+                self.declare_libc_fn(
+                    "tyrus_json_is_null_literal",
+                    &[self.string_abi_type()],
+                    Some(i32_type.into()),
+                ),
+                &[raw.into()],
+                "automatic.json.optional.is_null",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON null checker did not return a status")?
+            .into_int_value();
+        let is_null = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                is_null,
+                i32_type.const_zero(),
+                "automatic.json.optional.is_null",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_null, null, decode)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(null);
+        self.builder
+            .build_store(out, pointer.const_null())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_slot, i32_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        self.emit_string_release(raw.into())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(decode);
+        let (inner_out, inner_status) = self.emit_automatic_json_field(document, field, inner)?;
+        self.emit_string_release(raw.into())?;
+        let inner_valid = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                inner_status,
+                i32_type.const_zero(),
+                "automatic.json.optional.inner_valid",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(inner_valid, decoded, invalid)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(decoded);
+        let inner_value = self
+            .builder
+            .build_load(
+                self.llvm_type(inner),
+                inner_out,
+                "automatic.json.optional.value",
+            )
+            .map_err(|error| error.to_string())?;
+        let boxed = self.emit_optional_box(inner_value, inner)?;
+        self.builder
+            .build_store(out, boxed)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_slot, i32_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(invalid);
+        self.builder
+            .build_store(out, pointer.const_null())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_slot, inner_status)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        let status = self
+            .builder
+            .build_load(
+                i32_type,
+                status_slot,
+                "automatic.json.optional.status.value",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        Ok((out, status))
+    }
+
     pub(crate) fn emit_automatic_json_nested_field(
         &mut self,
         document: PointerValue<'ctx>,
         field: &str,
         name: &str,
     ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        self.emit_automatic_json_nested_typed_field(document, field, &Type::Named(name.to_string()))
+    }
+
+    fn emit_automatic_json_nested_typed_field(
+        &mut self,
+        document: PointerValue<'ctx>,
+        field: &str,
+        nested_type: &Type,
+    ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
-        let nested_type = Type::Named(name.to_string());
-        let out = self.entry_alloca(self.llvm_type(&nested_type), "automatic.json.nested.out")?;
+        let out = self.entry_alloca(self.llvm_type(nested_type), "automatic.json.nested.out")?;
         let key = self.const_string_abi(field, "automatic.json.nested.key");
         let raw_get = self.declare_libc_fn(
             "tyrus_json_document_get_raw",
@@ -1187,7 +1468,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_unconditional_branch(done)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(present);
-        let result = self.emit_automatic_json_decode_value(name, raw)?;
+        let result = self.emit_automatic_json_decode_type(nested_type, raw)?;
         self.emit_string_release(raw)?;
         let variants = vec![nested_type.clone(), Type::Named("JsonError".to_string())];
         let result_slot = self.entry_alloca(
@@ -1625,7 +1906,10 @@ impl<'ctx> Codegen<'ctx> {
                 .build_gep(element_type, data, &[index], "automatic.json.array.element")
         }
         .map_err(|error| error.to_string())?;
-        if let Type::Named(name) = transparent_codegen_type(element) {
+        if matches!(
+            transparent_codegen_type(element),
+            Type::Named(_) | Type::Object(_)
+        ) {
             let raw_get = self.declare_libc_fn(
                 "tyrus_json_array_get_raw",
                 &[pointer.into(), usize_type.into()],
@@ -1680,9 +1964,9 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
 
             self.builder.position_at_end(raw_present);
-            let result = self.emit_automatic_json_decode_value(name, raw)?;
+            let nested_type = element.clone();
+            let result = self.emit_automatic_json_decode_type(&nested_type, raw)?;
             self.emit_string_release(raw)?;
-            let nested_type = Type::Named(name.clone());
             let variants = vec![nested_type.clone(), Type::Named("JsonError".to_string())];
             let result_slot = self.entry_alloca(
                 self.union_llvm_type(&variants),

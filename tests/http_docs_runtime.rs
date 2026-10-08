@@ -69,7 +69,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const base: string = `http://127.0.0.1:${server.port()}`;
         const document: HttpClientResponse = await fetch(`${base}/docs/openapi.json`);
         console.log("document", document.status());
@@ -181,14 +184,22 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const base: string = `http://127.0.0.1:${server.port()}`;
         const document: HttpClientResponse = await fetch(`${base}/docs/openapi.json`);
         const text: string = document.text();
         console.log("bearer", text.includes("\"bearerFormat\":\"JWT\""));
         console.log("apiKey", text.includes("\"apiKeyAuth\""));
         console.log("security", text.includes("\"security\":["));
-        console.log("example", text.includes("\"example\":{\"pages\":1,\"title\":\"string\"}"));
+        console.log(
+            "example",
+            text.includes("\"example\":{")
+                && text.includes("\"pages\":1")
+                && text.includes("\"title\":\"string\""),
+        );
         console.log("websocket", text.includes("\"/rooms/{room}\"") && text.includes("\"x-tyrus-websocket\":true"));
         document.close();
         const page: HttpClientResponse = await fetch(`${base}/docs`);

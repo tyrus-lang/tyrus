@@ -1,7 +1,7 @@
 use crate::types::{HttpPreHandler, HttpRouter};
-use axum::http::{header, HeaderMap, Uri};
+use axum::http::{HeaderMap, Uri, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 use tyrus_string::TyrusString;
 
@@ -94,9 +94,11 @@ fn example_for(schema: &Value, schemas: &Map<String, Value>, depth: usize) -> Op
             };
             Some(json!(value as i64))
         }
-        Some("number") => Some(json!(number("minimum")
-            .or(number("exclusiveMinimum"))
-            .unwrap_or(0.0))),
+        Some("number") => Some(json!(
+            number("minimum")
+                .or(number("exclusiveMinimum"))
+                .unwrap_or(0.0)
+        )),
         Some("boolean") => Some(Value::Bool(true)),
         Some("array") => {
             if let Some(items) = schema.get("prefixItems").and_then(Value::as_array) {
@@ -233,6 +235,7 @@ fn security_from(auth: &Value) -> (Map<String, Value>, Vec<Value>) {
 fn build_document(fragments: &[String], info: &DocsInfo) -> Value {
     let mut paths = Map::new();
     let mut schemas = Map::new();
+    let mut tags = std::collections::BTreeSet::new();
     for fragment in fragments {
         let Ok(mut fragment) = serde_json::from_str::<Value>(fragment) else {
             continue;
@@ -284,6 +287,14 @@ fn build_document(fragments: &[String], info: &DocsInfo) -> Value {
             .entry(path.to_string())
             .or_insert_with(|| Value::Object(Map::new()));
         if let Value::Object(operations) = entry {
+            if let Some(operation_tags) = fragment["operation"]["tags"].as_array() {
+                tags.extend(
+                    operation_tags
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string),
+                );
+            }
             operations.insert(method.to_string(), fragment["operation"].clone());
         }
         if let Value::Object(fragment_schemas) = &fragment["schemas"] {
@@ -300,10 +311,17 @@ fn build_document(fragments: &[String], info: &DocsInfo) -> Value {
         info_value["description"] = Value::String(info.description.clone());
     }
     let mut document = json!({
-        "openapi": "3.1.0",
+        "openapi": "3.2.0",
         "info": info_value,
         "paths": paths,
     });
+    if !tags.is_empty() {
+        document["tags"] = json!(
+            tags.into_iter()
+                .map(|name| json!({ "name": name }))
+                .collect::<Vec<_>>()
+        );
+    }
     let mut components = Map::new();
     if !schemas.is_empty() {
         components.insert("schemas".to_string(), Value::Object(schemas));
@@ -477,7 +495,7 @@ fn text_or(value: &TyrusString, default: &str) -> Result<String, ()> {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_describe(
     router: *mut HttpRouter,
     fragment: TyrusString,
@@ -511,7 +529,7 @@ pub struct DocsOptions {
     pub css: TyrusString,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_docs(
     router: *mut HttpRouter,
     options: *const DocsOptions,
@@ -660,7 +678,7 @@ mod tests {
                 css: String::new(),
             },
         );
-        assert_eq!(document["openapi"], "3.1.0");
+        assert_eq!(document["openapi"], "3.2.0");
         assert_eq!(document["info"]["title"], "Users API");
         assert!(document["info"].get("description").is_none());
         assert!(document["paths"]["/users"].get("get").is_some());
@@ -697,13 +715,13 @@ mod tests {
         assert!(schemas["User"]["properties"].get("name").is_some());
         assert!(schemas["User2"]["properties"].get("id").is_some());
         assert_eq!(
-            document["paths"]["/b"]["get"]["responses"]["200"]["content"]["application/json"]
-                ["schema"]["$ref"],
+            document["paths"]["/b"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+                ["$ref"],
             "#/components/schemas/User2"
         );
         assert_eq!(
-            document["paths"]["/a"]["get"]["responses"]["200"]["content"]["application/json"]
-                ["schema"]["$ref"],
+            document["paths"]["/a"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+                ["$ref"],
             "#/components/schemas/User"
         );
     }
@@ -724,14 +742,14 @@ mod tests {
             } } },
         }).to_string();
         let document = build_document(&[fragment], &info());
-        let request = &document["paths"]["/users"]["post"]["requestBody"]["content"]
-            ["application/json"]["example"];
+        let request = &document["paths"]["/users"]["post"]["requestBody"]["content"]["application/json"]
+            ["example"];
         assert_eq!(request["email"], "user@example.com");
         assert_eq!(request["name"].as_str().unwrap().len(), 10);
         assert_eq!(request["role"], "admin");
         assert_eq!(request["age"], 18);
-        let response = &document["paths"]["/users"]["post"]["responses"]["201"]["content"]
-            ["application/json"]["example"];
+        let response = &document["paths"]["/users"]["post"]["responses"]["201"]["content"]["application/json"]
+            ["example"];
         assert_eq!(response, &json!([5, 5]));
     }
 

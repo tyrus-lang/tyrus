@@ -102,11 +102,7 @@ fn get_raw(port: u16, path: &str) -> Option<Vec<u8>> {
         .ok()?;
     let mut raw = Vec::new();
     let _ = socket.read_to_end(&mut raw);
-    if raw.is_empty() {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw.is_empty() { None } else { Some(raw) }
 }
 
 /// Splits a raw response into its lowercased headers and its body bytes.
@@ -117,6 +113,12 @@ fn split(response: &[u8]) -> (String, Vec<u8>) {
         .expect("a response has a header section");
     let headers = String::from_utf8_lossy(&response[..separator]).to_ascii_lowercase();
     (headers, response[separator + 4..].to_vec())
+}
+
+fn assert_json_body(body: &[u8], expected: serde_json::Value, message: &str) {
+    let actual: serde_json::Value = serde_json::from_slice(body)
+        .unwrap_or_else(|error| panic!("{message}: invalid JSON response: {error}"));
+    assert_eq!(actual, expected, "{message}");
 }
 
 /// Bytes that are not text, an explicit content type, an empty body and a JSON
@@ -337,11 +339,7 @@ fn post_raw(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<Ve
     socket.write_all(body).ok()?;
     let mut raw = Vec::new();
     let _ = socket.read_to_end(&mut raw);
-    if raw.is_empty() {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw.is_empty() { None } else { Some(raw) }
 }
 
 /// A request body arrives as the bytes that were sent.
@@ -442,10 +440,10 @@ const main = (): void => {{
     let _ = fs::remove_dir_all(&root);
 
     let (_, body) = split(&shape.expect("the server never answered"));
-    assert_eq!(
-        String::from_utf8_lossy(&body),
-        "{\"first\": 0,\"last\": 66,\"size\": 5}",
-        "the body did not arrive as the bytes that were sent"
+    assert_json_body(
+        &body,
+        serde_json::json!({"first": 0, "last": 66, "size": 5}),
+        "the body did not arrive as the bytes that were sent",
     );
 
     let (_, body) = split(&mirrored.expect("no response for the mirror route"));
@@ -456,10 +454,10 @@ const main = (): void => {{
     );
 
     let (_, body) = split(&empty.expect("no response for the empty body"));
-    assert_eq!(
-        String::from_utf8_lossy(&body),
-        "{\"first\": -1,\"last\": -1,\"size\": 0}",
-        "an empty body was not read as empty"
+    assert_json_body(
+        &body,
+        serde_json::json!({"first": -1, "last": -1, "size": 0}),
+        "an empty body was not read as empty",
     );
 
     let (_, body) = split(&note.expect("no response for the text route"));

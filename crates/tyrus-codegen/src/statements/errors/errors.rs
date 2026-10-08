@@ -1,7 +1,7 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    pub(super) fn emit_result_onfail(
+    pub(crate) fn emit_result_onfail(
         &mut self,
         _mutable: bool,
         name: &str,
@@ -77,7 +77,11 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if !self.current_block_terminated() {
-            let implicit_exit = if matches!(self.return_types.last(), Some(Type::Void)) {
+            let returns_void = self
+                .return_types
+                .last()
+                .is_some_and(|ty| matches!(self.resolve_type(ty), Type::Void));
+            let implicit_error_return = if returns_void {
                 Stmt::synthetic(StmtKind::Return(None))
             } else {
                 Stmt::synthetic(StmtKind::Return(Some(Expr::synthetic(ExprKind::FnCall {
@@ -86,7 +90,7 @@ impl<'ctx> Codegen<'ctx> {
                     args: vec![Expr::synthetic(ExprKind::Ident(name.to_string()))],
                 }))))
             };
-            self.emit_stmt_kind(&implicit_exit, fn_val)?;
+            self.emit_stmt_kind(&implicit_error_return, fn_val)?;
         }
         self.pop_scope();
 
@@ -100,7 +104,10 @@ impl<'ctx> Codegen<'ctx> {
             success.as_ref(),
             "onfail.success.value",
         )?;
-        if let Some((frame_slot, _)) = self.async_frame_slot(name) {
+        if let Some((frame_slot, _)) = self
+            .async_frame_slot(name)
+            .filter(|(_, frame_ty)| self.resolve_type(frame_ty) == success_ty)
+        {
             self.clear_async_frame_local_before_store(fn_val, name, frame_slot, &success_ty)?;
             if self.async_frame_owns_value(name) {
                 if result_release.is_some() {
@@ -397,7 +404,7 @@ impl<'ctx> Codegen<'ctx> {
         storage: &ErrorSubtypeStorage<'ctx>,
         owned_slot: Option<PointerValue<'ctx>>,
     ) -> Result<(), String> {
-        if storage.slots.is_empty() {
+        if storage.slots.is_empty() || self.current_block_terminated() {
             return Ok(());
         }
         let done = self

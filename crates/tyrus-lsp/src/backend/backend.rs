@@ -5,6 +5,35 @@ use tyrus_core::collections::HashMap;
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
 
+fn imported_db_model_metadata(
+    source: &str,
+    name: &str,
+    backend: Option<&tyrus_core::db::DatabaseBackend>,
+) -> Option<tyrus_core::ast::DbModelMetadata> {
+    let mut program = Parser::from_source(source).ok()?.parse_program().ok()?;
+    tyrus_core::db::apply_backend_model_defaults(&mut program, backend);
+    program.items.into_iter().find_map(|item| match item {
+        tyrus_core::ast::Item::InterfaceDecl {
+            name: item_name,
+            db_model: Some(model),
+            ..
+        } if item_name == name => Some(model),
+        _ => None,
+    })
+}
+
+fn register_implicit_db_error_fields(
+    imported_db_models: &HashMap<String, tyrus_core::ast::DbModelMetadata>,
+    import_interfaces: &mut HashMap<String, Vec<Field>>,
+) {
+    if imported_db_models.is_empty() {
+        return;
+    }
+    import_interfaces
+        .entry("DbError".to_string())
+        .or_insert_with(tyrus_core::db::db_error_fields);
+}
+
 pub(super) fn import_source_range(
     source_text: &str,
     declaration: &std::ops::Range<usize>,
@@ -319,38 +348,134 @@ impl Backend {
         fs::read_to_string(uri.to_file_path().ok()?).ok()
     }
 
+    pub(super) async fn db_schema_for_uri(
+        &self,
+        uri: &Url,
+    ) -> std::result::Result<Arc<tyrus_core::db::DbSchemaSnapshot>, String> {
+        let root = self
+            .project_root_for(uri)
+            .await
+            .ok_or_else(|| "project root is unavailable".to_string())?;
+        let project = tyrus_core::project::load_project(&root)?;
+        let config = project
+            .database
+            .ok_or_else(|| "configure `database` in tyrus.json".to_string())?;
+        tyrus_core::db::DbSchemaCache::default().load_configured(&root, &config)
+    }
+
+    pub(super) async fn db_backend_for_uri(
+        &self,
+        uri: &Url,
+    ) -> std::result::Result<tyrus_core::db::DatabaseBackend, String> {
+        let root = self
+            .project_root_for(uri)
+            .await
+            .ok_or_else(|| "project root is unavailable".to_string())?;
+        let project = tyrus_core::project::load_project(&root)?;
+        project
+            .database
+            .map(|config| config.backend)
+            .ok_or_else(|| "configure `database` in tyrus.json".to_string())
+    }
+
     pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
         let env_schema = self.env_schema().await;
         let entry_point = is_entry_point_uri(uri);
+        let db_backend = self.db_backend_for_uri(uri).await.ok();
+        let (db_schema, db_schema_error) = match self.db_schema_for_uri(uri).await {
+            Ok(snapshot) => (Some(snapshot), None),
+            Err(error) => (None, Some(error)),
+        };
         let mut analysis = analyze_with_context(
             source,
             AnalyzeContext {
                 entry_point,
                 env_schema: env_schema.as_ref(),
+                db_schema: db_schema.as_deref(),
+                db_schema_error: db_schema_error.as_deref(),
+                db_backend: db_backend.as_ref(),
                 ..AnalyzeContext::default()
             },
         );
         let (
-            import_types,
-            import_interfaces,
+            mut import_types,
+            mut import_interfaces,
             import_behaviors,
             import_type_aliases,
             import_enums,
             import_throws,
+            import_db_models,
             import_validators,
             import_targets,
             reachable_interfaces,
         ) = self
-            .add_import_diagnostics(uri, source, &mut analysis)
+            .add_import_diagnostics(uri, source, db_backend.as_ref(), &mut analysis, 0)
             .await;
+        register_implicit_db_error_fields(&import_db_models, &mut import_interfaces);
+        let mut reachable_interfaces = reachable_interfaces;
+        let has_automatic_model_timestamps = tyrus_core::parser::Parser::from_source(source)
+            .ok()
+            .and_then(|mut parser| parser.parse_program().ok())
+            .is_some_and(|program| {
+                program.items.iter().any(|item| {
+                    matches!(
+                        item,
+                        tyrus_core::ast::Item::InterfaceDecl {
+                            db_model: Some(model),
+                            ..
+                        } if model.timestamps
+                    )
+                })
+            });
+        if has_automatic_model_timestamps {
+            import_types
+                .entry("Instant".to_string())
+                .or_insert_with(|| tyrus_core::ast::Type::Named("Instant".to_string()));
+            import_interfaces
+                .entry("Instant".to_string())
+                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
+        }
+        if import_db_models.values().any(|model| model.timestamps) {
+            reachable_interfaces
+                .entry("Instant".to_string())
+                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
+        }
+        let contextual_program = uri.to_file_path().ok().and_then(|path| {
+            let (tokens, mut program) = tyrus_core::analysis::parse_for_analysis(source).ok()?;
+            let Some(interfaces) =
+                tyrus_core::module_loader::contextualize_http_controller(&path, &mut program)
+                    .ok()?
+            else {
+                return None;
+            };
+            for (name, fields) in interfaces {
+                import_types
+                    .entry(name.clone())
+                    .or_insert_with(|| tyrus_core::ast::Type::Named(name.clone()));
+                import_interfaces.entry(name).or_insert(fields);
+            }
+            if let Some((ty, fields, _)) =
+                tyrus_core::module_loader::native_export_info("tyrus:http", "HttpReply")
+            {
+                import_types.entry("HttpReply".to_string()).or_insert(ty);
+                if let Some(fields) = fields {
+                    import_interfaces
+                        .entry("HttpReply".to_string())
+                        .or_insert(fields);
+                }
+            }
+            Some((tokens, program))
+        });
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
             || !import_behaviors.is_empty()
             || !import_type_aliases.is_empty()
             || !import_enums.is_empty()
             || !import_throws.is_empty()
+            || !import_db_models.is_empty()
             || !import_validators.is_empty()
             || !import_targets.is_empty()
+            || contextual_program.is_some()
         {
             let import_diagnostics = analysis
                 .diagnostics
@@ -358,22 +483,28 @@ impl Backend {
                 .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
                 .cloned()
                 .collect::<Vec<_>>();
-            analysis = analyze_with_context(
-                source,
-                AnalyzeContext {
-                    import_types: Some(&import_types),
-                    import_targets: Some(&import_targets),
-                    entry_point,
-                    import_interfaces: Some(&import_interfaces),
-                    import_behaviors: Some(&import_behaviors),
-                    import_type_aliases: Some(&import_type_aliases),
-                    import_enums: Some(&import_enums),
-                    import_throws: Some(&import_throws),
-                    import_validators: Some(&import_validators),
-                    reachable_interfaces: Some(&reachable_interfaces),
-                    env_schema: env_schema.as_ref(),
-                },
-            );
+            let context = AnalyzeContext {
+                import_types: Some(&import_types),
+                import_targets: Some(&import_targets),
+                entry_point,
+                import_interfaces: Some(&import_interfaces),
+                import_behaviors: Some(&import_behaviors),
+                import_type_aliases: Some(&import_type_aliases),
+                import_enums: Some(&import_enums),
+                import_throws: Some(&import_throws),
+                import_db_models: Some(&import_db_models),
+                import_validators: Some(&import_validators),
+                reachable_interfaces: Some(&reachable_interfaces),
+                env_schema: env_schema.as_ref(),
+                db_schema: db_schema.as_deref(),
+                db_schema_error: db_schema_error.as_deref(),
+                db_backend: db_backend.as_ref(),
+            };
+            analysis = if let Some((tokens, program)) = contextual_program {
+                tyrus_core::analysis::analyze_parsed(source, tokens, program, context)
+            } else {
+                analyze_with_context(source, context)
+            };
             analysis.diagnostics.extend(import_diagnostics);
         }
         self.add_object_interface_match_hints(uri, source, &mut analysis)
@@ -440,7 +571,9 @@ impl Backend {
         &self,
         uri: &Url,
         source_text: &str,
+        db_backend: Option<&tyrus_core::db::DatabaseBackend>,
         analysis: &mut DocumentAnalysis,
+        import_depth: usize,
     ) -> (
         HashMap<String, Type>,
         HashMap<String, Vec<Field>>,
@@ -448,6 +581,7 @@ impl Backend {
         HashMap<String, Type>,
         HashMap<String, tyrus_core::ast::ResolvedEnum>,
         HashMap<String, Vec<Type>>,
+        HashMap<String, tyrus_core::ast::DbModelMetadata>,
         HashMap<String, Type>,
         HashMap<String, String>,
         HashMap<String, Vec<Field>>,
@@ -459,6 +593,7 @@ impl Backend {
         let mut import_type_aliases = HashMap::default();
         let mut import_enums = HashMap::default();
         let mut import_throws = HashMap::default();
+        let mut import_db_models = HashMap::default();
         let mut import_validators = HashMap::default();
         let mut import_targets = HashMap::default();
         let Ok(document_path) = uri.to_file_path() else {
@@ -469,6 +604,7 @@ impl Backend {
                 import_type_aliases,
                 import_enums,
                 import_throws,
+                import_db_models,
                 import_validators,
                 import_targets,
                 reachable_interfaces,
@@ -525,6 +661,27 @@ impl Backend {
                         ty
                     };
                     import_types.insert(import.name.clone(), ty);
+                    if source == "tyrus:db" && imported == "db" {
+                        for member in ["query"] {
+                            let binding = tyrus_core::module_loader::namespace_member_binding(
+                                &import.name,
+                                member,
+                            );
+                            if let Some(member_ty) = native_import_type(source, member) {
+                                import_types.insert(binding.clone(), member_ty);
+                            }
+                            if let Some(target) =
+                                tyrus_core::module_loader::native_export_target(source, member)
+                            {
+                                import_targets.insert(binding, target);
+                            }
+                        }
+                        if let Some((_, Some(fields), _)) =
+                            tyrus_core::module_loader::native_export_info(source, "DbError")
+                        {
+                            import_interfaces.insert("DbError".to_string(), fields);
+                        }
+                    }
                     if let Some((_, interface_fields, type_alias)) =
                         tyrus_core::module_loader::native_export_info(source, imported)
                     {
@@ -625,7 +782,7 @@ impl Backend {
                 imported,
             ) {
                 analysis.diagnostics.push(AnalysisDiagnostic {
-                    code: "E3300".to_string(),
+                    code: "E3308".to_string(),
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: violation.message(imported, source),
@@ -634,7 +791,59 @@ impl Backend {
                 });
                 continue;
             }
-            let target_analysis = analyze(&target_source);
+            let mut transitive_interfaces = HashMap::default();
+            let target_analysis = if import_depth < 32 {
+                let mut dependency_analysis = analyze(&target_source);
+                let (
+                    dependency_types,
+                    dependency_interfaces,
+                    dependency_behaviors,
+                    dependency_type_aliases,
+                    dependency_enums,
+                    dependency_throws,
+                    dependency_db_models,
+                    dependency_validators,
+                    dependency_targets,
+                    dependency_reachable_interfaces,
+                ) = Box::pin(self.add_import_diagnostics(
+                    &target_uri,
+                    &target_source,
+                    db_backend,
+                    &mut dependency_analysis,
+                    import_depth + 1,
+                ))
+                .await;
+                transitive_interfaces.extend(dependency_interfaces.clone());
+                transitive_interfaces.extend(dependency_reachable_interfaces.clone());
+                tyrus_core::analysis::analyze_with_context(
+                    &target_source,
+                    tyrus_core::analysis::AnalyzeContext {
+                        import_types: Some(&dependency_types),
+                        import_targets: Some(&dependency_targets),
+                        entry_point: false,
+                        import_interfaces: Some(&dependency_interfaces),
+                        import_behaviors: Some(&dependency_behaviors),
+                        import_type_aliases: Some(&dependency_type_aliases),
+                        import_enums: Some(&dependency_enums),
+                        import_throws: Some(&dependency_throws),
+                        import_db_models: Some(&dependency_db_models),
+                        import_validators: Some(&dependency_validators),
+                        reachable_interfaces: Some(&dependency_reachable_interfaces),
+                        env_schema: None,
+                        db_schema: None,
+                        db_schema_error: None,
+                        db_backend,
+                    },
+                )
+            } else {
+                tyrus_core::analysis::analyze_with_context(
+                    &target_source,
+                    tyrus_core::analysis::AnalyzeContext {
+                        db_backend,
+                        ..tyrus_core::analysis::AnalyzeContext::default()
+                    },
+                )
+            };
             if let Some(target) = target_analysis
                 .symbols
                 .iter()
@@ -646,7 +855,12 @@ impl Backend {
                         import_types.insert(import.name.clone(), Type::Named(imported.to_string()));
                         tyrus_core::analysis::collect_reachable_interfaces(
                             std::slice::from_ref(fields),
-                            &|name| exported_interface_fields(&target_analysis, name),
+                            &|name| {
+                                transitive_interfaces
+                                    .get(name)
+                                    .cloned()
+                                    .or_else(|| exported_interface_fields(&target_analysis, name))
+                            },
                             &mut reachable_interfaces,
                         );
                     }
@@ -659,6 +873,11 @@ impl Backend {
                     import_types.insert(import.name.clone(), ty.clone());
                 }
                 if target.kind == SymbolKind::Interface {
+                    if let Some(model) =
+                        imported_db_model_metadata(&target_source, imported, db_backend)
+                    {
+                        import_db_models.insert(import.name.clone(), model);
+                    }
                     if let Some(program) = Parser::from_source(&target_source)
                         .ok()
                         .and_then(|mut parser| parser.parse_program().ok())
@@ -712,6 +931,11 @@ impl Backend {
                 });
             }
         }
+        if import_db_models.values().any(|model| model.timestamps) {
+            reachable_interfaces
+                .entry("Instant".to_string())
+                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
+        }
         (
             import_types,
             import_interfaces,
@@ -719,6 +943,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            import_db_models,
             import_validators,
             import_targets,
             reachable_interfaces,
@@ -953,6 +1178,27 @@ impl Backend {
         symbol: &Symbol,
         source: &str,
     ) -> Option<String> {
+        if symbol.kind == SymbolKind::Import {
+            let module = symbol.import_source.as_deref()?;
+            if module.starts_with("tyrus:") {
+                let name = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+                if tyrus_core::module_loader::native_export_enum(module, name).is_some() {
+                    return None;
+                }
+                let (ty, fields, alias) =
+                    tyrus_core::module_loader::native_export_info(module, name)?;
+                if let Some(fields) = fields {
+                    return Some(interface_hover_markdown(name, &fields, None, None));
+                }
+                if let Some(alias) = alias {
+                    return Some(format!("```tyrus\ntype {name} = {alias}\n```"));
+                }
+                if matches!(ty, Type::Named(_)) {
+                    return Some(format!("```tyrus\ntype {name}\n```"));
+                }
+                return None;
+            }
+        }
         let (name, target_source, link, documentation) = if symbol.kind == SymbolKind::Import {
             let location = self.imported_definition(document_uri, symbol).await?;
             let target_source = self.source(&location.uri).await?;
@@ -1664,9 +1910,7 @@ fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<
     analysis
         .symbols
         .iter()
-        .find(|symbol| {
-            symbol.exported && symbol.kind == SymbolKind::Interface && symbol.name == name
-        })
+        .find(|symbol| symbol.kind == SymbolKind::Interface && symbol.name == name)
         .and_then(|symbol| match &symbol.semantic_type {
             Some(Type::Object(fields)) => Some(fields.clone()),
             _ => None,
@@ -1675,8 +1919,41 @@ fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::automatic_data_call_signature;
-    use tyrus_core::ast::Type;
+    use super::{automatic_data_call_signature, register_implicit_db_error_fields};
+    use tyrus_core::ast::{DbModelMetadata, Type};
+    use tyrus_core::collections::HashMap;
+
+    #[test]
+    fn imported_orm_models_make_inferred_db_error_fields_available() {
+        let model = DbModelMetadata {
+            table: "users".to_string(),
+            span: tyrus_core::span::Span::new(0, 0),
+            timestamps: true,
+            snake_case: false,
+            fields: Vec::new(),
+            relations: Vec::new(),
+        };
+        let mut imported_models = HashMap::default();
+        imported_models.insert("User".to_string(), model);
+        let mut interfaces = HashMap::default();
+
+        register_implicit_db_error_fields(&imported_models, &mut interfaces);
+
+        let fields = interfaces
+            .get("DbError")
+            .expect("ORM imports should expose inferred DbError fields");
+        assert!(fields.iter().any(|field| field.name == "code"));
+        assert!(fields.iter().any(|field| field.name == "message"));
+    }
+
+    #[test]
+    fn files_without_orm_imports_do_not_receive_implicit_db_error_fields() {
+        let mut interfaces = HashMap::default();
+
+        register_implicit_db_error_fields(&HashMap::default(), &mut interfaces);
+
+        assert!(!interfaces.contains_key("DbError"));
+    }
 
     #[test]
     fn automatic_data_signatures_use_the_concrete_receiver_type() {

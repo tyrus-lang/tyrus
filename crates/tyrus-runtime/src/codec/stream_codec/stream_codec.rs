@@ -4,9 +4,9 @@
 //! one piece before the stream's backpressure is consulted again.
 
 use super::deflate::{
-    gzip_header_length, zlib_header, Adler32, GZIP_MAGIC, GZIP_TRAILER, ZLIB_TRAILER,
+    Adler32, GZIP_MAGIC, GZIP_TRAILER, ZLIB_TRAILER, gzip_header_length, zlib_header,
 };
-use super::{detect, exceeds_ratio, CodecError, Format, Limits, CHUNK, DEFAULT_LEVEL};
+use super::{CHUNK, CodecError, DEFAULT_LEVEL, Format, Limits, detect, exceeds_ratio};
 use brotli::{BrotliDecompressStream, BrotliResult, BrotliState, HeapAlloc, HuffmanCode};
 use flate2::{Decompress, FlushDecompress, Status};
 use std::io::Write;

@@ -79,7 +79,7 @@ fn reject_process_promise(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_take_error(out: *mut ProcessErrorTaken) {
     if out.is_null() {
         return;
@@ -114,7 +114,7 @@ fn process_args(args: &TyrusStringArray) -> Option<Vec<String>> {
 /// Starts a process without a shell and wires its standard descriptors to the
 /// bounded byte-stream adapters. A null return denotes invalid input or a
 /// spawn failure reported through the process error slot.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_exec(
     command: TyrusString,
     args: *const TyrusStringArray,
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn tyrus_process_exec(
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_wait(
     child: *const TyrusChildProcess,
 ) -> *mut crate::TyrusPromise {
@@ -344,7 +344,7 @@ pub unsafe extern "C" fn tyrus_child_process_wait(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_kill(
     child: *const TyrusChildProcess,
 ) -> *mut crate::TyrusPromise {
@@ -387,7 +387,7 @@ pub unsafe extern "C" fn tyrus_child_process_kill(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_retain(
     child: *const TyrusChildProcess,
 ) -> *const TyrusChildProcess {
@@ -397,14 +397,14 @@ pub unsafe extern "C" fn tyrus_child_process_retain(
     child
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_free(child: *const TyrusChildProcess) {
     if !child.is_null() {
         drop(unsafe { Arc::from_raw(child) });
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_pid(child: *const TyrusChildProcess) -> u32 {
     if child.is_null() {
         0
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn tyrus_child_process_pid(child: *const TyrusChildProcess
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_stdin(
     child: *const TyrusChildProcess,
 ) -> *const TyrusWritableStream {
@@ -424,7 +424,7 @@ pub unsafe extern "C" fn tyrus_child_process_stdin(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_stdout(
     child: *const TyrusChildProcess,
 ) -> *const TyrusReadableStream {
@@ -435,7 +435,7 @@ pub unsafe extern "C" fn tyrus_child_process_stdout(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_stderr(
     child: *const TyrusChildProcess,
 ) -> *const TyrusReadableStream {
@@ -446,7 +446,7 @@ pub unsafe extern "C" fn tyrus_child_process_stderr(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
     if out_array.is_null() {
         return;
@@ -477,12 +477,12 @@ pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_process_pid() -> u32 {
     std::process::id()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_process_ppid() -> u32 {
     let Ok(pid) = sysinfo::get_current_pid() else {
         return 0;
@@ -495,7 +495,7 @@ pub extern "C" fn tyrus_process_ppid() -> u32 {
         .map_or(0, sysinfo::Pid::as_u32)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_process_cwd() -> TyrusString {
     let cwd = std::env::current_dir()
         .map(|path| path.to_string_lossy().into_owned())
@@ -503,7 +503,7 @@ pub extern "C" fn tyrus_process_cwd() -> TyrusString {
     alloc_string(&cwd)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_process_uptime() -> u64 {
     let Ok(pid) = sysinfo::get_current_pid() else {
         return 0;
@@ -520,7 +520,7 @@ pub extern "C" fn tyrus_process_uptime() -> u64 {
     now_seconds.saturating_sub(start_seconds) * 1000
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     if out.is_null() {
         return;
@@ -535,7 +535,7 @@ pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_cpu_usage(out: *mut CpuUsage) {
     if out.is_null() {
         return;

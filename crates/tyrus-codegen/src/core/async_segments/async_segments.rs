@@ -449,21 +449,120 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
+        let forwarded_db_call = match await_site.dependency.kind() {
+            ExprKind::FnCall { callee, .. } => {
+                self.fn_db_async_returns.contains(callee)
+                    || self
+                        .fn_db_async_returns
+                        .contains(tyrus_core::module_loader::original_global_name(callee))
+            }
+            _ => false,
+        };
+        let awaited_db_result = self
+            .expr_type_hint(&await_site.dependency)
+            .and_then(|promise| match transparent_codegen_type(&promise) {
+                Type::Apply { name, args }
+                    if (name == "DbPromise" || (name == "Promise" && forwarded_db_call))
+                        && args.len() == 1 =>
+                {
+                    args.first().cloned()
+                }
+                _ => None,
+            })
+            .or_else(|| {
+                if !forwarded_db_call {
+                    return None;
+                }
+                matches!(
+                    binding_type.as_ref().map(transparent_codegen_type),
+                    Some(Type::Result { .. })
+                )
+                .then(|| binding_type.clone())
+                .flatten()
+            })
+            .map(|ty| self.resolve_type(&ty));
         if let Some(binding_type) = binding_type {
-            let payload_type = self
+            let mut payload_type = self
                 .expr_type_hint(&await_site.dependency)
                 .and_then(|promise| {
                     promise_payload_type(transparent_codegen_type(&promise)).cloned()
                 })
                 .map_or_else(|| binding_type.clone(), |ty| self.resolve_type(&ty));
-            let value = self
+            let raw_payload_type = if awaited_db_result.is_some() {
+                Type::Str
+            } else {
+                payload_type.clone()
+            };
+            let raw_value = self
                 .builder
                 .build_load(
-                    self.llvm_type(&payload_type),
+                    self.llvm_type(&raw_payload_type),
                     awaited_payload,
                     "async.await.binding.payload",
                 )
                 .unwrap();
+            let mut value = if let Some(result_type) = awaited_db_result.as_ref() {
+                let raw_string = raw_value.into_struct_value();
+                let decoded = self.emit_db_async_result_decode(raw_string, result_type)?;
+                self.emit_string_release(raw_string)?;
+                decoded
+            } else {
+                raw_value
+            };
+            let onfail_binding = match &await_site.kind {
+                AsyncAwaitKind::Binding {
+                    onfail: Some(onfail),
+                    declared_ty: Some(declared_ty),
+                    value: Some(declaration_value),
+                    ..
+                } => Some((onfail, declared_ty, declaration_value)),
+                _ => None,
+            };
+            if let Some((onfail, declared_ty, declaration_value)) = onfail_binding {
+                self.builder
+                    .build_call(promise_free, &[dependency.into()], "")
+                    .unwrap();
+                self.builder
+                    .build_store(dependency_pointer, pointer.const_null())
+                    .unwrap();
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[awaited_payload.into()], "")
+                    .unwrap();
+                let result_ty = payload_type.clone();
+                let result_slot =
+                    self.entry_alloca(self.llvm_type(&result_ty), "async.onfail.await.result")?;
+                self.builder.build_store(result_slot, value).unwrap();
+                self.async_await_values
+                    .last_mut()
+                    .ok_or_else(|| {
+                        "internal: async onfail emitted outside an async frame".to_string()
+                    })?
+                    .insert(declaration_value.span, (result_slot, result_ty));
+                let name = match &await_site.kind {
+                    AsyncAwaitKind::Binding { name, .. } => name,
+                    _ => unreachable!(),
+                };
+                self.emit_result_onfail(false, name, declared_ty, declaration_value, onfail, poll)?;
+                self.async_await_values
+                    .last_mut()
+                    .unwrap()
+                    .remove(&declaration_value.span);
+                if matches!(binding_type, Type::Void) {
+                    value = self.context.bool_type().const_zero().into();
+                } else {
+                    let (slot, _) = self.async_frame_slot(name).ok_or_else(|| {
+                        format!("internal: async binding `{name}` has no frame slot")
+                    })?;
+                    self.clear_async_frame_local_before_store(poll, name, slot, &binding_type)?;
+                    self.mark_async_frame_value_initialized(name, true);
+                    value = self
+                        .builder
+                        .build_load(self.llvm_type(&binding_type), slot, "async.onfail.success")
+                        .unwrap();
+                }
+                payload_type = binding_type.clone();
+            }
             let optional_inner = match transparent_codegen_type(&binding_type) {
                 Type::Optional(inner)
                     if !matches!(transparent_codegen_type(&payload_type), Type::Optional(_)) =>
@@ -494,16 +593,18 @@ impl<'ctx> Codegen<'ctx> {
                     &binding_type,
                 )?
             };
-            self.builder
-                .build_call(promise_free, &[dependency.into()], "")
-                .unwrap();
-            self.builder
-                .build_store(dependency_pointer, pointer.const_null())
-                .unwrap();
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder
-                .build_call(free, &[awaited_payload.into()], "")
-                .unwrap();
+            if onfail_binding.is_none() {
+                self.builder
+                    .build_call(promise_free, &[dependency.into()], "")
+                    .unwrap();
+                self.builder
+                    .build_store(dependency_pointer, pointer.const_null())
+                    .unwrap();
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[awaited_payload.into()], "")
+                    .unwrap();
+            }
             let nested_action = match &await_site.kind {
                 AsyncAwaitKind::WhileBody { action, .. }
                 | AsyncAwaitKind::DoWhileBody { action, .. }
@@ -521,6 +622,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_async_nested_await_action(poll, action, value, &binding_type)?;
             }
             match &await_site.kind {
+                AsyncAwaitKind::Binding { name, onfail, .. } if onfail.is_some() => {
+                    let _ = name;
+                }
                 AsyncAwaitKind::Binding { name, .. } => {
                     let (slot, _) = self.async_frame_slot(name).ok_or_else(|| {
                         format!("internal: async binding `{name}` has no frame slot")
@@ -923,7 +1027,8 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         } else if returns_awaited {
-            if matches!(payload_type, Type::Void) {
+            let awaited_result_type = awaited_db_result.as_ref().unwrap_or(payload_type);
+            if matches!(awaited_result_type, Type::Void) {
                 self.builder
                     .build_call(promise_free, &[dependency.into()], "")
                     .unwrap();
@@ -932,14 +1037,27 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.emit_async_void_ready(async_result);
             } else {
-                let value = self
+                let raw_payload_type = if awaited_db_result.is_some() {
+                    Type::Str
+                } else {
+                    payload_type.clone()
+                };
+                let raw_value = self
                     .builder
                     .build_load(
-                        self.llvm_type(payload_type),
+                        self.llvm_type(&raw_payload_type),
                         awaited_payload,
                         "async.await.payload",
                     )
                     .unwrap();
+                let value = if let Some(result_type) = awaited_db_result.as_ref() {
+                    let raw_string = raw_value.into_struct_value();
+                    let decoded = self.emit_db_async_result_decode(raw_string, result_type)?;
+                    self.emit_string_release(raw_string)?;
+                    decoded
+                } else {
+                    raw_value
+                };
                 self.builder
                     .build_call(promise_free, &[dependency.into()], "")
                     .unwrap();
@@ -950,7 +1068,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_call(free, &[awaited_payload.into()], "")
                     .unwrap();
-                self.emit_async_transferred_value_ready(async_result, value, payload_type);
+                self.emit_async_transferred_value_ready(async_result, value, awaited_result_type);
             }
             return Ok(AsyncSegmentFlow::SkipRest);
         } else {
@@ -1915,11 +2033,7 @@ impl<'ctx> Codegen<'ctx> {
             0
         } else {
             let previous = await_sites[segment_index - 1].outer_index;
-            if previous == end {
-                end
-            } else {
-                previous + 1
-            }
+            if previous == end { end } else { previous + 1 }
         };
         for (offset, stmt) in body[start..end].iter().enumerate() {
             let outer_index = start + offset;

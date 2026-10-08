@@ -119,7 +119,7 @@ fn treap_contains(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_treap_new(
     element_size: usize,
     compare: Option<unsafe extern "C" fn(*const u8, *const u8) -> i32>,
@@ -135,48 +135,54 @@ pub unsafe extern "C" fn tyrus_treap_new(
     Box::into_raw(tree)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_treap_insert(tree: *mut TyrusTreap, element: *const u8) {
-    let tree = &mut *tree;
-    let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
-        Some(f) => f(a.as_ptr(), b.as_ptr()),
-        None => 0,
-    };
-    let key = std::slice::from_raw_parts(element, tree.element_size);
-    let priority = next_priority(&mut tree.prng);
-    let (root, inserted) = treap_insert(tree.root.take(), key, priority, compare);
-    tree.root = root;
-    if inserted {
-        tree.len += 1;
+    unsafe {
+        let tree = &mut *tree;
+        let compare_fn = tree.compare;
+        let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+            Some(f) => f(a.as_ptr(), b.as_ptr()),
+            None => 0,
+        };
+        let key = std::slice::from_raw_parts(element, tree.element_size);
+        let priority = next_priority(&mut tree.prng);
+        let (root, inserted) = treap_insert(tree.root.take(), key, priority, compare);
+        tree.root = root;
+        if inserted {
+            tree.len += 1;
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_treap_contains(tree: *const TyrusTreap, element: *const u8) -> bool {
-    let tree = &*tree;
-    let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
-        Some(f) => f(a.as_ptr(), b.as_ptr()),
-        None => 0,
-    };
-    let key = std::slice::from_raw_parts(element, tree.element_size);
-    treap_contains(&tree.root, key, compare)
+    unsafe {
+        let tree = &*tree;
+        let compare_fn = tree.compare;
+        let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+            Some(f) => f(a.as_ptr(), b.as_ptr()),
+            None => 0,
+        };
+        let key = std::slice::from_raw_parts(element, tree.element_size);
+        treap_contains(&tree.root, key, compare)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_treap_len(tree: *const TyrusTreap) -> usize {
-    (*tree).len
+    unsafe { (*tree).len }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_treap_is_empty(tree: *const TyrusTreap) -> bool {
-    (*tree).len == 0
+    unsafe { (*tree).len == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_treap_free(tree: *mut TyrusTreap) {
-    if !tree.is_null() {
-        drop(Box::from_raw(tree));
+    unsafe {
+        if !tree.is_null() {
+            drop(Box::from_raw(tree));
+        }
     }
 }

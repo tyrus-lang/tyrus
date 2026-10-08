@@ -1,8 +1,8 @@
 use super::*;
 use crate::temporal::Instant;
 use axum::body::to_bytes;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tower::ServiceExt;
 use tyrus_string::TyrusString;
 
@@ -11,9 +11,11 @@ static NOT_FOUND_BODY_TEXT: &str = "{ \"error\": \"not found\" }";
 static RESPONSE_HOOK_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "C" fn record_response(access: *const HttpAccessLog) {
-    assert_eq!((*access).status, 200);
-    assert!((*access).duration.seconds >= 0);
-    RESPONSE_HOOK_CALLS.fetch_add(1, Ordering::SeqCst);
+    unsafe {
+        assert_eq!((*access).status, 200);
+        assert!((*access).duration.seconds >= 0);
+        RESPONSE_HOOK_CALLS.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 #[test]
@@ -48,375 +50,462 @@ unsafe extern "C" fn health_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn etag_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-    let weak = false;
-    let last_modified = Instant {
-        seconds: 0,
-        nanoseconds: 0,
-    };
-    let control = TyrusString::literal("private, max-age=60");
-    let cache = HttpCacheOptions {
-        etag: TyrusString::literal("users-v1"),
-        weak: &weak,
-        last_modified: &last_modified,
-        control: &control,
-    };
-    let options = HttpReplyOptions { cache: &cache };
-    assert_eq!(tyrus_http_reply_apply_options(response, &options), 0);
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+        let weak = false;
+        let last_modified = Instant {
+            seconds: 0,
+            nanoseconds: 0,
+        };
+        let control = TyrusString::literal("private, max-age=60");
+        let cache = HttpCacheOptions {
+            etag: TyrusString::literal("users-v1"),
+            weak: &weak,
+            last_modified: &last_modified,
+            control: &control,
+        };
+        let options = HttpReplyOptions { cache: &cache };
+        assert_eq!(tyrus_http_reply_apply_options(response, &options), 0);
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn last_modified_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-    assert_eq!(
-        tyrus_http_reply_header(
-            response,
-            TyrusString::literal("last-modified"),
-            TyrusString::literal("Wed, 21 Oct 2015 07:28:00 GMT"),
-        ),
-        0
-    );
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+        assert_eq!(
+            tyrus_http_reply_header(
+                response,
+                TyrusString::literal("last-modified"),
+                TyrusString::literal("Wed, 21 Oct 2015 07:28:00 GMT"),
+            ),
+            0
+        );
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn compressible_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    let body = "tyrus compression ".repeat(160);
-    (*response).body = HttpBody::from_text(crate::strings::alloc_string(&body));
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        let body = "tyrus compression ".repeat(160);
+        (*response).body = HttpBody::from_text(crate::strings::alloc_string(&body));
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn cookie_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-    let name = TyrusString::literal("session");
-    let value = TyrusString::literal("abc");
-    assert_eq!(
-        tyrus_http_reply_set_cookie(response, name.borrow(), value.borrow()),
-        0
-    );
-    let preview = TyrusString::literal("preview");
-    assert_eq!(tyrus_http_reply_clear_cookie(response, preview.borrow()), 0);
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+        let name = TyrusString::literal("session");
+        let value = TyrusString::literal("abc");
+        assert_eq!(
+            tyrus_http_reply_set_cookie(response, name.borrow(), value.borrow()),
+            0
+        );
+        let preview = TyrusString::literal("preview");
+        assert_eq!(tyrus_http_reply_clear_cookie(response, preview.borrow()), 0);
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn cookie_options_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-    let path = TyrusString::literal("/");
-    let same_site = TyrusString::literal("lax");
-    let max_age = 3600_i64;
-    let secure = true;
-    let http_only = true;
-    let options = CookieOptions {
-        domain: std::ptr::null(),
-        path: &path,
-        max_age: &max_age,
-        secure: &secure,
-        http_only: &http_only,
-        same_site: &same_site,
-    };
-    assert_eq!(
-        tyrus_http_reply_set_cookie_with_options(
-            response,
-            TyrusString::literal("session"),
-            TyrusString::literal("abc"),
-            &options,
-        ),
-        0
-    );
-    let insecure = false;
-    let none = TyrusString::literal("none");
-    let invalid_options = CookieOptions {
-        secure: &insecure,
-        same_site: &none,
-        ..options
-    };
-    assert_eq!(
-        tyrus_http_reply_set_cookie_with_options(
-            response,
-            TyrusString::literal("invalid"),
-            TyrusString::literal("abc"),
-            &invalid_options,
-        ),
-        -1
-    );
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+        let path = TyrusString::literal("/");
+        let same_site = TyrusString::literal("lax");
+        let max_age = 3600_i64;
+        let secure = true;
+        let http_only = true;
+        let options = CookieOptions {
+            domain: std::ptr::null(),
+            path: &path,
+            max_age: &max_age,
+            secure: &secure,
+            http_only: &http_only,
+            same_site: &same_site,
+        };
+        assert_eq!(
+            tyrus_http_reply_set_cookie_with_options(
+                response,
+                TyrusString::literal("session"),
+                TyrusString::literal("abc"),
+                &options,
+            ),
+            0
+        );
+        let insecure = false;
+        let none = TyrusString::literal("none");
+        let invalid_options = CookieOptions {
+            secure: &insecure,
+            same_site: &none,
+            ..options
+        };
+        assert_eq!(
+            tyrus_http_reply_set_cookie_with_options(
+                response,
+                TyrusString::literal("invalid"),
+                TyrusString::literal("abc"),
+                &invalid_options,
+            ),
+            -1
+        );
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn cookie_list_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-    let path = TyrusString::literal("/");
-    let http_only = true;
-    let options = CookieOptions {
-        domain: std::ptr::null(),
-        path: &path,
-        max_age: std::ptr::null(),
-        secure: std::ptr::null(),
-        http_only: &http_only,
-        same_site: std::ptr::null(),
-    };
-    let mut cookies = [
-        crate::types::HttpCookie {
-            name: TyrusString::literal("session"),
-            value: TyrusString::literal("abc"),
-            options: &options,
-        },
-        crate::types::HttpCookie {
-            name: TyrusString::literal("theme"),
-            value: TyrusString::literal("dark"),
-            options: std::ptr::null(),
-        },
-    ];
-    let list = crate::abi::TyrusArray {
-        data: cookies.as_mut_ptr().cast(),
-        length: cookies.len(),
-        capacity: cookies.len(),
-    };
-    assert_eq!(tyrus_http_reply_set_cookies(response, &list), 0);
-    let mut rejected = [
-        crate::types::HttpCookie {
-            name: TyrusString::literal("kept"),
-            value: TyrusString::literal("1"),
-            options: std::ptr::null(),
-        },
-        crate::types::HttpCookie {
-            name: TyrusString::literal("bad name"),
-            value: TyrusString::literal("1"),
-            options: std::ptr::null(),
-        },
-    ];
-    let rejected_list = crate::abi::TyrusArray {
-        data: rejected.as_mut_ptr().cast(),
-        length: rejected.len(),
-        capacity: rejected.len(),
-    };
-    assert_eq!(tyrus_http_reply_set_cookies(response, &rejected_list), -1);
-    let empty = crate::abi::TyrusArray {
-        data: std::ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    assert_eq!(tyrus_http_reply_set_cookies(response, &empty), 0);
-    assert_eq!(tyrus_http_reply_clear_cookies(response), 0);
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+        let path = TyrusString::literal("/");
+        let http_only = true;
+        let options = CookieOptions {
+            domain: std::ptr::null(),
+            path: &path,
+            max_age: std::ptr::null(),
+            secure: std::ptr::null(),
+            http_only: &http_only,
+            same_site: std::ptr::null(),
+        };
+        let mut cookies = [
+            crate::types::HttpCookie {
+                name: TyrusString::literal("session"),
+                value: TyrusString::literal("abc"),
+                options: &options,
+            },
+            crate::types::HttpCookie {
+                name: TyrusString::literal("theme"),
+                value: TyrusString::literal("dark"),
+                options: std::ptr::null(),
+            },
+        ];
+        let list = crate::abi::TyrusArray {
+            data: cookies.as_mut_ptr().cast(),
+            length: cookies.len(),
+            capacity: cookies.len(),
+        };
+        assert_eq!(tyrus_http_reply_set_cookies(response, &list), 0);
+        let mut rejected = [
+            crate::types::HttpCookie {
+                name: TyrusString::literal("kept"),
+                value: TyrusString::literal("1"),
+                options: std::ptr::null(),
+            },
+            crate::types::HttpCookie {
+                name: TyrusString::literal("bad name"),
+                value: TyrusString::literal("1"),
+                options: std::ptr::null(),
+            },
+        ];
+        let rejected_list = crate::abi::TyrusArray {
+            data: rejected.as_mut_ptr().cast(),
+            length: rejected.len(),
+            capacity: rejected.len(),
+        };
+        assert_eq!(tyrus_http_reply_set_cookies(response, &rejected_list), -1);
+        let empty = crate::abi::TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        assert_eq!(tyrus_http_reply_set_cookies(response, &empty), 0);
+        assert_eq!(tyrus_http_reply_clear_cookies(response), 0);
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn headers_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-    assert_eq!(
-        tyrus_http_reply_header(
-            response,
-            TyrusString::literal("x-request-id"),
-            TyrusString::literal("first"),
-        ),
-        0
-    );
-    assert_eq!(
-        tyrus_http_reply_header(
-            response,
-            TyrusString::literal("x-request-id"),
-            TyrusString::literal("second"),
-        ),
-        0
-    );
-    assert_eq!(
-        tyrus_http_reply_header(
-            response,
-            TyrusString::literal("x-transient"),
-            TyrusString::literal("remove-me"),
-        ),
-        0
-    );
-    assert_eq!(
-        tyrus_http_reply_remove_header(response, TyrusString::literal("x-transient")),
-        0
-    );
-    assert_eq!(
-        tyrus_http_reply_append_header(
-            response,
-            TyrusString::literal("link"),
-            TyrusString::literal("</users?page=2>; rel=next"),
-        ),
-        0
-    );
-    assert_eq!(
-        tyrus_http_reply_append_header(
-            response,
-            TyrusString::literal("link"),
-            TyrusString::literal("</users?page=1>; rel=prev"),
-        ),
-        0
-    );
-    assert_eq!(
-        tyrus_http_reply_type(response, TyrusString::literal("application/problem+json"),),
-        0
-    );
-    assert_eq!(
-        tyrus_http_reply_header(
-            response,
-            TyrusString::literal("content-length"),
-            TyrusString::literal("1"),
-        ),
-        -1
-    );
-    assert_eq!(
-        tyrus_http_reply_header(
-            response,
-            TyrusString::literal("x-invalid"),
-            TyrusString::literal("value\r\ninjected: true"),
-        ),
-        -1
-    );
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+        assert_eq!(
+            tyrus_http_reply_header(
+                response,
+                TyrusString::literal("x-request-id"),
+                TyrusString::literal("first"),
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_reply_header(
+                response,
+                TyrusString::literal("x-request-id"),
+                TyrusString::literal("second"),
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_reply_header(
+                response,
+                TyrusString::literal("x-transient"),
+                TyrusString::literal("remove-me"),
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_reply_remove_header(response, TyrusString::literal("x-transient")),
+            0
+        );
+        assert_eq!(
+            tyrus_http_reply_append_header(
+                response,
+                TyrusString::literal("link"),
+                TyrusString::literal("</users?page=2>; rel=next"),
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_reply_append_header(
+                response,
+                TyrusString::literal("link"),
+                TyrusString::literal("</users?page=1>; rel=prev"),
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_reply_type(response, TyrusString::literal("application/problem+json"),),
+            0
+        );
+        assert_eq!(
+            tyrus_http_reply_header(
+                response,
+                TyrusString::literal("content-length"),
+                TyrusString::literal("1"),
+            ),
+            -1
+        );
+        assert_eq!(
+            tyrus_http_reply_header(
+                response,
+                TyrusString::literal("x-invalid"),
+                TyrusString::literal("value\r\ninjected: true"),
+            ),
+            -1
+        );
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn expected_error_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 404;
-    (*response).body = HttpBody::from_text(TyrusString::literal(
-        r#"{"statusCode":404,"code":"not_found","message":"User not found"}"#,
+    unsafe {
+        (*response).status = 404;
+        (*response).body = HttpBody::from_text(TyrusString::literal(
+            r#"{"statusCode":404,"code":"not_found","message":"User not found"}"#,
+        ));
+        ptr::null_mut()
+    }
+}
+
+#[tokio::test]
+async fn error_responses_preserve_the_declared_body() {
+    for status in [404, 500] {
+        let mut source = HttpResponse::empty();
+        source.status = status;
+        source.body =
+            HttpBody::from_text(TyrusString::literal(r#"{ "message": "Request failed" }"#));
+        unsafe {
+            assert_eq!(
+                tyrus_http_reply_type(
+                    &mut source,
+                    TyrusString::literal("application/json; charset=utf-8"),
+                ),
+                0
+            );
+        }
+
+        let source_key = &source as *const HttpResponse;
+        let response =
+            crate::http::finalize_response(source, source_key, false, false, None, None, None);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value.get("code"), None);
+        assert_eq!(value["message"], "Request failed");
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_error_code_is_preserved() {
+    let mut source = HttpResponse::empty();
+    source.status = 404;
+    source.body = HttpBody::from_text(TyrusString::literal(
+        r#"{"code":"wrong_code","message":"User not found"}"#,
     ));
-    ptr::null_mut()
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_type(
+                &mut source,
+                TyrusString::literal("application/json; charset=utf-8"),
+            ),
+            0
+        );
+    }
+
+    let source_key = &source as *const HttpResponse;
+    let response =
+        crate::http::finalize_response(source, source_key, false, false, None, None, None);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["code"], "wrong_code");
+    assert_eq!(value["message"], "User not found");
 }
 
 unsafe extern "C" fn binary_body_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    let bytes: [u8; 5] = [0, 255, 10, 0, 66];
-    (*response).status = 200;
-    assert_eq!(
-        tyrus_http_reply_bytes(response, bytes.as_ptr(), bytes.len()),
-        0
-    );
-    ptr::null_mut()
+    unsafe {
+        let bytes: [u8; 5] = [0, 255, 10, 0, 66];
+        (*response).status = 200;
+        assert_eq!(
+            tyrus_http_reply_bytes(response, bytes.as_ptr(), bytes.len()),
+            0
+        );
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn empty_binary_body_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    assert_eq!(tyrus_http_reply_bytes(response, ptr::null(), 0), 0);
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        assert_eq!(tyrus_http_reply_bytes(response, ptr::null(), 0), 0);
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn streamed_request_handler(
     request: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    let stream = crate::stream::tyrus_readable_stream_retain((*request).body_stream);
-    let promise = tyrus_promise_pending();
-    tyrus_promise_retain(promise);
-    let response = response as usize;
-    let promise_address = promise as usize;
-    let stream = crate::stream::take_owned_readable_stream(stream);
-    crate::executor::executor().spawn(async move {
-        let bytes = crate::stream::read_owned_byte_stream(&stream)
-            .await
-            .unwrap()
-            .unwrap();
-        let response = response as *mut HttpResponse;
-        let promise = promise_address as *mut TyrusPromise;
-        unsafe {
-            (*response).status = 200;
-            assert_eq!(
-                tyrus_http_reply_bytes(response, bytes.as_ptr(), bytes.len()),
-                0
-            );
-            tyrus_promise_fulfill(promise, ptr::null_mut(), None);
-            tyrus_promise_free(promise);
-        }
-    });
-    promise
+    unsafe {
+        let stream = crate::stream::tyrus_readable_stream_retain((*request).body_stream);
+        let promise = tyrus_promise_pending();
+        tyrus_promise_retain(promise);
+        let response = response as usize;
+        let promise_address = promise as usize;
+        let stream = crate::stream::take_owned_readable_stream(stream);
+        crate::executor::executor().spawn(async move {
+            let bytes = crate::stream::read_owned_byte_stream(&stream)
+                .await
+                .unwrap()
+                .unwrap();
+            let response = response as *mut HttpResponse;
+            let promise = promise_address as *mut TyrusPromise;
+            {
+                (*response).status = 200;
+                assert_eq!(
+                    tyrus_http_reply_bytes(response, bytes.as_ptr(), bytes.len()),
+                    0
+                );
+                tyrus_promise_fulfill(promise, ptr::null_mut(), None);
+                tyrus_promise_free(promise);
+            }
+        });
+        promise
+    }
 }
 
 unsafe extern "C" fn streamed_relay_handler(
     request: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    assert_eq!(tyrus_http_reply_stream(response, (*request).body_stream), 0);
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 200;
+        assert_eq!(tyrus_http_reply_stream(response, (*request).body_stream), 0);
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn delayed_writable_reply_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 200;
-    let mut writer = ptr::null();
-    assert_eq!(tyrus_http_reply_writable_stream(response, &mut writer), 0);
-    let promise = tyrus_promise_pending();
-    tyrus_promise_retain(promise);
-    let promise_address = promise as usize;
-    let writer_address = writer as usize;
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(60));
-        let bytes = [0u8, 255, 10, 0, 66];
-        let data = unsafe { libc::malloc(bytes.len()) }.cast::<u8>();
-        assert!(!data.is_null());
-        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
-        let payload = Box::into_raw(Box::new(TyrusArray {
-            data,
-            length: bytes.len(),
-            capacity: bytes.len(),
-        }))
-        .cast();
-        let writer = writer_address as *const crate::stream::TyrusWritableStream;
-        let write = unsafe {
-            crate::stream::tyrus_writable_stream_write(
-                writer,
-                payload,
-                bytes.len(),
-                Some(crate::async_payload::tyrus_drop_async_copy_array),
-            )
-        };
-        unsafe { crate::wait_until_settled(write) };
-        unsafe { crate::tyrus_promise_free(write) };
-        let close = unsafe { crate::stream::tyrus_writable_stream_close(writer) };
-        unsafe {
-            crate::tyrus_promise_free(close);
-            crate::stream::tyrus_writable_stream_free(writer);
-            tyrus_promise_fulfill(promise_address as *mut TyrusPromise, ptr::null_mut(), None);
-            tyrus_promise_free(promise_address as *mut TyrusPromise);
-        }
-    });
-    promise
+    unsafe {
+        (*response).status = 200;
+        let mut writer = ptr::null();
+        assert_eq!(tyrus_http_reply_writable_stream(response, &mut writer), 0);
+        let promise = tyrus_promise_pending();
+        tyrus_promise_retain(promise);
+        let promise_address = promise as usize;
+        let writer_address = writer as usize;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let bytes = [0u8, 255, 10, 0, 66];
+            let data = { libc::malloc(bytes.len()) }.cast::<u8>();
+            assert!(!data.is_null());
+            {
+                ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len())
+            };
+            let payload = Box::into_raw(Box::new(TyrusArray {
+                data,
+                length: bytes.len(),
+                capacity: bytes.len(),
+            }))
+            .cast();
+            let writer = writer_address as *const crate::stream::TyrusWritableStream;
+            let write = {
+                crate::stream::tyrus_writable_stream_write(
+                    writer,
+                    payload,
+                    bytes.len(),
+                    Some(crate::async_payload::tyrus_drop_async_copy_array),
+                )
+            };
+            {
+                crate::wait_until_settled(write)
+            };
+            {
+                crate::tyrus_promise_free(write)
+            };
+            let close = { crate::stream::tyrus_writable_stream_close(writer) };
+            {
+                crate::tyrus_promise_free(close);
+                crate::stream::tyrus_writable_stream_free(writer);
+                tyrus_promise_fulfill(promise_address as *mut TyrusPromise, ptr::null_mut(), None);
+                tyrus_promise_free(promise_address as *mut TyrusPromise);
+            }
+        });
+        promise
+    }
 }
 
 #[tokio::test]
@@ -593,54 +682,62 @@ unsafe extern "C" fn validation_error_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    let message = TyrusString::literal("Invalid request body");
-    tyrus_http_set_validation_error(response, 400, message.borrow());
-    ptr::null_mut()
+    unsafe {
+        let message = TyrusString::literal("Invalid request body");
+        tyrus_http_set_validation_error(response, 400, message.borrow());
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn recorded_issue_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    crate::validation::tyrus_validation_issues_begin();
-    crate::validation::tyrus_validation_issue_add(
-        TyrusString::literal("email"),
-        TyrusString::literal("@email()"),
-        TyrusString::literal("value must be a valid e-mail address"),
-    );
-    tyrus_http_set_validation_error(
-        response,
-        400,
-        TyrusString::literal("Invalid request body").borrow(),
-    );
-    ptr::null_mut()
+    unsafe {
+        crate::validation::tyrus_validation_issues_begin();
+        crate::validation::tyrus_validation_issue_add(
+            TyrusString::literal("email"),
+            TyrusString::literal("@email()"),
+            TyrusString::literal("value must be a valid e-mail address"),
+        );
+        tyrus_http_set_validation_error(
+            response,
+            400,
+            TyrusString::literal("Invalid request body").borrow(),
+        );
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn failed_response_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    crate::validation::tyrus_validation_issues_begin();
-    crate::validation::tyrus_validation_issue_add(
-        TyrusString::literal("internalToken"),
-        TyrusString::literal("@minLength(5)"),
-        TyrusString::literal("value must be at least 5 characters long"),
-    );
-    tyrus_http_set_response_error(
-        response,
-        500,
-        TyrusString::literal("the response body does not satisfy the declared schema").borrow(),
-    );
-    ptr::null_mut()
+    unsafe {
+        crate::validation::tyrus_validation_issues_begin();
+        crate::validation::tyrus_validation_issue_add(
+            TyrusString::literal("internalToken"),
+            TyrusString::literal("@minLength(5)"),
+            TyrusString::literal("value must be at least 5 characters long"),
+        );
+        tyrus_http_set_response_error(
+            response,
+            500,
+            TyrusString::literal("the response body does not satisfy the declared schema").borrow(),
+        );
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn not_found_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    (*response).status = 404;
-    (*response).body = HttpBody::from_text(TyrusString::literal(NOT_FOUND_BODY_TEXT));
-    ptr::null_mut()
+    unsafe {
+        (*response).status = 404;
+        (*response).body = HttpBody::from_text(TyrusString::literal(NOT_FOUND_BODY_TEXT));
+        ptr::null_mut()
+    }
 }
 
 static FORBIDDEN_BODY_TEXT: &str = "{ \"error\": \"forbidden\" }";
@@ -651,57 +748,65 @@ unsafe extern "C" fn allow_pre_handler(_: *const HttpRequest, _: *mut HttpRespon
 }
 
 unsafe extern "C" fn deny_pre_handler(_: *const HttpRequest, response: *mut HttpResponse) -> i32 {
-    (*response).status = 403;
-    (*response).body = HttpBody::from_text(TyrusString::literal(FORBIDDEN_BODY_TEXT));
-    1
+    unsafe {
+        (*response).status = 403;
+        (*response).body = HttpBody::from_text(TyrusString::literal(FORBIDDEN_BODY_TEXT));
+        1
+    }
 }
 
 unsafe extern "C" fn no_content_pre_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> i32 {
-    (*response).status = 204;
-    (*response).body = HttpBody::from_text(TyrusString::literal(IGNORED_NO_CONTENT_BODY));
-    1
+    unsafe {
+        (*response).status = 204;
+        (*response).body = HttpBody::from_text(TyrusString::literal(IGNORED_NO_CONTENT_BODY));
+        1
+    }
 }
 
 unsafe extern "C" fn echo_request_parts_handler(
     request: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    let request = &*request;
-    let params = request.params.as_str();
-    let query = request.query.as_str();
-    let headers = request.headers.as_str();
-    let cookies = request.cookies.as_str();
-    let body = format!(
-        "{{\"params\":{params},\"query\":{query},\"headers\":{headers},\"cookies\":{cookies}}}"
-    );
-    (*response).status = 200;
-    (*response).body = HttpBody::from_text(crate::strings::alloc_string(&body));
-    ptr::null_mut()
+    unsafe {
+        let request = &*request;
+        let params = request.params.as_str();
+        let query = request.query.as_str();
+        let headers = request.headers.as_str();
+        let cookies = request.cookies.as_str();
+        let body = format!(
+            "{{\"params\":{params},\"query\":{query},\"headers\":{headers},\"cookies\":{cookies}}}"
+        );
+        (*response).status = 200;
+        (*response).body = HttpBody::from_text(crate::strings::alloc_string(&body));
+        ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn delayed_health_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    let promise = tyrus_promise_pending();
-    tyrus_promise_retain(promise);
-    let promise_address = promise as usize;
-    let response_address = response as usize;
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        let response = response_address as *mut HttpResponse;
-        let promise = promise_address as *mut TyrusPromise;
-        unsafe {
-            (*response).status = 200;
-            (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-            tyrus_promise_fulfill(promise, ptr::null_mut(), None);
-            tyrus_promise_free(promise);
-        }
-    });
-    promise
+    unsafe {
+        let promise = tyrus_promise_pending();
+        tyrus_promise_retain(promise);
+        let promise_address = promise as usize;
+        let response_address = response as usize;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let response = response_address as *mut HttpResponse;
+            let promise = promise_address as *mut TyrusPromise;
+            {
+                (*response).status = 200;
+                (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+                tyrus_promise_fulfill(promise, ptr::null_mut(), None);
+                tyrus_promise_free(promise);
+            }
+        });
+        promise
+    }
 }
 
 fn native_array(values: &[TyrusString]) -> TyrusStringArray {
@@ -902,8 +1007,12 @@ async fn enforces_per_route_body_limit() {
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
-        std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"code":"payload_too_large","message":"Request body is too large","statusCode":413}"#
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({
+            "code": "payload_too_large",
+            "message": "Request body is too large",
+            "statusCode": 413
+        })
     );
 
     let response = app
@@ -1254,8 +1363,12 @@ async fn rate_limit_rejects_before_reading_the_request_body() {
     assert_eq!(response.headers().get("retry-after").unwrap(), "60");
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
-        std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"code":"rate_limit_exceeded","message":"Too many requests","statusCode":429}"#
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({
+            "code": "rate_limit_exceeded",
+            "message": "Too many requests",
+            "statusCode": 429
+        })
     );
 
     unsafe { tyrus_http_router_free(router) };
@@ -1404,10 +1517,12 @@ async fn no_content_response_discards_a_native_callback_body() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert!(response.headers().get("content-type").is_none());
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     unsafe { tyrus_http_router_free(router) };
 }
 
@@ -1502,10 +1617,12 @@ async fn head_response_preserves_headers_without_a_body() {
         response.headers().get("content-length").unwrap(),
         HEALTH_BODY_TEXT.len().to_string().as_str()
     );
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1555,10 +1672,12 @@ async fn if_none_match_returns_304_without_a_body_and_preserves_the_etag() {
         response.headers().get("cache-control").unwrap(),
         "private, max-age=60"
     );
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1600,10 +1719,12 @@ async fn if_modified_since_returns_304_and_if_none_match_has_precedence() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     let response = app
         .oneshot(
@@ -1660,14 +1781,16 @@ async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
         .await
         .unwrap();
     assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
-    assert!(response
-        .headers()
-        .get("vary")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(',')
-        .any(|value| value.trim().eq_ignore_ascii_case("accept-encoding")));
+    assert!(
+        response
+            .headers()
+            .get("vary")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(',')
+            .any(|value| value.trim().eq_ignore_ascii_case("accept-encoding"))
+    );
     let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
     let mut text = String::new();
     flate2::read::GzDecoder::new(bytes.as_ref())
@@ -1793,10 +1916,12 @@ async fn head_rate_limit_error_preserves_headers_without_a_body() {
         "application/json; charset=utf-8"
     );
     assert_ne!(response.headers().get("content-length").unwrap(), "0");
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1843,9 +1968,11 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
         .map(|value| value.to_str().unwrap().to_string())
         .collect::<Vec<_>>();
     assert!(cookies.iter().any(|cookie| cookie == "session=abc"));
-    assert!(cookies
-        .iter()
-        .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+    assert!(
+        cookies
+            .iter()
+            .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -2022,10 +2149,12 @@ async fn sends_validated_reply_headers_without_exposing_response_abi_metadata() 
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers().get("x-request-id").unwrap(), "second");
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -2111,8 +2240,12 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
-        std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"code":"internal_server_error","message":"Internal server error","statusCode":500}"#
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({
+            "code": "internal_server_error",
+            "message": "Internal server error",
+            "statusCode": 500
+        })
     );
 
     unsafe { tyrus_http_router_free(router) };
@@ -2289,30 +2422,33 @@ unsafe extern "C" fn slow_labelled_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    assert_eq!(
-        tyrus_http_reply_header(
-            response,
-            TyrusString::literal("x-slow").borrow(),
-            TyrusString::literal("yes").borrow(),
-        ),
-        0
-    );
-    let promise = tyrus_promise_pending();
-    tyrus_promise_retain(promise);
-    let promise_address = promise as usize;
-    let response_address = response as usize;
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(60));
-        let response = response_address as *mut HttpResponse;
-        let promise = promise_address as *mut TyrusPromise;
-        unsafe {
-            (*response).status = 200;
-            (*response).body = HttpBody::from_text(crate::strings::alloc_string(HEALTH_BODY_TEXT));
-            tyrus_promise_fulfill(promise, ptr::null_mut(), None);
-            tyrus_promise_free(promise);
-        }
-    });
-    promise
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_header(
+                response,
+                TyrusString::literal("x-slow").borrow(),
+                TyrusString::literal("yes").borrow(),
+            ),
+            0
+        );
+        let promise = tyrus_promise_pending();
+        tyrus_promise_retain(promise);
+        let promise_address = promise as usize;
+        let response_address = response as usize;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let response = response_address as *mut HttpResponse;
+            let promise = promise_address as *mut TyrusPromise;
+            {
+                (*response).status = 200;
+                (*response).body =
+                    HttpBody::from_text(crate::strings::alloc_string(HEALTH_BODY_TEXT));
+                tyrus_promise_fulfill(promise, ptr::null_mut(), None);
+                tyrus_promise_free(promise);
+            }
+        });
+        promise
+    }
 }
 
 #[tokio::test]
@@ -3129,10 +3265,12 @@ async fn serves_a_binary_body_unchanged() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }

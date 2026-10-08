@@ -155,7 +155,7 @@ fn zip64_declared_entries<R: Read + Seek>(reader: &mut R, eocd_offset: u64) -> A
 
 #[cfg(test)]
 mod tests {
-    use super::{kind_from_destination, ArchiveKind};
+    use super::{ArchiveKind, kind_from_destination};
 
     #[test]
     fn only_lowercase_known_extensions_pick_a_format() {

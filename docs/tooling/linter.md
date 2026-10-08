@@ -31,11 +31,12 @@ The file is a flat JSON object that maps rule names to severities. There is no `
 | Rule | Default | Category | Autofix | Summary |
 |------|---------|----------|---------|---------|
 | `api-no-verb-in-path` | `warn` | style | no | Warns when route paths use action verbs instead of resource-oriented paths. |
-| `api-prefer-plural-resources` | `info` | style | no | Suggests plural resource names in route paths. |
 | `api-prefer-resource-nouns` | `warn` | style | no | Warns when route paths do not look like resource nouns. |
 | `controller-must-send-response` | `error` | correctness | no | Requires every controller success path to send a response. |
 | `controller-no-db-access` | `error` | safety | no | Forbids direct database access from controllers. |
 | `controller-no-try-catch` | `warn` | safety | no | Warns when controllers catch expected errors instead of delegating mapping. |
+| `db-explicit-select-columns` | `info` | style | yes | Prefers explicit `SELECT` projections and expands fields from the local result interface. |
+| `db-no-extra-select-columns` | `info` | performance | no | Warns when a typed query selects output columns that are not declared by its result interface. |
 | `exhaustive-match` | `error` | correctness | no | Requires `match` over closed types to cover every case. |
 | `http-no-raw-status-code` | `warn` | safety | no | Suggests `HttpStatus` instead of raw numeric response codes. |
 | `no-duplicate-case` | `error` | correctness | no | Detects duplicate `switch` or `match` cases. |

@@ -92,7 +92,10 @@ impl Drop for ServerProcess {
 /// Sends a request whose body is written byte for byte, and returns the status
 /// and the body.
 fn post(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<(u16, String)> {
-    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let mut socket = match std::net::TcpStream::connect(("127.0.0.1", port)) {
+        Ok(socket) => socket,
+        Err(_) => return None,
+    };
     socket
         .set_read_timeout(Some(Duration::from_secs(10)))
         .ok()?;
@@ -103,7 +106,7 @@ fn post(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<(u16, 
     socket.write_all(head.as_bytes()).ok()?;
     socket.write_all(body).ok()?;
     let mut raw = Vec::new();
-    let _ = socket.read_to_end(&mut raw);
+    socket.read_to_end(&mut raw).ok()?;
     if raw.is_empty() {
         return None;
     }
@@ -117,6 +120,19 @@ fn post(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<(u16, 
         status,
         String::from_utf8_lossy(&raw[separator + 4..]).to_string(),
     ))
+}
+
+fn assert_json_response(
+    response: Option<(u16, String)>,
+    expected_status: u16,
+    expected_body: serde_json::Value,
+    message: &str,
+) {
+    let (status, body) = response.expect(message);
+    assert_eq!(status, expected_status, "{message}");
+    let body: serde_json::Value = serde_json::from_str(&body)
+        .unwrap_or_else(|error| panic!("{message}: invalid JSON response: {error}"));
+    assert_eq!(body, expected_body, "{message}");
 }
 
 /// Announces a body and then abandons the connection without sending it.
@@ -133,7 +149,7 @@ fn abandon(port: u16, path: &str, announced: usize, sent: usize) {
 }
 
 const SOURCE: &str = r#"
-import { BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, MultipartBody, MultipartPart, ServerOptions, TextBody } from "tyrus:http";
+import { BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, MultipartBody, MultipartPart, ServerOptions, TextBody } from "tyrus:http";
 
 interface Measured {
     size: i32;
@@ -178,11 +194,10 @@ const main = (): void => {
             reply.status(HttpStatus.Ok).send({ size: size, first: size > 0 ? parts[0].bytes.length as i32 : -1 });
         },
     });
-    try {
-        app.listen(PORT, { host: "127.0.0.1" });
-    } catch (error: HttpError) {
-        console.error(`${error.code}: ${error.message}`);
-    }
+    const server: HttpServer = app.listen(PORT, { host: "127.0.0.1" }) onfail {
+        printError(`${server.code}: ${server.message}`);
+    };
+    print(`Server listening on port ${server.port()}`);
 };
 "#;
 
@@ -265,15 +280,17 @@ fn a_body_survives_being_empty_binary_or_never_finished() {
     drop(server);
     let _ = fs::remove_dir_all(&root);
 
-    assert_eq!(
-        empty_bytes.expect("the server never answered"),
-        (200, "{\"first\": -1,\"size\": 0}".to_string()),
-        "an empty binary body was not read as empty"
+    assert_json_response(
+        empty_bytes,
+        200,
+        serde_json::json!({"first": -1, "size": 0}),
+        "an empty binary body was not read as empty",
     );
-    assert_eq!(
-        empty_text.expect("no answer for the empty text body"),
-        (200, "{\"first\": -1,\"size\": 0}".to_string()),
-        "an empty text body was not read as empty"
+    assert_json_response(
+        empty_text,
+        200,
+        serde_json::json!({"first": -1, "size": 0}),
+        "an empty text body was not read as empty",
     );
     // An empty body is not a JSON document, so the route that declares one
     // refuses it rather than reading absent fields.
@@ -283,36 +300,42 @@ fn a_body_survives_being_empty_binary_or_never_finished() {
         "an empty body satisfied a JSON schema"
     );
 
-    assert_eq!(
-        with_nul.expect("no answer for the body with a NUL"),
-        (200, "{\"first\": 97,\"size\": 6}".to_string()),
-        "a NUL truncated the body"
+    assert_json_response(
+        with_nul,
+        200,
+        serde_json::json!({"first": 97, "size": 6}),
+        "a NUL truncated the body",
     );
-    assert_eq!(
-        text_with_nul.expect("no answer for the text with a NUL"),
-        (200, "{\"first\": -1,\"size\": 5}".to_string()),
-        "a NUL truncated the text"
+    assert_json_response(
+        text_with_nul,
+        200,
+        serde_json::json!({"first": -1, "size": 5}),
+        "a NUL truncated the text",
     );
-    assert_eq!(
-        binary.expect("no answer for the non-UTF-8 body"),
-        (200, "{\"first\": 255,\"size\": 3}".to_string()),
-        "bytes that are not text were altered on the way in"
-    );
-
-    assert_eq!(
-        no_parts.expect("no answer for the empty multipart body"),
-        (200, "{\"first\": -1,\"size\": 0}".to_string()),
-        "a multipart body with no parts was not read as none"
-    );
-    assert_eq!(
-        empty_part.expect("no answer for the empty part"),
-        (200, "{\"first\": 0,\"size\": 1}".to_string()),
-        "a part with no bytes was not read as a part"
+    assert_json_response(
+        binary,
+        200,
+        serde_json::json!({"first": 255, "size": 3}),
+        "bytes that are not text were altered on the way in",
     );
 
-    assert_eq!(
-        after_cancellations.expect("the server stopped answering after cancellations"),
-        (200, "{\"first\": 111,\"size\": 2}".to_string()),
-        "abandoned transfers left the server unable to serve"
+    assert_json_response(
+        no_parts,
+        200,
+        serde_json::json!({"first": -1, "size": 0}),
+        "a multipart body with no parts was not read as none",
+    );
+    assert_json_response(
+        empty_part,
+        200,
+        serde_json::json!({"first": 0, "size": 1}),
+        "a part with no bytes was not read as a part",
+    );
+
+    assert_json_response(
+        after_cancellations,
+        200,
+        serde_json::json!({"first": 111, "size": 2}),
+        "abandoned transfers left the server unable to serve",
     );
 }

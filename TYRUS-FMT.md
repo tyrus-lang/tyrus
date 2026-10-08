@@ -191,7 +191,7 @@ Maximum line length in characters. Arrays, object literals, function-call argume
 
 | Default | Values |
 |---------|--------|
-| `80`    | integer ≥ 0 |
+| `90`    | integer ≥ 0 |
 
 ---
 

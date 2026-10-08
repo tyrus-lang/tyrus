@@ -11,6 +11,24 @@ impl Codegen<'_> {
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| {
+                    (callee == tyrus_core::db::QUERY_TARGET)
+                        .then(|| self.db_query_result_type(type_args, args))
+                        .flatten()
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::db::FIND_MANY_TARGET)
+                        .then(|| self.db_find_many_result_type(type_args))
+                        .flatten()
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::db::FIND_ONE_TARGET)
+                        .then(|| self.db_find_one_result_type(type_args))
+                        .flatten()
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::db::COUNT_TARGET).then(|| self.db_count_result_type())
+                })
+                .or_else(|| {
                     (callee == tyrus_core::simd::ADD_TARGET
                         || callee == tyrus_core::simd::SUB_TARGET
                         || callee == tyrus_core::simd::MUL_TARGET
@@ -231,6 +249,11 @@ impl Codegen<'_> {
                 })
                 .or_else(|| tyrus_core::module_loader::native_target_return_type(callee))
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
+                .or_else(|| {
+                    self.fn_signatures
+                        .get(tyrus_core::module_loader::original_global_name(callee))
+                        .map(|(_, ret)| ret.clone())
+                })
                 .or_else(|| {
                     self.load_var(callee)
                         .map(|(_, ty)| ty)

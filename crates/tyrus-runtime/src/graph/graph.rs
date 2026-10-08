@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::ptr;
 use tyrus_string::TyrusString;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -53,14 +53,16 @@ impl TyrusGraph {
     }
 
     unsafe fn canonical_node_key(&self, node: *const u8) -> Option<Vec<u8>> {
-        if node.is_null() {
-            return None;
-        }
-        if self.node_tag == GRAPH_TAG_STRING {
-            let stored = &*(node.cast::<TyrusString>());
-            text(stored).ok().map(String::into_bytes)
-        } else {
-            Some(std::slice::from_raw_parts(node, self.node_size).to_vec())
+        unsafe {
+            if node.is_null() {
+                return None;
+            }
+            if self.node_tag == GRAPH_TAG_STRING {
+                let stored = &*(node.cast::<TyrusString>());
+                text(stored).ok().map(String::into_bytes)
+            } else {
+                Some(std::slice::from_raw_parts(node, self.node_size).to_vec())
+            }
         }
     }
 
@@ -80,37 +82,39 @@ impl TyrusGraph {
     }
 
     unsafe fn collect_nodes(&self, output: *mut TyrusArray, ids: Vec<usize>) {
-        let Some(output) = output.as_mut() else {
-            return;
-        };
-        let length = ids.len();
-        let stride = if self.node_tag == GRAPH_TAG_STRING {
-            std::mem::size_of::<TyrusString>()
-        } else {
-            self.node_size
-        };
-        let data = if length == 0 {
-            ptr::null_mut()
-        } else {
-            malloc(length * stride).cast::<u8>()
-        };
-        if length > 0 && data.is_null() {
-            allocation_failed();
-        }
-        for (index, id) in ids.iter().enumerate() {
-            let slot = data.add(index * stride);
-            if self.node_tag == GRAPH_TAG_STRING {
-                let text = std::str::from_utf8(self.nodes[*id].as_slice()).unwrap_or_default();
-                *(slot.cast::<TyrusString>()) = crate::strings::alloc_string(text);
+        unsafe {
+            let Some(output) = output.as_mut() else {
+                return;
+            };
+            let length = ids.len();
+            let stride = if self.node_tag == GRAPH_TAG_STRING {
+                std::mem::size_of::<TyrusString>()
             } else {
-                ptr::copy_nonoverlapping(self.nodes[*id].as_ptr(), slot, self.node_size);
+                self.node_size
+            };
+            let data = if length == 0 {
+                ptr::null_mut()
+            } else {
+                malloc(length * stride).cast::<u8>()
+            };
+            if length > 0 && data.is_null() {
+                allocation_failed();
             }
+            for (index, id) in ids.iter().enumerate() {
+                let slot = data.add(index * stride);
+                if self.node_tag == GRAPH_TAG_STRING {
+                    let text = std::str::from_utf8(self.nodes[*id].as_slice()).unwrap_or_default();
+                    *(slot.cast::<TyrusString>()) = crate::strings::alloc_string(text);
+                } else {
+                    ptr::copy_nonoverlapping(self.nodes[*id].as_ptr(), slot, self.node_size);
+                }
+            }
+            *output = TyrusArray {
+                data,
+                length,
+                capacity: length,
+            };
         }
-        *output = TyrusArray {
-            data,
-            length,
-            capacity: length,
-        };
     }
 
     fn append_value(&self, out: &mut String, bytes: &[u8], tag: u8) {
@@ -193,7 +197,7 @@ fn append_f64(out: &mut String, value: f64) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_new(
     node_size: usize,
     weight_size: usize,
@@ -212,378 +216,418 @@ pub unsafe extern "C" fn tyrus_graph_new(
     Box::into_raw(graph)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_free(graph: *mut TyrusGraph) {
-    if !graph.is_null() {
-        drop(Box::from_raw(graph));
+    unsafe {
+        if !graph.is_null() {
+            drop(Box::from_raw(graph));
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_add_node(graph: *mut TyrusGraph, node: *const u8) {
-    let graph = &mut *graph;
-    let Some(key) = graph.canonical_node_key(node) else {
-        return;
-    };
-    if graph.node_index.contains_key(&key) {
-        return;
+    unsafe {
+        let graph = &mut *graph;
+        let Some(key) = graph.canonical_node_key(node) else {
+            return;
+        };
+        if graph.node_index.contains_key(&key) {
+            return;
+        }
+        let id = graph.nodes.len();
+        graph.node_index.insert(key.clone(), id);
+        graph.nodes.push(key);
+        graph.adjacency.push(Vec::new());
     }
-    let id = graph.nodes.len();
-    graph.node_index.insert(key.clone(), id);
-    graph.nodes.push(key);
-    graph.adjacency.push(Vec::new());
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_add_edge(
     graph: *mut TyrusGraph,
     source: *const u8,
     target: *const u8,
     weight: *const u8,
 ) {
-    let graph = &mut *graph;
-    let Some(source_key) = graph.canonical_node_key(source) else {
-        return;
-    };
-    let Some(target_key) = graph.canonical_node_key(target) else {
-        return;
-    };
-    let weight_bytes = std::slice::from_raw_parts(weight, graph.weight_size).to_vec();
-    let source_id = graph.ensure_node(source_key);
-    let target_id = graph.ensure_node(target_key);
-    if let Some(edge) = graph.adjacency[source_id]
-        .iter_mut()
-        .find(|edge| edge.to == target_id)
-    {
-        edge.weight = weight_bytes;
-    } else {
-        graph.adjacency[source_id].push(Edge {
-            to: target_id,
-            weight: weight_bytes,
-        });
+    unsafe {
+        let graph = &mut *graph;
+        let Some(source_key) = graph.canonical_node_key(source) else {
+            return;
+        };
+        let Some(target_key) = graph.canonical_node_key(target) else {
+            return;
+        };
+        let weight_bytes = std::slice::from_raw_parts(weight, graph.weight_size).to_vec();
+        let source_id = graph.ensure_node(source_key);
+        let target_id = graph.ensure_node(target_key);
+        if let Some(edge) = graph.adjacency[source_id]
+            .iter_mut()
+            .find(|edge| edge.to == target_id)
+        {
+            edge.weight = weight_bytes;
+        } else {
+            graph.adjacency[source_id].push(Edge {
+                to: target_id,
+                weight: weight_bytes,
+            });
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_remove_node(graph: *mut TyrusGraph, node: *const u8) -> bool {
-    let graph = &mut *graph;
-    let Some(key) = graph.canonical_node_key(node) else {
-        return false;
-    };
-    let Some(removed_id) = graph.node_index.remove(&key) else {
-        return false;
-    };
-    for adjacency in &mut graph.adjacency {
-        adjacency.retain(|edge| edge.to != removed_id);
-    }
-    graph.nodes.remove(removed_id);
-    graph.adjacency.remove(removed_id);
-    for id in graph.node_index.values_mut() {
-        if *id > removed_id {
-            *id -= 1;
+    unsafe {
+        let graph = &mut *graph;
+        let Some(key) = graph.canonical_node_key(node) else {
+            return false;
+        };
+        let Some(removed_id) = graph.node_index.remove(&key) else {
+            return false;
+        };
+        for adjacency in &mut graph.adjacency {
+            adjacency.retain(|edge| edge.to != removed_id);
         }
-    }
-    for adjacency in &mut graph.adjacency {
-        for edge in adjacency.iter_mut() {
-            if edge.to > removed_id {
-                edge.to -= 1;
+        graph.nodes.remove(removed_id);
+        graph.adjacency.remove(removed_id);
+        for id in graph.node_index.values_mut() {
+            if *id > removed_id {
+                *id -= 1;
             }
         }
+        for adjacency in &mut graph.adjacency {
+            for edge in adjacency.iter_mut() {
+                if edge.to > removed_id {
+                    edge.to -= 1;
+                }
+            }
+        }
+        true
     }
-    true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_remove_edge(
     graph: *mut TyrusGraph,
     source: *const u8,
     target: *const u8,
 ) -> bool {
-    let graph = &mut *graph;
-    let Some(source_key) = graph.canonical_node_key(source) else {
-        return false;
-    };
-    let Some(target_key) = graph.canonical_node_key(target) else {
-        return false;
-    };
-    let Some(source_id) = graph.node_id(&source_key) else {
-        return false;
-    };
-    let Some(target_id) = graph.node_id(&target_key) else {
-        return false;
-    };
-    let Some(position) = graph.adjacency[source_id]
-        .iter()
-        .position(|edge| edge.to == target_id)
-    else {
-        return false;
-    };
-    graph.adjacency[source_id].swap_remove(position);
-    true
+    unsafe {
+        let graph = &mut *graph;
+        let Some(source_key) = graph.canonical_node_key(source) else {
+            return false;
+        };
+        let Some(target_key) = graph.canonical_node_key(target) else {
+            return false;
+        };
+        let Some(source_id) = graph.node_id(&source_key) else {
+            return false;
+        };
+        let Some(target_id) = graph.node_id(&target_key) else {
+            return false;
+        };
+        let Some(position) = graph.adjacency[source_id]
+            .iter()
+            .position(|edge| edge.to == target_id)
+        else {
+            return false;
+        };
+        graph.adjacency[source_id].swap_remove(position);
+        true
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_has_node(graph: *const TyrusGraph, node: *const u8) -> bool {
-    let graph = &*graph;
-    graph
-        .canonical_node_key(node)
-        .is_some_and(|key| graph.node_id(&key).is_some())
+    unsafe {
+        let graph = &*graph;
+        graph
+            .canonical_node_key(node)
+            .is_some_and(|key| graph.node_id(&key).is_some())
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_has_edge(
     graph: *const TyrusGraph,
     source: *const u8,
     target: *const u8,
 ) -> bool {
-    let graph = &*graph;
-    let (Some(source_id), Some(target_id)) = (
-        graph
-            .canonical_node_key(source)
-            .and_then(|key| graph.node_id(&key)),
-        graph
-            .canonical_node_key(target)
-            .and_then(|key| graph.node_id(&key)),
-    ) else {
-        return false;
-    };
-    graph.adjacency[source_id]
-        .iter()
-        .any(|edge| edge.to == target_id)
+    unsafe {
+        let graph = &*graph;
+        let (Some(source_id), Some(target_id)) = (
+            graph
+                .canonical_node_key(source)
+                .and_then(|key| graph.node_id(&key)),
+            graph
+                .canonical_node_key(target)
+                .and_then(|key| graph.node_id(&key)),
+        ) else {
+            return false;
+        };
+        graph.adjacency[source_id]
+            .iter()
+            .any(|edge| edge.to == target_id)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_edge(
     graph: *const TyrusGraph,
     source: *const u8,
     target: *const u8,
 ) -> *mut u8 {
-    let graph = &*graph;
-    let (Some(source_id), Some(target_id)) = (
-        graph
-            .canonical_node_key(source)
-            .and_then(|key| graph.node_id(&key)),
-        graph
-            .canonical_node_key(target)
-            .and_then(|key| graph.node_id(&key)),
-    ) else {
-        return ptr::null_mut();
-    };
-    let Some(edge) = graph.adjacency[source_id]
-        .iter()
-        .find(|edge| edge.to == target_id)
-    else {
-        return ptr::null_mut();
-    };
-    let storage = malloc(graph.weight_size.max(1)).cast::<u8>();
-    if storage.is_null() {
-        return ptr::null_mut();
+    unsafe {
+        let graph = &*graph;
+        let (Some(source_id), Some(target_id)) = (
+            graph
+                .canonical_node_key(source)
+                .and_then(|key| graph.node_id(&key)),
+            graph
+                .canonical_node_key(target)
+                .and_then(|key| graph.node_id(&key)),
+        ) else {
+            return ptr::null_mut();
+        };
+        let Some(edge) = graph.adjacency[source_id]
+            .iter()
+            .find(|edge| edge.to == target_id)
+        else {
+            return ptr::null_mut();
+        };
+        let storage = malloc(graph.weight_size.max(1)).cast::<u8>();
+        if storage.is_null() {
+            return ptr::null_mut();
+        }
+        ptr::copy_nonoverlapping(edge.weight.as_ptr(), storage, graph.weight_size);
+        storage
     }
-    ptr::copy_nonoverlapping(edge.weight.as_ptr(), storage, graph.weight_size);
-    storage
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_neighbors(
     graph: *const TyrusGraph,
     node: *const u8,
     output: *mut TyrusArray,
 ) {
-    let graph = &*graph;
-    let Some(node_id) = graph
-        .canonical_node_key(node)
-        .and_then(|key| graph.node_id(&key))
-    else {
-        if let Some(output) = output.as_mut() {
-            *output = TyrusArray {
-                data: ptr::null_mut(),
-                length: 0,
-                capacity: 0,
-            };
-        }
-        return;
-    };
-    let targets: Vec<usize> = graph.adjacency[node_id]
-        .iter()
-        .map(|edge| edge.to)
-        .collect();
-    graph.collect_nodes(output, targets);
+    unsafe {
+        let graph = &*graph;
+        let Some(node_id) = graph
+            .canonical_node_key(node)
+            .and_then(|key| graph.node_id(&key))
+        else {
+            if let Some(output) = output.as_mut() {
+                *output = TyrusArray {
+                    data: ptr::null_mut(),
+                    length: 0,
+                    capacity: 0,
+                };
+            }
+            return;
+        };
+        let targets: Vec<usize> = graph.adjacency[node_id]
+            .iter()
+            .map(|edge| edge.to)
+            .collect();
+        graph.collect_nodes(output, targets);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_degree(graph: *const TyrusGraph, node: *const u8) -> usize {
-    let graph = &*graph;
-    graph
-        .canonical_node_key(node)
-        .and_then(|key| graph.node_id(&key))
-        .map_or(0, |id| graph.adjacency[id].len())
+    unsafe {
+        let graph = &*graph;
+        graph
+            .canonical_node_key(node)
+            .and_then(|key| graph.node_id(&key))
+            .map_or(0, |id| graph.adjacency[id].len())
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_node_count(graph: *const TyrusGraph) -> usize {
-    (*graph).nodes.len()
+    unsafe { (*graph).nodes.len() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_edge_count(graph: *const TyrusGraph) -> usize {
-    let graph = &*graph;
-    graph.adjacency.iter().map(std::vec::Vec::len).sum()
+    unsafe {
+        let graph = &*graph;
+        graph.adjacency.iter().map(std::vec::Vec::len).sum()
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_is_empty(graph: *const TyrusGraph) -> bool {
-    (*graph).nodes.is_empty()
+    unsafe { (*graph).nodes.is_empty() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_nodes(graph: *const TyrusGraph, output: *mut TyrusArray) {
-    let graph = &*graph;
-    graph.collect_nodes(output, (0..graph.nodes.len()).collect());
+    unsafe {
+        let graph = &*graph;
+        graph.collect_nodes(output, (0..graph.nodes.len()).collect());
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_edges_sources(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
 ) {
-    let graph = &*graph;
-    let sources: Vec<usize> = graph
-        .adjacency
-        .iter()
-        .enumerate()
-        .flat_map(|(source, edges)| edges.iter().map(move |_| source))
-        .collect();
-    graph.collect_nodes(output, sources);
+    unsafe {
+        let graph = &*graph;
+        let sources: Vec<usize> = graph
+            .adjacency
+            .iter()
+            .enumerate()
+            .flat_map(|(source, edges)| edges.iter().map(move |_| source))
+            .collect();
+        graph.collect_nodes(output, sources);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_edges_targets(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
 ) {
-    let graph = &*graph;
-    let targets: Vec<usize> = graph
-        .adjacency
-        .iter()
-        .flat_map(|edges| edges.iter().map(|edge| edge.to))
-        .collect();
-    graph.collect_nodes(output, targets);
+    unsafe {
+        let graph = &*graph;
+        let targets: Vec<usize> = graph
+            .adjacency
+            .iter()
+            .flat_map(|edges| edges.iter().map(|edge| edge.to))
+            .collect();
+        graph.collect_nodes(output, targets);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_edges_weights(
     graph: *const TyrusGraph,
     output: *mut TyrusArray,
 ) {
-    let Some(graph) = graph.as_ref() else {
-        return;
-    };
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let total: usize = graph.adjacency.iter().map(std::vec::Vec::len).sum();
-    let bytes = total
-        .checked_mul(graph.weight_size)
-        .unwrap_or_else(|| allocation_failed());
-    let data = if bytes == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(bytes).cast::<u8>()
-    };
-    if bytes != 0 && data.is_null() {
-        allocation_failed();
-    }
-    let mut cursor = 0usize;
-    for edges in &graph.adjacency {
-        for edge in edges {
-            if bytes != 0 {
-                ptr::copy_nonoverlapping(edge.weight.as_ptr(), data.add(cursor), graph.weight_size);
-            }
-            cursor += graph.weight_size;
+    unsafe {
+        let Some(graph) = graph.as_ref() else {
+            return;
+        };
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let total: usize = graph.adjacency.iter().map(std::vec::Vec::len).sum();
+        let bytes = total
+            .checked_mul(graph.weight_size)
+            .unwrap_or_else(|| allocation_failed());
+        let data = if bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(bytes).cast::<u8>()
+        };
+        if bytes != 0 && data.is_null() {
+            allocation_failed();
         }
+        let mut cursor = 0usize;
+        for edges in &graph.adjacency {
+            for edge in edges {
+                if bytes != 0 {
+                    ptr::copy_nonoverlapping(
+                        edge.weight.as_ptr(),
+                        data.add(cursor),
+                        graph.weight_size,
+                    );
+                }
+                cursor += graph.weight_size;
+            }
+        }
+        *output = TyrusArray {
+            data,
+            length: total,
+            capacity: total,
+        };
     }
-    *output = TyrusArray {
-        data,
-        length: total,
-        capacity: total,
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_graph_reverse(graph: *const TyrusGraph) -> *mut TyrusGraph {
-    let graph = &*graph;
-    let mut reversed = Box::new(TyrusGraph {
-        node_index: HashMap::new(),
-        nodes: graph.nodes.clone(),
-        adjacency: (0..graph.nodes.len()).map(|_| Vec::new()).collect(),
-        node_size: graph.node_size,
-        weight_size: graph.weight_size,
-        node_tag: graph.node_tag,
-        weight_tag: graph.weight_tag,
-    });
-    reversed.node_index.clone_from(&graph.node_index);
-    for (source, edges) in graph.adjacency.iter().enumerate() {
-        for edge in edges {
-            reversed.adjacency[edge.to].push(Edge {
-                to: source,
-                weight: edge.weight.clone(),
-            });
-        }
-    }
-    Box::into_raw(reversed)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_graph_to_dot(graph: *const TyrusGraph) -> TyrusString {
-    let graph = &*graph;
-    let mut out = String::from("digraph {\n");
-    for (source, edges) in graph.adjacency.iter().enumerate() {
-        for edge in edges {
-            out.push_str("    ");
-            graph.node_label(&mut out, &graph.nodes[source]);
-            out.push_str(" -> ");
-            graph.node_label(&mut out, &graph.nodes[edge.to]);
-            out.push_str(" [label=\"");
-            graph.append_value(&mut out, &edge.weight, graph.weight_tag);
-            out.push_str("\"];\n");
-        }
-    }
-    out.push_str("}\n");
-    crate::strings::alloc_string(&out)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_graph_to_string(graph: *const TyrusGraph) -> TyrusString {
-    let graph = &*graph;
-    let mut out = String::from("Graph {");
-    let mut first = true;
-    for (source, edges) in graph.adjacency.iter().enumerate() {
-        for edge in edges {
-            if !first {
-                out.push(',');
+    unsafe {
+        let graph = &*graph;
+        let mut reversed = Box::new(TyrusGraph {
+            node_index: HashMap::new(),
+            nodes: graph.nodes.clone(),
+            adjacency: (0..graph.nodes.len()).map(|_| Vec::new()).collect(),
+            node_size: graph.node_size,
+            weight_size: graph.weight_size,
+            node_tag: graph.node_tag,
+            weight_tag: graph.weight_tag,
+        });
+        reversed.node_index.clone_from(&graph.node_index);
+        for (source, edges) in graph.adjacency.iter().enumerate() {
+            for edge in edges {
+                reversed.adjacency[edge.to].push(Edge {
+                    to: source,
+                    weight: edge.weight.clone(),
+                });
             }
-            first = false;
-            out.push(' ');
-            graph.node_label(&mut out, &graph.nodes[source]);
-            out.push_str(" -> ");
-            graph.node_label(&mut out, &graph.nodes[edge.to]);
-            out.push_str(" [label=\"");
-            graph.append_value(&mut out, &edge.weight, graph.weight_tag);
-            out.push_str("\"]");
         }
+        Box::into_raw(reversed)
     }
-    if !first {
-        out.push(' ');
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_graph_to_dot(graph: *const TyrusGraph) -> TyrusString {
+    unsafe {
+        let graph = &*graph;
+        let mut out = String::from("digraph {\n");
+        for (source, edges) in graph.adjacency.iter().enumerate() {
+            for edge in edges {
+                out.push_str("    ");
+                graph.node_label(&mut out, &graph.nodes[source]);
+                out.push_str(" -> ");
+                graph.node_label(&mut out, &graph.nodes[edge.to]);
+                out.push_str(" [label=\"");
+                graph.append_value(&mut out, &edge.weight, graph.weight_tag);
+                out.push_str("\"];\n");
+            }
+        }
+        out.push_str("}\n");
+        crate::strings::alloc_string(&out)
     }
-    out.push('}');
-    crate::strings::alloc_string(&out)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_graph_to_string(graph: *const TyrusGraph) -> TyrusString {
+    unsafe {
+        let graph = &*graph;
+        let mut out = String::from("Graph {");
+        let mut first = true;
+        for (source, edges) in graph.adjacency.iter().enumerate() {
+            for edge in edges {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                out.push(' ');
+                graph.node_label(&mut out, &graph.nodes[source]);
+                out.push_str(" -> ");
+                graph.node_label(&mut out, &graph.nodes[edge.to]);
+                out.push_str(" [label=\"");
+                graph.append_value(&mut out, &edge.weight, graph.weight_tag);
+                out.push_str("\"]");
+            }
+        }
+        if !first {
+            out.push(' ');
+        }
+        out.push('}');
+        crate::strings::alloc_string(&out)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    extern "C" {
+    unsafe extern "C" {
         fn free(ptr: *mut c_void);
     }
 

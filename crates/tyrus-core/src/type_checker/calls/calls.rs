@@ -17,6 +17,8 @@ pub(super) struct MethodReceiver<'a> {
 
 #[path = "algorithm_constructors/algorithm_constructors.rs"]
 mod algorithm_constructors;
+#[path = "db_calls/db_calls.rs"]
+mod db_calls;
 impl TypeChecker {
     pub(super) fn callee_has_native_signature(&self, callee: &str) -> bool {
         self.lookup(callee)
@@ -44,8 +46,12 @@ impl TypeChecker {
         );
         if let Some(last) = self.diagnostics.last_mut() {
             last.help = vec![
-                format!("`unknown` holds only `string`, `boolean`, `char`, numeric and `decimal` values, and `{found}` is none of them"),
-                format!("pass a scalar value as {label}, or give that parameter a type that describes the value"),
+                format!(
+                    "`unknown` holds only `string`, `boolean`, `char`, numeric and `decimal` values, and `{found}` is none of them"
+                ),
+                format!(
+                    "pass a scalar value as {label}, or give that parameter a type that describes the value"
+                ),
             ];
         }
     }
@@ -137,7 +143,7 @@ impl TypeChecker {
                             "the task passed to `spawn` must be an `async` function".to_string(),
                             task.span,
                             vec![
-                                "mark the function `async`, e.g. `async () => { ... }`".to_string()
+                                "mark the function `async`, e.g. `async () => { ... }`".to_string(),
                             ],
                         );
                         return ValueType::Error;
@@ -170,6 +176,13 @@ impl TypeChecker {
             }
             for (expected, actual) in params.iter().zip(&actuals) {
                 infer_generic_types(expected, actual, &mut substitutions);
+            }
+            let is_db_query = self
+                .import_targets
+                .get(callee)
+                .is_some_and(|target| target == crate::db::QUERY_TARGET);
+            if is_db_query {
+                substitutions.entry("T".to_string()).or_insert(Type::Void);
             }
             for parameter in &type_params {
                 if !substitutions.contains_key(&parameter.name) {
@@ -412,6 +425,9 @@ impl TypeChecker {
                         }
                     }
                 }
+            }
+            if is_db_query {
+                return ValueType::Known(self.check_db_query_call(type_args, args, span));
             }
             let return_type = substitute_generics(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
@@ -702,6 +718,45 @@ impl TypeChecker {
         args: &[Expr],
         optional: bool,
     ) -> ValueType {
+        if !optional {
+            if let ExprKind::Ident(model_name) = object.kind() {
+                if self.db_models.contains_key(model_name) && method == "findMany" {
+                    self.mark_used(model_name);
+                    return ValueType::Known(self.check_db_find_many_call(
+                        &[Type::Named(model_name.clone())],
+                        args,
+                        method_span.unwrap_or(object.span),
+                    ));
+                }
+                if self.db_models.contains_key(model_name) && method == "findOne" {
+                    self.mark_used(model_name);
+                    return ValueType::Known(self.check_db_find_one_call(
+                        &[Type::Named(model_name.clone())],
+                        args,
+                        method_span.unwrap_or(object.span),
+                    ));
+                }
+                if self.db_models.contains_key(model_name) && method == "count" {
+                    self.mark_used(model_name);
+                    return ValueType::Known(self.check_db_count_call(
+                        &[Type::Named(model_name.clone())],
+                        args,
+                        method_span.unwrap_or(object.span),
+                    ));
+                }
+                if self.db_models.contains_key(model_name)
+                    && crate::db::model_method_target(method).is_some()
+                {
+                    self.mark_used(model_name);
+                    return ValueType::Known(self.check_db_model_mutation_call(
+                        method,
+                        model_name,
+                        args,
+                        method_span.unwrap_or(object.span),
+                    ));
+                }
+            }
+        }
         if !optional {
             if let ExprKind::Ident(name) = object.kind() {
                 let target = self
@@ -1520,7 +1575,7 @@ impl TypeChecker {
         args: &[Expr],
     ) -> ValueType {
         use crate::test::{
-            registrar_display, test_modifier, TestModifier, UNIMPLEMENTED_MODIFIERS,
+            TestModifier, UNIMPLEMENTED_MODIFIERS, registrar_display, test_modifier,
         };
         let owner = registrar_display(target);
         let available = if owner == "describe" {
@@ -1560,7 +1615,9 @@ impl TypeChecker {
             let shape = if modifier == TestModifier::Todo {
                 format!("pass only the test name, as in `{owner}.{method}(\"name\")`")
             } else {
-                format!("pass a name and a callback, as in `{owner}.{method}(\"name\", () => {{ ... }})`")
+                format!(
+                    "pass a name and a callback, as in `{owner}.{method}(\"name\", () => {{ ... }})`"
+                )
             };
             self.error_at_member_with_help(
                 "E0061",

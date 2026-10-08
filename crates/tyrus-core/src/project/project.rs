@@ -277,6 +277,8 @@ pub struct ProjectConfig {
     pub runtime: RuntimeConfig,
     #[serde(default)]
     pub development: DevelopmentConfig,
+    #[serde(default)]
+    pub database: Option<crate::db::DatabaseConfig>,
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -335,7 +337,12 @@ pub fn load_project(dir: &Path) -> Result<ProjectConfig, String> {
     let content = fs::read_to_string(&config_path)
         .map_err(|e| format!("error: could not read tyrus.json: {e}"))?;
 
-    serde_json::from_str(&content).map_err(|e| format!("error: invalid tyrus.json: {e}"))
+    let config: ProjectConfig =
+        serde_json::from_str(&content).map_err(|e| format!("error: invalid tyrus.json: {e}"))?;
+    if let Some(database) = &config.database {
+        database.validate()?;
+    }
+    Ok(config)
 }
 
 pub fn default_project_config_json(project_name: &str) -> String {
@@ -365,8 +372,7 @@ pub fn project_config_json(project_name: &str, target: Option<&str>) -> String {
             "  }},\n",
             "  \"imports\": {{\n",
             "    \"#\": \"./src\"\n",
-            "  }},\n",
-            "  \"dependencies\": {{}}\n",
+            "  }}\n",
             "}}\n"
         ),
         json_string(project_name),
@@ -374,9 +380,30 @@ pub fn project_config_json(project_name: &str, target: Option<&str>) -> String {
     )
 }
 
+pub fn project_config_json_with_database(
+    project_name: &str,
+    target: Option<&str>,
+    database: Option<serde_json::Value>,
+) -> String {
+    let Some(database) = database else {
+        return project_config_json(project_name, target);
+    };
+    let mut value: serde_json::Value =
+        serde_json::from_str(&project_config_json(project_name, target))
+            .expect("the built-in project configuration is valid JSON");
+    value
+        .as_object_mut()
+        .expect("the built-in project configuration is an object")
+        .insert("database".to_string(), database);
+    render_project_config_json(&value)
+}
+
 pub fn merge_project_config_json(existing: &str, project_name: &str) -> Result<String, String> {
     let mut value: serde_json::Value =
         serde_json::from_str(existing).map_err(|error| format!("invalid tyrus.json: {error}"))?;
+    if let Some(object) = value.as_object_mut() {
+        object.remove("dependencies");
+    }
     let defaults: serde_json::Value =
         serde_json::from_str(&default_project_config_json(project_name)).unwrap();
     merge_missing_json(&mut value, &defaults);
@@ -440,10 +467,6 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
         .and_then(|security| security.get("envSealed"))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    let dependencies = value
-        .get("dependencies")
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({}));
     let imports = value
         .get("imports")
         .cloned()
@@ -471,7 +494,9 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
     rendered.push_str(&format!("    \"envFile\": {},\n", json_string(env_file)));
     rendered.push_str(&format!("    \"envSealed\": {env_sealed}\n"));
     rendered.push_str("  },\n");
-    rendered.push_str(&format!("  \"imports\": {},\n", compact_json(&imports)));
+    rendered.push_str("  \"imports\": ");
+    rendered.push_str(&indented_json(&imports, 2));
+    rendered.push_str(",\n");
     let extras = value
         .as_object()
         .map(|object| {
@@ -486,14 +511,10 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    rendered.push_str(&format!(
-        "  \"dependencies\": {}",
-        compact_json(&dependencies)
-    ));
     if extras.is_empty() {
-        rendered.push('\n');
+        rendered.pop();
+        rendered.pop();
     } else {
-        rendered.push_str(",\n");
         for (index, (key, value)) in extras.iter().enumerate() {
             rendered.push_str(&format!(
                 "  {}: {}",
@@ -726,7 +747,8 @@ mod tests {
         let merged = merge_project_config_json(
             r#"{
                 "project": { "name": "app", "version": "1.2.3" },
-                "security": { "envSealed": true }
+                "security": { "envSealed": true },
+                "dependencies": { "legacy": "0.1.0" }
             }"#,
             "fallback",
         )
@@ -740,7 +762,7 @@ mod tests {
         assert_eq!(value["security"]["envFile"], ".env");
         assert_eq!(value["security"]["envSealed"], true);
         assert_eq!(value["imports"]["#"], "./src");
-        assert_eq!(value["dependencies"], serde_json::json!({}));
+        assert!(value.get("dependencies").is_none());
     }
 
     #[test]
@@ -750,18 +772,32 @@ mod tests {
         let scripts = config.find("\"scripts\"").unwrap();
         let security = config.find("\"security\"").unwrap();
         let imports = config.find("\"imports\"").unwrap();
-        let dependencies = config.find("\"dependencies\"").unwrap();
 
         assert!(project < scripts);
         assert!(scripts < security);
         assert!(security < imports);
-        assert!(imports < dependencies);
-        assert!(security < dependencies);
         assert!(!config.contains("\"build\""));
+        assert!(!config.contains("\"dependencies\""));
         assert!(config.contains("\"lint\": \"tyrus lint\""));
-        assert!(config.contains("\"#\": \"./src\""));
+        assert!(config.contains("\"imports\": {\n    \"#\": \"./src\"\n  }"));
         assert!(config.contains("\"target\": \"cli\""));
     }
+
+    #[test]
+    fn database_project_config_uses_pretty_imports_without_dependencies() {
+        let config = project_config_json_with_database(
+            "api-sqlite",
+            Some("api"),
+            Some(serde_json::json!({ "backend": "sqlite", "path": "./data/app.db" })),
+        );
+        let value: serde_json::Value = serde_json::from_str(&config).unwrap();
+
+        assert_eq!(value["database"]["backend"], "sqlite");
+        assert_eq!(value["imports"]["#"], "./src");
+        assert!(value.get("dependencies").is_none());
+        assert!(config.contains("\"imports\": {\n    \"#\": \"./src\"\n  }"));
+    }
+
     #[test]
     fn a_module_path_resolves_through_a_dotted_name() {
         let root = std::env::temp_dir().join(format!(

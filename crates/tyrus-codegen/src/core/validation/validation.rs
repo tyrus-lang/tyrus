@@ -399,6 +399,7 @@ pub(super) fn validate_codegen_type(ty: &Type) -> Result<(), String> {
             if matches!(
                 name.as_str(),
                 "Promise"
+                    | "DbPromise"
                     | "JoinHandle"
                     | "Sender"
                     | "Receiver"

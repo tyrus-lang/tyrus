@@ -16,6 +16,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -31,6 +32,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -43,6 +45,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -58,6 +61,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -70,6 +74,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -88,6 +93,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -100,6 +106,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -118,6 +125,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -130,6 +138,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -145,6 +154,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -157,6 +167,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -172,6 +183,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -243,6 +255,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -301,6 +314,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -456,6 +470,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -555,6 +570,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -690,6 +706,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -757,6 +774,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -808,6 +826,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -884,6 +903,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -975,6 +995,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -1051,6 +1072,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1063,6 +1085,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1075,6 +1098,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1087,6 +1111,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     for (name, fields) in [
@@ -1109,6 +1134,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -1131,6 +1157,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1143,6 +1170,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1238,6 +1266,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }
@@ -1274,6 +1303,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1304,6 +1334,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1319,6 +1350,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1334,6 +1366,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1349,6 +1382,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1364,6 +1398,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1379,6 +1414,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1394,6 +1430,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1409,6 +1446,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1424,6 +1462,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1439,6 +1478,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1454,6 +1494,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1469,6 +1510,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     builtins.insert(
@@ -1484,6 +1526,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     );
     for (name, target, fields) in [
@@ -1530,6 +1573,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         );
     }

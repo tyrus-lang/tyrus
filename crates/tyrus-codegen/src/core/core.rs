@@ -40,6 +40,10 @@ mod async_support;
 #[path = "async_values/async_values.rs"]
 mod async_values;
 
+#[cfg(test)]
+#[path = "db_async_returning_tests.rs"]
+mod db_async_returning_tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AsyncLocalStorage {
     None,
@@ -140,11 +144,13 @@ impl<'ctx> Codegen<'ctx> {
             stack_array_pending: false,
             array_literal_on_stack: false,
             fns: HashMap::default(),
+            auto_route_exports: Vec::new(),
             fn_signatures: HashMap::default(),
             user_validator_names: HashSet::default(),
             extension_methods: Vec::new(),
             behavior_targets: HashMap::default(),
             fn_owned_returns: HashSet::default(),
+            fn_db_async_returns: HashSet::default(),
             for_of_iterable_cleanups: Vec::new(),
             interned_strings: std::cell::RefCell::new(HashMap::default()),
             fn_conditionally_owned_returns: HashSet::default(),
@@ -175,6 +181,7 @@ impl<'ctx> Codegen<'ctx> {
             native_layout_interfaces: interfaces.keys().cloned().collect(),
             interfaces,
             declared_interfaces: HashMap::default(),
+            db_models: HashMap::default(),
             enums: tyrus_core::builtin_interfaces::builtin_enums(),
             arrow_fn_count: 0,
             main_block: None,
@@ -194,6 +201,7 @@ impl<'ctx> Codegen<'ctx> {
             env_startup: None,
             worker_threads: None,
             development_https: false,
+            database_path: None,
             env_var_types: HashMap::default(),
             env_validation_mode: false,
             validation_target_path: Vec::new(),
@@ -213,6 +221,10 @@ impl<'ctx> Codegen<'ctx> {
 
     pub fn set_worker_threads(&mut self, threads: u32) {
         self.worker_threads = Some(threads);
+    }
+
+    pub fn set_database_path(&mut self, path: &str) {
+        self.database_path = Some(path.to_string());
     }
 
     pub fn set_development_https(&mut self) {
@@ -581,6 +593,9 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         plan: &ReleasePlan,
     ) {
+        if matches!(transparent_codegen_type(ty), Type::Void | Type::Never) {
+            return;
+        }
         match plan {
             ReleasePlan::Deep => self.emit_owned_native_value_free(value, ty),
             ReleasePlan::Buffer => self.emit_owned_native_buffer_free(value),
@@ -1738,8 +1753,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some((slot, ty)) = self.vars[scope_index].get(name).cloned() else {
             return;
         };
-        if matches!(transparent_codegen_type(&ty), Type::Named(ref value) if value == "DigestStream")
-        {
+        if matches!(transparent_codegen_type(&ty), Type::Named(value) if value == "DigestStream") {
             let null = self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
@@ -2132,19 +2146,7 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
     ) -> Result<(), String> {
         let union_ty = self.union_llvm_type(variants);
-
-        let tag_ptr = self
-            .builder
-            .build_struct_gep(union_ty, union_ptr, 0, "union.tag")
-            .map_err(|e| format!("union tag gep: {e}"))?;
-        self.builder
-            .build_store(
-                tag_ptr,
-                self.context
-                    .i8_type()
-                    .const_int(variant_index as u64, false),
-            )
-            .map_err(|e| format!("union tag store: {e}"))?;
+        self.store_union_variant_tag(union_ty, union_ptr, variant_index)?;
 
         if Self::union_is_payload_free(variants) {
             return Ok(());
@@ -2167,6 +2169,27 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| format!("union payload store: {e}"))?;
         Self::align_to_union_payload(store)?;
 
+        Ok(())
+    }
+
+    pub(crate) fn store_union_variant_tag(
+        &self,
+        union_ty: StructType<'ctx>,
+        union_ptr: PointerValue<'ctx>,
+        variant_index: u8,
+    ) -> Result<(), String> {
+        let tag_ptr = self
+            .builder
+            .build_struct_gep(union_ty, union_ptr, 0, "union.tag")
+            .map_err(|error| format!("union tag gep: {error}"))?;
+        self.builder
+            .build_store(
+                tag_ptr,
+                self.context
+                    .i8_type()
+                    .const_int(variant_index as u64, false),
+            )
+            .map_err(|error| format!("union tag store: {error}"))?;
         Ok(())
     }
 
@@ -2923,6 +2946,7 @@ impl<'ctx> Codegen<'ctx> {
             None => ty.clone(),
         };
         match &substituted {
+            Type::Named(name) if name == "ObjectId" => Type::Str,
             Type::Named(name) if self.enums.contains_key(name) => {
                 let enum_info = &self.enums[name];
                 if enum_info.is_algebraic {
@@ -2934,6 +2958,18 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) => self.type_aliases.get(name).cloned().unwrap_or(substituted),
             Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus" => {
                 substituted
+            }
+            Type::Apply { name, args } if name == "Page" && args.len() == 1 => {
+                let fields = tyrus_core::builtin_interfaces::db_page_fields()
+                    .into_iter()
+                    .map(|mut field| {
+                        if field.name == "items" {
+                            field.ty = Type::Array(Box::new(args[0].clone()));
+                        }
+                        field
+                    })
+                    .collect();
+                Type::Object(fields)
             }
             _ => substituted,
         }
@@ -3415,6 +3451,7 @@ impl<'ctx> Codegen<'ctx> {
             self.declare_libc_fn("free", &[pointer.into()], None);
         }
         let mut program = program.clone();
+        self.auto_route_exports = program.auto_route_exports.clone();
         tyrus_core::type_resolve::normalize_program_for_backend(&mut program);
         let native_behavior_items = program
             .imports
@@ -3594,16 +3631,24 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        self.fn_db_async_returns = db_async_returning_functions(&program.items);
         validate_async_codegen_support(program)?;
-        let generic_defs = tyrus_core::type_resolve::GenericDefs::collect(program);
+        let mut generic_defs = tyrus_core::type_resolve::GenericDefs::collect(program);
+        if self.interfaces.contains_key("Page") {
+            generic_defs.register_db_page();
+        }
         for item in &program.items {
             if let Item::InterfaceDecl {
                 name,
                 fields,
                 type_params,
+                db_model,
                 ..
             } = item
             {
+                if let Some(model) = db_model {
+                    self.db_models.insert(name.clone(), model.clone());
+                }
                 let merged = if type_params.is_empty() {
                     let mut ignored = Vec::new();
                     generic_defs
@@ -5618,10 +5663,20 @@ impl<'ctx> Codegen<'ctx> {
         let Some(block) = block else {
             return;
         };
-        if block.get_terminator().is_none() {
+        let terminator = block.get_terminator();
+        if terminator.is_some_and(|instruction| {
+            instruction.get_opcode() != inkwell::values::InstructionOpcode::Return
+        }) {
+            return;
+        }
+        if let Some(terminator) = terminator {
+            self.builder.position_before(&terminator);
+        } else {
             self.builder.position_at_end(block);
-            self.emit_owned_native_cleanups_in_scope(0, None);
-            self.emit_runtime_shutdown();
+        }
+        self.emit_owned_native_cleanups_in_scope(0, None);
+        self.emit_runtime_shutdown();
+        if terminator.is_none() {
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
@@ -5893,6 +5948,127 @@ fn returns_owned_container_analysis(
     .then_some(bits)
 }
 
+fn db_async_returning_functions(items: &[Item]) -> HashSet<String> {
+    fn collect_returns<'a>(statements: &'a [Stmt], returns: &mut Vec<&'a Expr>) {
+        for statement in statements {
+            match statement.kind() {
+                StmtKind::Return(Some(expression)) => returns.push(expression),
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    collect_returns(try_body, returns);
+                    collect_returns(catch_body, returns);
+                    if let Some(finally_body) = finally_body {
+                        collect_returns(finally_body, returns);
+                    }
+                }
+                StmtKind::While { body, .. }
+                | StmtKind::DoWhile { body, .. }
+                | StmtKind::ForOf { body, .. }
+                | StmtKind::ForIn { body, .. }
+                | StmtKind::Defer { body, .. } => collect_returns(body, returns),
+                StmtKind::For { body, .. } => collect_returns(body, returns),
+                StmtKind::Switch { cases, default, .. } => {
+                    for case in cases {
+                        collect_returns(&case.body, returns);
+                    }
+                    if let Some(default) = default {
+                        collect_returns(default, returns);
+                    }
+                }
+                StmtKind::Match { arms, default, .. } => {
+                    for arm in arms {
+                        collect_returns(&arm.body, returns);
+                    }
+                    if let Some(default) = default {
+                        collect_returns(default, returns);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn is_db_async_call(expression: &Expr, forwarded: &HashSet<String>) -> bool {
+        match expression.kind() {
+            ExprKind::MethodCall { method, .. } => matches!(
+                method.as_str(),
+                "query"
+                    | "findMany"
+                    | "findOne"
+                    | "count"
+                    | "insertOne"
+                    | "insertMany"
+                    | "updateOne"
+                    | "updateMany"
+                    | "deleteOne"
+                    | "deleteMany"
+            ),
+            ExprKind::FnCall { callee, .. } => {
+                forwarded.contains(callee)
+                    || forwarded.contains(tyrus_core::module_loader::original_global_name(callee))
+                    || matches!(
+                        callee.as_str(),
+                        tyrus_core::db::QUERY_TARGET
+                            | tyrus_core::db::FIND_MANY_TARGET
+                            | tyrus_core::db::FIND_ONE_TARGET
+                            | tyrus_core::db::COUNT_TARGET
+                            | tyrus_core::db::INSERT_ONE_TARGET
+                            | tyrus_core::db::INSERT_MANY_TARGET
+                            | tyrus_core::db::UPDATE_ONE_TARGET
+                            | tyrus_core::db::UPDATE_MANY_TARGET
+                            | tyrus_core::db::DELETE_ONE_TARGET
+                            | tyrus_core::db::DELETE_MANY_TARGET
+                            | tyrus_core::db::BEGIN_TRANSACTION_TARGET
+                            | tyrus_core::db::COMMIT_TRANSACTION_TARGET
+                            | tyrus_core::db::ROLLBACK_TRANSACTION_TARGET
+                    )
+            }
+            _ => false,
+        }
+    }
+
+    let functions: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::FnDecl { name, body, .. } => Some((name, body)),
+            Item::Stmt(statement) => match statement.kind() {
+                StmtKind::VarDecl {
+                    name,
+                    value: Some(expression),
+                    ..
+                } => match expression.kind() {
+                    ExprKind::ArrowFn { body, .. } => Some((name, body)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let mut forwarded = HashSet::default();
+    loop {
+        let previous_len = forwarded.len();
+        for (name, body) in &functions {
+            let mut returns = Vec::new();
+            collect_returns(body, &mut returns);
+            if !returns.is_empty()
+                && returns
+                    .iter()
+                    .all(|expression| is_db_async_call(expression, &forwarded))
+            {
+                forwarded.insert((*name).clone());
+            }
+        }
+        if forwarded.len() == previous_len {
+            return forwarded;
+        }
+    }
+}
+
 fn validate_async_codegen_support(program: &Program) -> Result<(), String> {
     for item in &program.items {
         validate_codegen_item(item)?;
@@ -5907,7 +6083,11 @@ fn validate_async_codegen_stmts(stmts: &[Stmt]) -> Result<(), String> {
 
 pub(crate) fn promise_payload_type(ty: &Type) -> Option<&Type> {
     match ty {
-        Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "Promise" | "DbPromise") && args.len() == 1 =>
+        {
+            args.first()
+        }
         _ => None,
     }
 }
@@ -6767,6 +6947,9 @@ enum AsyncAwaitKind {
     Binding {
         name: String,
         ty: Type,
+        onfail: Option<OnFail>,
+        declared_ty: Option<Type>,
+        value: Option<Expr>,
     },
     Assignment {
         name: String,
@@ -7414,7 +7597,7 @@ struct AsyncFinallyCompletionStorage {
 }
 
 fn async_promise_handle(ty: &Type) -> bool {
-    matches!(transparent_codegen_type(ty), Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+    matches!(transparent_codegen_type(ty), Type::Apply { name, args } if matches!(name.as_str(), "Promise" | "DbPromise") && args.len() == 1)
 }
 
 fn async_http_reply_handle(ty: &Type) -> bool {

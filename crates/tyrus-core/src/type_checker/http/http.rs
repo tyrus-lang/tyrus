@@ -560,6 +560,9 @@ impl TypeChecker {
                         });
                     }
                 }
+                "tags" => {
+                    self.check_expr_as(value, &Type::Array(Box::new(Type::Str)));
+                }
                 "response" => {
                     contract.responses = self.check_http_response_schema_reference(value);
                 }
@@ -1124,6 +1127,9 @@ impl TypeChecker {
     }
 
     pub(super) fn http_reply_parameter_matches(&self, expected: &Type, actual: &Type) -> bool {
+        if expected == actual {
+            return true;
+        }
         if self.is_assignable(expected, &ValueType::Known(actual.clone())) {
             return true;
         }
@@ -2326,13 +2332,59 @@ impl TypeChecker {
         Some(Type::Named(name.clone()))
     }
 
+    fn check_http_response_schema_type(&mut self, value: &Expr) -> Option<Type> {
+        let ty = match value.kind() {
+            ExprKind::Ident(name) => match name.as_str() {
+                "string" => Type::Str,
+                "boolean" => Type::Bool,
+                "i32" => Type::I32,
+                "i64" => Type::I64,
+                "isize" => Type::Isize,
+                "u32" => Type::U32,
+                "u64" => Type::U64,
+                "usize" => Type::Usize,
+                "f32" => Type::F32,
+                "f64" => Type::F64,
+                "decimal" => Type::Decimal,
+                _ => return self.check_http_schema_reference("response", value),
+            },
+            ExprKind::TypeAssert { ty, .. } => ty.clone(),
+            _ => {
+                self.check_expr(value);
+                self.error(
+                    "E0308",
+                    "HTTP route `response` schema must be an interface, an array type, or a supported primitive".to_string(),
+                    Some("response"),
+                );
+                return None;
+            }
+        };
+        if let Some((where_, reason)) =
+            self.http_schema_field_rejection(&ty, HttpSchemaUse::Write, "", &mut HashSet::default())
+        {
+            self.error_with_help(
+                "E0308",
+                if where_.is_empty() {
+                    format!("HTTP route `response` schema `{ty}` cannot be used")
+                } else {
+                    format!("HTTP route `response` schema `{ty}` cannot be used: field `{where_}` is not supported")
+                },
+                Some("response"),
+                vec![reason],
+            );
+            return None;
+        }
+        Some(ty)
+    }
+
     pub(super) fn check_http_response_schema_reference(
         &mut self,
         value: &Expr,
     ) -> Vec<(u16, Type)> {
         match value.kind() {
-            ExprKind::Ident(_) => self
-                .check_http_schema_reference("response", value)
+            ExprKind::Ident(name) if name == "void" => Vec::new(),
+            ExprKind::Ident(_) | ExprKind::TypeAssert { .. } => self
+                .check_http_response_schema_type(value)
                 .map(|ty| vec![(200, ty)])
                 .unwrap_or_default(),
             ExprKind::ObjectLit(responses) => {
@@ -2396,9 +2448,7 @@ impl TypeChecker {
                             ),
                             Some(status),
                         );
-                    } else if let Some(schema) =
-                        self.check_http_schema_reference("response", schema)
-                    {
+                    } else if let Some(schema) = self.check_http_response_schema_type(schema) {
                         schemas.push((status_code, schema));
                     }
                 }
@@ -2408,7 +2458,7 @@ impl TypeChecker {
                 self.check_expr(value);
                 self.error(
                     "E0308",
-                    "HTTP route `response` must be a schema interface or a status-code object"
+                    "HTTP route `response` must be a response type or a status-code object"
                         .to_string(),
                     Some("response"),
                 );

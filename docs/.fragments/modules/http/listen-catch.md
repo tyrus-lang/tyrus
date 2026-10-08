@@ -1,11 +1,11 @@
 ```tyrus
-import { createRouter, HttpError, HttpRouter } from "tyrus:http";
+import { createRouter, HttpError, HttpRouter, HttpServer } from "tyrus:http";
 
-const app: HttpRouter = createRouter();
-
-try {
-    app.listen(3000);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
-}
+const main = (): void => {
+    const app: HttpRouter = createRouter();
+    const server = app.listen(3000) onfail {
+        printError(`${server.code}: ${server.message}`);
+    };
+    print(`Server listening on port ${server.port()}`);
+};
 ```

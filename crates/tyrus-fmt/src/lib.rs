@@ -223,10 +223,18 @@ fn collect_param_names(param: &Param, used: &mut BTreeSet<String>) {
 
 fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
     match stmt.kind() {
-        StmtKind::VarDecl { ty, value, .. } => {
+        StmtKind::VarDecl {
+            ty, value, onfail, ..
+        } => {
             collect_type_names(ty, used);
             if let Some(value) = value {
                 collect_expr_names(value, used);
+            }
+            if let Some(onfail) = onfail {
+                match &onfail.handler {
+                    OnFailHandler::Expr(handler) => collect_expr_names(handler, used),
+                    OnFailHandler::Block(handler) => collect_stmt_list_names(handler, used),
+                }
             }
         }
         StmtKind::ArrayDestructure {
@@ -1182,19 +1190,19 @@ mod utility_type_fmt_tests {
 
     #[test]
     fn preserves_compact_match_arms() {
-        let out = fmt("function classify(score: i32): string { match (score) { 1 => \"one\"; _ => \"other\"; } }");
+        let out = fmt(
+            "function classify(score: i32): string { match (score) { 1 => \"one\"; _ => \"other\"; } }",
+        );
         assert!(out.contains("1 => \"one\";"), "{out}");
         assert!(out.contains("_ => \"other\";"), "{out}");
     }
 
     #[test]
     fn formats_behavior_interfaces_and_shorthand_bindings() {
-        let out = fmt(
-            "interface User { age: u32; }\n\
+        let out = fmt("interface User { age: u32; }\n\
              interface UserMethods at User { isAdult(user: User): boolean { return user.age >= 18; } }\n\
              const ageText = (user: User): string => user.age.toString();\n\
-             interface UserText at User { ageText; }\n",
-        );
+             interface UserText at User { ageText; }\n");
         assert!(out.contains("interface UserMethods at User"));
         assert!(out.contains("isAdult(user: User): boolean"));
         assert!(out.contains("interface UserText at User"));

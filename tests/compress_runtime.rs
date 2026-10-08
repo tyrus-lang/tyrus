@@ -252,7 +252,7 @@ const main = async (): Promise<void> => {
     assert!(!check.status.success(), "{stderr}");
     assert_eq!(stderr.matches("error[").count(), 2, "{stderr}");
     assert!(
-        stderr.contains("error[E3304]: compression level `10` is outside the range `0` to `9` of `Format.Deflate`"),
+        stderr.contains("error[E3312]: compression level `10` is outside the range `0` to `9` of `Format.Deflate`"),
         "{stderr}"
     );
     assert!(
@@ -261,7 +261,7 @@ const main = async (): Promise<void> => {
     );
     assert!(
         stderr.contains(
-            "error[E3304]: compression level `10` is outside the range `0` to `9` of `Format.Gzip`"
+            "error[E3312]: compression level `10` is outside the range `0` to `9` of `Format.Gzip`"
         ),
         "{stderr}"
     );

@@ -1,6 +1,6 @@
 use super::{
-    list, pack, unpack, ArchiveFailure, ArchiveResult, EntryInfo, PackOptions, Summary,
-    UnpackOptions, ERR_INVALID_OPTION,
+    ArchiveFailure, ArchiveResult, ERR_INVALID_OPTION, EntryInfo, PackOptions, Summary,
+    UnpackOptions, list, pack, unpack,
 };
 use crate::abi::TyrusArray;
 use crate::executor::executor;
@@ -88,89 +88,101 @@ const _: () = {
 };
 
 unsafe fn owned_text(value: &TyrusString) -> Option<String> {
-    (!value.is_null()).then(|| crate::path::resolve(value.as_str()))
+    unsafe { (!value.is_null()).then(|| crate::path::resolve(value.as_str())) }
 }
 
 unsafe fn read_string_array(array: *const TyrusArray) -> Vec<String> {
-    let Some(array) = array.as_ref() else {
-        return Vec::new();
-    };
-    if array.data.is_null() {
-        return Vec::new();
+    unsafe {
+        let Some(array) = array.as_ref() else {
+            return Vec::new();
+        };
+        if array.data.is_null() {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length)
+            .iter()
+            .filter(|value| !value.is_null())
+            .map(|value| value.as_str().to_owned())
+            .collect()
     }
-    std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length)
-        .iter()
-        .filter(|value| !value.is_null())
-        .map(|value| value.as_str().to_owned())
-        .collect()
 }
 
 unsafe fn read_pack_options(options: *const PackOptionsFfi) -> PackOptions {
-    let Some(options) = options.as_ref() else {
-        return PackOptions::default();
-    };
-    PackOptions {
-        level: options.level.as_ref().copied(),
-        overwrite: options.overwrite.as_ref().copied().unwrap_or(false),
-        exclude: read_string_array(options.exclude),
-        prefix: options
-            .prefix
-            .as_ref()
-            .filter(|prefix| !prefix.is_null())
-            .map(|prefix| prefix.as_str().to_owned()),
-        reproducible: options.reproducible.as_ref().copied().unwrap_or(false),
-        timeout_ms: options.timeout_ms.as_ref().copied(),
+    unsafe {
+        let Some(options) = options.as_ref() else {
+            return PackOptions::default();
+        };
+        PackOptions {
+            level: options.level.as_ref().copied(),
+            overwrite: options.overwrite.as_ref().copied().unwrap_or(false),
+            exclude: read_string_array(options.exclude),
+            prefix: options
+                .prefix
+                .as_ref()
+                .filter(|prefix| !prefix.is_null())
+                .map(|prefix| prefix.as_str().to_owned()),
+            reproducible: options.reproducible.as_ref().copied().unwrap_or(false),
+            timeout_ms: options.timeout_ms.as_ref().copied(),
+        }
     }
 }
 
 unsafe fn read_unpack_options(options: *const UnpackOptionsFfi) -> UnpackOptions {
-    let Some(options) = options.as_ref() else {
-        return UnpackOptions::default();
-    };
-    UnpackOptions {
-        overwrite: options.overwrite.as_ref().copied().unwrap_or(false),
-        strip_components: options.strip_components.as_ref().copied().unwrap_or(0),
-        max_entries: options.max_entries.as_ref().copied(),
-        max_bytes: options.max_bytes.as_ref().copied(),
-        max_ratio: options.max_ratio.as_ref().copied(),
-        timeout_ms: options.timeout_ms.as_ref().copied(),
+    unsafe {
+        let Some(options) = options.as_ref() else {
+            return UnpackOptions::default();
+        };
+        UnpackOptions {
+            overwrite: options.overwrite.as_ref().copied().unwrap_or(false),
+            strip_components: options.strip_components.as_ref().copied().unwrap_or(0),
+            max_entries: options.max_entries.as_ref().copied(),
+            max_bytes: options.max_bytes.as_ref().copied(),
+            max_ratio: options.max_ratio.as_ref().copied(),
+            timeout_ms: options.timeout_ms.as_ref().copied(),
+        }
     }
 }
 
 unsafe fn release_error(error: &mut ArchiveErrorFfi) {
-    std::ptr::replace(&mut error.code, TyrusString::null()).release();
-    std::ptr::replace(&mut error.message, TyrusString::null()).release();
-    let entry = std::mem::replace(&mut error.entry, std::ptr::null_mut());
-    if !entry.is_null() {
-        std::ptr::replace(entry, TyrusString::null()).release();
-        libc::free(entry.cast());
+    unsafe {
+        std::ptr::replace(&mut error.code, TyrusString::null()).release();
+        std::ptr::replace(&mut error.message, TyrusString::null()).release();
+        let entry = std::mem::replace(&mut error.entry, std::ptr::null_mut());
+        if !entry.is_null() {
+            std::ptr::replace(entry, TyrusString::null()).release();
+            libc::free(entry.cast());
+        }
     }
 }
 
 unsafe fn box_optional_string(value: &str) -> *mut TyrusString {
-    let string = alloc_string(value);
-    if string.is_null() {
-        return std::ptr::null_mut();
+    unsafe {
+        let string = alloc_string(value);
+        if string.is_null() {
+            return std::ptr::null_mut();
+        }
+        let storage = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+        if storage.is_null() {
+            string.release();
+            return std::ptr::null_mut();
+        }
+        std::ptr::write(storage, string);
+        storage
     }
-    let storage = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
-    if storage.is_null() {
-        string.release();
-        return std::ptr::null_mut();
-    }
-    std::ptr::write(storage, string);
-    storage
 }
 
 /// `code` and `message` are static literals; only `entry` allocates, and a
 /// failed allocation just leaves it absent.
 unsafe fn error_value(failure: &ArchiveFailure) -> ArchiveErrorFfi {
-    ArchiveErrorFfi {
-        code: TyrusString::literal(failure.code),
-        message: TyrusString::literal(failure.message()),
-        entry: failure
-            .entry
-            .as_deref()
-            .map_or(std::ptr::null_mut(), |entry| box_optional_string(entry)),
+    unsafe {
+        ArchiveErrorFfi {
+            code: TyrusString::literal(failure.code),
+            message: TyrusString::literal(failure.message()),
+            entry: failure
+                .entry
+                .as_deref()
+                .map_or(std::ptr::null_mut(), |entry| box_optional_string(entry)),
+        }
     }
 }
 
@@ -183,20 +195,22 @@ unsafe fn fulfill_result<T>(
     value: ArchiveResultFfi<T>,
     kind: ResultKind,
 ) {
-    let boxed =
-        libc::malloc(std::mem::size_of::<ArchiveResultFfi<T>>()).cast::<ArchiveResultFfi<T>>();
-    if boxed.is_null() {
-        let mut value = value;
-        kind.release(std::ptr::addr_of_mut!(value).cast());
-        crate::tyrus_promise_reject_pending_structured(
-            promise,
-            TyrusString::literal(super::ERR_ALLOCATION_FAILED),
-            TyrusString::literal(super::message_for(super::ERR_ALLOCATION_FAILED)),
-        );
-        return;
+    unsafe {
+        let boxed =
+            libc::malloc(std::mem::size_of::<ArchiveResultFfi<T>>()).cast::<ArchiveResultFfi<T>>();
+        if boxed.is_null() {
+            let mut value = value;
+            kind.release(std::ptr::addr_of_mut!(value).cast());
+            crate::tyrus_promise_reject_pending_structured(
+                promise,
+                TyrusString::literal(super::ERR_ALLOCATION_FAILED),
+                TyrusString::literal(super::message_for(super::ERR_ALLOCATION_FAILED)),
+            );
+            return;
+        }
+        std::ptr::write(boxed, value);
+        crate::tyrus_promise_fulfill_owned(promise, boxed.cast(), Some(kind.drop()));
     }
-    std::ptr::write(boxed, value);
-    crate::tyrus_promise_fulfill_owned(promise, boxed.cast(), Some(kind.drop()));
 }
 
 #[derive(Clone, Copy)]
@@ -208,21 +222,23 @@ enum ResultKind {
 impl ResultKind {
     /// Releases what a result holds, never the result's own storage.
     unsafe fn release(self, value: *mut c_void) {
-        match self {
-            Self::Summary => {
-                let result = value.cast::<ArchiveResultFfi<ArchiveSummaryFfi>>();
-                if (*result).tag == RESULT_TAG_ERR {
-                    release_error(&mut (*result).payload.err);
+        unsafe {
+            match self {
+                Self::Summary => {
+                    let result = value.cast::<ArchiveResultFfi<ArchiveSummaryFfi>>();
+                    if (*result).tag == RESULT_TAG_ERR {
+                        release_error(&mut (*result).payload.err);
+                    }
                 }
-            }
-            Self::Entries => {
-                let result = value.cast::<ArchiveResultFfi<TyrusArray>>();
-                if (*result).tag == RESULT_TAG_ERR {
-                    release_error(&mut (*result).payload.err);
-                } else {
-                    let array = &*(*result).payload.ok;
-                    if !array.data.is_null() {
-                        release_entries(array.data.cast(), array.length);
+                Self::Entries => {
+                    let result = value.cast::<ArchiveResultFfi<TyrusArray>>();
+                    if (*result).tag == RESULT_TAG_ERR {
+                        release_error(&mut (*result).payload.err);
+                    } else {
+                        let array = &*(*result).payload.ok;
+                        if !array.data.is_null() {
+                            release_entries(array.data.cast(), array.length);
+                        }
                     }
                 }
             }
@@ -238,19 +254,23 @@ impl ResultKind {
 }
 
 unsafe extern "C" fn drop_summary_result(value: *mut c_void) {
-    if value.is_null() {
-        return;
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        ResultKind::Summary.release(value);
+        libc::free(value);
     }
-    ResultKind::Summary.release(value);
-    libc::free(value);
 }
 
 unsafe extern "C" fn drop_entries_result(value: *mut c_void) {
-    if value.is_null() {
-        return;
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        ResultKind::Entries.release(value);
+        libc::free(value);
     }
-    ResultKind::Entries.release(value);
-    libc::free(value);
 }
 
 unsafe fn fulfill_failure<T>(
@@ -258,109 +278,120 @@ unsafe fn fulfill_failure<T>(
     failure: &ArchiveFailure,
     kind: ResultKind,
 ) {
-    let value = ArchiveResultFfi::<T> {
-        tag: RESULT_TAG_ERR,
-        payload: ArchiveResultPayload {
-            err: ManuallyDrop::new(error_value(failure)),
-        },
-    };
-    fulfill_result(promise, value, kind);
+    unsafe {
+        let value = ArchiveResultFfi::<T> {
+            tag: RESULT_TAG_ERR,
+            payload: ArchiveResultPayload {
+                err: ManuallyDrop::new(error_value(failure)),
+            },
+        };
+        fulfill_result(promise, value, kind);
+    }
 }
 
 unsafe fn fulfill_summary(promise: *mut TyrusPromise, outcome: ArchiveResult<Summary>) {
-    match outcome {
-        Ok(summary) => {
-            let value = ArchiveResultFfi {
-                tag: RESULT_TAG_OK,
-                payload: ArchiveResultPayload {
-                    ok: ManuallyDrop::new(ArchiveSummaryFfi {
-                        entries: summary.entries,
-                        bytes: summary.bytes,
-                    }),
-                },
-            };
-            fulfill_result(promise, value, ResultKind::Summary);
-        }
-        Err(failure) => {
-            fulfill_failure::<ArchiveSummaryFfi>(promise, &failure, ResultKind::Summary);
+    unsafe {
+        match outcome {
+            Ok(summary) => {
+                let value = ArchiveResultFfi {
+                    tag: RESULT_TAG_OK,
+                    payload: ArchiveResultPayload {
+                        ok: ManuallyDrop::new(ArchiveSummaryFfi {
+                            entries: summary.entries,
+                            bytes: summary.bytes,
+                        }),
+                    },
+                };
+                fulfill_result(promise, value, ResultKind::Summary);
+            }
+            Err(failure) => {
+                fulfill_failure::<ArchiveSummaryFfi>(promise, &failure, ResultKind::Summary);
+            }
         }
     }
 }
 
 unsafe fn release_entries(data: *mut ArchiveEntryFfi, length: usize) {
-    for index in 0..length {
-        let entry = data.add(index);
-        std::ptr::replace(&mut (*entry).name, TyrusString::null()).release();
-        if !(*entry).compressed_size.is_null() {
-            libc::free((*entry).compressed_size.cast());
+    unsafe {
+        for index in 0..length {
+            let entry = data.add(index);
+            std::ptr::replace(&mut (*entry).name, TyrusString::null()).release();
+            if !(*entry).compressed_size.is_null() {
+                libc::free((*entry).compressed_size.cast());
+            }
         }
+        libc::free(data.cast());
     }
-    libc::free(data.cast());
 }
 
 unsafe fn build_entry(info: &EntryInfo) -> Option<ArchiveEntryFfi> {
-    let name = alloc_string(&info.name);
-    if name.is_null() {
-        return None;
-    }
-    let compressed_size = match info.compressed_size {
-        Some(size) => {
-            let slot = libc::malloc(std::mem::size_of::<u64>()).cast::<u64>();
-            if slot.is_null() {
-                name.release();
-                return None;
-            }
-            std::ptr::write(slot, size);
-            slot
+    unsafe {
+        let name = alloc_string(&info.name);
+        if name.is_null() {
+            return None;
         }
-        None => std::ptr::null_mut(),
-    };
-    Some(ArchiveEntryFfi {
-        name,
-        kind: info.kind as i32,
-        size: info.size,
-        compressed_size,
-    })
+        let compressed_size = match info.compressed_size {
+            Some(size) => {
+                let slot = libc::malloc(std::mem::size_of::<u64>()).cast::<u64>();
+                if slot.is_null() {
+                    name.release();
+                    return None;
+                }
+                std::ptr::write(slot, size);
+                slot
+            }
+            None => std::ptr::null_mut(),
+        };
+        Some(ArchiveEntryFfi {
+            name,
+            kind: info.kind as i32,
+            size: info.size,
+            compressed_size,
+        })
+    }
 }
 
 unsafe fn entry_array(entries: &[EntryInfo]) -> Option<TyrusArray> {
-    let bytes = std::mem::size_of::<ArchiveEntryFfi>() * entries.len().max(1);
-    let data = libc::malloc(bytes).cast::<ArchiveEntryFfi>();
-    if data.is_null() {
-        return None;
-    }
-    for (index, info) in entries.iter().enumerate() {
-        let Some(entry) = build_entry(info) else {
-            release_entries(data, index);
+    unsafe {
+        let bytes = std::mem::size_of::<ArchiveEntryFfi>() * entries.len().max(1);
+        let data = libc::malloc(bytes).cast::<ArchiveEntryFfi>();
+        if data.is_null() {
             return None;
-        };
-        std::ptr::write(data.add(index), entry);
+        }
+        for (index, info) in entries.iter().enumerate() {
+            let Some(entry) = build_entry(info) else {
+                release_entries(data, index);
+                return None;
+            };
+            std::ptr::write(data.add(index), entry);
+        }
+        Some(TyrusArray {
+            data: data.cast(),
+            length: entries.len(),
+            capacity: entries.len().max(1),
+        })
     }
-    Some(TyrusArray {
-        data: data.cast(),
-        length: entries.len(),
-        capacity: entries.len().max(1),
-    })
 }
 
 unsafe fn fulfill_entries(promise: *mut TyrusPromise, outcome: ArchiveResult<Vec<EntryInfo>>) {
-    let array = match outcome {
-        Ok(entries) => {
-            entry_array(&entries).ok_or_else(|| ArchiveFailure::new(super::ERR_ALLOCATION_FAILED))
+    unsafe {
+        let array = match outcome {
+            Ok(entries) => entry_array(&entries)
+                .ok_or_else(|| ArchiveFailure::new(super::ERR_ALLOCATION_FAILED)),
+            Err(failure) => Err(failure),
+        };
+        match array {
+            Ok(array) => {
+                let value = ArchiveResultFfi {
+                    tag: RESULT_TAG_OK,
+                    payload: ArchiveResultPayload {
+                        ok: ManuallyDrop::new(array),
+                    },
+                };
+                fulfill_result(promise, value, ResultKind::Entries);
+            }
+            Err(failure) => fulfill_failure::<TyrusArray>(promise, &failure, ResultKind::Entries),
         }
-        Err(failure) => Err(failure),
-    };
-    match array {
-        Ok(array) => {
-            let value = ArchiveResultFfi {
-                tag: RESULT_TAG_OK,
-                payload: ArchiveResultPayload {
-                    ok: ManuallyDrop::new(array),
-                },
-            };
-            fulfill_result(promise, value, ResultKind::Entries);
-        }
-        Err(failure) => fulfill_failure::<TyrusArray>(promise, &failure, ResultKind::Entries),
     }
 }
 
@@ -373,68 +404,76 @@ where
     W: FnOnce() -> ArchiveResult<T> + Send + 'static,
     F: FnOnce(*mut TyrusPromise, ArchiveResult<T>) + Send + 'static,
 {
-    let promise = crate::tyrus_promise_pending();
-    crate::tyrus_promise_retain(promise);
-    let address = promise as usize;
-    executor().spawn(async move {
-        let outcome = tokio::task::spawn_blocking(work)
-            .await
-            .unwrap_or_else(|_| Err(ArchiveFailure::new(super::ERR_IO)));
-        let promise = address as *mut TyrusPromise;
-        fulfill(promise, outcome);
-        crate::tyrus_promise_free(promise);
-    });
-    promise
+    unsafe {
+        let promise = crate::tyrus_promise_pending();
+        crate::tyrus_promise_retain(promise);
+        let address = promise as usize;
+        executor().spawn(async move {
+            let outcome = tokio::task::spawn_blocking(work)
+                .await
+                .unwrap_or_else(|_| Err(ArchiveFailure::new(super::ERR_IO)));
+            let promise = address as *mut TyrusPromise;
+            fulfill(promise, outcome);
+            crate::tyrus_promise_free(promise);
+        });
+        promise
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_archive_pack(
     source: TyrusString,
     destination: TyrusString,
     options: *const PackOptionsFfi,
 ) -> *mut TyrusPromise {
-    let paths = (owned_text(&source), owned_text(&destination));
-    let options = read_pack_options(options);
-    settle_in_background(
-        move || match paths {
-            (Some(source), Some(destination)) => pack(&source, &destination, &options),
-            _ => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
-        },
-        |promise, outcome| fulfill_summary(promise, outcome),
-    )
+    unsafe {
+        let paths = (owned_text(&source), owned_text(&destination));
+        let options = read_pack_options(options);
+        settle_in_background(
+            move || match paths {
+                (Some(source), Some(destination)) => pack(&source, &destination, &options),
+                _ => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
+            },
+            |promise, outcome| fulfill_summary(promise, outcome),
+        )
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_archive_list(
     archive: TyrusString,
     options: *const UnpackOptionsFfi,
 ) -> *mut TyrusPromise {
-    let archive = owned_text(&archive);
-    let options = read_unpack_options(options);
-    settle_in_background(
-        move || match archive {
-            Some(archive) => list(&archive, &options),
-            None => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
-        },
-        |promise, outcome| fulfill_entries(promise, outcome),
-    )
+    unsafe {
+        let archive = owned_text(&archive);
+        let options = read_unpack_options(options);
+        settle_in_background(
+            move || match archive {
+                Some(archive) => list(&archive, &options),
+                None => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
+            },
+            |promise, outcome| fulfill_entries(promise, outcome),
+        )
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_archive_unpack(
     archive: TyrusString,
     destination: TyrusString,
     options: *const UnpackOptionsFfi,
 ) -> *mut TyrusPromise {
-    let paths = (owned_text(&archive), owned_text(&destination));
-    let options = read_unpack_options(options);
-    settle_in_background(
-        move || match paths {
-            (Some(archive), Some(destination)) => unpack(&archive, &destination, &options),
-            _ => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
-        },
-        |promise, outcome| fulfill_summary(promise, outcome),
-    )
+    unsafe {
+        let paths = (owned_text(&archive), owned_text(&destination));
+        let options = read_unpack_options(options);
+        settle_in_background(
+            move || match paths {
+                (Some(archive), Some(destination)) => unpack(&archive, &destination, &options),
+                _ => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
+            },
+            |promise, outcome| fulfill_summary(promise, outcome),
+        )
+    }
 }
 
 /// `ArchiveFormat` ordinals, part of the ABI.
@@ -454,27 +493,30 @@ fn archive_kind(ordinal: i32) -> Option<super::ArchiveKind> {
 /// # Safety
 ///
 /// `options` must be null or point to a `PackOptions` value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_archive_pack_stream(
     source: TyrusString,
     format: i32,
     options: *const PackOptionsFfi,
 ) -> *const crate::stream::TyrusReadableStream {
-    let (readable, producer) = crate::stream::byte_readable_stream(super::streaming::CHUNK_BYTES);
-    let source = owned_text(&source);
-    let options = read_pack_options(options);
-    let (Some(source), Some(kind)) = (source, archive_kind(format)) else {
-        producer.fail_with(crate::stream::StreamError {
-            code: ERR_INVALID_OPTION,
-            message: super::message_for(ERR_INVALID_OPTION),
+    unsafe {
+        let (readable, producer) =
+            crate::stream::byte_readable_stream(super::streaming::CHUNK_BYTES);
+        let source = owned_text(&source);
+        let options = read_pack_options(options);
+        let (Some(source), Some(kind)) = (source, archive_kind(format)) else {
+            producer.fail_with(crate::stream::StreamError {
+                code: ERR_INVALID_OPTION,
+                message: super::message_for(ERR_INVALID_OPTION),
+            });
+            return readable;
+        };
+        let handle = executor().handle().clone();
+        executor().spawn_blocking(move || {
+            super::streaming::pack_to_stream(kind, &source, &options, producer, handle);
         });
-        return readable;
-    };
-    let handle = executor().handle().clone();
-    executor().spawn_blocking(move || {
-        super::streaming::pack_to_stream(kind, &source, &options, producer, handle);
-    });
-    readable
+        readable
+    }
 }
 
 /// Extracts the TAR or TAR.GZ `source` carries. The stream is borrowed: the
@@ -484,29 +526,31 @@ pub unsafe extern "C" fn tyrus_archive_pack_stream(
 ///
 /// `source` must be a live `ReadableStream` handle, and `options` null or a
 /// pointer to an `UnpackOptions` value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_archive_unpack_stream(
     source: *const crate::stream::TyrusReadableStream,
     destination: TyrusString,
     options: *const UnpackOptionsFfi,
 ) -> *mut TyrusPromise {
-    let stream = (!source.is_null()).then(|| {
-        crate::stream::take_owned_readable_stream(crate::stream::tyrus_readable_stream_retain(
-            source,
-        ))
-    });
-    let destination = owned_text(&destination);
-    let options = read_unpack_options(options);
-    let handle = executor().handle().clone();
-    settle_in_background(
-        move || match (stream, destination) {
-            (Some(stream), Some(destination)) => {
-                super::streaming::unpack_from_stream(stream, &destination, &options, handle)
-            }
-            _ => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
-        },
-        |promise, outcome| fulfill_summary(promise, outcome),
-    )
+    unsafe {
+        let stream = (!source.is_null()).then(|| {
+            crate::stream::take_owned_readable_stream(crate::stream::tyrus_readable_stream_retain(
+                source,
+            ))
+        });
+        let destination = owned_text(&destination);
+        let options = read_unpack_options(options);
+        let handle = executor().handle().clone();
+        settle_in_background(
+            move || match (stream, destination) {
+                (Some(stream), Some(destination)) => {
+                    super::streaming::unpack_from_stream(stream, &destination, &options, handle)
+                }
+                _ => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
+            },
+            |promise, outcome| fulfill_summary(promise, outcome),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -521,13 +565,15 @@ mod tests {
     }
 
     unsafe fn settled_result<T>(promise: *mut TyrusPromise) -> *const ArchiveResultFfi<T> {
-        crate::wait_until_settled(promise);
-        assert_eq!(
-            crate::tyrus_promise_state(promise),
-            crate::TYRUS_PROMISE_FULFILLED,
-            "archive promises fulfil with a Result, they never reject"
-        );
-        crate::promise::tyrus_promise_await(promise).cast()
+        unsafe {
+            crate::wait_until_settled(promise);
+            assert_eq!(
+                crate::tyrus_promise_state(promise),
+                crate::TYRUS_PROMISE_FULFILLED,
+                "archive promises fulfil with a Result, they never reject"
+            );
+            crate::promise::tyrus_promise_await(promise).cast()
+        }
     }
 
     #[test]

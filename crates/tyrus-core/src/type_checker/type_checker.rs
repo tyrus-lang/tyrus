@@ -1,8 +1,8 @@
 use crate::ast::ExprKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
-    EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, OnFail, OnFailHandler,
-    Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    AssignOp, BehaviorInterfaceInfo, BinOp, EnumPayload, Expr, Field, FloatLiteral, FormatSpec,
+    Item, MatchPattern, OnFail, OnFailHandler, Param, ParamPattern, Program, ResolvedEnum, Stmt,
+    TemplatePart, Type, ValidatorDecorator, contains_outer_topic, desugar_pipeline, resolve_enum,
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::async_types::{
@@ -16,10 +16,10 @@ use crate::numeric_types::{
     numeric_constant_type,
 };
 use crate::span::Span;
-use crate::type_resolve::{project_object_fields, ObjectProjectionMode};
+use crate::type_resolve::{ObjectProjectionMode, project_object_fields};
 use crate::validators::{
-    regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
-    validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
+    ValidatorDiagnosticSeverity, regex_runtime_pattern_with_context, validate_decorator,
+    validate_decorator_set, validate_literal_value, validator_display,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -51,8 +51,8 @@ mod functional_arrays;
 use functional_arrays::is_functional_array_method;
 pub(super) use support::*;
 pub use support::{
-    const_assertion_type, integer_constant_value, is_array_mutating_method, tuple_sequence,
-    TupleSequence, MAX_ARRAY_REPEAT_COUNT,
+    MAX_ARRAY_REPEAT_COUNT, TupleSequence, const_assertion_type, integer_constant_value,
+    is_array_mutating_method, tuple_sequence,
 };
 pub(crate) use support::{
     is_mutex_guard_typed, is_rwlock_read_guard_typed, is_rwlock_write_guard_typed,
@@ -90,6 +90,14 @@ pub struct CheckResult {
     pub contextual_parameters: Vec<InferredParameter>,
     pub onfail_bindings: Vec<InferredOnFailBinding>,
     pub resolved_symbols: HashMap<String, Type>,
+    pub resolved_bindings: Vec<ResolvedBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedBinding {
+    pub name: String,
+    pub span: Span,
+    pub ty: Type,
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +108,7 @@ pub struct ImportedProgramSymbols<'a> {
     pub type_aliases: &'a HashMap<String, Type>,
     pub enums: &'a HashMap<String, ResolvedEnum>,
     pub throws: &'a HashMap<String, Vec<Type>>,
+    pub db_models: &'a HashMap<String, crate::ast::DbModelMetadata>,
     pub validators: &'a HashMap<String, Type>,
     pub reachable_interfaces: &'a HashMap<String, Vec<Field>>,
 }
@@ -307,6 +316,13 @@ pub struct TypeChecker {
     narrowed_paths: Vec<HashSet<String>>,
     declaration_depths: Vec<HashMap<String, usize>>,
     import_targets: HashMap<String, String>,
+    source_text: Option<String>,
+    db_schema: Option<crate::db::DbSchemaSnapshot>,
+    db_schema_error: Option<String>,
+    db_backend: Option<crate::db::DatabaseBackend>,
+    validate_db_schema: bool,
+    db_models: HashMap<String, crate::ast::DbModelMetadata>,
+    expression_types_by_span: HashMap<Span, Type>,
     user_validators: HashMap<String, Type>,
     entry_point: bool,
     pending_entry_point_return_check: Option<(bool, Span)>,
@@ -316,9 +332,11 @@ pub struct TypeChecker {
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
     inferred_returns: Vec<Vec<ValueType>>,
+    inferred_onfail_results: Vec<Vec<(Type, Span)>>,
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
     onfail_bindings: Vec<InferredOnFailBinding>,
+    resolved_bindings: Vec<ResolvedBinding>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
     data_interfaces: HashSet<String>,
     reachable_only_types: HashSet<String>,
@@ -624,9 +642,12 @@ impl TypeChecker {
                 let enclosing_tries = self.take_enclosing_try_handlers();
                 if matches!(ret_type, Type::Infer) {
                     self.inferred_returns.push(Vec::new());
+                    self.inferred_onfail_results.push(Vec::new());
                     self.check_function(params, ret_type, body, *is_async);
                     let inferred = self.inferred_returns.pop().unwrap_or_default();
+                    let onfail_results = self.inferred_onfail_results.pop().unwrap_or_default();
                     let inferred_ret = infer_callback_return(&inferred).unwrap_or(Type::Void);
+                    self.validate_inferred_onfail_results(&onfail_results, &inferred_ret);
                     let inferred_ret = if *is_async && promise_payload(&inferred_ret).is_none() {
                         promise_of(inferred_ret)
                     } else {
@@ -1342,6 +1363,11 @@ impl TypeChecker {
         error: Type,
     ) -> ValueType {
         self.check_onfail_handler(name, onfail, error.clone());
+        if matches!(&error, Type::Named(name) if name == "HttpError") {
+            self.interfaces
+                .entry("HttpError".to_string())
+                .or_insert_with(crate::builtin_interfaces::http_error_fields);
+        }
         if self.onfail_handler_always_exits(onfail) {
             return ValueType::Known(success);
         }
@@ -1356,6 +1382,17 @@ impl TypeChecker {
                     "reaching the end of the handler propagates `Err({name})`; end the handler with a `return` of the enclosing function's type instead"
                 )],
             ),
+            Some(Type::Infer) => {
+                if let Some(pending) = self.inferred_onfail_results.last_mut() {
+                    pending.push((error.clone(), onfail.span));
+                } else {
+                    self.error_at(
+                        "E0277",
+                        "`onfail` on a `Result<T, E>` requires the enclosing function to return `Result<U, E>` or `void`".to_string(),
+                        onfail.span,
+                    );
+                }
+            }
             Some(expected) => self.error_at_with_help(
                 "E0277",
                 format!("the `onfail` handler for `{name}` can reach its end, but the enclosing function returns `{expected}`, so the error cannot propagate implicitly"),
@@ -1380,6 +1417,35 @@ impl TypeChecker {
                     handler.last().map(Stmt::kind),
                     Some(StmtKind::Continue | StmtKind::Break(_))
                 ) || block_always_returns(handler, &self.exhaustive_matches)
+            }
+        }
+    }
+
+    fn validate_inferred_onfail_results(&mut self, pending: &[(Type, Span)], return_type: &Type) {
+        for (error, span) in pending {
+            match transparent_type(return_type) {
+                Type::Void => {}
+                Type::Result {
+                    error: expected_error,
+                    ..
+                } if expected_error.as_ref() == error => {}
+                Type::Result {
+                    error: expected_error,
+                    ..
+                } => self.error_at(
+                    "E0308",
+                    format!(
+                        "`onfail` handles `{error}`, but the inferred function return uses `{expected_error}` as its error type"
+                    ),
+                    *span,
+                ),
+                _ => self.error_at(
+                    "E0277",
+                    format!(
+                        "`onfail` on a `Result<T, E>` requires the inferred enclosing return type to be `Result<U, E>` or `void`, found `{return_type}`"
+                    ),
+                    *span,
+                ),
             }
         }
     }
@@ -1591,6 +1657,10 @@ impl TypeChecker {
         };
 
         self.inferred_returns.push(Vec::new());
+        let infer_return_type = matches!(return_type, Type::Infer);
+        if infer_return_type {
+            self.inferred_onfail_results.push(Vec::new());
+        }
         let outer_topics = std::mem::take(&mut self.topic_stack);
         let mut effects = throws.to_vec();
         if resolved_params
@@ -1609,11 +1679,17 @@ impl TypeChecker {
         self.current_throws.pop();
         self.topic_stack = outer_topics;
         let inferred = self.inferred_returns.pop().unwrap_or_default();
+        let onfail_results = if infer_return_type {
+            self.inferred_onfail_results.pop().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let return_type = if matches!(return_type, Type::Infer) {
             infer_callback_return(&inferred).unwrap_or(Type::Void)
         } else {
             return_type
         };
+        self.validate_inferred_onfail_results(&onfail_results, &return_type);
         let return_type = if is_async {
             if promise_payload(&return_type).is_some() {
                 return_type
@@ -3684,6 +3760,19 @@ impl TypeChecker {
                     .is_some_and(|fields| self.object_fields_assignable(fields, values)),
                 ValueType::Union(variants) => {
                     variants.iter().all(|v| self.is_assignable(expected, v))
+                }
+                _ => false,
+            };
+        }
+        if let Type::Result {
+            success: expected_success,
+            error: expected_error,
+        } = transparent_type(expected)
+        {
+            return match actual {
+                ValueType::Known(Type::Result { success, error }) => {
+                    self.is_assignable(expected_success, &ValueType::Known((**success).clone()))
+                        && self.is_assignable(expected_error, &ValueType::Known((**error).clone()))
                 }
                 _ => false,
             };

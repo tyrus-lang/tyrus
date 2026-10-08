@@ -336,11 +336,27 @@ pub static CODES: &[DiagnosticCode] = &[
         "Synchronous error skips a `finally` that awaits",
         ControlFlow
     ),
-    diagnostic!("E3300", "Protected export outside its folder", Module),
-    diagnostic!("E3301", "`protect` combined with a default export", Parse),
-    diagnostic!("E3302", "`protect` applied to a re-export", Parse),
-    diagnostic!("E3303", "Unsupported archive extension", Validation),
-    diagnostic!("E3304", "Invalid compression level", Validation),
+    diagnostic!("E3300", "Invalid database call arguments", Type),
+    diagnostic!("E3301", "Database schema snapshot unavailable", Module),
+    diagnostic!("E3302", "Invalid SQL statement", Validation),
+    diagnostic!("E3303", "Invalid database result type", Type),
+    diagnostic!("E3304", "Invalid ORM model mapping", Validation),
+    diagnostic!("E3305", "Database parameter limit exceeded", Validation),
+    diagnostic!(
+        "E3306",
+        "SQL query is not supported by the configured backend",
+        Module
+    ),
+    diagnostic!(
+        "E3307",
+        "Relation include is not supported by the configured backend",
+        Module
+    ),
+    diagnostic!("E3308", "Protected export outside its folder", Module),
+    diagnostic!("E3309", "`protect` combined with a default export", Parse),
+    diagnostic!("E3310", "`protect` applied to a re-export", Parse),
+    diagnostic!("E3311", "Unsupported archive extension", Validation),
+    diagnostic!("E3312", "Invalid compression level", Validation),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

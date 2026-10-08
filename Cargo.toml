@@ -20,18 +20,18 @@ include = [
 [workspace]
 members = [
     ".",
+    "crates/tyrus-codegen",
     "crates/tyrus-core",
     "crates/tyrus-decimal",
     "crates/tyrus-encoding",
-    "crates/tyrus-codegen",
+    "crates/tyrus-fmt",
+    "crates/tyrus-lint",
     "crates/tyrus-lsp",
     "crates/tyrus-runtime",
     "crates/tyrus-runtime-wasm",
-    "crates/tyrus-temporal-data",
     "crates/tyrus-string",
+    "crates/tyrus-temporal-data",
     "crates/tyrus-validators",
-    "crates/tyrus-fmt",
-    "crates/tyrus-lint",
     "xtask",
 ]
 # The Zed extension is a separate WASM crate (targets wasm32, depends on
@@ -47,7 +47,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 repository = "https://github.com/titenq/tyrus"
 
@@ -86,6 +86,8 @@ percent-encoding = "2"
 httpdate = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "any", "postgres", "mysql", "tls-rustls-aws-lc-rs"] }
+mongodb = { version = "3.9.1", default-features = false, features = ["dns-resolver", "rustls-tls-aws-lc", "compat-3-0-0"] }
 axum = { version = "0.8.9", features = ["ws"] }
 # The WebSocket client. The server side is axum's own `ws` feature, which uses
 # this same crate, so both ends speak one implementation.
@@ -144,6 +146,9 @@ tyrus-fmt = { path = "crates/tyrus-fmt" }
 tyrus-lint = { path = "crates/tyrus-lint" }
 tyrus-lsp = { path = "crates/tyrus-lsp" }
 tyrus-runtime = { path = "crates/tyrus-runtime" }
+sqlx.workspace = true
+mongodb.workspace = true
+tokio.workspace = true
 age.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true

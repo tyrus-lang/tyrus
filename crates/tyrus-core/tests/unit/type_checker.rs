@@ -1304,12 +1304,16 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
             };
             "#,
     );
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code != "E3165"));
-    assert!(diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "E3011"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E3165")
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3011")
+    );
 }
 
 #[test]
@@ -3421,7 +3425,9 @@ fn checks_custom_validator_signatures_and_applications() {
         "E3160",
     );
     assert_eq!(
-        diagnostics("type Validator = { isValid: true } | { isValid: false; message: string }; validator function username(value: string): Validator { return { isValid: true }; } function register(@username() value: string): void {}"),
+        diagnostics(
+            "type Validator = { isValid: true } | { isValid: false; message: string }; validator function username(value: string): Validator { return { isValid: true }; } function register(@username() value: string): void {}"
+        ),
         Vec::<CheckDiagnostic>::new()
     );
 }

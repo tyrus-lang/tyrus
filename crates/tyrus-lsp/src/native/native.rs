@@ -1,5 +1,5 @@
 use super::*;
-use tyrus_core::ast::{expr_display, lit_display, ExprKind};
+use tyrus_core::ast::{ExprKind, expr_display, lit_display};
 use tyrus_core::doc_comments::DocComment;
 
 #[allow(clippy::too_many_lines)]
@@ -658,7 +658,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ),
         ("tyrus:http", "HttpClientResponse") => Some("type HttpClientResponse"),
         ("tyrus:http", "HttpClientStreamResponse") => Some("type HttpClientStreamResponse"),
-        ("tyrus:http", "HttpHeader") => Some("interface HttpHeader { name: string, value: string }"),
+        ("tyrus:http", "HttpHeader") => {
+            Some("interface HttpHeader { name: string, value: string }")
+        }
         ("tyrus:http", "FetchOptions") => Some(
             "interface FetchOptions { headers?: HttpHeader[], body?: string, bodyStream?: ReadableStream<u8[]>, timeout?: string, maxBodySize?: string, redirects?: i32, decompress?: boolean }",
         ),
@@ -666,7 +668,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             "interface MultipartPart { name: string, fileName: string?, contentType: string?, bytes: u8[] }",
         ),
         ("tyrus:http", "CorsOptions") => Some("interface CorsOptions"),
-        ("tyrus:http", "CsrfOptions") => Some("interface CsrfOptions { cookie: string, header: string }"),
+        ("tyrus:http", "CsrfOptions") => {
+            Some("interface CsrfOptions { cookie: string, header: string }")
+        }
         ("tyrus:http", "HttpAccessLog") => Some(
             "interface HttpAccessLog { readonly requestId: string, readonly method: string, readonly path: string, readonly status: HttpStatus, readonly duration: Duration }",
         ),
@@ -680,9 +684,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:stream", "StreamError") => {
             Some("interface StreamError { readonly code: string, readonly message: string }")
         }
-        ("tyrus:process", "exec") => Some("(command: string, args?: string[]) => ChildProcess throws ProcessError"),
+        ("tyrus:process", "exec") => {
+            Some("(command: string, args?: string[]) => ChildProcess throws ProcessError")
+        }
         ("tyrus:process", "ChildProcess") => Some("type ChildProcess"),
-        ("tyrus:process", "ProcessError") => Some("interface ProcessError { readonly code: string, readonly message: string }"),
+        ("tyrus:process", "ProcessError") => {
+            Some("interface ProcessError { readonly code: string, readonly message: string }")
+        }
         ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
         ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
         ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
@@ -781,7 +789,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:cli", "multiselect") => Some("(options: MultiSelectOptions) => string[]"),
         ("tyrus:cli", "number") => Some("(options: NumberOptions) => f64"),
         ("tyrus:cli", "integer") => Some("(options: IntegerOptions) => i64"),
-        ("tyrus:cli", "isTTY") => Some("() => boolean - true when stdout is an interactive terminal"),
+        ("tyrus:cli", "isTTY") => {
+            Some("() => boolean - true when stdout is an interactive terminal")
+        }
         ("tyrus:task", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("tyrus:task", "sleep") => Some("(ms: u64) => void"),
         ("tyrus:task", "sleepAsync") => Some("(ms: u64) => Promise<void>"),
@@ -1067,21 +1077,21 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:encoding", "utf16") => Some(
             "namespace: UTF-16 code units and explicit little-endian or big-endian byte conversion",
         ),
-        ("tyrus:encoding", "hex") => Some(
-            "namespace: canonical lowercase hexadecimal encoding and strict decoding",
-        ),
-        ("tyrus:encoding", "base64") => Some(
-            "namespace: standard base64 encoding with RFC 4648 padding and strict decoding",
-        ),
-        ("tyrus:encoding", "base64Url") => Some(
-            "namespace: unpadded URL-safe base64 encoding (`-`/`_`) and strict decoding",
-        ),
-        ("tyrus:encoding", "base32") => Some(
-            "namespace: canonical uppercase base32 encoding with padding and strict decoding",
-        ),
-        ("tyrus:encoding", "radix") => Some(
-            "namespace: integer formatting and parsing in bases 2, 8, 10, and 16",
-        ),
+        ("tyrus:encoding", "hex") => {
+            Some("namespace: canonical lowercase hexadecimal encoding and strict decoding")
+        }
+        ("tyrus:encoding", "base64") => {
+            Some("namespace: standard base64 encoding with RFC 4648 padding and strict decoding")
+        }
+        ("tyrus:encoding", "base64Url") => {
+            Some("namespace: unpadded URL-safe base64 encoding (`-`/`_`) and strict decoding")
+        }
+        ("tyrus:encoding", "base32") => {
+            Some("namespace: canonical uppercase base32 encoding with padding and strict decoding")
+        }
+        ("tyrus:encoding", "radix") => {
+            Some("namespace: integer formatting and parsing in bases 2, 8, 10, and 16")
+        }
         ("tyrus:encoding", "EncodingError") => Some("{ code: string, message: string }"),
         ("tyrus:math", "PI") => Some("f64, ratio of circumference to diameter"),
         ("tyrus:math", "E") => Some("f64, base of natural logarithms"),
@@ -1335,9 +1345,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("interface EdmondsBlossomInfo extends MatchingInfo")
         }
         ("tyrus:algorithm", "HungarianInfo") => Some("interface HungarianInfo"),
-        ("tyrus:algorithm", "kmpSearchInfo") => Some(
-            "(text: string, pattern: string) => KmpSearchInfo, prefix-function search metrics",
-        ),
+        ("tyrus:algorithm", "kmpSearchInfo") => {
+            Some("(text: string, pattern: string) => KmpSearchInfo, prefix-function search metrics")
+        }
         ("tyrus:algorithm", "StringSearchInfo") => Some("interface StringSearchInfo"),
         ("tyrus:algorithm", "KmpSearchInfo") => {
             Some("interface KmpSearchInfo extends StringSearchInfo")
@@ -1678,10 +1688,10 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             Some(format!("const options: {local} = {{ cache }};"))
         }
         ("tyrus:http", "HttpServer") => Some(format!(
-            "const server: {local} = app.start(3000); await server.close();"
+            "const server: {local} = app.listen(3000) onfail {{ return; }}; await server.close();"
         )),
         ("tyrus:http", "HttpError") => Some(format!(
-            "try {{ app.listen(3000); }} catch (error: {local}) {{ console.error(error.code); }}"
+            "const server = app.listen(3000) onfail {{ console.error(server.code); return; }};"
         )),
         ("tyrus:http", "ServerOptions") => Some(format!(
             "const options: {local} = {{ host: \"127.0.0.1\", requestTimeout: \"30s\", maxConcurrentRequests: 1024 }};"
@@ -2049,9 +2059,9 @@ pub(super) fn native_namespace_member_documentation(
         ("tyrus:encoding", "utf16", "decodeLossy" | "decodeLELossy" | "decodeBELossy") => Some(
             "Decodes UTF-16 input and replaces invalid surrogate sequences with the Unicode replacement character.",
         ),
-        ("tyrus:encoding", "hex", "encode") => Some(
-            "Encodes the bytes as a lowercase hexadecimal string with no `0x` prefix.",
-        ),
+        ("tyrus:encoding", "hex", "encode") => {
+            Some("Encodes the bytes as a lowercase hexadecimal string with no `0x` prefix.")
+        }
         ("tyrus:encoding", "hex", "decode") => Some(
             "Decodes a pair of ASCII hexadecimal digits to one byte. Odd lengths, whitespace, prefixes, and invalid characters throw `EncodingError`.",
         ),

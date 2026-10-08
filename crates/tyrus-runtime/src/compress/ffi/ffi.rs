@@ -1,13 +1,13 @@
 use super::{
-    compress, compression_transform, decompress, decompression_transform, message_for,
-    CompressResult, DecompressOptions, STREAM_CAPACITY_BYTES,
+    CompressResult, DecompressOptions, STREAM_CAPACITY_BYTES, compress, compression_transform,
+    decompress, decompression_transform, message_for,
 };
 use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::stream::{
-    byte_transform_stream, failed_byte_transform_stream, ByteTransform, StreamError,
-    TyrusTransformStream,
+    ByteTransform, StreamError, TyrusTransformStream, byte_transform_stream,
+    failed_byte_transform_stream,
 };
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
@@ -65,60 +65,72 @@ const _: () = {
 /// Copies the caller's bytes before the call returns: the program may release
 /// its buffer while the work is still running on the blocking pool.
 unsafe fn input_bytes(data: *const u8, length: usize) -> Vec<u8> {
-    if data.is_null() || length == 0 {
-        return Vec::new();
+    unsafe {
+        if data.is_null() || length == 0 {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(data, length).to_vec()
     }
-    std::slice::from_raw_parts(data, length).to_vec()
 }
 
 unsafe fn read_level(options: *const CompressOptionsFfi) -> Option<i32> {
-    options
-        .as_ref()
-        .and_then(|options| options.level.as_ref().copied())
+    unsafe {
+        options
+            .as_ref()
+            .and_then(|options| options.level.as_ref().copied())
+    }
 }
 
 unsafe fn read_decompress_options(options: *const DecompressOptionsFfi) -> DecompressOptions {
-    let Some(options) = options.as_ref() else {
-        return DecompressOptions::default();
-    };
-    DecompressOptions {
-        format: options.format.as_ref().copied(),
-        max_output_bytes: options.max_output_bytes.as_ref().copied(),
-        max_ratio: options.max_ratio.as_ref().copied(),
+    unsafe {
+        let Some(options) = options.as_ref() else {
+            return DecompressOptions::default();
+        };
+        DecompressOptions {
+            format: options.format.as_ref().copied(),
+            max_output_bytes: options.max_output_bytes.as_ref().copied(),
+            max_ratio: options.max_ratio.as_ref().copied(),
+        }
     }
 }
 
 unsafe fn byte_array(bytes: &[u8]) -> Option<TyrusArray> {
-    let capacity = bytes.len().max(1);
-    let data = libc::malloc(capacity).cast::<u8>();
-    if data.is_null() {
-        return None;
+    unsafe {
+        let capacity = bytes.len().max(1);
+        let data = libc::malloc(capacity).cast::<u8>();
+        if data.is_null() {
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+        Some(TyrusArray {
+            data,
+            length: bytes.len(),
+            capacity,
+        })
     }
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
-    Some(TyrusArray {
-        data,
-        length: bytes.len(),
-        capacity,
-    })
 }
 
 /// Releases what a result holds, never the result's own storage. `code` and
 /// `message` are static literals, so an `Err` holds nothing to release.
 unsafe fn release(result: *mut CompressResultFfi) {
-    if (*result).tag == RESULT_TAG_OK {
-        let array = &*(*result).payload.ok;
-        if !array.data.is_null() {
-            libc::free(array.data.cast());
+    unsafe {
+        if (*result).tag == RESULT_TAG_OK {
+            let array = &*(*result).payload.ok;
+            if !array.data.is_null() {
+                libc::free(array.data.cast());
+            }
         }
     }
 }
 
 unsafe extern "C" fn drop_result(value: *mut c_void) {
-    if value.is_null() {
-        return;
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        release(value.cast());
+        libc::free(value);
     }
-    release(value.cast());
-    libc::free(value);
 }
 
 fn error_result(code: &'static str) -> CompressResultFfi {
@@ -137,31 +149,34 @@ fn error_result(code: &'static str) -> CompressResultFfi {
 /// allocated there is no value left to deliver, so the promise is rejected
 /// with the structured allocation error instead.
 unsafe fn fulfill(promise: *mut TyrusPromise, outcome: CompressResult<Vec<u8>>) {
-    let value = match outcome {
-        Ok(bytes) => match byte_array(&bytes) {
-            Some(array) => CompressResultFfi {
-                tag: RESULT_TAG_OK,
-                payload: CompressResultPayload {
-                    ok: ManuallyDrop::new(array),
+    unsafe {
+        let value = match outcome {
+            Ok(bytes) => match byte_array(&bytes) {
+                Some(array) => CompressResultFfi {
+                    tag: RESULT_TAG_OK,
+                    payload: CompressResultPayload {
+                        ok: ManuallyDrop::new(array),
+                    },
                 },
+                None => error_result(super::ERR_ALLOCATION_FAILED),
             },
-            None => error_result(super::ERR_ALLOCATION_FAILED),
-        },
-        Err(code) => error_result(code),
-    };
-    let boxed = libc::malloc(std::mem::size_of::<CompressResultFfi>()).cast::<CompressResultFfi>();
-    if boxed.is_null() {
-        let mut value = value;
-        release(&mut value);
-        crate::tyrus_promise_reject_pending_structured(
-            promise,
-            TyrusString::literal(super::ERR_ALLOCATION_FAILED),
-            TyrusString::literal(message_for(super::ERR_ALLOCATION_FAILED)),
-        );
-        return;
+            Err(code) => error_result(code),
+        };
+        let boxed =
+            libc::malloc(std::mem::size_of::<CompressResultFfi>()).cast::<CompressResultFfi>();
+        if boxed.is_null() {
+            let mut value = value;
+            release(&mut value);
+            crate::tyrus_promise_reject_pending_structured(
+                promise,
+                TyrusString::literal(super::ERR_ALLOCATION_FAILED),
+                TyrusString::literal(message_for(super::ERR_ALLOCATION_FAILED)),
+            );
+            return;
+        }
+        std::ptr::write(boxed, value);
+        crate::tyrus_promise_fulfill_owned(promise, boxed.cast(), Some(drop_result));
     }
-    std::ptr::write(boxed, value);
-    crate::tyrus_promise_fulfill_owned(promise, boxed.cast(), Some(drop_result));
 }
 
 /// Runs `work` on the blocking pool: compression is CPU-bound and must not
@@ -170,49 +185,55 @@ unsafe fn settle_in_background<W>(work: W) -> *mut TyrusPromise
 where
     W: FnOnce() -> CompressResult<Vec<u8>> + Send + 'static,
 {
-    let promise = crate::tyrus_promise_pending();
-    crate::tyrus_promise_retain(promise);
-    let address = promise as usize;
-    executor().spawn(async move {
-        let outcome = tokio::task::spawn_blocking(work)
-            .await
-            .unwrap_or(Err(super::ERR_ALLOCATION_FAILED));
-        let promise = address as *mut TyrusPromise;
-        fulfill(promise, outcome);
-        crate::tyrus_promise_free(promise);
-    });
-    promise
+    unsafe {
+        let promise = crate::tyrus_promise_pending();
+        crate::tyrus_promise_retain(promise);
+        let address = promise as usize;
+        executor().spawn(async move {
+            let outcome = tokio::task::spawn_blocking(work)
+                .await
+                .unwrap_or(Err(super::ERR_ALLOCATION_FAILED));
+            let promise = address as *mut TyrusPromise;
+            fulfill(promise, outcome);
+            crate::tyrus_promise_free(promise);
+        });
+        promise
+    }
 }
 
 /// # Safety
 ///
 /// `data` must point to `length` readable bytes (or be null with `length`
 /// zero), and `options` must be null or point to a `CompressOptions` value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_compress_compress(
     data: *const u8,
     length: usize,
     format: i32,
     options: *const CompressOptionsFfi,
 ) -> *mut TyrusPromise {
-    let input = input_bytes(data, length);
-    let level = read_level(options);
-    settle_in_background(move || compress(&input, format, level))
+    unsafe {
+        let input = input_bytes(data, length);
+        let level = read_level(options);
+        settle_in_background(move || compress(&input, format, level))
+    }
 }
 
 /// # Safety
 ///
 /// `data` must point to `length` readable bytes (or be null with `length`
 /// zero), and `options` must be null or point to a `DecompressOptions` value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_compress_decompress(
     data: *const u8,
     length: usize,
     options: *const DecompressOptionsFfi,
 ) -> *mut TyrusPromise {
-    let input = input_bytes(data, length);
-    let options = read_decompress_options(options);
-    settle_in_background(move || decompress(&input, options))
+    unsafe {
+        let input = input_bytes(data, length);
+        let options = read_decompress_options(options);
+        settle_in_background(move || decompress(&input, options))
+    }
 }
 
 /// An owned `TransformStream` reference for the program. A configuration the
@@ -237,28 +258,32 @@ fn transform_handle(
 /// # Safety
 ///
 /// `options` must be null or point to a `CompressOptions` value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_compress_compression_stream(
     format: i32,
     options: *const CompressOptionsFfi,
 ) -> *const TyrusTransformStream {
-    let level = read_level(options);
-    transform_handle(
-        compression_transform(format, level)
-            .map(|transform| Box::new(transform) as Box<dyn ByteTransform>),
-    )
+    unsafe {
+        let level = read_level(options);
+        transform_handle(
+            compression_transform(format, level)
+                .map(|transform| Box::new(transform) as Box<dyn ByteTransform>),
+        )
+    }
 }
 
 /// # Safety
 ///
 /// `options` must be null or point to a `DecompressOptions` value.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_compress_decompression_stream(
     options: *const DecompressOptionsFfi,
 ) -> *const TyrusTransformStream {
-    let options = read_decompress_options(options);
-    transform_handle(
-        decompression_transform(options)
-            .map(|transform| Box::new(transform) as Box<dyn ByteTransform>),
-    )
+    unsafe {
+        let options = read_decompress_options(options);
+        transform_handle(
+            decompression_transform(options)
+                .map(|transform| Box::new(transform) as Box<dyn ByteTransform>),
+        )
+    }
 }

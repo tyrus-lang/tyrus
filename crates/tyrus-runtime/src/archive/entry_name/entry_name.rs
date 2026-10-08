@@ -99,7 +99,7 @@ fn is_reserved_device_name(component: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_entry_name, EntryNameError};
+    use super::{EntryNameError, normalize_entry_name};
 
     fn parts(raw: &str, strip: u32) -> Result<Option<Vec<&str>>, EntryNameError> {
         normalize_entry_name(raw, strip)

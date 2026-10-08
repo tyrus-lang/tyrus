@@ -178,10 +178,20 @@ if [[ $# -eq 0 ]]; then
     for test_file in tests/*.rs; do
         [[ -e ${test_file} ]] || continue
         test_name="${test_file##*/}"
+        if [[ ${test_name} == test_runner.rs ]]; then
+            continue
+        fi
         integration_targets+=(--test "${test_name%.rs}")
     done
     if [[ ${#integration_targets[@]} -gt 0 ]]; then
         run_step "tyrus-integration" "${sanitizer_runtime_cargo[@]}" --package tyrus "${integration_targets[@]}"
+    fi
+
+    # Each test in this harness builds one or more scratch Tyrus projects.
+    # Running all 25 concurrently can exhaust disk space because every generated
+    # binary links the instrumented runtime.
+    if [[ -e tests/test_runner.rs ]]; then
+        RUST_MIN_STACK="${test_stack_size}" RUST_TEST_THREADS=1 run_step "test-runner" "${sanitizer_runtime_cargo[@]}" --package tyrus --test test_runner
     fi
 
     run_step "workspace" "${sanitizer_runtime_cargo[@]}" --workspace --exclude tyrus --exclude tyrus-codegen

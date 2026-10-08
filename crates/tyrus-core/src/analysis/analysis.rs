@@ -1,12 +1,12 @@
 use crate::ast::ExprKind;
 use crate::ast::{
-    contains_outer_topic, resolve_enum, BehaviorInterfaceInfo, Expr, Field, Item, Param,
-    ParamPattern, Program, Stmt, TemplatePart, Type,
+    BehaviorInterfaceInfo, Expr, Field, Item, Param, ParamPattern, Program, Stmt, TemplatePart,
+    Type, contains_outer_topic, resolve_enum,
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::borrow_checker::BorrowChecker;
 use crate::collections::{HashMap, HashSet};
-use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
+use crate::doc_comments::{DocComment, doc_comment_before_decl, extract_doc_comments};
 use crate::lexer::Token;
 use crate::parser::Parser;
 use crate::span::Span;
@@ -163,46 +163,23 @@ impl DocumentAnalysis {
             .min_by_key(|expression| expression.range.end - expression.range.start)
     }
 
-    pub fn parameter_refs(&self, source: &str) -> Vec<Range<usize>> {
-        let mut refs = Vec::new();
-        let params: Vec<&Symbol> = self
+    pub fn parameter_refs(&self, _source: &str) -> Vec<Range<usize>> {
+        let parameters: Vec<&Symbol> = self
             .symbols
             .iter()
-            .filter(|s| s.kind == SymbolKind::Parameter)
+            .filter(|symbol| symbol.kind == SymbolKind::Parameter)
             .collect();
-        if params.is_empty() {
-            return refs;
-        }
-        for span in &self.node_spans {
-            if span.kind != AstNodeKind::Expression {
-                continue;
-            }
-            let text = match source.get(span.range.clone()) {
-                Some(t) => t,
-                None => continue,
-            };
-            if text.is_empty() {
-                continue;
-            }
-            let mut chars = text.chars();
-            let first = chars.next().unwrap();
-            if !first.is_alphabetic() && first != '_' {
-                continue;
-            }
-            if !chars.all(|c| c.is_alphanumeric() || c == '_') {
-                continue;
-            }
-            for param in &params {
-                if param.name == text
-                    && param.scope.contains(&span.range.start)
-                    && span.range != param.declaration
-                {
-                    refs.push(span.range.clone());
-                    break;
-                }
-            }
-        }
-        refs
+        self.references
+            .iter()
+            .filter(|reference| {
+                reference.definition.as_ref().is_some_and(|definition| {
+                    parameters
+                        .iter()
+                        .any(|parameter| parameter.declaration == *definition)
+                })
+            })
+            .map(|reference| reference.range.clone())
+            .collect()
     }
 }
 
@@ -230,9 +207,13 @@ pub struct AnalyzeContext<'a> {
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
     pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
     pub import_throws: Option<&'a HashMap<String, Vec<Type>>>,
+    pub import_db_models: Option<&'a HashMap<String, crate::ast::DbModelMetadata>>,
     pub import_validators: Option<&'a HashMap<String, Type>>,
     pub reachable_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub env_schema: Option<&'a crate::env::EnvSchema>,
+    pub db_schema: Option<&'a crate::db::DbSchemaSnapshot>,
+    pub db_schema_error: Option<&'a str>,
+    pub db_backend: Option<&'a crate::db::DatabaseBackend>,
 }
 
 pub fn collect_reachable_interfaces(
@@ -314,9 +295,13 @@ pub fn analyze_with_imports(
             import_type_aliases: Some(import_type_aliases),
             import_enums: None,
             import_throws: None,
+            import_db_models: None,
             import_validators: None,
             reachable_interfaces: None,
             env_schema: None,
+            db_schema: None,
+            db_schema_error: None,
+            db_backend: None,
         },
     )
 }
@@ -348,7 +333,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     const MISSING_TERMINATOR_RETRIES: usize = 16;
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
     let mut recovered_terminators = 0;
-    let program = loop {
+    let mut program = loop {
         match parser.parse_program() {
             Ok(program) => break program,
             Err(error) => {
@@ -389,6 +374,10 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
     };
 
+    if let Some(backend) = context.db_backend {
+        crate::db::apply_backend_model_defaults(&mut program, Some(backend));
+    }
+
     // The parser is done with the stream, so the tokens move out instead of
     // being cloned; the passes below need the same tokens with their ranges.
     let (parser_tokens, parser_ranges) = parser.into_tokens();
@@ -398,7 +387,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         .map(|(token, range)| SpannedToken { token, range })
         .collect::<Vec<_>>();
 
-    analyze_parsed_program(source, tokens, program, context, diagnostics)
+    analyze_parsed_program(source, tokens, program, context, diagnostics, true)
 }
 
 /// Lexes and parses `source` the way `analyze_with_context` does, for a caller
@@ -441,7 +430,33 @@ pub fn analyze_parsed(
     program: Program,
     context: AnalyzeContext,
 ) -> DocumentAnalysis {
-    analyze_parsed_program(source, tokens, program, context, Vec::new())
+    analyze_parsed_with_db_model_schema_validation(source, tokens, program, context, true)
+}
+
+pub fn analyze_parsed_for_db_migrations(
+    source: &str,
+    tokens: Vec<SpannedToken>,
+    program: Program,
+    context: AnalyzeContext,
+) -> DocumentAnalysis {
+    analyze_parsed_with_db_model_schema_validation(source, tokens, program, context, false)
+}
+
+fn analyze_parsed_with_db_model_schema_validation(
+    source: &str,
+    tokens: Vec<SpannedToken>,
+    program: Program,
+    context: AnalyzeContext,
+    validate_db_models: bool,
+) -> DocumentAnalysis {
+    analyze_parsed_program(
+        source,
+        tokens,
+        program,
+        context,
+        Vec::new(),
+        validate_db_models,
+    )
 }
 
 #[allow(clippy::too_many_lines)]
@@ -451,6 +466,7 @@ fn analyze_parsed_program(
     mut program: Program,
     context: AnalyzeContext,
     mut diagnostics: Vec<AnalysisDiagnostic>,
+    validate_db_models: bool,
 ) -> DocumentAnalysis {
     let empty_types = HashMap::default();
     let empty_interfaces = HashMap::default();
@@ -468,8 +484,11 @@ fn analyze_parsed_program(
     let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
 
     crate::module_loader::desugar_namespace_imports(&mut program);
-    let resolve_diagnostics =
-        crate::type_resolve::normalize_program_with_imports(&mut program, import_type_aliases);
+    let resolve_diagnostics = crate::type_resolve::normalize_program_with_imports(
+        &mut program,
+        import_type_aliases,
+        import_types,
+    );
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::default();
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
@@ -608,9 +627,12 @@ fn analyze_parsed_program(
     // After the spans above are collected from the source as written, and
     // before any checker runs: the module loader applies the same rewrite to
     // the program it hands to code generation, so both see one program.
-    let mut program = program;
     crate::await_hoist::hoist_nested_awaits(&mut program);
     let mut checker = TypeChecker::new();
+    checker.set_source_text(source);
+    checker.set_db_schema(context.db_schema.cloned(), context.db_schema_error);
+    checker.set_db_backend(context.db_backend.cloned());
+    checker.set_db_schema_validation(validate_db_models);
     if let Some(schema) = context.env_schema {
         checker.set_env_schema(schema.object_type());
     }
@@ -619,6 +641,7 @@ fn analyze_parsed_program(
     }
     checker.set_entry_point(context.entry_point);
     let empty_import_validators = HashMap::default();
+    let empty_import_db_models = HashMap::default();
     let mut check_result = checker.analyze_program_with_imports(
         &program,
         crate::type_checker::ImportedProgramSymbols {
@@ -628,12 +651,42 @@ fn analyze_parsed_program(
             type_aliases: import_type_aliases,
             enums: import_enums,
             throws: import_throws,
+            db_models: context.import_db_models.unwrap_or(&empty_import_db_models),
             validators: context
                 .import_validators
                 .unwrap_or(&empty_import_validators),
             reachable_interfaces,
         },
     );
+    for symbol in symbols
+        .iter_mut()
+        .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))
+    {
+        let local_binding = check_result
+            .resolved_bindings
+            .iter()
+            .filter(|binding| {
+                binding.name == symbol.name
+                    && binding.span.start <= symbol.declaration.start
+                    && symbol.declaration.end <= binding.span.end
+            })
+            .min_by_key(|binding| binding.span.end.saturating_sub(binding.span.start));
+        let ty = local_binding
+            .map(|binding| &binding.ty)
+            .or_else(|| check_result.resolved_symbols.get(&symbol.name));
+        if let Some(ty) = ty {
+            let rejected_inference = matches!(ty, Type::Unknown)
+                && check_result.diagnostics.iter().any(|diagnostic| {
+                    diagnostic.code == "E0310"
+                        && diagnostic.subject.as_deref() == Some(symbol.name.as_str())
+                });
+            if rejected_inference {
+                continue;
+            }
+            symbol.ty = display_symbol_type(symbol, ty);
+            symbol.semantic_type = Some(ty.clone());
+        }
+    }
     for binding in &check_result.onfail_bindings {
         let range = binding.span.to_range();
         symbols.push(Symbol {
@@ -663,15 +716,6 @@ fn analyze_parsed_program(
             })
             .max_by_key(|symbol| (symbol.scope.start, symbol.declaration.start))
             .map(|symbol| symbol.declaration.clone());
-    }
-    for symbol in symbols
-        .iter_mut()
-        .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))
-    {
-        if let Some(ty) = check_result.resolved_symbols.get(&symbol.name) {
-            symbol.ty = display_symbol_type(symbol, ty);
-            symbol.semantic_type = Some(ty.clone());
-        }
     }
     for diagnostic in resolve_diagnostics {
         check_result

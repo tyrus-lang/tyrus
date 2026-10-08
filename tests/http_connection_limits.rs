@@ -136,11 +136,7 @@ fn request_once(port: u16, read_timeout: Duration) -> Option<String> {
         .ok()?;
     let mut raw = String::new();
     let _ = socket.read_to_string(&mut raw);
-    if raw.is_empty() {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw.is_empty() { None } else { Some(raw) }
 }
 
 fn wait_until_serving(port: u16) {

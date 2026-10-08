@@ -182,6 +182,7 @@ pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
+            db_model: None,
         },
     )]
 }
@@ -498,6 +499,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         ),
         (
@@ -510,6 +512,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         ),
         (
@@ -522,6 +525,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         ),
         (
@@ -534,6 +538,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         ),
         (
@@ -546,6 +551,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         ),
         (
@@ -558,6 +564,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
+                db_model: None,
             },
         ),
     ]

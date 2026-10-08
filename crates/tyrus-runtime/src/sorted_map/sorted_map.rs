@@ -1,8 +1,8 @@
-use super::sorted_avl::{delete, find, insert, max_key, min_key, AvlNode};
+use super::sorted_avl::{AvlNode, delete, find, insert, max_key, min_key};
 use super::*;
 use std::ptr;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -14,7 +14,7 @@ pub struct TyrusSortedMap {
     compare: Option<unsafe extern "C" fn(*const u8, *const u8) -> i32>,
 }
 
-fn with_compare(map: &TyrusSortedMap) -> impl Fn(&[u8], &[u8]) -> i32 {
+fn with_compare(map: &TyrusSortedMap) -> impl Fn(&[u8], &[u8]) -> i32 + use<> {
     let compare_fn = map.compare;
     move |a: &[u8], b: &[u8]| match compare_fn {
         Some(f) => unsafe { f(a.as_ptr(), b.as_ptr()) },
@@ -22,7 +22,7 @@ fn with_compare(map: &TyrusSortedMap) -> impl Fn(&[u8], &[u8]) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_new(
     key_size: usize,
     value_size: usize,
@@ -38,63 +38,71 @@ pub unsafe extern "C" fn tyrus_sorted_map_new(
     Box::into_raw(map)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_set(
     map: *mut TyrusSortedMap,
     key: *const u8,
     value: *const u8,
 ) {
-    let map = &mut *map;
-    let key_bytes = std::slice::from_raw_parts(key, map.key_size).to_vec();
-    let value_bytes = std::slice::from_raw_parts(value, map.value_size).to_vec();
-    let (root, inserted) = insert(
-        map.root.take(),
-        &key_bytes,
-        Some(value_bytes.into_boxed_slice()),
-        true,
-        &with_compare(map),
-    );
-    map.root = root;
-    if inserted {
-        map.len += 1;
+    unsafe {
+        let map = &mut *map;
+        let key_bytes = std::slice::from_raw_parts(key, map.key_size).to_vec();
+        let value_bytes = std::slice::from_raw_parts(value, map.value_size).to_vec();
+        let (root, inserted) = insert(
+            map.root.take(),
+            &key_bytes,
+            Some(value_bytes.into_boxed_slice()),
+            true,
+            &with_compare(map),
+        );
+        map.root = root;
+        if inserted {
+            map.len += 1;
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_get(
     map: *const TyrusSortedMap,
     key: *const u8,
 ) -> *mut u8 {
-    let map = &*map;
-    let key_bytes = std::slice::from_raw_parts(key, map.key_size);
-    let Some(value) = find(&map.root, key_bytes, &with_compare(map)) else {
-        return ptr::null_mut();
-    };
-    let storage = malloc(map.value_size.max(1)).cast::<u8>();
-    if storage.is_null() {
-        return ptr::null_mut();
+    unsafe {
+        let map = &*map;
+        let key_bytes = std::slice::from_raw_parts(key, map.key_size);
+        let Some(value) = find(&map.root, key_bytes, &with_compare(map)) else {
+            return ptr::null_mut();
+        };
+        let storage = malloc(map.value_size.max(1)).cast::<u8>();
+        if storage.is_null() {
+            return ptr::null_mut();
+        }
+        std::ptr::copy_nonoverlapping(value.as_ptr(), storage, map.value_size);
+        storage
     }
-    std::ptr::copy_nonoverlapping(value.as_ptr(), storage, map.value_size);
-    storage
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_has(map: *const TyrusSortedMap, key: *const u8) -> bool {
-    let map = &*map;
-    let key_bytes = std::slice::from_raw_parts(key, map.key_size);
-    find(&map.root, key_bytes, &with_compare(map)).is_some()
+    unsafe {
+        let map = &*map;
+        let key_bytes = std::slice::from_raw_parts(key, map.key_size);
+        find(&map.root, key_bytes, &with_compare(map)).is_some()
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_delete(map: *mut TyrusSortedMap, key: *const u8) -> bool {
-    let map = &mut *map;
-    let key_bytes = std::slice::from_raw_parts(key, map.key_size);
-    let result = delete(map.root.take(), key_bytes, &with_compare(map));
-    map.root = result.root;
-    if result.deleted {
-        map.len -= 1;
+    unsafe {
+        let map = &mut *map;
+        let key_bytes = std::slice::from_raw_parts(key, map.key_size);
+        let result = delete(map.root.take(), key_bytes, &with_compare(map));
+        map.root = result.root;
+        if result.deleted {
+            map.len -= 1;
+        }
+        result.deleted
     }
-    result.deleted
 }
 
 fn extreme_key(map: &TyrusSortedMap, key: Option<&[u8]>) -> *mut u8 {
@@ -111,38 +119,46 @@ fn extreme_key(map: &TyrusSortedMap, key: Option<&[u8]>) -> *mut u8 {
     storage
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_min(map: *const TyrusSortedMap) -> *mut u8 {
-    let map = &*map;
-    extreme_key(map, min_key(&map.root))
+    unsafe {
+        let map = &*map;
+        extreme_key(map, min_key(&map.root))
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_max(map: *const TyrusSortedMap) -> *mut u8 {
-    let map = &*map;
-    extreme_key(map, max_key(&map.root))
+    unsafe {
+        let map = &*map;
+        extreme_key(map, max_key(&map.root))
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_len(map: *const TyrusSortedMap) -> usize {
-    (*map).len
+    unsafe { (*map).len }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_is_empty(map: *const TyrusSortedMap) -> bool {
-    (*map).len == 0
+    unsafe { (*map).len == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_clear(map: *mut TyrusSortedMap) {
-    let map = &mut *map;
-    map.root = None;
-    map.len = 0;
+    unsafe {
+        let map = &mut *map;
+        map.root = None;
+        map.len = 0;
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_map_free(map: *mut TyrusSortedMap) {
-    if !map.is_null() {
-        drop(Box::from_raw(map));
+    unsafe {
+        if !map.is_null() {
+            drop(Box::from_raw(map));
+        }
     }
 }

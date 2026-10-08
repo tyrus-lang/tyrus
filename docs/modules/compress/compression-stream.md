@@ -19,4 +19,4 @@ description: Compress a byte stream of any size with constant memory.
 
 ## Errors
 
-A failure reaches both sides as a [`CompressError`](./types.md#compresserror): `read()` on the output and `write()` or `close()` on the input reject with it, and `catch (error: CompressError)` receives it. A `level` outside the range of the format makes the stream fail on its first use with `ERR_COMPRESS_INVALID_LEVEL`; a literal one is refused when the program is compiled (`E3304`).
+A failure reaches both sides as a [`CompressError`](./types.md#compresserror): `read()` on the output and `write()` or `close()` on the input reject with it, and `catch (error: CompressError)` receives it. A `level` outside the range of the format makes the stream fail on its first use with `ERR_COMPRESS_INVALID_LEVEL`; a literal one is refused when the program is compiled (`E3312`).

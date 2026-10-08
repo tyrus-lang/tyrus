@@ -121,17 +121,21 @@ fn required_text(value: TyrusString, prompt: &str) -> String {
 }
 
 unsafe fn optional_text(value: OptStr) -> Option<String> {
-    if value.is_null() {
-        return None;
+    unsafe {
+        if value.is_null() {
+            return None;
+        }
+        text(&*value).ok()
     }
-    text(&*value).ok()
 }
 
 unsafe fn read_opt<T: Copy>(pointer: *const T) -> Option<T> {
-    if pointer.is_null() {
-        None
-    } else {
-        Some(*pointer)
+    unsafe {
+        if pointer.is_null() {
+            None
+        } else {
+            Some(*pointer)
+        }
     }
 }
 
@@ -155,264 +159,285 @@ unsafe fn pattern_validator(
     pattern: OptStr,
     pattern_message: OptStr,
     prompt: &str,
-) -> Option<impl Fn(&str) -> Result<Validation, inquire::CustomUserError> + Clone> {
-    let pattern = optional_text(pattern)?;
-    let regex = regex::Regex::new(&pattern).unwrap_or_else(|_| {
-        cli_panic(format!(
-            "error: `{prompt}` pattern is not a valid regular expression"
-        ))
-    });
-    let message = optional_text(pattern_message).unwrap_or_else(|| "invalid format".to_string());
-    Some(move |input: &str| {
-        if regex.is_match(input) {
-            Ok(Validation::Valid)
-        } else {
-            Ok(Validation::Invalid(message.clone().into()))
-        }
-    })
+) -> Option<impl Fn(&str) -> Result<Validation, inquire::CustomUserError> + Clone + use<>> {
+    unsafe {
+        let pattern = optional_text(pattern)?;
+        let regex = regex::Regex::new(&pattern).unwrap_or_else(|_| {
+            cli_panic(format!(
+                "error: `{prompt}` pattern is not a valid regular expression"
+            ))
+        });
+        let message =
+            optional_text(pattern_message).unwrap_or_else(|| "invalid format".to_string());
+        Some(move |input: &str| {
+            if regex.is_match(input) {
+                Ok(Validation::Valid)
+            } else {
+                Ok(Validation::Invalid(message.clone().into()))
+            }
+        })
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn __tyrus_cli_input(options: *const InputOpts) -> TyrusString {
-    require_tty("input");
-    let options = &*options;
-    let message = required_text(options.message.borrow(), "input");
-    let default = optional_text(options.default);
-    let placeholder = optional_text(options.placeholder);
-    let help = optional_text(options.help);
-    let min_length = read_opt(options.min_length).map(|value| value.max(0) as usize);
-    let max_length = read_opt(options.max_length).map(|value| value.max(0) as usize);
+    unsafe {
+        require_tty("input");
+        let options = &*options;
+        let message = required_text(options.message.borrow(), "input");
+        let default = optional_text(options.default);
+        let placeholder = optional_text(options.placeholder);
+        let help = optional_text(options.help);
+        let min_length = read_opt(options.min_length).map(|value| value.max(0) as usize);
+        let max_length = read_opt(options.max_length).map(|value| value.max(0) as usize);
 
-    let mut prompt = Text::new(&message);
-    if let Some(default) = default.as_deref() {
-        prompt = prompt.with_default(default);
-    }
-    if let Some(placeholder) = placeholder.as_deref() {
-        prompt = prompt.with_placeholder(placeholder);
-    }
-    if let Some(help) = help.as_deref() {
-        prompt = prompt.with_help_message(help);
-    }
-    if let Some(min) = min_length {
-        prompt = prompt.with_validator(move |input: &str| {
-            if input.chars().count() < min {
-                Ok(Validation::Invalid(
-                    format!("must be at least {min} characters").into(),
-                ))
-            } else {
-                Ok(Validation::Valid)
-            }
-        });
-    }
-    if let Some(max) = max_length {
-        prompt = prompt.with_validator(move |input: &str| {
-            if input.chars().count() > max {
-                Ok(Validation::Invalid(
-                    format!("must be at most {max} characters").into(),
-                ))
-            } else {
-                Ok(Validation::Valid)
-            }
-        });
-    }
-    if let Some(validator) = pattern_validator(options.pattern, options.pattern_message, "input") {
-        prompt = prompt.with_validator(validator);
-    }
-    alloc(&finish(prompt.prompt(), "input"))
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> TyrusString {
-    require_tty("password");
-    let options = &*options;
-    let message = required_text(options.message.borrow(), "password");
-    let help = optional_text(options.help);
-    let confirm = read_opt(options.confirm).unwrap_or(false);
-    let confirm_message = optional_text(options.confirm_message);
-
-    let mut prompt = Password::new(&message).with_display_mode(PasswordDisplayMode::Masked);
-    if confirm {
-        if let Some(confirm_message) = confirm_message.as_deref() {
-            prompt = prompt.with_custom_confirmation_message(confirm_message);
+        let mut prompt = Text::new(&message);
+        if let Some(default) = default.as_deref() {
+            prompt = prompt.with_default(default);
         }
-    } else {
-        prompt = prompt.without_confirmation();
-    }
-    if let Some(help) = help.as_deref() {
-        prompt = prompt.with_help_message(help);
-    }
-    if let Some(validator) = pattern_validator(options.pattern, options.pattern_message, "password")
-    {
-        prompt = prompt.with_validator(validator);
-    }
-    alloc(&finish(prompt.prompt(), "password"))
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn __tyrus_cli_confirm(options: *const ConfirmOpts) -> bool {
-    require_tty("confirm");
-    let options = &*options;
-    let message = required_text(options.message.borrow(), "confirm");
-    let default = read_opt(options.default).unwrap_or(true);
-    let help = optional_text(options.help);
-    let yes = optional_text(options.yes).unwrap_or_else(|| "Yes".to_string());
-    let no = optional_text(options.no).unwrap_or_else(|| "No".to_string());
-
-    let choices = vec![yes.clone(), no];
-    let mut prompt =
-        Select::new(&message, choices).with_starting_cursor(if default { 0 } else { 1 });
-    if let Some(help) = help.as_deref() {
-        prompt = prompt.with_help_message(help);
-    }
-    finish(prompt.prompt(), "confirm") == yes
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn __tyrus_cli_select(options: *const SelectOpts) -> TyrusString {
-    require_tty("select");
-    let options = &*options;
-    let message = required_text(options.message.borrow(), "select");
-    let items = choices(&options.choices);
-    let default = optional_text(options.default);
-    let help = optional_text(options.help);
-    let page_size = read_opt(options.page_size).map(|value| value.max(1) as usize);
-
-    let mut prompt = Select::new(&message, items.clone());
-    if let Some(default) = default.as_deref() {
-        if let Some(index) = items.iter().position(|item| item == default) {
-            prompt = prompt.with_starting_cursor(index);
+        if let Some(placeholder) = placeholder.as_deref() {
+            prompt = prompt.with_placeholder(placeholder);
         }
-    }
-    if let Some(page_size) = page_size {
-        prompt = prompt.with_page_size(page_size);
-    }
-    if let Some(help) = help.as_deref() {
-        prompt = prompt.with_help_message(help);
-    }
-    alloc(&finish(prompt.prompt(), "select"))
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn __tyrus_cli_multiselect(
-    options: *const MultiSelectOpts,
-    out: *mut TyrusArray,
-) {
-    require_tty("multiselect");
-    let options = &*options;
-    let message = required_text(options.message.borrow(), "multiselect");
-    let items = choices(&options.choices);
-    let help = optional_text(options.help);
-    let page_size = read_opt(options.page_size).map(|value| value.max(1) as usize);
-    let required = read_opt(options.required).unwrap_or(false);
-
-    let mut prompt = MultiSelect::new(&message, items);
-    if let Some(page_size) = page_size {
-        prompt = prompt.with_page_size(page_size);
-    }
-    if let Some(help) = help.as_deref() {
-        prompt = prompt.with_help_message(help);
-    }
-    if required {
-        prompt =
-            prompt.with_validator(|selected: &[inquire::list_option::ListOption<&String>]| {
-                if selected.is_empty() {
-                    Ok(Validation::Invalid("select at least one option".into()))
+        if let Some(help) = help.as_deref() {
+            prompt = prompt.with_help_message(help);
+        }
+        if let Some(min) = min_length {
+            prompt = prompt.with_validator(move |input: &str| {
+                if input.chars().count() < min {
+                    Ok(Validation::Invalid(
+                        format!("must be at least {min} characters").into(),
+                    ))
                 } else {
                     Ok(Validation::Valid)
                 }
             });
-    }
-    let selected = finish(prompt.prompt(), "multiselect");
-
-    let mut data: Vec<TyrusString> = selected.iter().map(|value| alloc(value)).collect();
-    let pointer = data.as_mut_ptr();
-    let length = data.len();
-    let capacity = data.capacity();
-    std::mem::forget(data);
-    if !out.is_null() {
-        (*out).data = pointer as *mut u8;
-        (*out).length = length;
-        (*out).capacity = capacity;
+        }
+        if let Some(max) = max_length {
+            prompt = prompt.with_validator(move |input: &str| {
+                if input.chars().count() > max {
+                    Ok(Validation::Invalid(
+                        format!("must be at most {max} characters").into(),
+                    ))
+                } else {
+                    Ok(Validation::Valid)
+                }
+            });
+        }
+        if let Some(validator) =
+            pattern_validator(options.pattern, options.pattern_message, "input")
+        {
+            prompt = prompt.with_validator(validator);
+        }
+        alloc(&finish(prompt.prompt(), "input"))
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> TyrusString {
+    unsafe {
+        require_tty("password");
+        let options = &*options;
+        let message = required_text(options.message.borrow(), "password");
+        let help = optional_text(options.help);
+        let confirm = read_opt(options.confirm).unwrap_or(false);
+        let confirm_message = optional_text(options.confirm_message);
+
+        let mut prompt = Password::new(&message).with_display_mode(PasswordDisplayMode::Masked);
+        if confirm {
+            if let Some(confirm_message) = confirm_message.as_deref() {
+                prompt = prompt.with_custom_confirmation_message(confirm_message);
+            }
+        } else {
+            prompt = prompt.without_confirmation();
+        }
+        if let Some(help) = help.as_deref() {
+            prompt = prompt.with_help_message(help);
+        }
+        if let Some(validator) =
+            pattern_validator(options.pattern, options.pattern_message, "password")
+        {
+            prompt = prompt.with_validator(validator);
+        }
+        alloc(&finish(prompt.prompt(), "password"))
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __tyrus_cli_confirm(options: *const ConfirmOpts) -> bool {
+    unsafe {
+        require_tty("confirm");
+        let options = &*options;
+        let message = required_text(options.message.borrow(), "confirm");
+        let default = read_opt(options.default).unwrap_or(true);
+        let help = optional_text(options.help);
+        let yes = optional_text(options.yes).unwrap_or_else(|| "Yes".to_string());
+        let no = optional_text(options.no).unwrap_or_else(|| "No".to_string());
+
+        let choices = vec![yes.clone(), no];
+        let mut prompt =
+            Select::new(&message, choices).with_starting_cursor(if default { 0 } else { 1 });
+        if let Some(help) = help.as_deref() {
+            prompt = prompt.with_help_message(help);
+        }
+        finish(prompt.prompt(), "confirm") == yes
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __tyrus_cli_select(options: *const SelectOpts) -> TyrusString {
+    unsafe {
+        require_tty("select");
+        let options = &*options;
+        let message = required_text(options.message.borrow(), "select");
+        let items = choices(&options.choices);
+        let default = optional_text(options.default);
+        let help = optional_text(options.help);
+        let page_size = read_opt(options.page_size).map(|value| value.max(1) as usize);
+
+        let mut prompt = Select::new(&message, items.clone());
+        if let Some(default) = default.as_deref() {
+            if let Some(index) = items.iter().position(|item| item == default) {
+                prompt = prompt.with_starting_cursor(index);
+            }
+        }
+        if let Some(page_size) = page_size {
+            prompt = prompt.with_page_size(page_size);
+        }
+        if let Some(help) = help.as_deref() {
+            prompt = prompt.with_help_message(help);
+        }
+        alloc(&finish(prompt.prompt(), "select"))
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __tyrus_cli_multiselect(
+    options: *const MultiSelectOpts,
+    out: *mut TyrusArray,
+) {
+    unsafe {
+        require_tty("multiselect");
+        let options = &*options;
+        let message = required_text(options.message.borrow(), "multiselect");
+        let items = choices(&options.choices);
+        let help = optional_text(options.help);
+        let page_size = read_opt(options.page_size).map(|value| value.max(1) as usize);
+        let required = read_opt(options.required).unwrap_or(false);
+
+        let mut prompt = MultiSelect::new(&message, items);
+        if let Some(page_size) = page_size {
+            prompt = prompt.with_page_size(page_size);
+        }
+        if let Some(help) = help.as_deref() {
+            prompt = prompt.with_help_message(help);
+        }
+        if required {
+            prompt = prompt.with_validator(
+                |selected: &[inquire::list_option::ListOption<&String>]| {
+                    if selected.is_empty() {
+                        Ok(Validation::Invalid("select at least one option".into()))
+                    } else {
+                        Ok(Validation::Valid)
+                    }
+                },
+            );
+        }
+        let selected = finish(prompt.prompt(), "multiselect");
+
+        let mut data: Vec<TyrusString> = selected.iter().map(|value| alloc(value)).collect();
+        let pointer = data.as_mut_ptr();
+        let length = data.len();
+        let capacity = data.capacity();
+        std::mem::forget(data);
+        if !out.is_null() {
+            (*out).data = pointer as *mut u8;
+            (*out).length = length;
+            (*out).capacity = capacity;
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn __tyrus_cli_number(options: *const NumberOpts) -> f64 {
-    require_tty("number");
-    let options = &*options;
-    let message = required_text(options.message.borrow(), "number");
-    let default = read_opt(options.default);
-    let min = read_opt(options.min);
-    let max = read_opt(options.max);
-    let help = optional_text(options.help);
+    unsafe {
+        require_tty("number");
+        let options = &*options;
+        let message = required_text(options.message.borrow(), "number");
+        let default = read_opt(options.default);
+        let min = read_opt(options.min);
+        let max = read_opt(options.max);
+        let help = optional_text(options.help);
 
-    let mut prompt =
-        CustomType::<f64>::new(&message).with_error_message("please enter a valid number");
-    if let Some(default) = default {
-        prompt = prompt.with_default(default);
-    }
-    if let Some(help) = help.as_deref() {
-        prompt = prompt.with_help_message(help);
-    }
-    if min.is_some() || max.is_some() {
-        prompt = prompt.with_validator(move |value: &f64| {
-            if let Some(min) = min {
-                if *value < min {
-                    return Ok(Validation::Invalid(
-                        format!("must be at least {min}").into(),
-                    ));
+        let mut prompt =
+            CustomType::<f64>::new(&message).with_error_message("please enter a valid number");
+        if let Some(default) = default {
+            prompt = prompt.with_default(default);
+        }
+        if let Some(help) = help.as_deref() {
+            prompt = prompt.with_help_message(help);
+        }
+        if min.is_some() || max.is_some() {
+            prompt = prompt.with_validator(move |value: &f64| {
+                if let Some(min) = min {
+                    if *value < min {
+                        return Ok(Validation::Invalid(
+                            format!("must be at least {min}").into(),
+                        ));
+                    }
                 }
-            }
-            if let Some(max) = max {
-                if *value > max {
-                    return Ok(Validation::Invalid(format!("must be at most {max}").into()));
+                if let Some(max) = max {
+                    if *value > max {
+                        return Ok(Validation::Invalid(format!("must be at most {max}").into()));
+                    }
                 }
-            }
-            Ok(Validation::Valid)
-        });
+                Ok(Validation::Valid)
+            });
+        }
+        finish(prompt.prompt(), "number")
     }
-    finish(prompt.prompt(), "number")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn __tyrus_cli_integer(options: *const IntegerOpts) -> i64 {
-    require_tty("integer");
-    let options = &*options;
-    let message = required_text(options.message.borrow(), "integer");
-    let default = read_opt(options.default);
-    let min = read_opt(options.min);
-    let max = read_opt(options.max);
-    let help = optional_text(options.help);
+    unsafe {
+        require_tty("integer");
+        let options = &*options;
+        let message = required_text(options.message.borrow(), "integer");
+        let default = read_opt(options.default);
+        let min = read_opt(options.min);
+        let max = read_opt(options.max);
+        let help = optional_text(options.help);
 
-    let mut prompt =
-        CustomType::<i64>::new(&message).with_error_message("please enter a whole number");
-    if let Some(default) = default {
-        prompt = prompt.with_default(default);
-    }
-    if let Some(help) = help.as_deref() {
-        prompt = prompt.with_help_message(help);
-    }
-    if min.is_some() || max.is_some() {
-        prompt = prompt.with_validator(move |value: &i64| {
-            if let Some(min) = min {
-                if *value < min {
-                    return Ok(Validation::Invalid(
-                        format!("must be at least {min}").into(),
-                    ));
+        let mut prompt =
+            CustomType::<i64>::new(&message).with_error_message("please enter a whole number");
+        if let Some(default) = default {
+            prompt = prompt.with_default(default);
+        }
+        if let Some(help) = help.as_deref() {
+            prompt = prompt.with_help_message(help);
+        }
+        if min.is_some() || max.is_some() {
+            prompt = prompt.with_validator(move |value: &i64| {
+                if let Some(min) = min {
+                    if *value < min {
+                        return Ok(Validation::Invalid(
+                            format!("must be at least {min}").into(),
+                        ));
+                    }
                 }
-            }
-            if let Some(max) = max {
-                if *value > max {
-                    return Ok(Validation::Invalid(format!("must be at most {max}").into()));
+                if let Some(max) = max {
+                    if *value > max {
+                        return Ok(Validation::Invalid(format!("must be at most {max}").into()));
+                    }
                 }
-            }
-            Ok(Validation::Valid)
-        });
+                Ok(Validation::Valid)
+            });
+        }
+        finish(prompt.prompt(), "integer")
     }
-    finish(prompt.prompt(), "integer")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __tyrus_cli_is_tty() -> bool {
     std::io::stdout().is_terminal()
 }

@@ -15,6 +15,7 @@ libc = "0.2"
 # type error rather than as a version complaint.
 llvm-sys = "221.0.1"
 tyrus-core = { path = "../tyrus-core" }
+serde_json.workspace = true
 tyrus-decimal = { path = "../tyrus-decimal" }
 rustc-hash.workspace = true
 

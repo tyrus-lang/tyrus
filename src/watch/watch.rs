@@ -447,28 +447,40 @@ mod tests {
                 clear: true,
             }
         );
-        assert!(parse_dev_args(&args(&["--test"]))
-            .unwrap_err()
-            .contains("cannot be combined"));
-        assert!(parse_dev_args(&args(&["--command", "echo nope"]))
-            .unwrap_err()
-            .contains("cannot be combined"));
+        assert!(
+            parse_dev_args(&args(&["--test"]))
+                .unwrap_err()
+                .contains("cannot be combined")
+        );
+        assert!(
+            parse_dev_args(&args(&["--command", "echo nope"]))
+                .unwrap_err()
+                .contains("cannot be combined")
+        );
     }
 
     #[test]
     fn watch_refuses_two_actions_a_bad_debounce_and_unknown_options() {
-        assert!(parse_watch_args(&args(&["--run", "--test"]))
-            .unwrap_err()
-            .contains("cannot be combined"));
-        assert!(parse_watch_args(&args(&["--debounce", "soon"]))
-            .unwrap_err()
-            .contains("milliseconds"));
-        assert!(parse_watch_args(&args(&["--command"]))
-            .unwrap_err()
-            .contains("expects the command"));
-        assert!(parse_watch_args(&args(&["--watch-everything"]))
-            .unwrap_err()
-            .contains("--watch-everything"));
+        assert!(
+            parse_watch_args(&args(&["--run", "--test"]))
+                .unwrap_err()
+                .contains("cannot be combined")
+        );
+        assert!(
+            parse_watch_args(&args(&["--debounce", "soon"]))
+                .unwrap_err()
+                .contains("milliseconds")
+        );
+        assert!(
+            parse_watch_args(&args(&["--command"]))
+                .unwrap_err()
+                .contains("expects the command")
+        );
+        assert!(
+            parse_watch_args(&args(&["--watch-everything"]))
+                .unwrap_err()
+                .contains("--watch-everything")
+        );
     }
 
     #[test]

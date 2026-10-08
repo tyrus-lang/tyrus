@@ -231,9 +231,11 @@ fn pack_applies_exclude_globs_and_prefix() {
     };
     pack(&scratch.text("src"), &archive, &options).unwrap();
     let listed = list(&archive, &unpack_defaults()).unwrap();
-    assert!(listed
-        .iter()
-        .all(|entry| entry.name.starts_with("release-1.0.0")));
+    assert!(
+        listed
+            .iter()
+            .all(|entry| entry.name.starts_with("release-1.0.0"))
+    );
     assert!(listed.iter().all(|entry| !entry.name.ends_with(".map")));
 
     let strip = UnpackOptions {
@@ -405,12 +407,14 @@ fn unpack_detects_the_format_by_content_not_by_name() {
 
     let tar = tar_with(|builder| tar_file(builder, "a.txt", b"a"));
     scratch.write("misnamed.zip", &tar);
-    assert!(unpack(
-        &scratch.text("misnamed.zip"),
-        &scratch.text("out2"),
-        &unpack_defaults()
-    )
-    .is_ok());
+    assert!(
+        unpack(
+            &scratch.text("misnamed.zip"),
+            &scratch.text("out2"),
+            &unpack_defaults()
+        )
+        .is_ok()
+    );
 }
 
 #[test]

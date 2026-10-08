@@ -10,11 +10,6 @@
       "default": "warn",
       "description": "Warns when an HTTP route path uses action verbs instead of resource-oriented paths."
     },
-    "api-prefer-plural-resources": {
-      "$ref": "#/$defs/severity",
-      "default": "info",
-      "description": "Suggests plural resource names in HTTP route paths."
-    },
     "api-prefer-resource-nouns": {
       "$ref": "#/$defs/severity",
       "default": "warn",
@@ -34,6 +29,16 @@
       "$ref": "#/$defs/severity",
       "default": "warn",
       "description": "Warns when HTTP controllers catch expected errors instead of letting services map them."
+    },
+    "db-explicit-select-columns": {
+      "$ref": "#/$defs/severity",
+      "default": "info",
+      "description": "Encourages explicit SELECT projections and can expand them from the local result interface."
+    },
+    "db-no-extra-select-columns": {
+      "$ref": "#/$defs/severity",
+      "default": "info",
+      "description": "Warns when a SQL SELECT projects columns that the result interface does not use."
     },
     "exhaustive-match": {
       "$ref": "#/$defs/severity",

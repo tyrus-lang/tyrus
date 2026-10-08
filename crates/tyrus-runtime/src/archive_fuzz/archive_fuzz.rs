@@ -4,7 +4,7 @@
 //! destination, remove a destination it created when it fails, and account
 //! for every byte it wrote.
 
-use crate::archive::{list, unpack, UnpackOptions};
+use crate::archive::{UnpackOptions, list, unpack};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

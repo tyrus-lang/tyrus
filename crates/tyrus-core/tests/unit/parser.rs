@@ -224,6 +224,60 @@ fn omitted_annotation_parses_as_infer() {
 }
 
 #[test]
+fn model_timestamps_are_synthetic_by_default_and_respect_model_options() {
+    let default = parse("@model(\"users\") interface User { id: i64; }");
+    let Item::InterfaceDecl {
+        fields,
+        db_model: Some(model),
+        ..
+    } = &default.items[0]
+    else {
+        panic!("expected a database model");
+    };
+    assert!(model.timestamps);
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "createdAt", "updatedAt"]
+    );
+    assert_eq!(
+        model
+            .fields
+            .iter()
+            .map(|field| field.column.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "createdAt", "updatedAt"]
+    );
+    assert!(matches!(fields[1].ty, Type::Named(ref name) if name == "Instant"));
+
+    let snake_case = parse("@model(\"users\", { snakeCase: true }) interface User { id: i64; }");
+    let Item::InterfaceDecl {
+        db_model: Some(model),
+        ..
+    } = &snake_case.items[0]
+    else {
+        panic!("expected a database model");
+    };
+    assert_eq!(model.fields[1].column, "created_at");
+    assert_eq!(model.fields[2].column, "updated_at");
+
+    let disabled = parse("@model(\"users\", { timestamps: false }) interface User { id: i64; }");
+    let Item::InterfaceDecl {
+        fields,
+        db_model: Some(model),
+        ..
+    } = &disabled.items[0]
+    else {
+        panic!("expected a database model");
+    };
+    assert!(!model.timestamps);
+    assert_eq!(fields.len(), 1);
+    assert_eq!(model.fields.len(), 1);
+}
+
+#[test]
 fn parses_special_floating_point_literals_and_unary_negative_infinity() {
     let program =
         parse("const positive = Infinity; const negative = -Infinity; const invalid = NaN;");
@@ -1685,7 +1739,7 @@ fn rejects_protect_written_before_export() {
     let tokens = crate::lexer::lex("protect export const answer: i32 = 1;").unwrap();
     let error = Parser::new(tokens).parse_program().unwrap_err();
     assert!(
-        error.code != Some("E3301") && error.code != Some("E3302"),
+        error.code != Some("E3309") && error.code != Some("E3310"),
         "the reversed order is a plain syntax error: {error}"
     );
 }
@@ -1697,7 +1751,7 @@ fn rejects_protect_combined_with_a_default_export() {
         "const local: i32 = 1;\nexport default protect local;",
     ] {
         let error = parse_error_spanned(source);
-        assert_eq!(error.code, Some("E3301"), "got: {error}");
+        assert_eq!(error.code, Some("E3309"), "got: {error}");
         assert!(
             error.message.contains("`protect`") && error.message.contains("default export"),
             "message must name the modifier: {error}"
@@ -1725,7 +1779,7 @@ fn rejects_protect_on_a_re_export() {
         "export protect * from \"./math\";",
     ] {
         let error = parse_error_spanned(source);
-        assert_eq!(error.code, Some("E3302"), "got: {error}");
+        assert_eq!(error.code, Some("E3310"), "got: {error}");
         assert!(
             error.message.contains("re-export"),
             "message must name the cause: {error}"
@@ -3646,9 +3700,11 @@ fn parses_validator_const_arrow_declaration() {
 fn rejects_validator_modifier_without_function_declaration() {
     let tokens = crate::lexer::lex("validator const rule = true;").unwrap();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error
-        .message
-        .contains("validator const` must be initialized with a synchronous arrow function"));
+    assert!(
+        error
+            .message
+            .contains("validator const` must be initialized with a synchronous arrow function")
+    );
 }
 
 #[test]

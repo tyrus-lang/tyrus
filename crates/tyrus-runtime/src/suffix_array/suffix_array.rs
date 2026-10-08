@@ -6,7 +6,7 @@ use tyrus_string::TyrusString;
 
 use crate::TyrusArray;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -88,88 +88,94 @@ fn build_suffix_array(bytes: &[u8]) -> (Vec<usize>, usize, usize, usize) {
 }
 
 unsafe fn write_suffix_array(output: &mut TyrusArray, suffixes: &[usize]) -> bool {
-    if suffixes.is_empty() {
+    unsafe {
+        if suffixes.is_empty() {
+            *output = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return true;
+        }
+        let allocation = malloc(std::mem::size_of_val(suffixes)).cast::<usize>();
+        if allocation.is_null() {
+            *output = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return false;
+        }
+        ptr::copy_nonoverlapping(suffixes.as_ptr(), allocation, suffixes.len());
         *output = TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+            data: allocation.cast::<u8>(),
+            length: suffixes.len(),
+            capacity: suffixes.len(),
         };
-        return true;
+        true
     }
-    let allocation = malloc(std::mem::size_of_val(suffixes)).cast::<usize>();
-    if allocation.is_null() {
-        *output = TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        };
-        return false;
-    }
-    ptr::copy_nonoverlapping(suffixes.as_ptr(), allocation, suffixes.len());
-    *output = TyrusArray {
-        data: allocation.cast::<u8>(),
-        length: suffixes.len(),
-        capacity: suffixes.len(),
-    };
-    true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_suffix_array(
     data: *const c_char,
     length: usize,
     output: *mut TyrusArray,
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    if length == 0 || data.is_null() {
-        *output = TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        return;
+        if length == 0 || data.is_null() {
+            *output = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return;
+        }
+        let bytes = slice::from_raw_parts(data.cast::<u8>(), length);
+        let (suffixes, _, _, _) = build_suffix_array(bytes);
+        write_suffix_array(output, &suffixes);
     }
-    let bytes = slice::from_raw_parts(data.cast::<u8>(), length);
-    let (suffixes, _, _, _) = build_suffix_array(bytes);
-    write_suffix_array(output, &suffixes);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_suffix_array_info(
     data: *const c_char,
     length: usize,
     output: *mut TyrusSuffixArrayInfo,
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    if data.is_null() {
-        return;
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        if data.is_null() {
+            return;
+        }
+        let bytes = if length == 0 {
+            &[]
+        } else {
+            slice::from_raw_parts(data.cast::<u8>(), length)
+        };
+        let (suffixes, sort_round_count, comparison_count, compared_byte_count) =
+            build_suffix_array(bytes);
+        let mut suffix_array = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if !write_suffix_array(&mut suffix_array, &suffixes) {
+            return;
+        }
+        *output = TyrusSuffixArrayInfo {
+            text: crate::strings::alloc_string(std::str::from_utf8(bytes).unwrap_or_default()),
+            suffix_array,
+            sort_round_count,
+            comparison_count,
+            compared_byte_count,
+        };
     }
-    let bytes = if length == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(data.cast::<u8>(), length)
-    };
-    let (suffixes, sort_round_count, comparison_count, compared_byte_count) =
-        build_suffix_array(bytes);
-    let mut suffix_array = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if !write_suffix_array(&mut suffix_array, &suffixes) {
-        return;
-    }
-    *output = TyrusSuffixArrayInfo {
-        text: crate::strings::alloc_string(std::str::from_utf8(bytes).unwrap_or_default()),
-        suffix_array,
-        sort_round_count,
-        comparison_count,
-        compared_byte_count,
-    };
 }
 
 #[cfg(test)]

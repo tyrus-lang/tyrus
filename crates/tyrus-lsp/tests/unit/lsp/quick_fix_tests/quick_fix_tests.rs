@@ -667,10 +667,12 @@ pub(super) fn prefer_const_quick_fix_rewrites_let_to_const() {
     assert_eq!(action.title, "replace `let` with `const`");
     assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
     assert_eq!(action.is_preferred, Some(true));
-    assert!(action
-        .diagnostics
-        .as_ref()
-        .is_some_and(|diagnostics| diagnostics.iter().any(|d| d == &lsp)));
+    assert!(
+        action
+            .diagnostics
+            .as_ref()
+            .is_some_and(|diagnostics| diagnostics.iter().any(|d| d == &lsp))
+    );
     let edit = action
         .edit
         .as_ref()
@@ -1111,9 +1113,11 @@ pub(super) fn an_unimported_stream_error_offers_its_import_as_a_quick_fix() {
         .and_then(|changes| changes.get(&uri))
         .expect("the fix edits this file");
     assert_eq!(edit.len(), 1);
-    assert!(edit[0]
-        .new_text
-        .contains("import { StreamError } from \"tyrus:stream\";"));
+    assert!(
+        edit[0]
+            .new_text
+            .contains("import { StreamError } from \"tyrus:stream\";")
+    );
 }
 
 #[test]
@@ -1134,7 +1138,7 @@ pub(super) fn a_protected_import_offers_to_unprotect_the_declaration() {
     let diagnostic = reports
         .iter()
         .flat_map(|report| &report.diagnostics)
-        .find(|diagnostic| diagnostic.code == "E3300")
+        .find(|diagnostic| diagnostic.code == "E3308")
         .expect("the protected import must be reported");
     let lsp_diagnostic = Diagnostic {
         range: byte_range_to_lsp(source, diagnostic.range.clone()),
@@ -1258,7 +1262,7 @@ fn apply_single_quick_fix(
 pub(super) fn archive_extension_diagnostic_points_at_the_literal_and_fixes_only_the_case() {
     let source = "import { ArchiveError, ArchiveSummary, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    match (await pack(\"./src\", \"./dist/App.ZIP\")) {\n        Ok(summary) => { print(summary.entries); }\n        Err(error) => { printError(error.code); }\n    }\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
-    let (diagnostic, actions, fixed) = apply_single_quick_fix(source, &uri, "E3303");
+    let (diagnostic, actions, fixed) = apply_single_quick_fix(source, &uri, "E3311");
     let start = position_to_byte_offset(source, diagnostic.range.start);
     let end = position_to_byte_offset(source, diagnostic.range.end);
     assert_eq!(&source[start..end], "\"./dist/App.ZIP\"");
@@ -1273,7 +1277,7 @@ pub(super) fn archive_extension_diagnostic_points_at_the_literal_and_fixes_only_
     );
 
     let jar = source.replace("App.ZIP", "app.jar");
-    let (_, actions, _) = apply_single_quick_fix(&jar, &uri, "E3303");
+    let (_, actions, _) = apply_single_quick_fix(&jar, &uri, "E3311");
     assert!(
         actions.is_empty(),
         "a format must not be guessed: {actions:#?}"
@@ -1284,7 +1288,7 @@ pub(super) fn archive_extension_diagnostic_points_at_the_literal_and_fixes_only_
 pub(super) fn archive_level_on_tar_offers_removing_the_property() {
     let source = "import { ArchiveError, ArchiveSummary, PackOptions, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    match (await pack(\"./src\", \"./dist/a.tar\", { level: 6, overwrite: true })) {\n        Ok(summary) => { print(summary.entries); }\n        Err(error) => { printError(error.code); }\n    }\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
-    let (diagnostic, actions, fixed) = apply_single_quick_fix(source, &uri, "E3304");
+    let (diagnostic, actions, fixed) = apply_single_quick_fix(source, &uri, "E3312");
     let start = position_to_byte_offset(source, diagnostic.range.start);
     let end = position_to_byte_offset(source, diagnostic.range.end);
     assert_eq!(&source[start..end], "6");
@@ -1295,7 +1299,7 @@ pub(super) fn archive_level_on_tar_offers_removing_the_property() {
     );
 
     let out_of_range = source.replace("a.tar\", { level: 6", "a.zip\", { level: 12");
-    let (diagnostic, actions, _) = apply_single_quick_fix(&out_of_range, &uri, "E3304");
+    let (diagnostic, actions, _) = apply_single_quick_fix(&out_of_range, &uri, "E3312");
     let start = position_to_byte_offset(&out_of_range, diagnostic.range.start);
     let end = position_to_byte_offset(&out_of_range, diagnostic.range.end);
     assert_eq!(&out_of_range[start..end], "12");
@@ -1349,9 +1353,9 @@ pub(super) fn compress_level_out_of_range_anchors_the_literal_without_a_fix() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "E3304")
+        .find(|diagnostic| diagnostic.code == "E3312")
         .map(|diagnostic| diagnostic_to_lsp(&uri, source, diagnostic))
-        .unwrap_or_else(|| panic!("expected E3304: {:#?}", analysis.diagnostics));
+        .unwrap_or_else(|| panic!("expected E3312: {:#?}", analysis.diagnostics));
     let actions = quick_fixes_for_diagnostics(
         &uri,
         source,

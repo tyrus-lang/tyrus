@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use tyrus_core::analysis::{analyze, DiagnosticSeverity};
+use tyrus_core::analysis::{DiagnosticSeverity, analyze};
 
 const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 

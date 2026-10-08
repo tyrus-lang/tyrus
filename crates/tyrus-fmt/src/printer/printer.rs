@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use tyrus_core::ast::*;
-use tyrus_core::lexer::{lex_spanned, Token};
+use tyrus_core::lexer::{Token, lex_spanned};
 use tyrus_core::span::Span;
 
 use crate::config::{Config, PipelineChainLayout};
@@ -538,11 +538,15 @@ impl Printer {
                 body,
                 span,
             } => {
+                let anonymous_default_arrow =
+                    default_export && name.starts_with("__tyrus_default_export_");
                 let written_as_function = self.fn_decl_written_as_function_keyword(*span);
                 let as_arrow = if *is_validator {
                     !written_as_function
                 } else {
-                    self.config.prefer_arrow_function || !written_as_function
+                    anonymous_default_arrow
+                        || self.config.prefer_arrow_function
+                        || !written_as_function
                 };
                 if as_arrow {
                     if *is_validator {
@@ -551,9 +555,11 @@ impl Printer {
                     if *is_comptime {
                         self.push("comptime ");
                     }
-                    self.push("const ");
-                    self.push(name);
-                    self.push(" = ");
+                    if !anonymous_default_arrow {
+                        self.push("const ");
+                        self.push(name);
+                        self.push(" = ");
+                    }
                     if *is_async {
                         self.push("async ");
                     }
@@ -2018,8 +2024,9 @@ mod tests {
 
     #[test]
     fn collapses_a_spelled_out_field_into_shorthand_when_it_matches_its_key() {
-        let result =
-            fmt("const main=():void=>{const name:string=\"Neo\";const age:i32=34;const user={name:name,age:age};};");
+        let result = fmt(
+            "const main=():void=>{const name:string=\"Neo\";const age:i32=34;const user={name:name,age:age};};",
+        );
         assert_eq!(
             result,
             "const main = (): void => {\n    const name: string = \"Neo\";\n    const age: i32 = 34;\n    const user = { name, age };\n};\n"
@@ -2130,8 +2137,23 @@ mod tests {
     }
 
     #[test]
+    fn keeps_returned_generic_method_calls_after_return_when_arguments_wrap() {
+        let result = fmt(
+            "function searchUsers(term: string): void { return db.query<UserResponse>(\"SELECT id, name FROM users WHERE name LIKE ? ORDER BY id\", [`%${term}%`]); }",
+        );
+        assert!(
+            result.contains(
+                "return db.query<UserResponse>(\n        \"SELECT id, name FROM users WHERE name LIKE ? ORDER BY id\","
+            ),
+            "expected `return` and the generic DB method call to stay together while arguments wrap, got: {result:?}"
+        );
+    }
+
+    #[test]
     fn formats_comptime_declarations_and_expressions() {
-        let result = fmt("comptime function double(value:i32):i32{return value*2;} comptime const mask=():i32=>3; const result=comptime(double(mask()));");
+        let result = fmt(
+            "comptime function double(value:i32):i32{return value*2;} comptime const mask=():i32=>3; const result=comptime(double(mask()));",
+        );
         assert_eq!(
             result,
             "comptime function double(value: i32): i32 {\n    return value * 2;\n}\n\ncomptime const mask = (): i32 => {\n    return 3;\n};\n\nconst result = comptime(double(mask()));\n"
@@ -2636,8 +2658,7 @@ const printUser = (user: User): void => {
 
     #[test]
     fn type_assert_parenthesizes_a_lower_precedence_binop_operand() {
-        let source =
-            "const main = (): void => {\n    const seconds: u64 = (10 * 365 * 24 * 60 * 60) as u64;\n    console.log(seconds);\n};\n";
+        let source = "const main = (): void => {\n    const seconds: u64 = (10 * 365 * 24 * 60 * 60) as u64;\n    console.log(seconds);\n};\n";
         let result = crate::format_source(source, &Config::default());
         assert!(
             result.contains(") as u64"),

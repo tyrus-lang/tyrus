@@ -13,10 +13,10 @@ use crossterm::event::{Event, KeyEvent};
 use crossterm::terminal;
 use nu_ansi_term::{Color, Style};
 use reedline::{
-    default_emacs_keybindings, ColumnarMenu, Completer, CompletionResult, EditCommand, EditMode,
-    Emacs, FileBackedHistory, Highlighter, History, KeyCode, KeyModifiers, MenuBuilder, Prompt,
-    PromptEditMode, PromptHistorySearch, Reedline, ReedlineEvent, ReedlineMenu, ReedlineRawEvent,
-    Signal, Span, StyledText, Suggestion,
+    ColumnarMenu, Completer, CompletionResult, EditCommand, EditMode, Emacs, FileBackedHistory,
+    Highlighter, History, KeyCode, KeyModifiers, MenuBuilder, Prompt, PromptEditMode,
+    PromptHistorySearch, Reedline, ReedlineEvent, ReedlineMenu, ReedlineRawEvent, Signal, Span,
+    StyledText, Suggestion, default_emacs_keybindings,
 };
 use tempfile::TempDir;
 
@@ -24,9 +24,9 @@ use tyrus_codegen::ReplJitSession;
 use tyrus_core::analysis;
 use tyrus_core::ast::Type;
 use tyrus_core::keywords::{
-    is_reserved_future, ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES,
+    ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES, is_reserved_future,
 };
-use tyrus_core::lexer::{lex_spanned, Token};
+use tyrus_core::lexer::{Token, lex_spanned};
 use tyrus_core::module_loader;
 use tyrus_core::parser::{ParseError, Parser};
 
@@ -2067,9 +2067,11 @@ mod tests {
             .map(|line| line.find("  ").unwrap_or(line.len()) + 2)
             .collect();
         assert!(columns.iter().all(|c| *c == columns[0]), "{lines:?}");
-        assert!(lines
-            .iter()
-            .any(|l| l.trim_start().starts_with(":restore <name|file>")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.trim_start().starts_with(":restore <name|file>"))
+        );
     }
 
     #[test]
@@ -2150,9 +2152,11 @@ mod tests {
 
         session.load_file(path.to_str().unwrap());
 
-        assert!(session
-            .buffer
-            .contains("const message: string = \"Hello World\";"));
+        assert!(
+            session
+                .buffer
+                .contains("const message: string = \"Hello World\";")
+        );
         assert!(session.buffer.contains("console.log(message);"));
         assert_eq!(session.units.len(), 2);
     }
@@ -2284,10 +2288,12 @@ mod tests {
             fg_color(&styled, r#""// not a comment""#),
             Some(STRING_COLOR)
         );
-        assert!(styled
-            .buffer
-            .iter()
-            .all(|(_, segment)| segment != "// not a comment"));
+        assert!(
+            styled
+                .buffer
+                .iter()
+                .all(|(_, segment)| segment != "// not a comment")
+        );
     }
 
     #[test]
@@ -3344,7 +3350,10 @@ pub fn run() {
                                 println!("Session reset.");
                             }
                             "exit" | "quit" | "q" => return,
-                            _ => eprintln!("error: unknown command `:{cmd}`\nRun :help for available commands.", cmd = parts[0]),
+                            _ => eprintln!(
+                                "error: unknown command `:{cmd}`\nRun :help for available commands.",
+                                cmd = parts[0]
+                            ),
                         }
                         break;
                     }

@@ -78,31 +78,39 @@ pub struct OomReporting;
 // inner allocator reports failure.
 unsafe impl GlobalAlloc for OomReporting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let ptr = dlmalloc::GlobalDlmalloc.alloc(layout);
-        if ptr.is_null() {
-            report_oom(layout.size());
+        unsafe {
+            let ptr = dlmalloc::GlobalDlmalloc.alloc(layout);
+            if ptr.is_null() {
+                report_oom(layout.size());
+            }
+            ptr
         }
-        ptr
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let ptr = dlmalloc::GlobalDlmalloc.alloc_zeroed(layout);
-        if ptr.is_null() {
-            report_oom(layout.size());
+        unsafe {
+            let ptr = dlmalloc::GlobalDlmalloc.alloc_zeroed(layout);
+            if ptr.is_null() {
+                report_oom(layout.size());
+            }
+            ptr
         }
-        ptr
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let new_ptr = dlmalloc::GlobalDlmalloc.realloc(ptr, layout, new_size);
-        if new_ptr.is_null() {
-            report_oom(new_size);
+        unsafe {
+            let new_ptr = dlmalloc::GlobalDlmalloc.realloc(ptr, layout, new_size);
+            if new_ptr.is_null() {
+                report_oom(new_size);
+            }
+            new_ptr
         }
-        new_ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        dlmalloc::GlobalDlmalloc.dealloc(ptr, layout);
+        unsafe {
+            dlmalloc::GlobalDlmalloc.dealloc(ptr, layout);
+        }
     }
 }
 

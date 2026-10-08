@@ -9,6 +9,7 @@ Language Server integration, syntax highlighting, diagnostics, navigation, and I
 The extension currently provides:
 
 - Language Server startup through the `tyrus lsp` command;
+- the **Tyrus: Restart Language Server** command to restart diagnostics, hover, and completion after rebuilding the compiler;
 - parser, semantic, ownership, import, and type diagnostics from the native tyrus analysis pipeline;
 - translucent full-line highlighting for errors and warnings while preserving the standard diagnostic underline;
 - completion for local symbols, imported symbols, native exports, and function call snippets;

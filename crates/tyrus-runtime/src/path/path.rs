@@ -33,7 +33,7 @@ fn path_text(value: &TyrusString) -> Result<String, ()> {
     Ok(unsafe { value.as_str() }.to_owned())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fs_resolve_path(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(&path) else {
         return TyrusString::null();

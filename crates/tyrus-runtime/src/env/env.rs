@@ -110,13 +110,15 @@ fn parse_typed(value: &str, type_code: u32) -> Option<Parsed> {
 }
 
 unsafe fn text_or_abort(value: TyrusString, what: &str) -> String {
-    if value.is_null() {
-        abort_with(
-            TyrusString::null(),
-            &format!("tyrus runtime error: null {what}"),
-        );
+    unsafe {
+        if value.is_null() {
+            abort_with(
+                TyrusString::null(),
+                &format!("tyrus runtime error: null {what}"),
+            );
+        }
+        { value.as_str() }.to_owned()
     }
-    unsafe { value.as_str() }.to_owned()
 }
 
 fn abort_runtime(message: impl AsRef<str>) -> ! {
@@ -126,61 +128,67 @@ fn abort_runtime(message: impl AsRef<str>) -> ! {
     unsafe { abort_with(lent, "tyrus runtime error") }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_init(path: TyrusString) {
-    let path = text_or_abort(path, "env file path");
-    let file_values = std::fs::read_to_string(&path)
-        .map(|content| parse_env_file(&content))
-        .unwrap_or_default();
-    let mut state = state()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.raw = file_values;
-    state.parsed.clear();
-    state.sealed = false;
+    unsafe {
+        let path = text_or_abort(path, "env file path");
+        let file_values = std::fs::read_to_string(&path)
+            .map(|content| parse_env_file(&content))
+            .unwrap_or_default();
+        let mut state = state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.raw = file_values;
+        state.parsed.clear();
+        state.sealed = false;
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_init_sealed(
     project_name: TyrusString,
     fingerprint: TyrusString,
 ) {
-    let project_name = text_or_abort(project_name, "project name");
-    let expected_fingerprint = text_or_abort(fingerprint, "sealed env fingerprint");
-    let file_values = load_sealed_env(&project_name, &expected_fingerprint);
-    let mut state = state()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.raw = file_values;
-    state.parsed.clear();
-    state.sealed = true;
+    unsafe {
+        let project_name = text_or_abort(project_name, "project name");
+        let expected_fingerprint = text_or_abort(fingerprint, "sealed env fingerprint");
+        let file_values = load_sealed_env(&project_name, &expected_fingerprint);
+        let mut state = state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.raw = file_values;
+        state.parsed.clear();
+        state.sealed = true;
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_require(
     name: TyrusString,
     type_code: u32,
     message: TyrusString,
 ) {
-    let name = text_or_abort(name, "env variable name");
-    let mut state = state()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let value = resolve(&name, &state);
-    if let Some(resolved) = &value {
-        state.raw.insert(name.clone(), resolved.clone());
-    }
-    let parsed = value
-        .as_deref()
-        .filter(|value| !value.is_empty() || type_code == ENV_TYPE_STRING)
-        .and_then(|value| parse_typed(value, type_code));
-    match parsed {
-        Some(parsed) => {
-            state.parsed.insert(name, parsed);
+    unsafe {
+        let name = text_or_abort(name, "env variable name");
+        let mut state = state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let value = resolve(&name, &state);
+        if let Some(resolved) = &value {
+            state.raw.insert(name.clone(), resolved.clone());
         }
-        None => {
-            drop(state);
-            abort_with(message, "tyrus validation error")
+        let parsed = value
+            .as_deref()
+            .filter(|value| !value.is_empty() || type_code == ENV_TYPE_STRING)
+            .and_then(|value| parse_typed(value, type_code));
+        match parsed {
+            Some(parsed) => {
+                state.parsed.insert(name, parsed);
+            }
+            None => {
+                drop(state);
+                abort_with(message, "tyrus validation error")
+            }
         }
     }
 }
@@ -222,13 +230,13 @@ fn parsed_value(name: TyrusString) -> Parsed {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_str(name: TyrusString) -> TyrusString {
     let value = raw_value(name);
     crate::strings::alloc_string(&value)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_i64(name: TyrusString) -> i64 {
     match parsed_value(name) {
         Parsed::I64(value) => value,
@@ -237,7 +245,7 @@ pub unsafe extern "C" fn tyrus_env_get_i64(name: TyrusString) -> i64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_u64(name: TyrusString) -> u64 {
     match parsed_value(name) {
         Parsed::U64(value) => value,
@@ -246,7 +254,7 @@ pub unsafe extern "C" fn tyrus_env_get_u64(name: TyrusString) -> u64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_f64(name: TyrusString) -> f64 {
     match parsed_value(name) {
         Parsed::F64(value) => value,
@@ -254,7 +262,7 @@ pub unsafe extern "C" fn tyrus_env_get_f64(name: TyrusString) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_bool(name: TyrusString) -> bool {
     matches!(parsed_value(name), Parsed::Bool(true))
 }
@@ -483,9 +491,11 @@ mod tests {
     fn fingerprint_is_stable_hex_sha256() {
         let fingerprint = super::fingerprint("age1example");
         assert_eq!(fingerprint.len(), 64);
-        assert!(fingerprint
-            .chars()
-            .all(|character| character.is_ascii_hexdigit()));
+        assert!(
+            fingerprint
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        );
         assert_eq!(fingerprint, super::fingerprint("age1example"));
     }
 

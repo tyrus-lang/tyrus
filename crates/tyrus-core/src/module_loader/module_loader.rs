@@ -1,18 +1,21 @@
-use crate::analysis::{render_diagnostic, AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity};
+use crate::analysis::{AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity, render_diagnostic};
 use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
 use crate::env::EnvSchema;
 use crate::lexer::Token;
 use crate::parser::ParseError;
 use crate::parser::Parser;
-use crate::project::{resolve_import_path_in_project, ImportMap};
+use crate::project::{ImportMap, resolve_import_path_in_project};
 use crate::span::Span;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+#[path = "http_handler_context/http_handler_context.rs"]
+mod http_handler_context;
 #[path = "native_modules/native_modules.rs"]
 mod native_modules;
+use http_handler_context::HandlerContext;
 pub(crate) use native_modules::*;
 pub use native_modules::{
     native_export_behavior, native_export_enum, native_export_info, native_export_names,
@@ -448,6 +451,7 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:archive",
     "tyrus:cli",
     "tyrus:crypto",
+    "tyrus:db",
     "tyrus:encoding",
     "tyrus:fs",
     "tyrus:http",
@@ -469,6 +473,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:cli",
     "tyrus:compress",
     "tyrus:crypto",
+    "tyrus:db",
     "tyrus:encoding",
     "tyrus:fs",
     "tyrus:http",
@@ -495,6 +500,7 @@ fn task_handle_type_export(name: &str) -> (String, ExportInfo) {
             type_alias_ty: None,
             enum_info: None,
             throws: Vec::new(),
+            db_model: None,
         },
     )
 }
@@ -508,24 +514,146 @@ pub fn load_program_sandboxed(
     env_schema: Option<&EnvSchema>,
     sandbox: ModuleRestriction,
 ) -> Result<Program, String> {
+    load_program_with_db_model_validation(entry, env_schema, sandbox, true)
+}
+
+pub fn load_program_for_db_migrations(entry: &Path) -> Result<Program, String> {
+    load_program_with_db_model_validation(entry, None, ModuleRestriction::None, false)
+}
+
+pub fn contextualize_http_controller(
+    path: &Path,
+    program: &mut Program,
+) -> Result<Option<HashMap<String, Vec<Field>>>, String> {
+    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    let root = project_root(&path);
+    let mut loader = ModuleLoader {
+        imports: ImportMap::load(&root)?,
+        root: root.clone(),
+        validate_db_models: false,
+        db_backend: crate::project::load_project(&root)
+            .ok()
+            .and_then(|project| project.database.map(|database| database.backend)),
+        ..ModuleLoader::default()
+    };
+    let mut routes = Vec::new();
+    collect_route_modules(&root.join("src/routes"), &mut routes)?;
+    for route in routes {
+        let source = fs::read_to_string(&route).map_err(|error| error.to_string())?;
+        let (_, route_program) = crate::analysis::parse_for_analysis(&source).map_err(|_| {
+            format!(
+                "error: could not parse HTTP route module `{}`",
+                route.display()
+            )
+        })?;
+        loader.prepare_http_handler_contexts(&route, &route_program)?;
+    }
+    let Some(contexts) = loader.handler_contexts.get(&path) else {
+        return Ok(None);
+    };
+    http_handler_context::apply_handler_contexts(program, contexts);
+    let mut interfaces = HashMap::default();
+    for context in contexts.values() {
+        interfaces.extend(context.interfaces.clone());
+    }
+    if let Some(reply) = native_builtins("tyrus:http")
+        .and_then(|exports| exports.get("HttpReply"))
+        .and_then(|export| export.interface_fields.clone())
+    {
+        interfaces.insert("HttpReply".to_string(), reply);
+    }
+    Ok(Some(interfaces))
+}
+
+fn load_program_with_db_model_validation(
+    entry: &Path,
+    env_schema: Option<&EnvSchema>,
+    sandbox: ModuleRestriction,
+    validate_db_models: bool,
+) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
         .map_err(|error| format!("error: could not resolve `{}`: {error}", entry.display()))?;
     ensure_tyrus_source(&entry)?;
     let root = project_root(&entry);
     let imports = ImportMap::load(&root)?;
+    let (db_schema, db_schema_error, db_backend) = if root.join("tyrus.json").is_file() {
+        match crate::project::load_project(&root) {
+            Ok(project) => match project.database {
+                Some(config) => {
+                    let backend = config.backend.clone();
+                    match crate::db::DbSchemaCache::default().load_configured(&root, &config) {
+                        Ok(snapshot) => (Some(snapshot), None, Some(backend)),
+                        Err(error) => (None, Some(error), Some(backend)),
+                    }
+                }
+                None => (
+                    None,
+                    Some(
+                        "configure `database` in tyrus.json before calling `db.query`".to_string(),
+                    ),
+                    None,
+                ),
+            },
+            Err(error) => (None, Some(error), None),
+        }
+    } else {
+        (
+            None,
+            Some(
+                "create tyrus.json with a `database` configuration before calling `db.query`"
+                    .to_string(),
+            ),
+            None,
+        )
+    };
     let mut loader = ModuleLoader {
         env_schema,
+        db_schema,
+        db_schema_error,
+        db_backend,
+        validate_db_models,
         root,
         imports,
         sandbox,
         ..ModuleLoader::default()
     };
     loader.resolve_module(&entry, true)?;
+    if crate::project::is_entry_module(&entry) {
+        let mut route_modules = Vec::new();
+        collect_route_modules(&loader.root.join("src").join("routes"), &mut route_modules)?;
+        route_modules.sort();
+        for route_module in route_modules {
+            let exports = loader.resolve_module(&route_module, false)?;
+            if let Some(route_export) = exports.get(DEFAULT_EXPORT) {
+                if !is_http_route_plugin(&route_export.ty) {
+                    return Err(format!(
+                        "error: default export in route module `{}` must have type `(router: HttpRouter) => void`",
+                        route_module.display()
+                    ));
+                }
+                loader.auto_route_exports.push(route_export.target.clone());
+            } else {
+                let mut route_exports = exports
+                    .iter()
+                    .filter(|(name, route_export)| {
+                        name.as_str() != DEFAULT_EXPORT && is_http_route_plugin(&route_export.ty)
+                    })
+                    .collect::<Vec<_>>();
+                route_exports.sort_by(|(left, _), (right, _)| left.cmp(right));
+                loader.auto_route_exports.extend(
+                    route_exports
+                        .into_iter()
+                        .map(|(_, route_export)| route_export.target.clone()),
+                );
+            }
+        }
+    }
     Ok(Program {
         imports: Vec::new(),
         exports: Vec::new(),
         items: loader.items,
+        auto_route_exports: loader.auto_route_exports,
     })
 }
 
@@ -546,14 +674,21 @@ fn project_root(entry: &Path) -> PathBuf {
 #[derive(Default)]
 struct ModuleLoader<'a> {
     cache: HashMap<PathBuf, ModuleExports>,
+    export_reachable_interfaces: HashMap<String, HashMap<String, Vec<Field>>>,
     root: PathBuf,
     imports: ImportMap,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
+    auto_route_exports: Vec<String>,
+    handler_contexts: HashMap<PathBuf, HashMap<String, HandlerContext>>,
     next_module_id: usize,
     validator_targets: HashSet<String>,
 
     env_schema: Option<&'a EnvSchema>,
+    db_schema: Option<std::sync::Arc<crate::db::DbSchemaSnapshot>>,
+    db_schema_error: Option<String>,
+    db_backend: Option<crate::db::DatabaseBackend>,
+    validate_db_models: bool,
     sandbox: ModuleRestriction,
 }
 
@@ -567,6 +702,14 @@ pub(crate) struct ModuleExports {
 }
 
 impl ModuleExports {
+    pub(crate) fn get(&self, name: &str) -> Option<&ExportInfo> {
+        self.symbols.get(name)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&String, &ExportInfo)> {
+        self.symbols.iter()
+    }
+
     fn from_native(symbols: HashMap<String, ExportInfo>) -> Self {
         ModuleExports {
             symbols,
@@ -595,6 +738,7 @@ pub(crate) struct ExportInfo {
     pub(crate) type_alias_ty: Option<Type>,
     pub(crate) enum_info: Option<ResolvedEnum>,
     pub(crate) throws: Vec<Type>,
+    pub(crate) db_model: Option<crate::ast::DbModelMetadata>,
 }
 
 pub fn namespace_member_binding(namespace: &str, member: &str) -> String {
@@ -607,11 +751,19 @@ pub fn namespace_member_display(binding: &str) -> Option<String> {
     Some(format!("{namespace}.{member}"))
 }
 
+pub fn is_namespace_specifier(source: &str, specifier: &ImportSpecifier) -> bool {
+    specifier.kind == ImportKind::Namespace
+        || (source == "tyrus:db"
+            && specifier.kind == ImportKind::Named
+            && specifier.imported == "db")
+}
+
 pub fn specifier_bindings(
+    source: &str,
     specifier: &ImportSpecifier,
     import_types: &HashMap<String, Type>,
 ) -> Vec<String> {
-    if specifier.kind != ImportKind::Namespace {
+    if !is_namespace_specifier(source, specifier) {
         return vec![specifier.local.clone()];
     }
     let prefix = namespace_member_binding(&specifier.local, "");
@@ -628,9 +780,14 @@ pub(crate) fn namespace_locals(program: &Program) -> HashSet<String> {
     program
         .imports
         .iter()
-        .flat_map(|import| &import.specifiers)
-        .filter(|specifier| specifier.kind == ImportKind::Namespace)
-        .map(|specifier| specifier.local.clone())
+        .flat_map(|import| {
+            import
+                .specifiers
+                .iter()
+                .map(move |specifier| (&import.source, specifier))
+        })
+        .filter(|(source, specifier)| is_namespace_specifier(source, specifier))
+        .map(|(_, specifier)| specifier.local.clone())
         .collect()
 }
 
@@ -735,6 +892,11 @@ impl ModuleLoader<'_> {
                     render_parse_error(path, &source, &error)
                 }
             })?;
+        crate::db::apply_backend_model_defaults(&mut program, self.db_backend.as_ref());
+        self.prepare_http_handler_contexts(path, &program)?;
+        if let Some(contexts) = self.handler_contexts.get(path) {
+            http_handler_context::apply_handler_contexts(&mut program, contexts);
+        }
         let analysis_program = program.clone();
         desugar_namespace_imports(&mut program);
         crate::await_hoist::hoist_nested_awaits(&mut program);
@@ -748,10 +910,41 @@ impl ModuleLoader<'_> {
         let mut import_type_aliases = HashMap::default();
         let mut import_enums = HashMap::default();
         let mut import_throws = HashMap::default();
+        let mut import_db_models = HashMap::default();
         let mut import_validators = HashMap::default();
         let mut validator_bindings = HashSet::default();
         let mut reachable_interfaces = HashMap::default();
         let mut occupied = HashSet::default();
+
+        if let Some(contexts) = self.handler_contexts.get(path) {
+            for context in contexts.values() {
+                for (name, fields) in &context.interfaces {
+                    import_types
+                        .entry(name.clone())
+                        .or_insert_with(|| Type::Named(name.clone()));
+                    import_interfaces
+                        .entry(name.clone())
+                        .or_insert_with(|| fields.clone());
+                }
+                for (name, target) in &context.targets {
+                    symbols
+                        .entry(name.clone())
+                        .or_insert_with(|| target.clone());
+                }
+            }
+            if let Some(reply) =
+                native_builtins("tyrus:http").and_then(|exports| exports.get("HttpReply"))
+            {
+                import_types
+                    .entry("HttpReply".to_string())
+                    .or_insert_with(|| reply.ty.clone());
+                if let Some(fields) = &reply.interface_fields {
+                    import_interfaces
+                        .entry("HttpReply".to_string())
+                        .or_insert_with(|| fields.clone());
+                }
+            }
+        }
 
         for import in &program.imports {
             let is_native = import.source.starts_with("tyrus:");
@@ -782,12 +975,13 @@ impl ModuleLoader<'_> {
                         path.display()
                     ));
                 }
-                if specifier.kind == ImportKind::Namespace {
+                if is_namespace_specifier(&import.source, specifier) {
                     for (name, target) in &imported_symbols.symbols {
-                        if !import_allowed_by_visibility(
-                            path,
-                            imported_symbols.scopes.get(name).map(PathBuf::as_path),
-                        ) {
+                        let scope = imported_symbols.scopes.get(name);
+                        if !import_allowed_by_visibility(path, scope.map(PathBuf::as_path)) {
+                            continue;
+                        }
+                        if import.source == "tyrus:db" && name == "db" {
                             continue;
                         }
                         let local = namespace_member_binding(&specifier.local, name);
@@ -830,6 +1024,9 @@ impl ModuleLoader<'_> {
                         if !target.throws.is_empty() {
                             import_throws.insert(local.clone(), target.throws.clone());
                         }
+                        if let Some(model) = &target.db_model {
+                            import_db_models.insert(local.clone(), model.clone());
+                        }
                     }
                     continue;
                 }
@@ -850,6 +1047,12 @@ impl ModuleLoader<'_> {
                         path,
                         scope.expect("a refused import always carries a scope"),
                     ));
+                }
+                if let Some(reachable) = self.export_reachable_interfaces.get(&target.target) {
+                    reachable_interfaces.extend(reachable.clone());
+                }
+                if let Some(model) = &target.db_model {
+                    import_db_models.insert(specifier.local.clone(), model.clone());
                 }
                 if specifier.kind != ImportKind::Type {
                     symbols.insert(specifier.local.clone(), target.target.clone());
@@ -902,7 +1105,7 @@ impl ModuleLoader<'_> {
                     .specifiers
                     .iter()
                     .flat_map(|specifier| {
-                        if specifier.kind == ImportKind::Namespace {
+                        if is_namespace_specifier(&import.source, specifier) {
                             imported_symbols.symbols.values().collect::<Vec<_>>()
                         } else {
                             imported_symbols
@@ -927,7 +1130,21 @@ impl ModuleLoader<'_> {
             }
         }
 
-        let analysis = crate::analysis::analyze_parsed(
+        register_implicit_timestamp_types(
+            &program,
+            &import_db_models,
+            &mut import_types,
+            &mut import_interfaces,
+            &mut reachable_interfaces,
+        );
+        register_implicit_db_error_fields(&program, &import_db_models, &mut import_interfaces);
+
+        let analyze = if self.validate_db_models {
+            crate::analysis::analyze_parsed
+        } else {
+            crate::analysis::analyze_parsed_for_db_migrations
+        };
+        let analysis = analyze(
             &source,
             tokens,
             analysis_program,
@@ -940,9 +1157,13 @@ impl ModuleLoader<'_> {
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: Some(&import_throws),
+                import_db_models: Some(&import_db_models),
                 import_validators: Some(&import_validators),
                 reachable_interfaces: Some(&reachable_interfaces),
                 env_schema: self.env_schema,
+                db_schema: self.db_schema.as_deref(),
+                db_schema_error: self.db_schema_error.as_deref(),
+                db_backend: self.db_backend.as_ref(),
             },
         );
         let errors = analysis
@@ -1020,7 +1241,9 @@ impl ModuleLoader<'_> {
             let Some(mut ty) = item_type(item) else {
                 continue;
             };
-            if matches!(ty, Type::Infer) {
+            if matches!(ty, Type::Infer)
+                || matches!(&ty, Type::Function { ret, .. } if matches!(ret.as_ref(), Type::Infer))
+            {
                 if let Some(inferred) = inferred_types.get(name.as_str()) {
                     ty = (*inferred).clone();
                 }
@@ -1033,6 +1256,7 @@ impl ModuleLoader<'_> {
                 type_alias_ty: item_type_alias_ty(item),
                 enum_info: item_enum_info(item),
                 throws: item_throws(item),
+                db_model: item_db_model(item),
             };
             declarations.insert(name, info);
         }
@@ -1105,6 +1329,15 @@ impl ModuleLoader<'_> {
                         publish(&name, info, scope)?;
                     }
                 }
+            }
+        }
+
+        let mut exported_reachable_interfaces = reachable_interfaces.clone();
+        exported_reachable_interfaces.extend(import_interfaces.clone());
+        for info in exports.values() {
+            if info.interface_fields.is_some() {
+                self.export_reachable_interfaces
+                    .insert(info.target.clone(), exported_reachable_interfaces.clone());
             }
         }
 
@@ -1386,10 +1619,57 @@ fn protected_export_error(name: &str, source: &str, importer: &Path, scope: &Pat
     let folder = display_relative(scope, scope);
     let importing = display_relative(importer, scope);
     format!(
-        "error[E3300]: `{name}` is a protected export of `{source}` and cannot be imported from `{importing}`\n\
+        "error[E3308]: `{name}` is a protected export of `{source}` and cannot be imported from `{importing}`\n\
          note: `export protect` limits `{name}` to `{folder}` and its subfolders\n\
          help: drop `protect` from the declaration of `{name}`, or move `{importing}` into `{folder}`"
     )
+}
+
+fn is_http_route_plugin(ty: &Type) -> bool {
+    let Type::Function { params, ret } = ty else {
+        return false;
+    };
+    matches!(params.as_slice(), [Type::Named(name)] if name == "HttpRouter")
+        && matches!(ret.as_ref(), Type::Void)
+}
+
+fn collect_route_modules(directory: &Path, modules: &mut Vec<PathBuf>) -> Result<(), String> {
+    if !directory.exists() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(directory).map_err(|error| {
+        format!(
+            "error: could not read route directory `{}`: {error}",
+            directory.display()
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            format!(
+                "error: could not read an entry in route directory `{}`: {error}",
+                directory.display()
+            )
+        })?;
+        let file_type = entry.file_type().map_err(|error| {
+            format!(
+                "error: could not inspect `{}`: {error}",
+                entry.path().display()
+            )
+        })?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_route_modules(&path, modules)?;
+        } else if file_type.is_file()
+            && path.extension().is_some_and(|extension| extension == "tyr")
+            && !path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.ends_with(".test"))
+        {
+            modules.push(path);
+        }
+    }
+    Ok(())
 }
 
 fn ensure_tyrus_source(path: &Path) -> Result<(), String> {
@@ -1454,6 +1734,79 @@ fn item_interface_fields(
             )
         }
         Item::BehaviorInterfaceDecl { .. } => Some(Vec::new()),
+        _ => None,
+    }
+}
+
+fn register_implicit_timestamp_types(
+    program: &Program,
+    imported_models: &HashMap<String, DbModelMetadata>,
+    import_types: &mut HashMap<String, Type>,
+    import_interfaces: &mut HashMap<String, Vec<Field>>,
+    reachable_interfaces: &mut HashMap<String, Vec<Field>>,
+) {
+    let imported_timestamps = imported_models.values().any(|model| model.timestamps);
+    let local_timestamps = program.items.iter().any(|item| {
+        matches!(
+            item,
+            Item::InterfaceDecl {
+                db_model: Some(model),
+                ..
+            } if model.timestamps
+        )
+    });
+    if !imported_timestamps && !local_timestamps {
+        return;
+    }
+    let Some(instant) =
+        native_builtins("tyrus:temporal").and_then(|exports| exports.get("Instant"))
+    else {
+        return;
+    };
+    import_types
+        .entry("Instant".to_string())
+        .or_insert_with(|| instant.ty.clone());
+    if let Some(fields) = &instant.interface_fields {
+        import_interfaces
+            .entry("Instant".to_string())
+            .or_insert_with(|| fields.clone());
+        reachable_interfaces
+            .entry("Instant".to_string())
+            .or_insert_with(|| fields.clone());
+    }
+}
+
+fn register_implicit_db_error_fields(
+    program: &Program,
+    imported_models: &HashMap<String, DbModelMetadata>,
+    import_interfaces: &mut HashMap<String, Vec<Field>>,
+) {
+    let local_models = program.items.iter().any(|item| {
+        matches!(
+            item,
+            Item::InterfaceDecl {
+                db_model: Some(_),
+                ..
+            }
+        )
+    });
+    let imports_db_api = program.imports.iter().any(|import| {
+        import.source == "tyrus:db"
+            && import.specifiers.iter().any(|specifier| {
+                specifier.imported == "db" || is_namespace_specifier(&import.source, specifier)
+            })
+    });
+    if imported_models.is_empty() && !local_models && !imports_db_api {
+        return;
+    }
+    import_interfaces
+        .entry("DbError".to_string())
+        .or_insert_with(crate::db::db_error_fields);
+}
+
+fn item_db_model(item: &Item) -> Option<crate::ast::DbModelMetadata> {
+    match item {
+        Item::InterfaceDecl { db_model, .. } => db_model.clone(),
         _ => None,
     }
 }
@@ -1651,6 +2004,7 @@ impl Renamer {
                 mut type_params,
                 mut extends,
                 mut fields,
+                db_model,
                 from_type_alias,
                 span,
             } => {
@@ -1667,6 +2021,7 @@ impl Renamer {
                     type_params,
                     extends,
                     fields,
+                    db_model,
                     from_type_alias,
                     span,
                 }
@@ -2395,3 +2750,193 @@ impl Renamer {
 #[cfg(test)]
 #[path = "../../tests/unit/module_loader.rs"]
 mod tests;
+
+#[cfg(test)]
+mod implicit_id_tests {
+    use super::*;
+
+    #[test]
+    fn imported_models_make_inferred_db_error_fields_available() {
+        let model_program = crate::parser::Parser::from_source(
+            "@model(\"users\") export interface User { name: string; }",
+        )
+        .expect("model source should lex")
+        .parse_program()
+        .expect("model source should parse");
+        let Item::InterfaceDecl {
+            db_model: Some(model),
+            ..
+        } = &model_program.items[0]
+        else {
+            panic!("expected a database Model declaration");
+        };
+        let mut imported_models = HashMap::default();
+        imported_models.insert("User".to_string(), model.clone());
+        let consumer_program =
+            crate::parser::Parser::from_source("import { User } from \"#/models/users\";")
+                .expect("consumer source should lex")
+                .parse_program()
+                .expect("consumer source should parse");
+        let mut interfaces = HashMap::default();
+
+        register_implicit_db_error_fields(&consumer_program, &imported_models, &mut interfaces);
+
+        let fields = interfaces
+            .get("DbError")
+            .expect("DbError fields should be available");
+        assert!(fields.iter().any(|field| field.name == "code"));
+        assert!(fields.iter().any(|field| field.name == "message"));
+    }
+
+    #[test]
+    fn importing_db_registers_inferred_db_error_fields_without_model_imports() {
+        let program = crate::parser::Parser::from_source("import { db } from \"tyrus:db\";")
+            .expect("consumer source should lex")
+            .parse_program()
+            .expect("consumer source should parse");
+        let mut interfaces = HashMap::default();
+
+        register_implicit_db_error_fields(&program, &HashMap::default(), &mut interfaces);
+
+        let fields = interfaces
+            .get("DbError")
+            .expect("DbError fields should be available");
+        assert_eq!(fields.len(), 2);
+    }
+
+    #[test]
+    fn imported_models_make_implicit_instant_available_to_type_checking() {
+        let model_program = crate::parser::Parser::from_source(
+            "@model(\"users\") export interface User { name: string; }",
+        )
+        .expect("model source should lex")
+        .parse_program()
+        .expect("model source should parse");
+        let Item::InterfaceDecl {
+            db_model: Some(model),
+            ..
+        } = &model_program.items[0]
+        else {
+            panic!("expected a database Model declaration");
+        };
+        let mut imported_models = HashMap::default();
+        imported_models.insert("User".to_string(), model.clone());
+        let consumer_program = crate::parser::Parser::from_source("const ready = true;")
+            .expect("consumer source should lex")
+            .parse_program()
+            .expect("consumer source should parse");
+        let mut types = HashMap::default();
+        let mut interfaces = HashMap::default();
+        let mut reachable_interfaces = HashMap::default();
+
+        register_implicit_timestamp_types(
+            &consumer_program,
+            &imported_models,
+            &mut types,
+            &mut interfaces,
+            &mut reachable_interfaces,
+        );
+
+        assert_eq!(
+            types.get("Instant"),
+            Some(&Type::Named("Instant".to_string()))
+        );
+        assert!(interfaces.contains_key("Instant"));
+        assert!(reachable_interfaces.contains_key("Instant"));
+    }
+
+    #[test]
+    fn sqlite_models_receive_an_implicit_readonly_i64_id() {
+        let mut program = crate::parser::Parser::from_source(
+            "@model(\"users\") export interface User { name: string; }",
+        )
+        .expect("model source should lex")
+        .parse_program()
+        .expect("model source should parse");
+        crate::db::apply_backend_model_defaults(
+            &mut program,
+            Some(&crate::db::DatabaseBackend::Sqlite),
+        );
+
+        let Item::InterfaceDecl {
+            fields,
+            db_model: Some(model),
+            ..
+        } = &program.items[0]
+        else {
+            panic!("expected a database Model declaration");
+        };
+        let id = fields
+            .iter()
+            .find(|field| field.name == "id")
+            .expect("SQL backend should synthesize the id property");
+        assert_eq!(id.ty, Type::I64);
+        assert!(id.readonly);
+        let id_metadata = model
+            .fields
+            .iter()
+            .find(|field| field.field == "id")
+            .expect("SQL backend should synthesize ID metadata");
+        assert!(id_metadata.id);
+        assert_eq!(id_metadata.column, "id");
+    }
+
+    #[test]
+    fn server_sql_models_receive_the_default_implicit_i64_id() {
+        for backend in [
+            crate::db::DatabaseBackend::Mysql,
+            crate::db::DatabaseBackend::Postgresql,
+        ] {
+            let mut program = crate::parser::Parser::from_source(
+                "@model(\"users\") export interface User { name: string; }",
+            )
+            .expect("model source should lex")
+            .parse_program()
+            .expect("model source should parse");
+            crate::db::apply_backend_model_defaults(&mut program, Some(&backend));
+
+            let Item::InterfaceDecl {
+                fields,
+                db_model: Some(model),
+                ..
+            } = &program.items[0]
+            else {
+                panic!("expected a database Model declaration");
+            };
+            let id = fields
+                .iter()
+                .find(|field| field.name == "id")
+                .expect("server SQL backend should synthesize id");
+            assert_eq!(id.ty, Type::I64);
+            assert!(id.readonly);
+            let id_metadata = model
+                .fields
+                .iter()
+                .find(|field| field.field == "id")
+                .expect("server SQL backend should synthesize ID metadata");
+            assert!(id_metadata.id);
+            assert!(id_metadata.id_strategy.is_none());
+        }
+    }
+
+    #[test]
+    fn mongodb_model_results_include_an_implicit_readonly_object_id() {
+        let result = crate::db::mongo_model_result_type(&[Field {
+            name: "email".to_string(),
+            ty: Type::Str,
+            readonly: false,
+            optional: false,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        }]);
+        let Type::Object(fields) = result else {
+            panic!("MongoDB Model result should be an object type");
+        };
+        let id = fields
+            .iter()
+            .find(|field| field.name == "_id")
+            .expect("MongoDB Model result should include _id");
+        assert_eq!(id.ty, Type::Named("ObjectId".to_string()));
+        assert!(id.readonly);
+    }
+}

@@ -11,70 +11,78 @@ pub struct TyrusPromiseCapability {
     promise: *mut TyrusPromise,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_promise_with_resolvers() -> *mut TyrusPromiseCapability {
     Box::into_raw(Box::new(TyrusPromiseCapability {
         promise: tyrus_promise_pending(),
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_capability_promise(
     capability: *mut TyrusPromiseCapability,
 ) -> *mut TyrusPromise {
-    if capability.is_null() {
-        return std::ptr::null_mut();
+    unsafe {
+        if capability.is_null() {
+            return std::ptr::null_mut();
+        }
+        tyrus_promise_retain((*capability).promise)
     }
-    tyrus_promise_retain((*capability).promise)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_capability_resolve(
     capability: *mut TyrusPromiseCapability,
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
 ) -> i32 {
-    if capability.is_null() {
-        if !value.is_null() {
+    unsafe {
+        if capability.is_null() {
+            if !value.is_null() {
+                if let Some(drop_value) = drop_value {
+                    drop_value(value);
+                }
+            }
+            return 0;
+        }
+        let settled = tyrus_promise_fulfill((*capability).promise, value, drop_value);
+        if settled == 0 && !value.is_null() {
             if let Some(drop_value) = drop_value {
                 drop_value(value);
             }
         }
-        return 0;
+        settled
     }
-    let settled = tyrus_promise_fulfill((*capability).promise, value, drop_value);
-    if settled == 0 && !value.is_null() {
-        if let Some(drop_value) = drop_value {
-            drop_value(value);
-        }
-    }
-    settled
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_capability_reject(
     capability: *mut TyrusPromiseCapability,
     message: TyrusString,
 ) -> i32 {
-    if capability.is_null() {
-        return 0;
+    unsafe {
+        if capability.is_null() {
+            return 0;
+        }
+        tyrus_promise_reject_pending((*capability).promise, message)
     }
-    tyrus_promise_reject_pending((*capability).promise, message)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_capability_free(capability: *mut TyrusPromiseCapability) {
-    if capability.is_null() {
-        return;
+    unsafe {
+        if capability.is_null() {
+            return;
+        }
+        let capability = Box::from_raw(capability);
+        tyrus_promise_free(capability.promise);
     }
-    let capability = Box::from_raw(capability);
-    tyrus_promise_free(capability.promise);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{tyrus_promise_free, tyrus_promise_state, TYRUS_PROMISE_FULFILLED};
+    use crate::{TYRUS_PROMISE_FULFILLED, tyrus_promise_free, tyrus_promise_state};
 
     #[test]
     fn capability_settles_once_and_keeps_the_promise_alive() {

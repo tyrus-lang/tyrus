@@ -1,7 +1,7 @@
 use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type, ValidatorDecorator};
 use crate::collections::HashMap;
 use crate::http_body::{BYTES_BODY, MULTIPART_BODY, STREAM_BODY, TEXT_BODY};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 pub struct SchemaTables<'a> {
@@ -12,6 +12,7 @@ pub struct SchemaTables<'a> {
 pub struct RouteDescription<'a> {
     pub method: &'a str,
     pub path: &'a str,
+    pub tags: Vec<String>,
     pub request: Vec<(&'a str, &'a str)>,
     pub responses: Vec<(u16, Type)>,
 }
@@ -92,6 +93,9 @@ impl Describer<'_> {
     }
 
     fn named(&mut self, name: &str) -> Value {
+        if name == "Instant" {
+            return json!({ "type": "string", "format": "date-time" });
+        }
         let public = crate::module_loader::original_global_name(name).to_string();
         let reference = json!({ "$ref": format!("#/components/schemas/{public}") });
         if self.components.contains_key(&public) {
@@ -546,6 +550,9 @@ pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String
         responses.insert("default".to_string(), json!({ "description": "Response" }));
     }
     operation.insert("responses".to_string(), Value::Object(responses));
+    if !route.tags.is_empty() {
+        operation.insert("tags".to_string(), json!(route.tags));
+    }
 
     json!({
         "path": openapi_path(route.path),
@@ -694,6 +701,7 @@ mod tests {
             &RouteDescription {
                 method: "post",
                 path: "/upload",
+                tags: Vec::new(),
                 request: vec![("body", MULTIPART_BODY)],
                 responses: vec![(204, Type::Void)],
             },
@@ -772,6 +780,7 @@ mod tests {
             &RouteDescription {
                 method: "get",
                 path: "/users/:id",
+                tags: Vec::new(),
                 request: vec![("params", "UserParams"), ("query", "UserQuery")],
                 responses: vec![
                     (200, Type::Named("UserResponse".to_string())),
@@ -826,6 +835,7 @@ mod tests {
                 &RouteDescription {
                     method: "post",
                     path: "/upload",
+                    tags: Vec::new(),
                     request: vec![("body", schema)],
                     responses: vec![(204, Type::Void)],
                 },
@@ -833,18 +843,60 @@ mod tests {
             );
             serde_json::from_str(&fragment).unwrap()
         };
-        assert!(describe(BYTES_BODY)["operation"]["requestBody"]["content"]
-            .get("application/octet-stream")
-            .is_some());
+        assert!(
+            describe(BYTES_BODY)["operation"]["requestBody"]["content"]
+                .get("application/octet-stream")
+                .is_some()
+        );
         assert!(
             describe(MULTIPART_BODY)["operation"]["requestBody"]["content"]
                 .get("multipart/form-data")
                 .is_some()
         );
         let no_content = describe(TEXT_BODY);
-        assert!(no_content["operation"]["responses"]["204"]
-            .get("content")
-            .is_none());
+        assert!(
+            no_content["operation"]["responses"]["204"]
+                .get("content")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn error_response_documents_its_required_code_field() {
+        let mut interfaces = HashMap::default();
+        interfaces.insert(
+            "ApiError".to_string(),
+            vec![
+                field("code", Type::Str, false),
+                field("message", Type::Str, false),
+            ],
+        );
+        let enums = HashMap::default();
+        let fragment = route_fragment(
+            &RouteDescription {
+                method: "get",
+                path: "/users/:id",
+                tags: Vec::new(),
+                request: Vec::new(),
+                responses: vec![(404, Type::Named("ApiError".to_string()))],
+            },
+            &SchemaTables {
+                interfaces: &interfaces,
+                enums: &enums,
+            },
+        );
+        let value: Value = serde_json::from_str(&fragment).unwrap();
+        let schema =
+            &value["operation"]["responses"]["404"]["content"]["application/json"]["schema"];
+        assert_eq!(schema["$ref"], "#/components/schemas/ApiError");
+        assert_eq!(
+            value["schemas"]["ApiError"]["properties"]["code"]["type"],
+            "string"
+        );
+        assert_eq!(
+            value["schemas"]["ApiError"]["required"],
+            json!(["code", "message"])
+        );
     }
 
     #[test]
@@ -870,6 +922,7 @@ mod tests {
             &RouteDescription {
                 method: "get",
                 path: "/list",
+                tags: Vec::new(),
                 request: Vec::new(),
                 responses: vec![(200, Type::Named("Node".to_string()))],
             },
@@ -899,6 +952,7 @@ mod tests {
             &RouteDescription {
                 method: "get",
                 path: "/users",
+                tags: Vec::new(),
                 request: Vec::new(),
                 responses: vec![(
                     200,
@@ -993,6 +1047,7 @@ mod tests {
             &RouteDescription {
                 method: "post",
                 path: "/users",
+                tags: Vec::new(),
                 request: vec![("body", "CreateUser")],
                 responses: vec![(201, Type::Void)],
             },

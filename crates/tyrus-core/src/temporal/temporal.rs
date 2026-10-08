@@ -23,6 +23,7 @@ fn temporal_function(target: &str, params: Vec<Type>, ret: Type, throws: bool) -
         } else {
             Vec::new()
         },
+        db_model: None,
     }
 }
 
@@ -66,10 +67,12 @@ mod tests {
         assert!(names.len() > 500);
         assert_eq!(timezone.members.len(), names.len());
         assert_eq!(timezone.members[0].0, "Africa_Abidjan");
-        assert!(timezone
-            .members
-            .iter()
-            .any(|(name, _)| name == "Europe_Paris"));
+        assert!(
+            timezone
+                .members
+                .iter()
+                .any(|(name, _)| name == "Europe_Paris")
+        );
     }
 
     #[test]
@@ -79,14 +82,18 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), timezone.members.len());
-        assert!(timezone
-            .members
-            .iter()
-            .any(|(name, _)| name == "Etc_GMT_Plus_1"));
-        assert!(timezone
-            .members
-            .iter()
-            .any(|(name, _)| name == "Etc_GMT_Minus_1"));
+        assert!(
+            timezone
+                .members
+                .iter()
+                .any(|(name, _)| name == "Etc_GMT_Plus_1")
+        );
+        assert!(
+            timezone
+                .members
+                .iter()
+                .any(|(name, _)| name == "Etc_GMT_Minus_1")
+        );
     }
 
     #[test]

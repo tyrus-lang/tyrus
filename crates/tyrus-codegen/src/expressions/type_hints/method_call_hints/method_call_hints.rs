@@ -16,6 +16,69 @@ impl Codegen<'_> {
                 args,
                 ..
             } => {
+                if method == "findOne" {
+                    if let ExprKind::Ident(model_name) = object.kind() {
+                        let model_name = self
+                            .db_models
+                            .contains_key(model_name)
+                            .then_some(model_name.as_str())
+                            .or_else(|| {
+                                self.db_models
+                                    .keys()
+                                    .find(|name| name.ends_with(&format!("_{model_name}")))
+                                    .map(String::as_str)
+                            });
+                        if let Some(model_name) = model_name {
+                            return self
+                                .db_find_one_result_type(&[Type::Named(model_name.to_string())]);
+                        }
+                    }
+                }
+                if method == "count" {
+                    if let ExprKind::Ident(model_name) = object.kind() {
+                        let model_exists = self.db_models.contains_key(model_name)
+                            || self
+                                .db_models
+                                .keys()
+                                .any(|name| name.ends_with(&format!("_{model_name}")));
+                        if model_exists {
+                            return Some(self.db_count_result_type());
+                        }
+                    }
+                }
+                if method != "count"
+                    && tyrus_core::db::model_method_target(method).is_some()
+                    && matches!(object.kind(), ExprKind::Ident(name) if self.db_models.contains_key(name))
+                {
+                    let ExprKind::Ident(model_name) = object.kind() else {
+                        return None;
+                    };
+                    return Some(Type::Result {
+                        success: Box::new(
+                            tyrus_core::db::model_mutation_result_type(method, model_name)
+                                .unwrap_or(Type::Void),
+                        ),
+                        error: Box::new(Type::Named("DbError".to_string())),
+                    });
+                }
+                if method == "findMany" {
+                    if let ExprKind::Ident(model_name) = object.kind() {
+                        let model_name = self
+                            .db_models
+                            .contains_key(model_name)
+                            .then_some(model_name.as_str())
+                            .or_else(|| {
+                                self.db_models
+                                    .keys()
+                                    .find(|name| name.ends_with(&format!("_{model_name}")))
+                                    .map(String::as_str)
+                            });
+                        if let Some(model_name) = model_name {
+                            return self
+                                .db_find_many_result_type(&[Type::Named(model_name.to_string())]);
+                        }
+                    }
+                }
                 if method == "fromArray" {
                     if let ExprKind::Ident(type_name) = object.kind() {
                         let element = args
@@ -592,14 +655,17 @@ impl Codegen<'_> {
                     }
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "HttpRouter")
-                    && method == "start"
+                    && method == "listen"
                 {
-                    return Some(Type::Named("HttpServer".to_string()));
+                    return Some(Type::Result {
+                        success: Box::new(Type::Named("HttpServer".to_string())),
+                        error: Box::new(Type::Named("HttpError".to_string())),
+                    });
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "HttpServer")
                 {
                     return match method.as_str() {
-                        "close" | "closed" => Some(Type::Apply {
+                        "close" => Some(Type::Apply {
                             name: "Promise".to_string(),
                             args: vec![Type::Void],
                         }),

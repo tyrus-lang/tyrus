@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use tyrus_core::lexer::{lex_spanned, Token};
+use tyrus_core::lexer::{Token, lex_spanned};
 
 pub struct Transform {
     pub source: String,
@@ -378,12 +378,16 @@ mod tests {
             "interface Point { x: i32; y: i32; }",
             "function sum(x: i32, y: i32): i32 { return x + y; }",
         ]);
-        assert!(result
-            .source
-            .contains("interface Point { x: i32; y: i32; }"));
-        assert!(result
-            .source
-            .contains("function sum(x: i32, y: i32): i32 { return x + y; }"));
+        assert!(
+            result
+                .source
+                .contains("interface Point { x: i32; y: i32; }")
+        );
+        assert!(
+            result
+                .source
+                .contains("function sum(x: i32, y: i32): i32 { return x + y; }")
+        );
     }
 
     #[test]

@@ -43,57 +43,61 @@ fn ip_address_value(address: IpAddr) -> Option<IpAddress> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_parse_ip_address(input: TyrusString) -> *mut c_char {
-    if input.is_null() {
-        return std::ptr::null_mut();
+    unsafe {
+        if input.is_null() {
+            return std::ptr::null_mut();
+        }
+        let input = input.as_str();
+        let Ok(address) = input.parse::<IpAddr>() else {
+            return std::ptr::null_mut();
+        };
+        let Some(value) = ip_address_value(address) else {
+            return std::ptr::null_mut();
+        };
+        let bytes = std::slice::from_raw_parts(
+            (&value as *const IpAddress).cast::<u8>(),
+            std::mem::size_of::<IpAddress>(),
+        );
+        let result = box_bytes(bytes);
+        if result.is_null() {
+            value.address.release();
+            value.family.release();
+        }
+        result
     }
-    let input = input.as_str();
-    let Ok(address) = input.parse::<IpAddr>() else {
-        return std::ptr::null_mut();
-    };
-    let Some(value) = ip_address_value(address) else {
-        return std::ptr::null_mut();
-    };
-    let bytes = std::slice::from_raw_parts(
-        (&value as *const IpAddress).cast::<u8>(),
-        std::mem::size_of::<IpAddress>(),
-    );
-    let result = box_bytes(bytes);
-    if result.is_null() {
-        value.address.release();
-        value.family.release();
-    }
-    result
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_parse_socket_address(input: TyrusString) -> *mut c_char {
-    if input.is_null() {
-        return std::ptr::null_mut();
+    unsafe {
+        if input.is_null() {
+            return std::ptr::null_mut();
+        }
+        let input = input.as_str();
+        let Ok(address) = input.parse::<SocketAddr>() else {
+            return std::ptr::null_mut();
+        };
+        let Some(ip) = ip_address_value(address.ip()) else {
+            return std::ptr::null_mut();
+        };
+        let value = SocketAddress {
+            ip,
+            port: address.port(),
+        };
+        let bytes = std::slice::from_raw_parts(
+            (&value as *const SocketAddress).cast::<u8>(),
+            std::mem::size_of::<SocketAddress>(),
+        );
+        let result = box_bytes(bytes);
+        if result.is_null() {
+            let ip = value.ip;
+            ip.address.release();
+            ip.family.release();
+        }
+        result
     }
-    let input = input.as_str();
-    let Ok(address) = input.parse::<SocketAddr>() else {
-        return std::ptr::null_mut();
-    };
-    let Some(ip) = ip_address_value(address.ip()) else {
-        return std::ptr::null_mut();
-    };
-    let value = SocketAddress {
-        ip,
-        port: address.port(),
-    };
-    let bytes = std::slice::from_raw_parts(
-        (&value as *const SocketAddress).cast::<u8>(),
-        std::mem::size_of::<SocketAddress>(),
-    );
-    let result = box_bytes(bytes);
-    if result.is_null() {
-        let ip = value.ip;
-        ip.address.release();
-        ip.family.release();
-    }
-    result
 }
 
 #[cfg(test)]
@@ -144,9 +148,11 @@ mod tests {
                 libc::free(result.cast());
             }
         }
-        assert!(unsafe {
-            super::tyrus_net_parse_socket_address(TyrusString::literal("2001:db8::1:443"))
-        }
-        .is_null());
+        assert!(
+            unsafe {
+                super::tyrus_net_parse_socket_address(TyrusString::literal("2001:db8::1:443"))
+            }
+            .is_null()
+        );
     }
 }

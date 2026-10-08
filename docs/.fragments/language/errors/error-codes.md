@@ -221,8 +221,16 @@
 | `E3297` | `is` on an `Error` that did not come from a `catch` | Type checking |
 | `E3298` | Throwing function passed where its type does not declare the effect | Type checking |
 | `E3299` | Synchronous error skips a `finally` that awaits | Control flow |
-| `E3300` | Protected export outside its folder | Modules |
-| `E3301` | `protect` combined with a default export | Parse |
-| `E3302` | `protect` applied to a re-export | Parse |
-| `E3303` | Unsupported archive extension | Validation |
-| `E3304` | Invalid compression level | Validation |
+| `E3300` | Invalid database call arguments | Type checking |
+| `E3301` | Database schema snapshot unavailable | Modules |
+| `E3302` | Invalid SQL statement | Validation |
+| `E3303` | Invalid database result type | Type checking |
+| `E3304` | Invalid ORM model mapping | Validation |
+| `E3305` | Database parameter limit exceeded | Validation |
+| `E3306` | SQL query is not supported by the configured backend | Modules |
+| `E3307` | Relation include is not supported by the configured backend | Modules |
+| `E3308` | Protected export outside its folder | Modules |
+| `E3309` | `protect` combined with a default export | Parse |
+| `E3310` | `protect` applied to a re-export | Parse |
+| `E3311` | Unsupported archive extension | Validation |
+| `E3312` | Invalid compression level | Validation |

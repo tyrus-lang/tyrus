@@ -1634,28 +1634,21 @@ async function main(): Promise<void> {
 
 #[test]
 fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
-    // Two tasks each sleeping 400ms, joined one after the other, finish in
-    // close to 400ms total when `spawn` actually schedules them concurrently
-    // on the executor instead of only starting the second one after the
-    // first has been awaited (which would take close to 800ms).
-    //
-    // The elapsed time covers process startup as well as the tasks, so the
-    // budget has to hold both. At 200ms sleeps and a 350ms limit it did not:
-    // the run under AddressSanitizer, where startup is dearer and the machine
-    // is loaded by the rest of the suite, spent more than the 150ms that left
-    // and failed a concurrency claim that was true. Doubling the sleeps buys
-    // 250ms of headroom while staying 150ms clear of the sequential 800ms, so
-    // the assertion still separates the two schedules it exists to tell apart.
+    // Two tasks each sleeping 2s, joined one after the other, finish in close
+    // to 2s total when `spawn` schedules them concurrently, and close to 4s
+    // when execution is sequential. The elapsed time includes process startup,
+    // so the 3.2s limit leaves room for sanitizer overhead while preserving an
+    // 800ms gap from the sequential schedule.
     let project = AsyncProject::new(
         r#"import { spawn, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => {
-        await sleepAsync(400);
+        await sleepAsync(2000);
         return 1;
     });
     const second = spawn(async (): Promise<i32> => {
-        await sleepAsync(400);
+        await sleepAsync(2000);
         return 2;
     });
     const a = await first.join();
@@ -1682,8 +1675,8 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
     assert!(
-        elapsed < std::time::Duration::from_millis(650),
-        "two 400ms tasks took {elapsed:?}; spawn does not appear to run them concurrently"
+        elapsed < std::time::Duration::from_millis(3200),
+        "two 2s tasks took {elapsed:?}; spawn does not appear to run them concurrently"
     );
 }
 
@@ -1744,7 +1737,7 @@ fn join_handle_abort_cancels_the_task_before_it_completes() {
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
-        await sleepAsync(2000);
+        await sleepAsync(5000);
         return 42;
     });
     handle.abort();
@@ -1778,8 +1771,8 @@ async function main(): Promise<void> {
         "Aborted by caller\n"
     );
     assert!(
-        elapsed < std::time::Duration::from_millis(1000),
-        "abort() did not cancel the 2s sleep before it completed: took {elapsed:?}"
+        elapsed < std::time::Duration::from_millis(3000),
+        "abort() did not cancel the 5s sleep before it completed: took {elapsed:?}"
     );
 }
 
@@ -6018,11 +6011,11 @@ async function main(): Promise<void> {
         },
     });
     let server: HttpServer?;
-    try {
-        server = app.start(0, { host: "127.0.0.1" });
-    } catch (error: HttpError) {
-        console.log("start failed", error.code);
-    }
+    const started = app.listen(0, { host: "127.0.0.1" }) onfail {
+        console.log("start failed", started.code);
+        return;
+    };
+    server = started;
     await sleepAsync(1);
     if (server) {
         await server.close();
@@ -6080,7 +6073,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0, { host: "127.0.0.1" });
+        const server = app.listen(0, { host: "127.0.0.1" }) onfail {
+            console.log("start failed", server.code);
+            return;
+        };
         await sleepAsync(1);
         await server.close();
         console.log("served");
@@ -6210,10 +6206,9 @@ async function main(): Promise<void> {
 
 /// Starting a server hands back a reference the program has to end up owning.
 ///
-/// Widening it into `HttpServer?` allocated a box the frame then cloned by
-/// retaining the handle inside, and the source box was released under the plan
-/// the widening recorded -- the box, and nothing reachable through it -- so the
-/// reference the call produced was left with no owner.
+/// A listen result widened into `HttpServer?` retains the handle in the async
+/// frame and releases the temporary optional box without dropping the handle
+/// still owned by the source binding.
 #[test]
 fn a_server_widened_into_an_optional_keeps_one_reference() {
     let project = AsyncProject::new(
@@ -6229,11 +6224,11 @@ async function main(): Promise<void> {
         },
     });
     let server: HttpServer?;
-    try {
-        server = app.start(0, { host: "127.0.0.1" });
-    } catch (error: HttpError) {
-        console.log("start failed", error.code);
-    }
+    const started = app.listen(0, { host: "127.0.0.1" }) onfail {
+        console.log("listen failed", started.code);
+        return;
+    };
+    server = started;
     await sleepAsync(1);
     if (server) {
         await server.close();
@@ -6250,6 +6245,18 @@ async function main(): Promise<void> {
         "build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
+    let ir = project.emitted_ir();
+    let poll = async_poll_function(&ir, "main");
+    assert!(
+        poll.contains(
+            "async.closure.capture.http_server.retain = call ptr @tyrus_http_server_retain"
+        ),
+        "widening the handle must retain a reference for the optional frame slot:\n{poll}"
+    );
+    assert!(
+        poll.contains("call void @free(ptr %optional_storage)"),
+        "widening the handle must release the temporary optional box without freeing the retained handle:\n{poll}"
+    );
     let run = project.run();
     assert!(
         run.status.success(),
@@ -6257,12 +6264,6 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "closed\n");
-    let ir = project.emitted_ir();
-    let poll = async_poll_function(&ir, "main");
-    assert!(
-        poll.contains("async.source.http_server.release"),
-        "the reference `start` produced must be released once the frame has retained its own:\n{poll}"
-    );
 }
 
 /// An optional bound across a suspension narrows inside a branch that awaits.

@@ -76,6 +76,7 @@ struct HttpRouteSchema {
 struct HttpRouteContract {
     request_schemas: Vec<HttpRouteSchema>,
     responses: Vec<(u16, Type)>,
+    tags: Vec<String>,
 }
 
 impl HttpRouteContract {
@@ -286,7 +287,6 @@ impl<'ctx> Codegen<'ctx> {
         let server = self.emit_expr(object)?.into_pointer_value();
         let symbol = match method {
             "close" => "tyrus_http_server_close",
-            "closed" => "tyrus_http_server_closed",
             "port" => "tyrus_http_server_port",
             _ => return Err(format!("error: unsupported HttpServer method `{method}`")),
         };
@@ -839,7 +839,9 @@ impl<'ctx> Codegen<'ctx> {
             let (_status, schema) = self
                 .http_reply_send_contract(object)
                 .ok_or_else(|| "error: cannot infer HttpReply response schema".to_string())?;
-            if schema == "TextBody" {
+            let schema = self.http_response_schema_for_value(schema, value);
+            if matches!(transparent_codegen_type(&schema), Type::Named(name) if name == "TextBody")
+            {
                 let text = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
                 // The response outlives the handler and releases this body
                 // itself, so it needs a reference of its own. Without one, a
@@ -861,14 +863,16 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_http_reply_body(reply, shared, "text/plain; charset=utf-8")?;
                 return Ok(self.context.i32_type().const_zero().into());
             }
-            if schema == "BytesBody" {
+            if matches!(transparent_codegen_type(&schema), Type::Named(name) if name == "BytesBody")
+            {
                 let bytes = self
                     .emit_expr_as(value, &Type::Array(Box::new(Type::U8)))?
                     .into_struct_value();
                 self.emit_http_reply_bytes_body(reply, bytes)?;
                 return Ok(self.context.i32_type().const_zero().into());
             }
-            if schema == "StreamBody" {
+            if matches!(transparent_codegen_type(&schema), Type::Named(name) if name == "StreamBody")
+            {
                 let stream = self
                     .emit_expr_as(
                         value,
@@ -881,27 +885,38 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_http_reply_stream_body(reply, stream)?;
                 return Ok(self.context.i32_type().const_zero().into());
             }
-            let response = self
-                .emit_expr_as(value, &Type::Named(schema.clone()))?
-                .into_struct_value();
-            let validator = self.ensure_named_object_validation_predicate_function(&schema)?;
-            let valid = self
-                .builder
-                .build_call(validator, &[response.into()], "http.reply.response.valid")
-                .map_err(|error| error.to_string())?
-                .try_as_basic_value()
-                .basic()
-                .ok_or_else(|| {
-                    "internal: HTTP response validator did not return a value".to_string()
-                })?
-                .into_int_value();
-            self.emit_http_response_error_if_invalid(
-                valid,
-                reply,
-                500,
-                "the response body does not satisfy the declared schema",
-            );
-            self.emit_http_schema_response_json(&schema, response)?
+            let response = self.emit_expr_as(value, &schema)?;
+            match transparent_codegen_type(&schema) {
+                Type::Named(name) => {
+                    let response = response.into_struct_value();
+                    let validator = self.ensure_named_object_validation_predicate_function(name)?;
+                    let valid = self
+                        .builder
+                        .build_call(validator, &[response.into()], "http.reply.response.valid")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| {
+                            "internal: HTTP response validator did not return a value".to_string()
+                        })?
+                        .into_int_value();
+                    self.emit_http_response_error_if_invalid(
+                        valid,
+                        reply,
+                        500,
+                        "the response body does not satisfy the declared schema",
+                    );
+                    self.emit_http_schema_response_json(name, response)?
+                }
+                Type::Array(element) => {
+                    self.emit_automatic_json_array_encode(response.into_struct_value(), element)?
+                }
+                Type::Object(_) => {
+                    self.emit_automatic_json_encode(response.into_struct_value(), &schema, false)?
+                }
+                Type::Union(_) => self.emit_automatic_json_value_encode(response, &schema)?,
+                _ => self.emit_automatic_json_value_encode(response, &schema)?,
+            }
         } else {
             self.const_string_abi("", "http.reply.empty.body")
                 .into_struct_value()
@@ -1139,7 +1154,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(reply)
     }
 
-    fn http_reply_send_contract(&self, object: &Expr) -> Option<(u16, String)> {
+    fn http_reply_send_contract(&self, object: &Expr) -> Option<(u16, Type)> {
         match self.expr_type_hint(object)? {
             Type::Apply { name, args } if name == "__HttpReplyStatus" && args.len() == 2 => {
                 let Type::Lit(status) = args.first()? else {
@@ -1153,19 +1168,110 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {
                 match args.first()? {
-                    schema @ (Type::Named(_) | Type::Union(_)) => {
-                        http_response_schema_name(schema, 200).map(|schema| (200, schema))
-                    }
                     Type::Object(fields) if fields.len() == 1 => {
                         let status = fields[0].name.parse().ok()?;
                         http_response_schema_name(&fields[0].ty, status)
                             .map(|schema| (status, schema))
                     }
-                    _ => None,
+                    schema => http_response_schema_name(schema, 200).map(|schema| (200, schema)),
                 }
             }
             _ => None,
         }
+    }
+
+    fn http_response_schema_for_value(&self, schema: Type, value: &Expr) -> Type {
+        let Type::Union(variants) = transparent_codegen_type(&schema) else {
+            return schema;
+        };
+        if let Some(value_type) = self.expr_type_hint(value) {
+            let matching = variants
+                .iter()
+                .filter(|variant| self.types_assignable(&value_type, variant))
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Some(variant) = self.unambiguous_response_variant(&matching) {
+                return variant;
+            }
+        }
+        match value.kind() {
+            ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat { .. } => variants
+                .iter()
+                .find(|variant| matches!(transparent_codegen_type(variant), Type::Array(_)))
+                .cloned()
+                .unwrap_or(schema),
+            ExprKind::ObjectLit(fields) => {
+                let keys = fields
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>();
+                let matching = variants
+                    .iter()
+                    .filter(|variant| {
+                        let Some(fields) = self.declared_fields_with_index(variant) else {
+                            return false;
+                        };
+                        keys.iter()
+                            .all(|key| fields.iter().any(|(_, field)| field.name == *key))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if let Some(variant) = self.unambiguous_response_variant(&matching) {
+                    variant
+                } else {
+                    schema
+                }
+            }
+            ExprKind::StrLit(_) => variants
+                .iter()
+                .find(|variant| matches!(transparent_codegen_type(variant), Type::Str))
+                .cloned()
+                .unwrap_or(schema),
+            ExprKind::BoolLit(_) => variants
+                .iter()
+                .find(|variant| matches!(transparent_codegen_type(variant), Type::Bool))
+                .cloned()
+                .unwrap_or(schema),
+            _ => schema,
+        }
+    }
+
+    fn unambiguous_response_variant(&self, variants: &[Type]) -> Option<Type> {
+        let first = variants.first()?;
+        variants
+            .iter()
+            .skip(1)
+            .all(|variant| self.response_variants_have_same_shape(first, variant))
+            .then(|| first.clone())
+    }
+
+    fn response_variants_have_same_shape(&self, left: &Type, right: &Type) -> bool {
+        let (Some(left_fields), Some(right_fields)) =
+            (self.declared_fields(left), self.declared_fields(right))
+        else {
+            return false;
+        };
+        left_fields.len() == right_fields.len()
+            && left_fields.iter().all(|left_field| {
+                right_fields
+                    .iter()
+                    .find(|right_field| right_field.name == left_field.name)
+                    .is_some_and(|right_field| {
+                        left_field.ty == right_field.ty
+                            && left_field.readonly == right_field.readonly
+                            && left_field.optional == right_field.optional
+                            && left_field.decorators.len() == right_field.decorators.len()
+                            && left_field
+                                .decorators
+                                .iter()
+                                .zip(&right_field.decorators)
+                                .all(|(left, right)| {
+                                    left.name == right.name
+                                        && left.display_name == right.display_name
+                                        && left.args == right.args
+                                })
+                    })
+            })
     }
 
     fn http_reply_send_status(&self, object: &Expr) -> Option<u16> {
@@ -2030,20 +2136,30 @@ fn http_invalid_channel_message(channel: &str) -> String {
     format!("Invalid request {channel}")
 }
 
-fn http_response_schema_name(schema: &Type, status: u16) -> Option<String> {
+fn http_response_schema_name(schema: &Type, status: u16) -> Option<Type> {
     match transparent_codegen_type(schema) {
-        Type::Named(name) => Some(name.clone()),
-        Type::Union(members) => {
-            let mut names =
-                members
-                    .iter()
-                    .filter_map(|member| match transparent_codegen_type(member) {
-                        Type::Named(name) => Some(name),
-                        _ => None,
-                    });
+        Type::Object(fields) => fields
+            .iter()
+            .find(|field| field.name == status.to_string())
+            .map(|field| field.ty.clone()),
+        Type::Union(_) => {
             let _ = status;
-            names.next().cloned()
+            Some(schema.clone())
         }
+        Type::Named(_)
+        | Type::Array(_)
+        | Type::Str
+        | Type::Bool
+        | Type::F32
+        | Type::F64
+        | Type::Decimal
+        | Type::I32
+        | Type::I64
+        | Type::Isize
+        | Type::U32
+        | Type::U64
+        | Type::Usize
+        | Type::Void => Some(schema.clone()),
         _ => None,
     }
 }

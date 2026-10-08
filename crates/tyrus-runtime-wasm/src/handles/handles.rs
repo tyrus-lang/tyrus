@@ -75,6 +75,10 @@ pub struct HttpRouter {
     _opaque: [u8; 0],
 }
 
+pub struct TyrusHttpServer {
+    _opaque: [u8; 0],
+}
+
 #[repr(C)]
 pub struct HttpRequest {
     pub method: *const c_char,

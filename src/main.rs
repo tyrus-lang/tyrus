@@ -9,6 +9,7 @@ use tyrus_core::{diagnostics, env as tyrus_env, module_loader, project};
 
 #[path = "compile/compile.rs"]
 mod compile;
+mod db;
 #[path = "repl/repl.rs"]
 mod repl;
 #[path = "repl_transform/repl_transform.rs"]
@@ -23,11 +24,21 @@ fn usage() -> ! {
         r#"tyrus, TypeScript syntax, Rust semantics
 
 Usage:
-  tyrus new [name] [--target script|cli|api]
+  tyrus new [name] [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus info                Show project metadata
-   tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
+  tyrus db introspect       Create or refresh the SQLite schema snapshot
+  tyrus db check            Compare the SQLite schema with its snapshot
+  tyrus db diff             Show Model, snapshot, and database differences
+  tyrus db explain-sql [SQL] Normalize SQL and show inferred parameter types
+  tyrus db migrate create <name>  Create a numbered SQL migration file for the configured backend
+  tyrus db migrate generate <name> Generate a SQLite or initial PostgreSQL/MySQL migration from @model declarations
+  tyrus db migrate status         Show applied and pending SQLite migrations
+  tyrus db migrate apply          Apply pending SQLite migrations atomically
+  tyrus db seed status [name]     Show applied and pending Tyrus seeds
+  tyrus db apply <name.tyr>       Run one Tyrus seed from db/seeds/
+  tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
                [--pgo-generate | --pgo-use]
                             Compile the project in the current directory
                             --sandbox skips env loading (for playground use)
@@ -74,8 +85,24 @@ fn main() {
                 .windows(2)
                 .find(|w| w[0] == "--target")
                 .map(|w| w[1].clone());
-            let name_arg = args.get(2).filter(|arg| !arg.starts_with('-')).cloned();
-            cmd_new(name_arg.as_deref(), target_arg.as_deref());
+            let database_arg = args
+                .windows(2)
+                .find(|w| w[0] == "--database")
+                .map(|w| w[1].clone());
+            let name_arg = args.iter().enumerate().skip(2).find_map(|(index, arg)| {
+                if arg.starts_with('-')
+                    || index > 2 && matches!(args[index - 1].as_str(), "--target" | "--database")
+                {
+                    None
+                } else {
+                    Some(arg.clone())
+                }
+            });
+            cmd_new(
+                name_arg.as_deref(),
+                target_arg.as_deref(),
+                database_arg.as_deref(),
+            );
         }
         Some("build") => {
             let dir = env::current_dir().unwrap();
@@ -111,6 +138,10 @@ fn main() {
         Some("test") => {
             let dir = env::current_dir().unwrap();
             cmd_test(&dir, &args[2..]);
+        }
+        Some("db") => {
+            let dir = env::current_dir().unwrap();
+            db::run(&dir, &args[2..]);
         }
         Some("info") => {
             let dir = env::current_dir().unwrap();
@@ -289,6 +320,56 @@ enum Target {
     Api,
 }
 
+#[derive(Clone, Copy)]
+enum NewDatabase {
+    None,
+    Sqlite,
+    Postgresql,
+    Mysql,
+    Mongodb,
+}
+
+impl NewDatabase {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "none" => Some(Self::None),
+            "sqlite" => Some(Self::Sqlite),
+            "postgresql" => Some(Self::Postgresql),
+            "mysql" => Some(Self::Mysql),
+            "mongodb" => Some(Self::Mongodb),
+            _ => None,
+        }
+    }
+
+    fn connection_backend(self) -> Option<&'static str> {
+        match self {
+            Self::Postgresql => Some("postgresql"),
+            Self::Mysql => Some("mysql"),
+            Self::Mongodb => Some("mongodb"),
+            Self::None | Self::Sqlite => None,
+        }
+    }
+
+    fn project_config(self) -> Option<serde_json::Value> {
+        match self {
+            Self::None => None,
+            Self::Sqlite => Some(serde_json::json!({
+                "backend": "sqlite",
+                "path": "./data/app.db",
+                "sqlite": {
+                    "journalMode": "wal",
+                    "synchronous": "full",
+                    "busyTimeoutMs": 5000
+                }
+            })),
+            Self::Postgresql | Self::Mysql | Self::Mongodb => Some(serde_json::json!({
+                "backend": self.connection_backend().unwrap(),
+                "connectionEnv": "DATABASE_URL"
+            })),
+        }
+    }
+}
+
 impl Target {
     fn as_str(self) -> &'static str {
         match self {
@@ -334,7 +415,9 @@ fn resolve_project_name(name_arg: Option<&str>) -> String {
         return name.to_string();
     }
     if !std::io::stdin().is_terminal() {
-        eprintln!("error: missing project name\nUsage: tyrus new <name> [--target script|cli|api]");
+        eprintln!(
+            "error: missing project name\nUsage: tyrus new <name> [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]"
+        );
         process::exit(1);
     }
     inquire::Text::new("Project name?")
@@ -372,10 +455,37 @@ fn resolve_target(target_arg: Option<&str>) -> Target {
     Target::parse(choice).unwrap_or(Target::Script)
 }
 
-fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
+fn resolve_new_database(target: Target, database_arg: Option<&str>) -> NewDatabase {
+    if let Some(value) = database_arg {
+        return NewDatabase::parse(value).unwrap_or_else(|| {
+            eprintln!("error: unknown database `{value}` (expected none, sqlite, postgresql, mysql or mongodb)");
+            process::exit(1);
+        });
+    }
+    if !matches!(target, Target::Api) || !std::io::stdin().is_terminal() {
+        return NewDatabase::None;
+    }
+    match inquire::Select::new(
+        "Database?",
+        vec!["none", "sqlite", "postgresql", "mysql", "mongodb"],
+    )
+    .with_starting_cursor(0)
+    .with_help_message("Choose a backend now, or add database configuration later.")
+    .prompt()
+    {
+        Ok(value) => NewDatabase::parse(value).unwrap_or(NewDatabase::None),
+        Err(_) => {
+            eprintln!("error: project creation cancelled");
+            process::exit(1);
+        }
+    }
+}
+
+fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>, database_arg: Option<&str>) {
     let name = resolve_project_name(name_arg);
     let name = name.trim();
     let target = resolve_target(target_arg);
+    let database = resolve_new_database(target, database_arg);
     let root = Path::new(name);
 
     if root.exists() {
@@ -386,24 +496,32 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("target")).unwrap();
 
-    fs::write(
-        root.join("tyrus.json"),
-        project::project_config_json(name, Some(target.as_str())),
-    )
-    .unwrap();
+    let project_config = project::project_config_json_with_database(
+        name,
+        Some(target.as_str()),
+        database.project_config(),
+    );
+    fs::write(root.join("tyrus.json"), project_config).unwrap();
+    if matches!(database, NewDatabase::Sqlite) {
+        fs::create_dir_all(root.join("data")).unwrap();
+    }
 
-    let env = concat!(
+    let mut env = concat!(
         "# Every variable needs a `@type` and a value. Decorators may be raw\n",
         "# (`@type(u32)`) or commented (`# @type(u32)`); use the commented form\n",
         "# when the .env is also consumed by another loader, e.g. Docker.\n",
         "@type(string)\n",
         "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
         "TYRUS_ENV=development\n",
-    );
-    fs::write(root.join(".env"), env).unwrap();
+    )
+    .to_string();
+    if database.connection_backend().is_some() {
+        env.push_str("\n@type(string)\nDATABASE_URL=\n");
+    }
+    fs::write(root.join(".env"), &env).unwrap();
     fs::write(
         root.join(".env.example"),
-        tyrus_env::render_env_example(env),
+        tyrus_env::render_env_example(&env),
     )
     .unwrap();
 
@@ -586,11 +704,9 @@ fn write_target_sources(root: &Path, target: Target) {
                 root.join("src/main.tyr"),
                 concat!(
                     "import { createRouter, HttpError, HttpRouter } from \"tyrus:http\";\n",
-                    "import { registerUserRoutes } from \"./routes/user\";\n",
                     "\n",
                     "const main = (): void => {\n",
                     "    const app: HttpRouter = createRouter();\n",
-                    "    registerUserRoutes(app);\n",
                     "    try {\n",
                     "        app.listen(3000);\n",
                     "    } catch (error: HttpError) {\n",
@@ -607,14 +723,14 @@ fn write_target_sources(root: &Path, target: Target) {
                     "import { createUserController, getUserController } from \"../controllers/user\";\n",
                     "import { CreateUserBody, CreateUserRequest, GetUserRequest, UserParams, UserResponse } from \"../schemas/user\";\n",
                     "\n",
-                    "export const registerUserRoutes = (app: HttpRouter): void => {\n",
-                    "    app.get(\"/users/:id\", {\n",
+                    "export default (router: HttpRouter): void => {\n",
+                    "    router.get(\"/users/:id\", {\n",
                     "        params: UserParams,\n",
                     "        response: { 200: UserResponse },\n",
                     "        handler: getUserController,\n",
                     "    });\n",
                     "\n",
-                    "    app.post(\"/users\", {\n",
+                    "    router.post(\"/users\", {\n",
                     "        body: CreateUserBody,\n",
                     "        response: { 201: UserResponse },\n",
                     "        handler: createUserController,\n",
@@ -722,7 +838,6 @@ fn api_lint_config_json() -> String {
     concat!(
         "{\n",
         "    \"api-no-verb-in-path\": \"warn\",\n",
-        "    \"api-prefer-plural-resources\": \"info\",\n",
         "    \"api-prefer-resource-nouns\": \"warn\",\n",
         "    \"controller-must-send-response\": \"error\",\n",
         "    \"controller-no-db-access\": \"error\",\n",
@@ -1245,6 +1360,15 @@ fn cmd_build(
     let ll_stem = artifact_dir.join(&artifact_stem);
     let ll_path = format!("{}.ll", ll_stem.display());
 
+    let database_target = config
+        .database
+        .as_ref()
+        .map(|database| database.runtime_target(dir))
+        .transpose()
+        .unwrap_or_else(|error| {
+            eprintln!("error: {error}");
+            process::exit(1);
+        });
     codegen::compile_with_runtime_options(
         &program,
         project_name,
@@ -1255,6 +1379,7 @@ fn cmd_build(
         compile_target,
         worker_threads,
         config.development.https,
+        database_target.as_deref(),
     )
     .unwrap_or_else(|e| {
         eprintln!("error[codegen]: {e}");
@@ -1409,7 +1534,7 @@ fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<S
             "--sandbox" => {}
             _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`")),
             _ if entry.is_some() => {
-                return Err("only one standalone entry file may be specified".to_string())
+                return Err("only one standalone entry file may be specified".to_string());
             }
             _ => entry = Some(PathBuf::from(arg)),
         }
@@ -1517,7 +1642,7 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
         let arg = arg.as_str();
         match arg {
             other if other.starts_with('-') => {
-                return Err(format!("error: unknown option `{other}` for `tyrus test`"))
+                return Err(format!("error: unknown option `{other}` for `tyrus test`"));
             }
             path => {
                 if options.entry.is_some() {
@@ -1629,7 +1754,10 @@ fn cmd_test(dir: &Path, args: &[String]) {
     });
 
     if !dir.join("tyrus.json").exists() {
-        eprintln!("error: `tyrus.json` not found in `{}`\nhelp: run `tyrus new <name>` to create a project, or run `tyrus test` from the project root", dir.display());
+        eprintln!(
+            "error: `tyrus.json` not found in `{}`\nhelp: run `tyrus new <name>` to create a project, or run `tyrus test` from the project root",
+            dir.display()
+        );
         process::exit(1);
     }
 
@@ -1783,22 +1911,24 @@ fn run_test_files_in_parallel(dir: &Path, entries: &[PathBuf], jobs: usize) {
 
     std::thread::scope(|scope| {
         for _ in 0..jobs {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let Some(entry) = entries.get(index) else {
-                    break;
-                };
-                let report = dir
-                    .join("target")
-                    .join(format!(".tyrus-test-report-{}-{index}", process::id()));
-                let _ = fs::remove_file(&report);
-                let output = run_test_file_child(dir, entry, &report, color);
-                let counts = fs::read_to_string(&report)
-                    .ok()
-                    .as_deref()
-                    .and_then(parse_test_report);
-                let _ = fs::remove_file(&report);
-                *runs[index].lock().unwrap() = Some(FileRun { output, counts });
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let Some(entry) = entries.get(index) else {
+                        break;
+                    };
+                    let report = dir
+                        .join("target")
+                        .join(format!(".tyrus-test-report-{}-{index}", process::id()));
+                    let _ = fs::remove_file(&report);
+                    let output = run_test_file_child(dir, entry, &report, color);
+                    let counts = fs::read_to_string(&report)
+                        .ok()
+                        .as_deref()
+                        .and_then(parse_test_report);
+                    let _ = fs::remove_file(&report);
+                    *runs[index].lock().unwrap() = Some(FileRun { output, counts });
+                }
             });
         }
     });
@@ -2283,6 +2413,7 @@ mod tests {
         assert_eq!(value["security"]["envFile"], ".env");
         assert_eq!(value["security"]["envSealed"], false);
         assert_eq!(value["imports"]["#"], "./src");
+        assert!(value.get("dependencies").is_none());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2311,7 +2442,7 @@ mod tests {
         let main = fs::read_to_string(root.join("src/main.tyr")).unwrap();
         assert!(main.contains("from \"tyrus:http\""));
         assert!(main.contains("createRouter"));
-        assert!(main.contains("registerUserRoutes(app);"));
+        assert!(!main.contains("registerUserRoutes"));
         for layer in [
             "routes",
             "controllers",
@@ -2324,8 +2455,9 @@ mod tests {
             assert!(root.join("src").join(layer).join("user.tyr").is_file());
         }
         let routes = fs::read_to_string(root.join("src/routes/user.tyr")).unwrap();
-        assert!(routes.contains("app.get(\"/users/:id\""));
-        assert!(routes.contains("app.post(\"/users\""));
+        assert!(routes.contains("export default (router: HttpRouter): void =>"));
+        assert!(routes.contains("router.get(\"/users/:id\""));
+        assert!(routes.contains("router.post(\"/users\""));
         assert!(routes.contains("params: UserParams"));
         assert!(routes.contains("body: CreateUserBody"));
         assert!(routes.contains("handler: getUserController"));

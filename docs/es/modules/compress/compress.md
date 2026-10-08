@@ -17,4 +17,4 @@ description: Comprime bytes o texto con Gzip, Deflate, Deflate crudo o Brotli.
 
 <!-- @include: ../../../.fragments/modules/compress/compress/maximal.md -->
 
-Un `level` literal fuera del rango de un miembro literal de `CompressFormat` se rechaza al compilar (`E3304`); un nivel calculado en tiempo de ejecución falla con `ERR_COMPRESS_INVALID_LEVEL`.
+Un `level` literal fuera del rango de un miembro literal de `CompressFormat` se rechaza al compilar (`E3312`); un nivel calculado en tiempo de ejecución falla con `ERR_COMPRESS_INVALID_LEVEL`.

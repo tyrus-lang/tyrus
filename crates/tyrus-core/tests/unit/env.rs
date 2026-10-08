@@ -425,9 +425,11 @@ fn export_flags_every_raw_decorator_in_the_file() {
     let source = "@type(string)\nHOST=localhost\n\n@type(u32)\n@port()\nexport PORT=3000\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 3);
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code == "E3152"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code == "E3152")
+    );
     assert_eq!(&source[diagnostics[0].range.clone()], "@type(string)");
     assert_eq!(&source[diagnostics[1].range.clone()], "@type(u32)");
     assert_eq!(&source[diagnostics[2].range.clone()], "@port()");
