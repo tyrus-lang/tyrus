@@ -710,6 +710,7 @@ fn verify_rust_file_line_limits() -> Result<(), String> {
 const EM_DASH_SKIPPED_DIRECTORIES: &[&str] = &[
     "target",
     "node_modules",
+    "cache",
     "graphify-out",
     "dist",
     ".git",
@@ -839,10 +840,21 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("node_modules")).unwrap();
         fs::create_dir_all(root.join("dist")).unwrap();
+        fs::create_dir_all(root.join("docs/.vitepress/cache/deps")).unwrap();
         fs::write(root.join("clean.rs"), "// plain comment\n").unwrap();
         fs::write(root.join("dirty.md"), "first\nsecond \u{2014} third\n").unwrap();
         fs::write(root.join("node_modules/vendor.js"), "\u{2014}\n").unwrap();
         fs::write(root.join("dist/page.html"), "\u{2014}\n").unwrap();
+        fs::write(
+            root.join("docs/.vitepress/cache/deps/generated.js"),
+            "\u{2014}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("docs/.vitepress/cache/deps/generated.js.map"),
+            "\u{2014}\n",
+        )
+        .unwrap();
         let found = em_dash_occurrences(&root);
         assert_eq!(found, vec![(root.join("dirty.md"), 2)]);
         fs::remove_dir_all(&root).unwrap();
