@@ -1009,12 +1009,12 @@ fn query_timeout_error() -> DbRuntimeError {
 fn backend_operation_error(error: sqlx::Error, fallback: DbRuntimeError) -> DbRuntimeError {
     match error {
         sqlx::Error::PoolTimedOut => pool_timeout_error(),
-        sqlx::Error::Database(database_error) => {
+        sqlx::Error::Database(_database_error) => {
             #[cfg(debug_assertions)]
             eprintln!(
                 "database backend error [{}]: {}",
-                database_error.code().as_deref().unwrap_or("unknown"),
-                database_error.message(),
+                _database_error.code().as_deref().unwrap_or("unknown"),
+                _database_error.message(),
             );
             fallback
         }
