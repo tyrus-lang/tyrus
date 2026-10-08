@@ -37,6 +37,48 @@ You may have many immutable borrows or one mutable borrow, never both at the sam
 
 Inside an `async` function a borrow behaves the same way, with one added rule: it may not still be live at an `await`. Holding one across a suspension is rejected, "borrow `b` of `a` crosses `await`", which is also what makes borrows cheap there, since the state machine keeps the borrowed bytes in its frame and releases none of them.
 
+## Non-Lexical Lifetimes (NLL)
+
+Tyrus implements Non-Lexical Lifetimes (NLL). Instead of keeping borrows alive until the closing curly brace of their lexical block (`}`), the borrow checker builds a Control Flow Graph (CFG) and uses backward dataflow liveness analysis to release loans immediately after their last actual use.
+
+### Mutable Borrow Followed by Mutation
+
+A mutable borrow releases the original variable as soon as the reference is no longer read:
+
+<!-- @include: ../.fragments/language/ownership/nll-mutable-borrow.md -->
+
+Without NLL, `r` would remain live until the enclosing scope closed, rejecting `x += 1`.
+
+### Borrows Inside Conditional Branches
+
+Loans taken inside an `if` branch expire when that branch finishes or ceases to use them, freeing the outer value:
+
+<!-- @include: ../.fragments/language/ownership/nll-conditional-branches.md -->
+
+### Move After Borrow
+
+Once a borrowed reference is no longer accessed, the owned value can be moved or consumed:
+
+<!-- @include: ../.fragments/language/ownership/nll-move-after-borrow.md -->
+
+### Reassignment of References
+
+Reassigning a mutable reference to a new target immediately releases the borrow on the previous target:
+
+<!-- @include: ../.fragments/language/ownership/nll-reassignment.md -->
+
+### Escape Prevention
+
+NLL only shortens lifetimes to where references are actually needed; it never allows a reference to outlive its owner. Returning or storing a reference to a local variable that leaves scope is strictly rejected:
+
+::: danger error
+<!-- @include: ../.fragments/language/ownership/nll-escape-prevention.md -->
+:::
+
+::: danger error
+<!-- @include: ../.fragments/language/ownership/nll-escape-prevention-diagnostic.md -->
+:::
+
 ## Nullable Values
 
 tyrus has no `undefined`, and user code should not use `null` as a normal initializer. Nullable values use `T?`, optional fields, optional parameters, external boundaries, narrowing and `??`.

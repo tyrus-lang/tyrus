@@ -1141,3 +1141,194 @@ fn a_loop_that_leaves_right_after_the_move_may_move() {
     );
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }
+
+#[test]
+fn nll_scenario_1_mutable_borrow_followed_by_mutation() {
+    let errors = errors_for(
+        r#"
+        const main = (): void => {
+            let x: i32 = 5;
+            const r: &mut i32 = &mut x;
+            console.log(r);
+            x += 1;
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn nll_scenario_2_immutable_borrow_followed_by_mutation() {
+    let errors = errors_for(
+        r#"
+        const main = (): void => {
+            let v: i32[] = [1, 2, 3];
+            const a: &i32 = &v[0];
+            console.log(a);
+            v.push(4);
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn nll_scenario_3_borrow_inside_branch_with_subsequent_mutation() {
+    let errors = errors_for(
+        r#"
+        const main = (cond: bool): void => {
+            let x: i32 = 5;
+            if (cond) {
+                const r: &i32 = &x;
+                console.log(r);
+            }
+            x += 1;
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn nll_scenario_4_match_over_reference_with_subsequent_mutation() {
+    let errors = errors_for(
+        r#"
+        interface User { nome: string; }
+        const editar = (u: &mut User): void => {};
+        const main = (): void => {
+            let u_val: User = { nome: "Ada" };
+            match (&u_val) {
+                _ => {}
+            }
+            editar(&mut u_val);
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn nll_scenario_5_move_after_borrow() {
+    let errors = errors_for(
+        r#"
+        const consumir = (s: string[]): void => {};
+        const main = (): void => {
+            const s: string[] = ["texto"];
+            const r: &string[] = &s;
+            console.log(r[0]);
+            consumir(s);
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn nll_scenario_6_partial_move_and_reuse_of_rest() {
+    let errors = errors_for(
+        r#"
+        interface User { nome: string[]; idade: i32; }
+        const main = (): void => {
+            const u: User = { nome: ["Ada"], idade: 30 };
+            const nome: string[] = u.nome;
+            console.log(u.idade);
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn nll_scenario_7_loop_with_borrow_per_iteration() {
+    let errors = errors_for(
+        r#"
+        const main = (): void => {
+            let v: i32[] = [1, 2, 3];
+            for (const x of v) {
+                console.log(x);
+            }
+            v.push(4);
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn nll_scenario_8_rejection_of_escaping_local_reference() {
+    let errors = errors_for(
+        r#"
+        const escape = (): &i32 => {
+            const x: i32 = 5;
+            return &x;
+        };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("cannot return reference to local variable")),
+        "expected error returning local reference, got: {errors:?}"
+    );
+}
+
+#[test]
+fn nll_scenario_9_reassignment_releases_previous_target() {
+    let errors = errors_for(
+        r#"
+        const main = (): void => {
+            let a: i32 = 1;
+            let b: i32 = 2;
+            let r: &mut i32 = &mut a;
+            console.log(r);
+            r = &mut b;
+            a += 1;
+            console.log(r);
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn nll_negative_mutation_while_borrow_still_used_later() {
+    let errors = errors_for(
+        r#"
+        const main = (): void => {
+            let x: i32 = 5;
+            const r: &mut i32 = &mut x;
+            x += 1;
+            console.log(r);
+        };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("cannot assign to `x` while it is borrowed")),
+        "expected borrow error, got: {errors:?}"
+    );
+}
+
+#[test]
+fn nll_closure_keeps_borrow_live_until_closure_last_used() {
+    let errors = errors_for(
+        r#"
+        const main = (): void => {
+            let x: i32 = 5;
+            const r: &i32 = &x;
+            const print_r = (): void => {
+                console.log(r);
+            };
+            x += 1;
+            print_r();
+        };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("cannot assign to `x` while it is borrowed")),
+        "expected borrow error across closure call, got: {errors:?}"
+    );
+}
