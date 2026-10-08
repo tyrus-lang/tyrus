@@ -11,7 +11,7 @@ tyrus-core = { path = "../tyrus-core" }
 tyrus-fmt = { path = "../tyrus-fmt" }
 tyrus-lint = { path = "../tyrus-lint" }
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["time"] }
 tower-lsp.workspace = true
 
 [lints]

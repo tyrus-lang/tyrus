@@ -17,6 +17,10 @@ impl LanguageServer for Backend {
 
         let options = InitializationOptions::parse(&params.initialization_options);
         let format_enable = options.format_enable;
+        self.diagnostic_debounce_ms.store(
+            options.diagnostic_debounce_ms,
+            std::sync::atomic::Ordering::Release,
+        );
 
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
@@ -210,13 +214,47 @@ impl LanguageServer for Backend {
                 .and_then(|path| path.parent().map(Path::to_path_buf))
         });
         let source_for_format = source.clone();
+        let config_cache = Arc::clone(&self.format_config_cache);
         let Ok(permit) = Arc::clone(&self.formatting_semaphore).acquire_owned().await else {
             return Ok(None);
         };
         let formatted = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let config = match config_dir {
-                Some(dir) => tyrus_fmt::config::Config::load(&dir),
+                Some(dir) => {
+                    let config_path = dir.join("tyrus-fmt.json");
+                    let metadata = std::fs::metadata(&config_path).ok();
+                    let modified = metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.modified().ok());
+                    let len = metadata.as_ref().map_or(0, std::fs::Metadata::len);
+                    if let Some(config) = config_cache
+                        .read()
+                        .ok()
+                        .as_ref()
+                        .and_then(|cache| cache.get(&config_path))
+                        .filter(|entry| entry.modified == modified && entry.len == len)
+                        .map(|entry| entry.config.clone())
+                    {
+                        config
+                    } else {
+                        let config = tyrus_fmt::config::Config::load(&dir);
+                        if let Ok(mut cache) = config_cache.write() {
+                            if cache.len() >= 32 {
+                                cache.clear();
+                            }
+                            cache.insert(
+                                config_path,
+                                FormatConfigCacheEntry {
+                                    modified,
+                                    len,
+                                    config: config.clone(),
+                                },
+                            );
+                        }
+                        config
+                    }
+                }
                 None => tyrus_fmt::config::Config::default(),
             };
             format_document_edits(&source_for_format, &config)
@@ -236,6 +274,11 @@ impl LanguageServer for Backend {
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let document = params.text_document;
+        self.invalidate_workspace_index().await;
+        self.workspace_analysis_cache
+            .write()
+            .await
+            .remove(&document.uri);
         self.document_versions
             .write()
             .await
@@ -252,8 +295,12 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&document.uri) {
             return;
         }
-        self.publish_analysis(document.uri, &document.text, Some(document.version))
-            .await;
+        let backend = self.clone();
+        tokio::spawn(async move {
+            backend
+                .publish_analysis(document.uri, &document.text, Some(document.version))
+                .await;
+        });
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
@@ -270,6 +317,11 @@ impl LanguageServer for Backend {
         let Some(change) = params.content_changes.into_iter().last() else {
             return;
         };
+        self.invalidate_workspace_index().await;
+        self.workspace_analysis_cache
+            .write()
+            .await
+            .remove(&params.text_document.uri);
         self.document_versions.write().await.insert(
             params.text_document.uri.clone(),
             params.text_document.version,
@@ -286,15 +338,33 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&params.text_document.uri) {
             return;
         }
-        self.publish_analysis(
-            params.text_document.uri,
-            &change.text,
-            Some(params.text_document.version),
-        )
-        .await;
+        let backend = self.clone();
+        let uri = params.text_document.uri;
+        let version = params.text_document.version;
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                backend
+                    .diagnostic_debounce_ms
+                    .load(std::sync::atomic::Ordering::Acquire),
+            ))
+            .await;
+            if backend
+                .document_matches(&uri, &change.text, Some(version))
+                .await
+            {
+                backend
+                    .publish_analysis(uri, &change.text, Some(version))
+                    .await;
+            }
+        });
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
+        self.invalidate_workspace_index().await;
+        self.workspace_analysis_cache
+            .write()
+            .await
+            .remove(&params.text_document.uri);
         self.document_versions
             .write()
             .await
@@ -327,6 +397,16 @@ impl LanguageServer for Backend {
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
         self.invalidate_analysis_cache().await;
+        self.invalidate_workspace_index().await;
+        self.workspace_analysis_cache.write().await.clear();
+        if params
+            .changes
+            .iter()
+            .any(|change| change.uri.path().rsplit('/').next() == Some("tyrus-fmt.json"))
+            && let Ok(mut cache) = self.format_config_cache.write()
+        {
+            cache.clear();
+        }
         let env_relevant = params.changes.iter().any(|change| {
             change.uri.path().rsplit('/').next().is_some_and(|name| {
                 name == "tyrus.json" || name == ".env" || name.starts_with(".env.")
@@ -802,6 +882,7 @@ impl LanguageServer for Backend {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         let terminate_function_statement = completion_starts_statement(&source, offset);
+        let auto_import_prefix = completion_identifier_prefix(&source, offset);
         if let Some((type_name, existing)) = object_literal_context(&source, offset) {
             if let Some(symbol) = analysis.symbols.iter().find(|symbol| {
                 symbol.name == type_name
@@ -907,6 +988,12 @@ impl LanguageServer for Backend {
             .collect::<std::collections::HashSet<_>>();
         let imported = imported_names(&source);
         for export in self.exported_symbols(current_path.as_deref()).await {
+            if auto_import_prefix
+                .as_deref()
+                .is_some_and(|prefix| !export.name.starts_with(prefix))
+            {
+                continue;
+            }
             if declared.contains(export.name.as_str()) || export.uri == uri {
                 continue;
             }
@@ -1137,6 +1224,12 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
+        if let Some(tokens) = self.cached_semantic_tokens(&uri, &source).await {
+            return Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
+                result_id: None,
+                data: tokens.as_ref().clone(),
+            })));
+        }
         let analysis = self.analysis_for(&uri, &source).await;
         let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
         for range in analysis.parameter_refs(&source) {
@@ -1155,9 +1248,12 @@ impl LanguageServer for Backend {
         for range in comptime_keyword_ranges(&source) {
             entries.push((range, SEMANTIC_TOKEN_KEYWORD));
         }
+        let data = encode_semantic_tokens(&source, entries);
+        self.store_semantic_tokens(&uri, &source, Arc::new(data.clone()))
+            .await;
         Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
             result_id: None,
-            data: encode_semantic_tokens(&source, entries),
+            data,
         })))
     }
 }
@@ -1173,6 +1269,24 @@ pub(super) fn quick_fixes_need_workspace_exports(diagnostics: &[Diagnostic]) -> 
 
 pub(super) fn is_newer_document_version(current: Option<i32>, incoming: i32) -> bool {
     current.is_none_or(|current| incoming > current)
+}
+
+pub(super) fn completion_identifier_prefix(source: &str, offset: usize) -> Option<&str> {
+    let before = source.get(..offset)?;
+    let end = before.trim_end().len();
+    let prefix = before.get(..end)?;
+    let start = prefix
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| character.is_alphanumeric() || *character == '_')
+        .last()
+        .map(|(index, _)| index)?;
+    let identifier = prefix.get(start..)?;
+    identifier
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_alphabetic() || character == '_')
+        .then_some(identifier)
 }
 
 pub(crate) fn parameter_inlay_label(parameter: &str) -> Option<&str> {

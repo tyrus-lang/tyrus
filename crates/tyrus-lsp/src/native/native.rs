@@ -2727,6 +2727,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 .expect("native export must have parameter names"),
             kind,
             uri: Url::parse(module).expect("native module URI must be valid"),
+            is_protected: false,
         }
     })
     .collect()

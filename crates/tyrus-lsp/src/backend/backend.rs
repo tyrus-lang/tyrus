@@ -163,6 +163,7 @@ pub(super) fn is_entry_point_uri(uri: &Url) -> bool {
 pub(super) struct InitializationOptions {
     pub(super) format_enable: bool,
     pub(super) code_lens_quick_fixes_enable: bool,
+    pub(super) diagnostic_debounce_ms: u64,
 }
 
 impl InitializationOptions {
@@ -177,6 +178,12 @@ impl InitializationOptions {
         Self {
             format_enable: flag("formatEnable"),
             code_lens_quick_fixes_enable: flag("codeLensQuickFixesEnable"),
+            diagnostic_debounce_ms: options
+                .as_ref()
+                .and_then(|options| options.get("diagnosticDebounceMs"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(120)
+                .min(1_000),
         }
     }
 }
@@ -207,9 +214,16 @@ impl Backend {
             documents: Arc::new(RwLock::new(std::collections::HashMap::new())),
             document_versions: Arc::new(RwLock::new(std::collections::HashMap::new())),
             analysis_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_analysis_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_exports_cache: Arc::new(RwLock::new(None)),
+            workspace_index_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            workspace_index_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             analysis_locks: Arc::new(RwLock::new(std::collections::HashMap::new())),
-            context_generation: std::sync::atomic::AtomicU64::new(0),
+            context_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            analysis_semaphore: Arc::new(tokio::sync::Semaphore::new(4)),
+            diagnostic_debounce_ms: Arc::new(std::sync::atomic::AtomicU64::new(120)),
             formatting_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
+            format_config_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             workspace_root: Arc::new(RwLock::new(None)),
             env_state: Arc::new(RwLock::new(None)),
             env_config: Arc::new(RwLock::new(None)),
@@ -375,6 +389,12 @@ impl Backend {
         self.analysis_cache.write().await.clear();
     }
 
+    pub(super) async fn invalidate_workspace_index(&self) {
+        self.workspace_index_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        *self.workspace_exports_cache.write().await = None;
+    }
+
     pub(super) async fn analysis_for(&self, uri: &Url, source: &str) -> Arc<DocumentAnalysis> {
         let analysis_lock = if let Some(lock) = self.analysis_locks.read().await.get(uri).cloned() {
             lock
@@ -428,6 +448,7 @@ impl Backend {
                         analysis: Arc::clone(&analysis),
                         import_behaviors: Arc::new(import_behaviors),
                         lint_diagnostics: None,
+                        semantic_tokens: None,
                     },
                 );
             }
@@ -491,6 +512,59 @@ impl Backend {
         }
     }
 
+    pub(super) async fn cached_semantic_tokens(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Option<Arc<Vec<SemanticToken>>> {
+        let version = self.document_versions.read().await.get(uri).copied();
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let tokens = self
+            .analysis_cache
+            .read()
+            .await
+            .get(uri)
+            .filter(|cached| cached.matches_document(source, version, context_generation))
+            .and_then(|cached| cached.semantic_tokens.as_ref().map(Arc::clone));
+        if self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            tokens
+        } else {
+            None
+        }
+    }
+
+    pub(super) async fn store_semantic_tokens(
+        &self,
+        uri: &Url,
+        source: &str,
+        tokens: Arc<Vec<SemanticToken>>,
+    ) {
+        let version = self.document_versions.read().await.get(uri).copied();
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if !self.document_matches(uri, source, version).await {
+            return;
+        }
+        let mut cache = self.analysis_cache.write().await;
+        if self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            == context_generation
+            && let Some(cached) = cache.get_mut(uri)
+            && cached.matches_document(source, version, context_generation)
+        {
+            cached.semantic_tokens = Some(tokens);
+        }
+    }
+
     pub(super) async fn lint_diagnostics_for(
         &self,
         uri: &Url,
@@ -523,7 +597,12 @@ impl Backend {
         diagnostics.as_ref().clone()
     }
 
-    async fn document_matches(&self, uri: &Url, source: &str, version: Option<i32>) -> bool {
+    pub(super) async fn document_matches(
+        &self,
+        uri: &Url,
+        source: &str,
+        version: Option<i32>,
+    ) -> bool {
         let current_source = self.documents.read().await.get(uri).cloned();
         let current_version = self.document_versions.read().await.get(uri).copied();
         match current_source {
@@ -570,6 +649,29 @@ impl Backend {
         DocumentAnalysis,
         HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
     ) {
+        let Ok(permit) = Arc::clone(&self.analysis_semaphore).acquire_owned().await else {
+            return (DocumentAnalysis::default(), HashMap::default());
+        };
+        let backend = self.clone();
+        let uri = uri.clone();
+        let source = source.to_string();
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            runtime.block_on(backend.analyze_document_inner(&uri, &source))
+        })
+        .await
+        .unwrap_or_else(|_| (DocumentAnalysis::default(), HashMap::default()))
+    }
+
+    async fn analyze_document_inner(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> (
+        DocumentAnalysis,
+        HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
+    ) {
         let env_schema = self.env_schema().await;
         let entry_point = is_entry_point_uri(uri);
         let db_backend = self.db_backend_for_uri(uri).await.ok();
@@ -577,17 +679,25 @@ impl Backend {
             Ok(snapshot) => (Some(snapshot), None),
             Err(error) => (None, Some(error)),
         };
-        let mut analysis = analyze_with_context(
-            source,
-            AnalyzeContext {
-                entry_point,
-                env_schema: env_schema.as_ref(),
-                db_schema: db_schema.as_deref(),
-                db_schema_error: db_schema_error.as_deref(),
-                db_backend: db_backend.as_ref(),
-                ..AnalyzeContext::default()
-            },
-        );
+        let parsed = tyrus_core::analysis::parse_for_analysis(source).ok();
+        let initial_context = AnalyzeContext {
+            entry_point,
+            env_schema: env_schema.as_ref(),
+            db_schema: db_schema.as_deref(),
+            db_schema_error: db_schema_error.as_deref(),
+            db_backend: db_backend.as_ref(),
+            ..AnalyzeContext::default()
+        };
+        let mut analysis = if let Some((tokens, program)) = parsed.as_ref() {
+            tyrus_core::analysis::analyze_parsed(
+                source,
+                tokens.clone(),
+                program.clone(),
+                initial_context,
+            )
+        } else {
+            analyze_with_context(source, initial_context)
+        };
         let (
             mut import_types,
             mut import_interfaces,
@@ -604,20 +714,17 @@ impl Backend {
             .await;
         register_implicit_db_error_fields(&import_db_models, &mut import_interfaces);
         let mut reachable_interfaces = reachable_interfaces;
-        let has_automatic_model_timestamps = tyrus_core::parser::Parser::from_source(source)
-            .ok()
-            .and_then(|mut parser| parser.parse_program().ok())
-            .is_some_and(|program| {
-                program.items.iter().any(|item| {
-                    matches!(
-                        item,
-                        tyrus_core::ast::Item::InterfaceDecl {
-                            db_model: Some(model),
-                            ..
-                        } if model.timestamps
-                    )
-                })
-            });
+        let has_automatic_model_timestamps = parsed.as_ref().is_some_and(|(_, program)| {
+            program.items.iter().any(|item| {
+                matches!(
+                    item,
+                    tyrus_core::ast::Item::InterfaceDecl {
+                        db_model: Some(model),
+                        ..
+                    } if model.timestamps
+                )
+            })
+        });
         if has_automatic_model_timestamps {
             import_types
                 .entry("Instant".to_string())
@@ -632,7 +739,7 @@ impl Backend {
                 .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
         }
         let contextual_program = uri.to_file_path().ok().and_then(|path| {
-            let (tokens, mut program) = tyrus_core::analysis::parse_for_analysis(source).ok()?;
+            let (tokens, mut program) = parsed.clone()?;
             let Some(interfaces) =
                 tyrus_core::module_loader::contextualize_http_controller(&path, &mut program)
                     .ok()?
@@ -691,11 +798,12 @@ impl Backend {
                 db_schema_error: db_schema_error.as_deref(),
                 db_backend: db_backend.as_ref(),
             };
-            analysis = if let Some((tokens, program)) = contextual_program {
-                tyrus_core::analysis::analyze_parsed(source, tokens, program, context)
-            } else {
-                analyze_with_context(source, context)
-            };
+            analysis =
+                if let Some((tokens, program)) = contextual_program.or_else(|| parsed.clone()) {
+                    tyrus_core::analysis::analyze_parsed(source, tokens, program, context)
+                } else {
+                    analyze_with_context(source, context)
+                };
             analysis.diagnostics.extend(import_diagnostics);
         }
         self.add_object_interface_match_hints(uri, source, &mut analysis)
@@ -707,8 +815,12 @@ impl Backend {
         let context_generation = self
             .context_generation
             .load(std::sync::atomic::Ordering::Acquire);
-        let (analysis, import_behaviors) = self.analyze_document(&uri, source).await;
-        let analysis = Arc::new(analysis);
+        let analysis = self.analysis_for(&uri, source).await;
+        let import_behaviors = self
+            .import_behaviors_for(&uri, source)
+            .await
+            .map(|behaviors| behaviors.as_ref().clone())
+            .unwrap_or_default();
         let mut diagnostics = analysis
             .diagnostics
             .iter()
@@ -725,11 +837,21 @@ impl Backend {
             })
             .collect::<Vec<_>>();
         let lint_config = self.lint_config_for(&uri).await;
-        let lint_diagnostics = Arc::new(tyrus_lint::lint_rules_source_with_analysis(
-            source,
-            &analysis,
-            &lint_config,
-        ));
+        let lint_source = source.to_string();
+        let lint_analysis = Arc::clone(&analysis);
+        let Ok(permit) = Arc::clone(&self.analysis_semaphore).acquire_owned().await else {
+            return;
+        };
+        let lint_diagnostics = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            Arc::new(tyrus_lint::lint_rules_source_with_analysis(
+                &lint_source,
+                &lint_analysis,
+                &lint_config,
+            ))
+        })
+        .await
+        .unwrap_or_else(|_| Arc::new(Vec::new()));
         diagnostics.extend(
             lint_diagnostics
                 .iter()
@@ -763,6 +885,7 @@ impl Backend {
                 analysis,
                 import_behaviors: Arc::new(import_behaviors),
                 lint_diagnostics: Some(lint_diagnostics),
+                semantic_tokens: None,
             },
         );
         drop(cache);
@@ -1024,7 +1147,11 @@ impl Backend {
             }
             let mut transitive_interfaces = HashMap::default();
             let target_analysis = if import_depth < 32 {
-                let mut dependency_analysis = analyze(&target_source);
+                let mut dependency_analysis = self
+                    .workspace_analysis_for(&target_uri, &target_source)
+                    .await
+                    .as_ref()
+                    .clone();
                 let (
                     dependency_types,
                     dependency_interfaces,
@@ -1186,62 +1313,100 @@ impl Backend {
         let Some(root) = self.workspace_root.read().await.clone() else {
             return exports;
         };
-        let documents = self.documents.read().await.clone();
-        let mut files = Vec::new();
-        collect_tyrus_files(&root, &mut files);
-        for uri in documents.keys() {
-            if let Ok(path) = uri.to_file_path() {
-                if !files.contains(&path) {
-                    files.push(path);
-                }
-            }
-        }
-
-        for path in files {
-            let Ok(uri) = Url::from_file_path(&path) else {
-                continue;
+        let generation = self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let cached = self
+            .workspace_exports_cache
+            .read()
+            .await
+            .as_ref()
+            .filter(|entry| entry.root == root && entry.generation == generation)
+            .map(|entry| entry.exports.clone());
+        let workspace_exports = if let Some(cached) = cached {
+            cached
+        } else {
+            let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
+                .acquire_owned()
+                .await
+            else {
+                return exports;
             };
-            let source = documents
-                .get(&uri)
-                .cloned()
-                .or_else(|| fs::read_to_string(&path).ok());
-            let Some(source) = source else { continue };
-            // A `protect` export is not importable from outside its folder, so it
-            // must not reach auto-import completion for a file that cannot use it.
-            let out_of_scope = match for_file {
-                Some(for_file)
-                    if !tyrus_core::module_loader::protect_scope_allows(for_file, &path) =>
-                {
-                    tyrus_core::module_loader::protected_export_names(&source)
+            let documents = self.documents.read().await.clone();
+            let index_root = root.clone();
+            let built = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let mut files = Vec::new();
+                collect_tyrus_files(&index_root, &mut files);
+                for uri in documents.keys() {
+                    if let Ok(path) = uri.to_file_path() {
+                        if !files.contains(&path) {
+                            files.push(path);
+                        }
+                    }
                 }
-                _ => Vec::new(),
-            };
-            for symbol in analyze(&source)
-                .symbols
-                .into_iter()
-                .filter(|symbol| symbol.exported)
-                .filter(|symbol| !out_of_scope.contains(&symbol.name))
-            {
-                exports.push(IndexedExport {
-                    name: symbol.name,
-                    ty: symbol.ty,
-                    parameters: symbol
-                        .parameters
+                let mut built = Vec::new();
+                for path in files {
+                    let Ok(uri) = Url::from_file_path(&path) else {
+                        continue;
+                    };
+                    let source = documents
+                        .get(&uri)
+                        .cloned()
+                        .or_else(|| fs::read_to_string(&path).ok());
+                    let Some(source) = source else { continue };
+                    let protected_names =
+                        tyrus_core::module_loader::protected_export_names(&source);
+                    for symbol in analyze(&source)
+                        .symbols
                         .into_iter()
-                        .map(|parameter| {
-                            parameter
-                                .pattern
-                                .binding_names()
-                                .first()
-                                .copied()
-                                .unwrap_or("param")
-                                .to_string()
-                        })
-                        .collect(),
-                    kind: symbol.kind,
-                    uri: uri.clone(),
+                        .filter(|symbol| symbol.exported)
+                    {
+                        built.push(IndexedExport {
+                            is_protected: protected_names.contains(&symbol.name),
+                            name: symbol.name,
+                            ty: symbol.ty,
+                            parameters: symbol
+                                .parameters
+                                .into_iter()
+                                .map(|parameter| {
+                                    parameter
+                                        .pattern
+                                        .binding_names()
+                                        .first()
+                                        .copied()
+                                        .unwrap_or("param")
+                                        .to_string()
+                                })
+                                .collect(),
+                            kind: symbol.kind,
+                            uri: uri.clone(),
+                        });
+                    }
+                }
+                built
+            })
+            .await
+            .unwrap_or_default();
+            if self
+                .workspace_index_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == generation
+            {
+                *self.workspace_exports_cache.write().await = Some(WorkspaceExportCacheEntry {
+                    root: root.clone(),
+                    generation,
+                    exports: built.clone(),
                 });
             }
+            built
+        };
+        for mut export in workspace_exports {
+            if !workspace_export_is_visible(&export, for_file) {
+                continue;
+            }
+            export.is_protected = false;
+            exports.push(export);
         }
         exports
     }
@@ -1594,15 +1759,42 @@ impl Backend {
         let mut paths = Vec::new();
         collect_tyrus_files(&root, &mut paths);
         let mut files = Vec::new();
+        let mut analyses = HashMap::default();
         for path in paths {
             let Ok(file_uri) = Url::from_file_path(&path) else {
                 continue;
             };
             if let Some(source) = self.source(&file_uri).await {
+                let analysis = self.workspace_analysis_for(&file_uri, &source).await;
+                analyses.insert(file_uri.clone(), analysis);
                 files.push((file_uri, source));
             }
         }
-        cross_file_occurrences_in(&files, defining_uri, exported_name, rename)
+        cross_file_occurrences_with_analyses(&files, &analyses, defining_uri, exported_name, rename)
+    }
+
+    pub(super) async fn workspace_analysis_for(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Arc<DocumentAnalysis> {
+        if let Some(analysis) = self
+            .workspace_analysis_cache
+            .read()
+            .await
+            .get(uri)
+            .filter(|(cached_source, _)| cached_source == source)
+            .map(|(_, analysis)| Arc::clone(analysis))
+        {
+            return analysis;
+        }
+        let analysis = Arc::new(analyze(source));
+        let mut cache = self.workspace_analysis_cache.write().await;
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(uri.clone(), (source.to_string(), Arc::clone(&analysis)));
+        analysis
     }
 
     pub(super) async fn call_parameter_names(
@@ -2148,11 +2340,49 @@ fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<
         })
 }
 
+fn workspace_export_is_visible(export: &IndexedExport, for_file: Option<&Path>) -> bool {
+    if !export.is_protected {
+        return true;
+    }
+    let Some(importer) = for_file else {
+        return true;
+    };
+    export.uri.to_file_path().is_ok_and(|declaring_module| {
+        tyrus_core::module_loader::protect_scope_allows(importer, &declaring_module)
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{automatic_data_call_signature, register_implicit_db_error_fields};
+    use super::{
+        IndexedExport, automatic_data_call_signature, register_implicit_db_error_fields,
+        workspace_export_is_visible,
+    };
+    use std::path::Path;
+    use tower_lsp::lsp_types::Url;
     use tyrus_core::ast::{DbModelMetadata, Type};
     use tyrus_core::collections::HashMap;
+
+    #[test]
+    fn protected_workspace_exports_stay_within_their_declaring_folder() {
+        let export = IndexedExport {
+            name: "internalValue".to_string(),
+            ty: "number".to_string(),
+            parameters: Vec::new(),
+            kind: tyrus_core::analysis::SymbolKind::Variable,
+            uri: Url::from_file_path("/tmp/workspace/src/private/module.tyr").unwrap(),
+            is_protected: true,
+        };
+        assert!(workspace_export_is_visible(
+            &export,
+            Some(Path::new("/tmp/workspace/src/private/consumer.tyr"))
+        ));
+        assert!(!workspace_export_is_visible(
+            &export,
+            Some(Path::new("/tmp/workspace/src/public/main.tyr"))
+        ));
+        assert!(workspace_export_is_visible(&export, None));
+    }
 
     #[test]
     fn imported_orm_models_make_inferred_db_error_fields_available() {

@@ -45,16 +45,31 @@ struct IndexedExport {
     parameters: Vec<String>,
     kind: SymbolKind,
     uri: Url,
+    is_protected: bool,
 }
 
+struct WorkspaceExportCacheEntry {
+    root: PathBuf,
+    generation: u64,
+    exports: Vec<IndexedExport>,
+}
+
+#[derive(Clone)]
 struct Backend {
     client: Client,
     documents: Arc<RwLock<HashMap<Url, String>>>,
     document_versions: Arc<RwLock<HashMap<Url, i32>>>,
     analysis_cache: Arc<RwLock<HashMap<Url, CachedAnalysis>>>,
+    workspace_analysis_cache: Arc<RwLock<HashMap<Url, (String, Arc<DocumentAnalysis>)>>>,
+    workspace_exports_cache: Arc<RwLock<Option<WorkspaceExportCacheEntry>>>,
+    workspace_index_generation: Arc<AtomicU64>,
+    workspace_index_semaphore: Arc<tokio::sync::Semaphore>,
     analysis_locks: Arc<RwLock<HashMap<Url, Arc<tokio::sync::Mutex<()>>>>>,
-    context_generation: AtomicU64,
+    context_generation: Arc<AtomicU64>,
+    analysis_semaphore: Arc<tokio::sync::Semaphore>,
+    diagnostic_debounce_ms: Arc<AtomicU64>,
     formatting_semaphore: Arc<tokio::sync::Semaphore>,
+    format_config_cache: Arc<std::sync::RwLock<HashMap<PathBuf, FormatConfigCacheEntry>>>,
     workspace_root: Arc<RwLock<Option<PathBuf>>>,
     env_state: Arc<RwLock<Option<EnvState>>>,
     env_config: Arc<RwLock<Option<EnvConfig>>>,
@@ -70,6 +85,14 @@ struct CachedAnalysis {
     import_behaviors:
         Arc<tyrus_core::collections::HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>>,
     lint_diagnostics: Option<Arc<Vec<tyrus_lint::LintDiagnostic>>>,
+    semantic_tokens: Option<Arc<Vec<SemanticToken>>>,
+}
+
+#[derive(Clone)]
+struct FormatConfigCacheEntry {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    config: tyrus_fmt::config::Config,
 }
 
 impl CachedAnalysis {

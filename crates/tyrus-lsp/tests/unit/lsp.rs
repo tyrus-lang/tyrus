@@ -4,9 +4,9 @@ use crate::backend::{
     is_entry_point_uri, is_lint_owned_analysis_diagnostic,
 };
 use crate::server::{
-    inferred_type_inlay_hint, is_newer_document_version, is_valid_inlay_argument_range,
-    parameter_inlay_label, quick_fix_code_lenses, quick_fixes_for_diagnostics,
-    quick_fixes_need_workspace_exports,
+    completion_identifier_prefix, inferred_type_inlay_hint, is_newer_document_version,
+    is_valid_inlay_argument_range, parameter_inlay_label, quick_fix_code_lenses,
+    quick_fixes_for_diagnostics, quick_fixes_need_workspace_exports,
 };
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
@@ -136,6 +136,7 @@ fn analysis_cache_requires_the_exact_document_text_and_version() {
         analysis: Arc::new(DocumentAnalysis::default()),
         import_behaviors: Arc::new(tyrus_core::collections::HashMap::default()),
         lint_diagnostics: None,
+        semantic_tokens: None,
     };
     assert!(cached.matches_document("const value = 1;", Some(4), 2));
     assert!(!cached.matches_document("const value = 2;", Some(4), 2));
@@ -160,6 +161,21 @@ fn workspace_exports_are_only_needed_for_undeclared_identifier_fixes() {
 }
 
 #[test]
+fn completion_identifier_prefix_ignores_whitespace_and_stops_at_punctuation() {
+    let source = "const value = al";
+    assert_eq!(
+        completion_identifier_prefix(source, source.len()),
+        Some("al")
+    );
+    assert_eq!(completion_identifier_prefix("const value = ", 14), None);
+    assert_eq!(
+        completion_identifier_prefix("object.member", 13),
+        Some("member")
+    );
+    assert_eq!(completion_identifier_prefix("object.", 7), None);
+}
+
+#[test]
 fn document_changes_must_advance_the_version() {
     assert!(is_newer_document_version(None, 0));
     assert!(is_newer_document_version(Some(4), 5));
@@ -174,6 +190,17 @@ fn initialization_options_ignore_non_boolean_values() {
     ));
     assert!(options.format_enable);
     assert!(options.code_lens_quick_fixes_enable);
+}
+
+#[test]
+fn diagnostic_debounce_option_defaults_and_is_bounded() {
+    assert_eq!(
+        InitializationOptions::parse(&None).diagnostic_debounce_ms,
+        120
+    );
+    let options =
+        InitializationOptions::parse(&initialization_options(r#"{"diagnosticDebounceMs": 2400}"#));
+    assert_eq!(options.diagnostic_debounce_ms, 1_000);
 }
 
 #[test]

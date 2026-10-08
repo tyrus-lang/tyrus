@@ -176,15 +176,32 @@ pub(super) fn symbol_occurrence_ranges(
     ranges
 }
 
+#[cfg(test)]
 pub(super) fn cross_file_occurrences_in(
     files: &[(Url, String)],
     defining_uri: &Url,
     exported_name: &str,
     rename: bool,
 ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+    let analyses = files
+        .iter()
+        .map(|(uri, source)| (uri.clone(), Arc::new(analyze(source))))
+        .collect();
+    cross_file_occurrences_with_analyses(files, &analyses, defining_uri, exported_name, rename)
+}
+
+pub(super) fn cross_file_occurrences_with_analyses(
+    files: &[(Url, String)],
+    analyses: &tyrus_core::collections::HashMap<Url, Arc<DocumentAnalysis>>,
+    defining_uri: &Url,
+    exported_name: &str,
+    rename: bool,
+) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
     let mut result = Vec::new();
     for (file_uri, source) in files {
-        let analysis = analyze(source);
+        let Some(analysis) = analyses.get(file_uri) else {
+            continue;
+        };
         let mut ranges = Vec::new();
         if file_uri == defining_uri {
             if let Some(symbol) = analysis
@@ -192,7 +209,7 @@ pub(super) fn cross_file_occurrences_in(
                 .iter()
                 .find(|symbol| symbol.exported && symbol.name == exported_name)
             {
-                ranges.extend(symbol_occurrence_ranges(&analysis, symbol));
+                ranges.extend(symbol_occurrence_ranges(analysis, symbol));
             }
         } else {
             for symbol in analysis
@@ -223,7 +240,7 @@ pub(super) fn cross_file_occurrences_in(
                     ranges.push(specifier);
                 }
                 if !rename || !aliased {
-                    ranges.extend(symbol_occurrence_ranges(&analysis, symbol));
+                    ranges.extend(symbol_occurrence_ranges(analysis, symbol));
                 }
             }
         }
