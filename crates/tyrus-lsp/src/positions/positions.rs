@@ -166,9 +166,16 @@ pub(super) fn symbol_occurrence_ranges(
     symbol: &Symbol,
 ) -> Vec<std::ops::Range<usize>> {
     let mut ranges = vec![symbol.declaration.clone()];
-    for reference in &analysis.references {
-        if reference.definition.as_ref() == Some(&symbol.declaration) {
-            ranges.push(reference.range.clone());
+    if let Some(references) = analysis
+        .references_by_definition
+        .get(&(symbol.declaration.start, symbol.declaration.end))
+    {
+        ranges.extend(references.iter().cloned());
+    } else {
+        for reference in &analysis.references {
+            if reference.definition.as_ref() == Some(&symbol.declaration) {
+                ranges.push(reference.range.clone());
+            }
         }
     }
     ranges.sort_by_key(|range| range.start);
@@ -427,36 +434,76 @@ pub(super) fn format_document_edits(
     }])
 }
 
-pub(super) fn byte_offset_to_position(source: &str, offset: usize) -> Position {
-    let mut line = 0;
-    let mut character = 0;
-    for ch in source[..offset.min(source.len())].chars() {
-        if ch == '\n' {
-            line += 1;
-            character = 0;
-        } else {
-            character += ch.len_utf16() as u32;
-        }
+#[derive(Clone)]
+pub(super) struct LineIndex {
+    starts: Vec<usize>,
+}
+
+impl LineIndex {
+    pub(super) fn new(source: &str) -> Self {
+        let mut starts = vec![0];
+        starts.extend(source.match_indices('\n').map(|(offset, _)| offset + 1));
+        Self { starts }
     }
-    Position::new(line, character)
+
+    pub(super) fn byte_offset_to_position(&self, source: &str, offset: usize) -> Position {
+        let mut offset = offset.min(source.len());
+        while !source.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let line_index = self
+            .starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1);
+        let line_start = self.starts[line_index];
+        let character = source[line_start..offset]
+            .chars()
+            .filter(|character| *character != '\n')
+            .map(char::len_utf16)
+            .sum::<usize>() as u32;
+        Position::new(line_index as u32, character)
+    }
+
+    pub(super) fn position_to_byte_offset(&self, source: &str, position: Position) -> usize {
+        let Some(line_start) = self.starts.get(position.line as usize).copied() else {
+            return source.len();
+        };
+        let line_end = self
+            .starts
+            .get(position.line as usize + 1)
+            .map_or(source.len(), |next_start| next_start.saturating_sub(1));
+        let mut utf16_column = 0;
+        for (relative_offset, character) in source[line_start..line_end].char_indices() {
+            if utf16_column >= position.character {
+                return line_start + relative_offset;
+            }
+            utf16_column += character.len_utf16() as u32;
+        }
+        line_end
+    }
+}
+
+pub(super) fn byte_range_to_lsp_with_index(
+    source: &str,
+    range: std::ops::Range<usize>,
+    index: &LineIndex,
+) -> Range {
+    Range::new(
+        index.byte_offset_to_position(source, range.start),
+        index.byte_offset_to_position(source, range.end),
+    )
+}
+
+pub(super) fn byte_offset_to_position(source: &str, offset: usize) -> Position {
+    LineIndex::new(source).byte_offset_to_position(source, offset)
 }
 
 pub(super) fn position_to_byte_offset(source: &str, position: Position) -> usize {
-    let mut line = 0;
-    let mut utf16_column = 0;
-    for (offset, ch) in source.char_indices() {
-        if line == position.line && utf16_column >= position.character {
-            return offset;
-        }
-        if ch == '\n' {
-            if line == position.line {
-                return offset;
-            }
-            line += 1;
-            utf16_column = 0;
-        } else if line == position.line {
-            utf16_column += ch.len_utf16() as u32;
-        }
-    }
-    source.len()
+    LineIndex::new(source).position_to_byte_offset(source, position)
+}
+
+pub(super) fn position_to_byte_offset_checked(source: &str, position: Position) -> Option<usize> {
+    let index = LineIndex::new(source);
+    let offset = index.position_to_byte_offset(source, position);
+    (index.byte_offset_to_position(source, offset) == position).then_some(offset)
 }

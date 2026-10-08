@@ -2445,7 +2445,7 @@ pub(super) fn fn_return_type_hints(
     source: &str,
     analysis: &DocumentAnalysis,
 ) -> Vec<(usize, String)> {
-    let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
+    let tokens = analysis_tokens(source, analysis);
     let mut hints = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
@@ -2457,9 +2457,8 @@ pub(super) fn fn_return_type_hints(
                 arrow_function_return_hint(&tokens, index + 3)
         {
             if !has_return_annotation {
-                let symbol = analysis.symbols.iter().find(|symbol| {
+                let symbol = analysis.symbol_by_declaration(name_range).filter(|symbol| {
                     matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Function)
-                        && symbol.declaration == *name_range
                 });
                 if let Some(Type::Function { ret, .. }) =
                     symbol.and_then(|symbol| symbol.semantic_type.as_ref())
@@ -2513,9 +2512,9 @@ pub(super) fn fn_return_type_hints(
             continue;
         }
         let close_range = tokens[close_index].1.clone();
-        let symbol = analysis.symbols.iter().find(|symbol| {
-            matches!(symbol.kind, SymbolKind::Function) && symbol.declaration == *name_range
-        });
+        let symbol = analysis
+            .symbol_by_declaration(name_range)
+            .filter(|symbol| matches!(symbol.kind, SymbolKind::Function));
         if let Some(Type::Function { ret, .. }) =
             symbol.and_then(|symbol| symbol.semantic_type.as_ref())
         {
@@ -2587,7 +2586,7 @@ pub(super) fn inferred_type_hints(
     source: &str,
     analysis: &DocumentAnalysis,
 ) -> Vec<(usize, String)> {
-    let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
+    let tokens = analysis_tokens(source, analysis);
     let mut hints = Vec::new();
     for (index, window) in tokens.windows(3).enumerate() {
         let [(keyword, _), (name, name_range), (eq, _)] = window else {
@@ -2599,10 +2598,10 @@ pub(super) fn inferred_type_hints(
         {
             continue;
         }
-        let Some(symbol) = analysis.symbols.iter().find(|symbol| {
-            matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Function)
-                && symbol.declaration == *name_range
-        }) else {
+        let Some(symbol) = analysis
+            .symbol_by_declaration(name_range)
+            .filter(|symbol| matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Function))
+        else {
             continue;
         };
         if initializer_is_arrow_function(&tokens, index + 3) {
@@ -2629,6 +2628,20 @@ pub(super) fn inferred_type_hints(
         hints.push((name_range.end, ty));
     }
     hints
+}
+
+fn analysis_tokens(
+    source: &str,
+    analysis: &DocumentAnalysis,
+) -> Vec<(Token, std::ops::Range<usize>)> {
+    if analysis.tokens.is_empty() {
+        return tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
+    }
+    analysis
+        .tokens
+        .iter()
+        .map(|token| (token.token.clone(), token.range.clone()))
+        .collect()
 }
 
 fn initializer_is_arrow_function(tokens: &[(Token, std::ops::Range<usize>)], start: usize) -> bool {

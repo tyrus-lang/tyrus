@@ -754,8 +754,23 @@ fn lint_rules_with_analysis(
     analysis: &DocumentAnalysis,
     config: &LintConfig,
 ) -> Vec<LintDiagnostic> {
-    let tokens = lex(source);
-    lint_rules_with_tokens(None, source, analysis, &tokens, config)
+    let tokens = if analysis.tokens.is_empty() {
+        lex(source)
+    } else {
+        analysis
+            .tokens
+            .iter()
+            .map(|token| SpannedToken {
+                token: token.token.clone(),
+                range: token.range.clone(),
+            })
+            .collect()
+    };
+    if let Some(program) = &analysis.program {
+        lint_rules_with_program(None, source, analysis, program, &tokens, config)
+    } else {
+        lint_rules_with_tokens(None, source, analysis, &tokens, config)
+    }
 }
 
 fn lint_rules_with_tokens(
@@ -770,10 +785,21 @@ fn lint_rules_with_tokens(
     let Ok(program) = Parser::new_with_ranges(parse_tokens, parse_ranges).parse_program() else {
         return Vec::new();
     };
+    lint_rules_with_program(file, source, analysis, &program, tokens, config)
+}
+
+fn lint_rules_with_program(
+    file: Option<&Path>,
+    source: &str,
+    analysis: &DocumentAnalysis,
+    program: &Program,
+    tokens: &[SpannedToken],
+    config: &LintConfig,
+) -> Vec<LintDiagnostic> {
     let context = LintContext {
         source,
         file,
-        program: &program,
+        program,
         analysis,
         tokens,
         config,
@@ -785,7 +811,17 @@ fn lint_rules_with_tokens(
             continue;
         }
         let severity = config.severity(rule.name);
-        for raw in rules::run(rule.name, &context) {
+        let started = std::time::Instant::now();
+        let rule_diagnostics = rules::run(rule.name, &context);
+        if std::env::var_os("TYRUS_LSP_TRACE").is_some() {
+            eprintln!(
+                "tyrus-lint trace rule={} duration_ms={:.3} diagnostics={}",
+                rule.name,
+                started.elapsed().as_secs_f64() * 1000.0,
+                rule_diagnostics.len()
+            );
+        }
+        for raw in rule_diagnostics {
             diagnostics.push(LintDiagnostic {
                 code: rule.name.to_string(),
                 severity,

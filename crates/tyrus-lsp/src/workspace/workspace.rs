@@ -20,18 +20,79 @@ pub(super) fn collect_tyrus_files(directory: &Path, files: &mut Vec<PathBuf>) {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if file_type.is_dir() {
             let ignored = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| matches!(name, ".git" | "target"));
+                .is_some_and(|name| {
+                    matches!(
+                        name,
+                        ".git" | "target" | "node_modules" | "dist" | "build" | ".cache"
+                    )
+                });
             if !ignored {
                 collect_tyrus_files(&path, files);
             }
         } else if path.extension().and_then(|extension| extension.to_str()) == Some("tyr") {
             files.push(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_tyrus_files;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn workspace_scan_skips_generated_and_dependency_directories() {
+        let id = NEXT_ROOT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "tyrus-lsp-workspace-scan-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        for directory in ["src", "target/generated", "node_modules/pkg", "dist"] {
+            fs::create_dir_all(root.join(directory)).unwrap();
+            fs::write(root.join(directory).join("module.tyr"), "const value = 1;").unwrap();
+        }
+        let mut files = Vec::<PathBuf>::new();
+        collect_tyrus_files(&root, &mut files);
+        assert_eq!(files, vec![root.join("src/module.tyr")]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_scan_does_not_follow_symlinked_directories() {
+        use std::os::unix::fs::symlink;
+
+        let id = NEXT_ROOT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "tyrus-lsp-workspace-symlink-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/module.tyr"), "const value = 1;").unwrap();
+        symlink(&root, root.join("src/loop")).unwrap();
+
+        let mut files = Vec::<PathBuf>::new();
+        collect_tyrus_files(&root, &mut files);
+
+        assert_eq!(files, vec![root.join("src/module.tyr")]);
+        fs::remove_dir_all(root).unwrap();
     }
 }
 

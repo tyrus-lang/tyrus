@@ -1,7 +1,7 @@
 use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
 use std::ops::Range;
 use tyrus_core::analysis::SymbolKind;
-use tyrus_core::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
+use tyrus_core::ast::{Expr, ExprKind, ImportKind, Item, Program, Stmt, StmtKind, Type};
 use tyrus_core::collections::HashSet;
 use tyrus_core::lexer::Token;
 
@@ -819,14 +819,71 @@ fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .filter(|symbol| symbol.kind == SymbolKind::Import && !symbol.name.starts_with('_'))
         .filter(|symbol| !is_used(ctx, &symbol.declaration))
         .filter(|symbol| !is_used_as_a_type(ctx, &symbol.name))
-        .map(|symbol| RuleDiagnostic {
-            range: symbol.declaration.clone(),
-            message: format!("import `{}` is never used", symbol.name),
-            help: Some("remove the unused import".to_string()),
-            note: None,
-            fix: None,
+        .map(|symbol| {
+            let fix = unused_import_fix(ctx, &symbol.name);
+            RuleDiagnostic {
+                range: symbol.declaration.clone(),
+                message: format!("import `{}` is never used", symbol.name),
+                help: Some("remove the unused import".to_string()),
+                note: None,
+                fix,
+            }
         })
         .collect()
+}
+
+fn unused_import_fix(ctx: &LintContext, name: &str) -> Option<LintFix> {
+    for import in &ctx.program.imports {
+        let Some(index) = import
+            .specifiers
+            .iter()
+            .position(|specifier| specifier.local == name)
+        else {
+            continue;
+        };
+        let specifier = &import.specifiers[index];
+        if import.specifiers.len() > 1
+            && import
+                .specifiers
+                .iter()
+                .any(|specifier| specifier.kind != ImportKind::Named)
+        {
+            return None;
+        }
+        let range = if import.specifiers.len() == 1 {
+            import.span.start..import.span.end
+        } else if let Some(next) = import.specifiers.get(index + 1) {
+            let separator = ctx.source.get(specifier.span.end..next.span.start)?;
+            if separator.contains("//") || separator.contains("/*") {
+                return None;
+            }
+            let comma = separator.find(',')?;
+            let mut end = specifier.span.end + comma + 1;
+            while ctx
+                .source
+                .as_bytes()
+                .get(end)
+                .is_some_and(u8::is_ascii_whitespace)
+            {
+                end += 1;
+            }
+            specifier.span.start..end
+        } else {
+            let previous = &import.specifiers[index - 1];
+            let separator = ctx.source.get(previous.span.end..specifier.span.start)?;
+            if separator.contains("//") || separator.contains("/*") {
+                return None;
+            }
+            let comma = separator.rfind(',')?;
+            previous.span.end + comma..specifier.span.end
+        };
+        return Some(LintFix {
+            message: format!("remove unused import `{name}`"),
+            range,
+            replacement: String::new(),
+        });
+    }
+    None
 }
 
 fn is_used_as_a_type(ctx: &LintContext, name: &str) -> bool {

@@ -35,6 +35,10 @@ The extension currently provides:
 - tyrus branding for the installed extension and a language icon for `.tyr` files when the active file icon theme honors language-contributed icons;
 - JSON Schema validation, hover, and completion for `tyrus-fmt.json` and `tyrus-lint.json`.
 
+## Navigation and Quick Fixes
+
+Place the cursor on a local or imported symbol and press `F12`, or right-click and choose **Go to Definition**. On a diagnostic, press `Ctrl+.` on Windows/Linux or `Cmd+.` on macOS to open deterministic Quick Fixes. When enabled, Quick Fix code lenses above diagnostics apply the same actions with one click.
+
 ## Configuration
 
 For `.tyr` files, the extension automatically provides these defaults without writing them to the user or workspace `settings.json`:

@@ -1,5 +1,7 @@
 use crate::config::{Category, RULES, Severity};
-use crate::{LintConfig, lint_paths, lint_source};
+use crate::{
+    LintConfig, lint_paths, lint_rules_source, lint_rules_source_with_analysis, lint_source,
+};
 
 #[test]
 fn default_config_includes_all_rules() {
@@ -245,6 +247,40 @@ fn no_unused_imports_recognizes_a_type_only_used_through_inference() {
 }
 
 #[test]
+fn no_unused_imports_offers_safe_fixes_for_named_import_lists() {
+    for source in [
+        "import { unused, used } from \"./module\";\nconst main = (): void => { print(used); };\n",
+        "import { used, unused } from \"./module\";\nconst main = (): void => { print(used); };\n",
+    ] {
+        let diagnostic = lint_source(source, &LintConfig::default())
+            .into_iter()
+            .find(|diagnostic| diagnostic.code == "no-unused-imports")
+            .expect("unused import diagnostic");
+        let fix = diagnostic.fix.expect("deterministic import removal fix");
+        let mut fixed = source.to_string();
+        fixed.replace_range(fix.range, &fix.replacement);
+        assert!(
+            fixed.contains("import { used } from \"./module\";"),
+            "{fixed}"
+        );
+    }
+}
+
+#[test]
+fn no_unused_imports_skips_fixes_when_import_comments_or_mixed_specifiers_are_present() {
+    for source in [
+        "import { unused /* keep this comment */, used } from \"./module\";\nconst main = (): void => { print(used); };\n",
+        "import defaultValue, { unused } from \"./module\";\nconst main = (): void => { print(defaultValue); };\n",
+    ] {
+        let diagnostic = lint_source(source, &LintConfig::default())
+            .into_iter()
+            .find(|diagnostic| diagnostic.code == "no-unused-imports")
+            .expect("unused import diagnostic");
+        assert!(diagnostic.fix.is_none(), "{diagnostic:#?}");
+    }
+}
+
+#[test]
 fn template_interpolation_counts_as_a_variable_reference() {
     let source = r#"
 const describe = (): string => {
@@ -273,6 +309,30 @@ const increment = (): i32 => {
         codes(&diagnostics, "prefer-const").is_empty(),
         "field assignment mutates the root binding: {diagnostics:#?}"
     );
+}
+
+#[test]
+fn cached_analysis_tokens_preserve_lint_results_without_relexing() {
+    let source = "let value: i32 = 1;\nconsole.log(value);\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    assert!(!analysis.tokens.is_empty());
+    assert!(analysis.program.is_some());
+    let config = LintConfig::default();
+    let cached = lint_rules_source_with_analysis(source, &analysis, &config);
+    let reference = lint_rules_source(source, &config);
+    let signature = |diagnostics: &[crate::LintDiagnostic]| {
+        diagnostics
+            .iter()
+            .map(|diagnostic| {
+                (
+                    diagnostic.code.clone(),
+                    diagnostic.range.clone(),
+                    diagnostic.message.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(signature(&cached), signature(&reference));
 }
 
 #[test]

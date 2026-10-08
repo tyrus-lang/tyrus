@@ -123,27 +123,28 @@ pub struct CallSite {
 pub struct DocumentAnalysis {
     pub symbols: Vec<Symbol>,
     pub references: Vec<Reference>,
+    pub symbol_declaration_index: Vec<usize>,
+    pub reference_range_index: Vec<usize>,
+    pub references_by_definition: HashMap<(usize, usize), Vec<Range<usize>>>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
     pub node_spans: Vec<NodeSpan>,
     pub expression_types: Vec<ExpressionTypeInfo>,
+    pub expression_type_index: Vec<usize>,
+    pub expression_type_prefix_max_end: Vec<usize>,
     pub call_sites: Vec<CallSite>,
+    pub call_site_prefix_max_end: Vec<usize>,
     pub comptime_facts: crate::comptime::ComptimeFacts,
     pub ctfe: crate::ctfe::CtfeResult,
+    pub tokens: Vec<SpannedToken>,
+    pub program: Option<Program>,
 }
 
 impl DocumentAnalysis {
     pub fn symbol_at(&self, offset: usize) -> Option<&Symbol> {
-        if let Some(symbol) = self
-            .symbols
-            .iter()
-            .find(|symbol| symbol.declaration.contains(&offset))
-        {
+        if let Some(symbol) = self.symbol_at_indexed(offset) {
             return Some(symbol);
         }
-        let reference = self
-            .references
-            .iter()
-            .find(|reference| reference.range.contains(&offset))?;
+        let reference = self.reference_at(offset)?;
         reference.definition.as_ref().and_then(|definition| {
             self.symbols
                 .iter()
@@ -151,16 +152,99 @@ impl DocumentAnalysis {
         })
     }
 
+    fn symbol_at_indexed(&self, offset: usize) -> Option<&Symbol> {
+        if self.symbol_declaration_index.is_empty() {
+            return self
+                .symbols
+                .iter()
+                .find(|symbol| symbol.declaration.contains(&offset));
+        }
+        let end = self
+            .symbol_declaration_index
+            .partition_point(|index| self.symbols[*index].declaration.start <= offset);
+        self.symbol_declaration_index[..end]
+            .iter()
+            .rev()
+            .take_while(|index| self.symbols[**index].declaration.end > offset)
+            .find_map(|index| {
+                self.symbols[*index]
+                    .declaration
+                    .contains(&offset)
+                    .then(|| &self.symbols[*index])
+            })
+    }
+
+    fn reference_at(&self, offset: usize) -> Option<&Reference> {
+        if self.reference_range_index.is_empty() {
+            return self
+                .references
+                .iter()
+                .find(|reference| reference.range.contains(&offset));
+        }
+        let end = self
+            .reference_range_index
+            .partition_point(|index| self.references[*index].range.start <= offset);
+        self.reference_range_index[..end]
+            .iter()
+            .rev()
+            .take_while(|index| self.references[**index].range.end > offset)
+            .find_map(|index| {
+                self.references[*index]
+                    .range
+                    .contains(&offset)
+                    .then(|| &self.references[*index])
+            })
+    }
+
     pub fn symbol_named(&self, name: &str) -> Option<&Symbol> {
         self.symbols.iter().find(|symbol| symbol.name == name)
     }
 
-    pub fn type_at(&self, offset: usize) -> Option<&ExpressionTypeInfo> {
-        self.expression_types
+    pub fn symbol_by_declaration(&self, range: &Range<usize>) -> Option<&Symbol> {
+        if self.symbol_declaration_index.is_empty() {
+            return self
+                .symbols
+                .iter()
+                .find(|symbol| symbol.declaration == *range);
+        }
+        let end = self
+            .symbol_declaration_index
+            .partition_point(|index| self.symbols[*index].declaration.start <= range.start);
+        self.symbol_declaration_index[..end]
             .iter()
             .rev()
-            .filter(|expression| expression.range.contains(&offset))
-            .min_by_key(|expression| expression.range.end - expression.range.start)
+            .take_while(|index| self.symbols[**index].declaration.start == range.start)
+            .find_map(|index| {
+                (self.symbols[*index].declaration == *range).then(|| &self.symbols[*index])
+            })
+    }
+
+    pub fn type_at(&self, offset: usize) -> Option<&ExpressionTypeInfo> {
+        if self.expression_type_index.len() != self.expression_types.len() {
+            return self
+                .expression_types
+                .iter()
+                .rev()
+                .filter(|expression| expression.range.contains(&offset))
+                .min_by_key(|expression| expression.range.end - expression.range.start);
+        }
+        let first = self
+            .expression_type_prefix_max_end
+            .partition_point(|maximum_end| *maximum_end <= offset);
+        let end = self
+            .expression_type_index
+            .partition_point(|index| self.expression_types[*index].range.start <= offset);
+        self.expression_type_index[first.min(end)..end]
+            .iter()
+            .filter(|index| self.expression_types[**index].range.contains(&offset))
+            .min_by_key(|index| {
+                (
+                    self.expression_types[**index].range.end
+                        - self.expression_types[**index].range.start,
+                    std::cmp::Reverse(**index),
+                )
+            })
+            .map(|index| &self.expression_types[*index])
     }
 
     pub fn parameter_refs(&self, _source: &str) -> Vec<Range<usize>> {
@@ -185,8 +269,8 @@ impl DocumentAnalysis {
 
 #[derive(Debug, Clone)]
 pub struct SpannedToken {
-    token: Token,
-    range: Range<usize>,
+    pub token: Token,
+    pub range: Range<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -468,6 +552,7 @@ fn analyze_parsed_program(
     mut diagnostics: Vec<AnalysisDiagnostic>,
     validate_db_models: bool,
 ) -> DocumentAnalysis {
+    let lint_program = program.clone();
     let empty_types = HashMap::default();
     let empty_interfaces = HashMap::default();
     let empty_aliases = HashMap::default();
@@ -491,7 +576,15 @@ fn analyze_parsed_program(
     );
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::default();
-    let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
+    let (node_spans, mut call_sites) =
+        NodeSpanCollector::new(&tokens, source.len()).collect(&program);
+    call_sites.sort_by_key(|call| (call.range.start, call.range.end));
+    let mut call_site_prefix_max_end = Vec::with_capacity(call_sites.len());
+    let mut maximum_end = 0;
+    for call in &call_sites {
+        maximum_end = maximum_end.max(call.range.end);
+        call_site_prefix_max_end.push(maximum_end);
+    }
     let interface_fields = collect_interface_fields(&program);
     collect_program_prototypes(&program, &mut prototypes, &interface_fields);
     let exported = program
@@ -867,15 +960,45 @@ fn analyze_parsed_program(
                 .is_some_and(|validators| validators.contains_key(&symbol.name));
     }
 
+    let mut symbol_declaration_index = (0..symbols.len()).collect::<Vec<_>>();
+    symbol_declaration_index.sort_by_key(|index| symbols[*index].declaration.start);
+    let mut reference_range_index = (0..references.len()).collect::<Vec<_>>();
+    reference_range_index.sort_by_key(|index| references[*index].range.start);
+    let mut references_by_definition = HashMap::default();
+    for reference in &references {
+        if let Some(definition) = &reference.definition {
+            references_by_definition
+                .entry((definition.start, definition.end))
+                .or_insert_with(Vec::new)
+                .push(reference.range.clone());
+        }
+    }
+    let mut expression_type_index = (0..expression_types.len()).collect::<Vec<_>>();
+    expression_type_index.sort_by_key(|index| expression_types[*index].range.start);
+    let mut expression_type_prefix_max_end = Vec::with_capacity(expression_type_index.len());
+    let mut maximum_expression_end = 0;
+    for index in &expression_type_index {
+        maximum_expression_end = maximum_expression_end.max(expression_types[*index].range.end);
+        expression_type_prefix_max_end.push(maximum_expression_end);
+    }
+
     DocumentAnalysis {
         symbols,
         references,
+        symbol_declaration_index,
+        reference_range_index,
+        references_by_definition,
         diagnostics,
         node_spans,
         expression_types,
+        expression_type_index,
+        expression_type_prefix_max_end,
         call_sites,
+        call_site_prefix_max_end,
         comptime_facts,
         ctfe,
+        tokens,
+        program: Some(lint_program),
     }
 }
 

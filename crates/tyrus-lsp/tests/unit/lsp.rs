@@ -4,12 +4,23 @@ use crate::backend::{
     is_entry_point_uri, is_lint_owned_analysis_diagnostic,
 };
 use crate::server::{
-    completion_identifier_prefix, inferred_type_inlay_hint, is_newer_document_version,
-    is_valid_inlay_argument_range, parameter_inlay_label, quick_fix_code_lenses,
-    quick_fixes_for_diagnostics, quick_fixes_need_workspace_exports,
+    call_sites_in_range, completion_identifier_prefix, inferred_type_inlay_hint,
+    is_newer_document_version, is_valid_inlay_argument_range, parameter_inlay_label,
+    quick_fix_code_lenses, quick_fixes_for_diagnostics, quick_fixes_need_workspace_exports,
 };
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
+
+#[test]
+fn inlay_hint_cache_bounds_the_number_of_visible_ranges() {
+    let mut cache = std::collections::HashMap::new();
+    for line in 0..5 {
+        crate::cache_inlay_hints(&mut cache, (line, 0, line + 1, 0), Vec::new());
+    }
+    assert_eq!(cache.len(), 1);
+    assert!(cache.contains_key(&(4, 0, 5, 0)));
+    assert!(!cache.contains_key(&(0, 0, 1, 0)));
+}
 
 #[path = "lsp/completion_tests/completion_tests.rs"]
 mod completion_tests;
@@ -129,19 +140,77 @@ fn initialization_options_parse_each_toggle_independently() {
 
 #[test]
 fn analysis_cache_requires_the_exact_document_text_and_version() {
-    let cached = CachedAnalysis {
-        source: "const value = 1;".to_string(),
-        version: Some(4),
-        context_generation: 2,
-        analysis: Arc::new(DocumentAnalysis::default()),
-        import_behaviors: Arc::new(tyrus_core::collections::HashMap::default()),
-        lint_diagnostics: None,
-        semantic_tokens: None,
+    let document = DocumentState {
+        text: "const value = 1;".to_string(),
+        version: 4,
+        analysis: Some(CachedAnalysis {
+            context_generation: 2,
+            analysis: Arc::new(DocumentAnalysis::default()),
+            line_index: Arc::new(LineIndex::new("const value = 1;")),
+            import_behaviors: Arc::new(tyrus_core::collections::HashMap::default()),
+            lint_diagnostics: None,
+            semantic_tokens: None,
+            inlay_hints: std::collections::HashMap::new(),
+        }),
+        published_diagnostics: Vec::new(),
     };
-    assert!(cached.matches_document("const value = 1;", Some(4), 2));
-    assert!(!cached.matches_document("const value = 2;", Some(4), 2));
-    assert!(!cached.matches_document("const value = 1;", Some(5), 2));
-    assert!(!cached.matches_document("const value = 1;", Some(4), 3));
+    assert!(
+        document
+            .cached_analysis("const value = 1;", Some(4), 2)
+            .is_some()
+    );
+    assert!(
+        document
+            .cached_analysis("const value = 2;", Some(4), 2)
+            .is_none()
+    );
+    assert!(
+        document
+            .cached_analysis("const value = 1;", Some(5), 2)
+            .is_none()
+    );
+    assert!(
+        document
+            .cached_analysis("const value = 1;", Some(4), 3)
+            .is_none()
+    );
+}
+
+#[test]
+fn inlay_call_site_range_index_keeps_enclosing_calls_and_skips_distant_calls() {
+    let source = "const value: i32 = outer(inner(1));\nconst other: i32 = later();\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    let inner_start = source.find("inner").unwrap();
+    let inner_end = inner_start + "inner(1)".len();
+    let calls = call_sites_in_range(&analysis, inner_start, inner_end);
+    let names = calls
+        .iter()
+        .map(|call| call.callee.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, vec!["outer", "inner"]);
+}
+
+#[test]
+fn line_index_preserves_utf16_positions_for_multibyte_characters() {
+    let source = "first\n😀value\nlast";
+    let index = LineIndex::new(source);
+    let value_offset = source.find("value").unwrap();
+    assert_eq!(
+        index.byte_offset_to_position(source, value_offset),
+        Position::new(1, 2)
+    );
+    assert_eq!(
+        index.position_to_byte_offset(source, Position::new(1, 2)),
+        value_offset
+    );
+    assert_eq!(
+        index.position_to_byte_offset(source, Position::new(1, 0)),
+        source.find('😀').unwrap()
+    );
+    assert_eq!(
+        index.position_to_byte_offset(source, Position::new(1, 1)),
+        source.find('😀').unwrap() + '😀'.len_utf8()
+    );
 }
 
 #[test]

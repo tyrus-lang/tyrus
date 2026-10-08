@@ -30,6 +30,34 @@ El server se comunica por stdio. Las integraciones de editor deben iniciar `tyru
 
 Los diagnósticos del compilador y del linter deben preservar códigos estables, rangos precisos, información relacionada y ayuda concreta. Cuando el compilador o linter tenga una edición determinística, el Language Server debe exponerla como code action.
 
+## Diagnóstico de rendimiento
+
+Define `TYRUS_LSP_TRACE=1` en el proceso del server para escribir los tiempos de las etapas en stderr. La salida de trace contiene solamente nombres de etapas y duraciones, incluidos los tiempos de caché/carga de la configuración del proyecto, del import map y del esquema de base de datos, eventos de caché del análisis del workspace y recuentos de code actions por código de diagnóstico; no incluye texto de documentos ni rutas. Los mensajes LSP siguen usando stdio.
+
+Ejecuta el benchmark de protocolo desde la raíz del repositorio. `--fixture-lines` genera una fixture temporal; `--fixture-profile` selecciona código lineal, anidado, con muchos comentarios o con varios imports; `--fixture-imports` define la cantidad de módulos en el perfil de imports; `--open-documents` abre varios documentos generados en paralelo; y `--trace` habilita los tiempos del server durante la ejecución. `--enforce-budget` exige una fixture generada y falla cuando un provider, diagnostics, completion fría o hover después de un cambio supera el límite inicial de p95. La salida separa la creación del proceso de la solicitud `initialize`, muestra la primera latencia, p50 y p95 de los requests y toma muestras de CPU, pico de RSS y bytes físicos de lectura y escritura del proceso hijo mediante `/proc` cuando está disponible; estos contadores no miden asignaciones ni lecturas servidas desde la caché del filesystem:
+
+```sh
+python3 scripts/bench-lsp.py --workspace . --iterations 30
+python3 scripts/bench-lsp.py --fixture-lines 1000 --iterations 10 --trace
+python3 scripts/bench-lsp.py --fixture-lines 1000 --fixture-profile imports --fixture-imports 32 --iterations 10
+python3 scripts/bench-lsp.py --fixture-lines 300 --fixture-profile imports --fixture-imports 8 --open-documents 16 --iterations 10
+python3 scripts/bench-lsp.py --fixture-lines 300 --fixture-profile imports --fixture-imports 8 --iterations 30 --enforce-budget
+```
+
+Los clientes pueden establecer `initializationOptions.diagnosticDebounceMs` con un valor de 0 a 1000 milisegundos; el valor predeterminado es 120 milisegundos.
+
+## Navegación y Quick Fixes
+
+Usa el comando Go to Definition del editor sobre un identificador para navegar a declaraciones locales o importadas. Para aplicar una corrección determinista, invoca Quick Fix sobre un diagnóstico mediante el comando de code action o el icono de bombilla del editor. El server publica las ediciones mediante code actions de LSP, mientras que los atajos dependen del editor.
+
+## Trazado de rendimiento
+
+Define `TYRUS_LSP_TRACE=1` al iniciar `tyrus lsp` o pasa `--trace` al benchmark siguiente. La salida del trace va a stderr e informa la duración de las etapas y los providers sin contenido fuente, valores del entorno ni secretos. El benchmark informa latencia p50/p95 por request y entre edición y diagnóstico, además de muestras de CPU, pico de RSS y bytes físicos de lectura y escritura; `--enforce-budget` comprueba los límites de latencia actuales.
+
+```sh
+python3 scripts/bench-lsp.py --binary target/release/tyrus --iterations 30 --fixture-lines 300 --fixture-profile imports --fixture-imports 8 --trace --enforce-budget
+```
+
 ## Kate
 
 Kate soporta el Language Server Protocol a través del plugin LSP Client integrado. Tyrus se integra con Kate mediante el mismo server `tyrus lsp` que usan todos los demás editores.

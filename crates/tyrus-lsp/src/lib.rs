@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
@@ -13,6 +15,44 @@ use tyrus_core::analysis::{
 };
 use tyrus_core::ast::{Expr, Field, Item, Stmt, Type};
 use tyrus_core::parser::Parser;
+
+static LSP_TRACE_ENABLED: OnceLock<bool> = OnceLock::new();
+
+pub(crate) fn trace_lsp_stage(stage: &str, started: std::time::Instant) {
+    let enabled = *LSP_TRACE_ENABLED.get_or_init(|| std::env::var_os("TYRUS_LSP_TRACE").is_some());
+    if enabled {
+        eprintln!(
+            "tyrus-lsp trace stage={stage} duration_ms={:.3}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+}
+
+pub(crate) fn trace_lsp_event(event: &str) {
+    let enabled = *LSP_TRACE_ENABLED.get_or_init(|| std::env::var_os("TYRUS_LSP_TRACE").is_some());
+    if enabled {
+        eprintln!("tyrus-lsp trace event={event}");
+    }
+}
+
+pub(crate) struct LspTraceSpan {
+    stage: &'static str,
+    started: std::time::Instant,
+}
+
+impl Drop for LspTraceSpan {
+    fn drop(&mut self) {
+        trace_lsp_stage(self.stage, self.started);
+    }
+}
+
+pub(crate) fn trace_lsp_span(stage: &'static str) -> Option<LspTraceSpan> {
+    let enabled = *LSP_TRACE_ENABLED.get_or_init(|| std::env::var_os("TYRUS_LSP_TRACE").is_some());
+    enabled.then(|| LspTraceSpan {
+        stage,
+        started: std::time::Instant::now(),
+    })
+}
 
 #[path = "backend/backend.rs"]
 mod backend;
@@ -38,6 +78,11 @@ use positions::*;
 use sql::*;
 use workspace::*;
 
+type AnalysisKey = (Url, Option<i32>, u64, String);
+type InflightAnalysis = Arc<tokio::sync::OnceCell<Arc<DocumentAnalysis>>>;
+const ANALYSIS_WORKER_LIMIT: usize = 4;
+const BACKGROUND_ANALYSIS_WORKER_LIMIT: usize = ANALYSIS_WORKER_LIMIT - 1;
+
 #[derive(Debug, Clone)]
 struct IndexedExport {
     name: String,
@@ -55,39 +100,99 @@ struct WorkspaceExportCacheEntry {
 }
 
 #[derive(Clone)]
+struct DocumentState {
+    text: String,
+    version: i32,
+    analysis: Option<CachedAnalysis>,
+    published_diagnostics: Vec<Diagnostic>,
+}
+
+impl DocumentState {
+    fn cached_analysis(
+        &self,
+        source: &str,
+        version: Option<i32>,
+        context_generation: u64,
+    ) -> Option<&CachedAnalysis> {
+        (self.text == source && Some(self.version) == version)
+            .then_some(self.analysis.as_ref())
+            .flatten()
+            .filter(|analysis| analysis.context_generation == context_generation)
+    }
+
+    fn cached_analysis_mut(
+        &mut self,
+        source: &str,
+        version: Option<i32>,
+        context_generation: u64,
+    ) -> Option<&mut CachedAnalysis> {
+        if self.text != source
+            || Some(self.version) != version
+            || self
+                .analysis
+                .as_ref()
+                .is_none_or(|analysis| analysis.context_generation != context_generation)
+        {
+            return None;
+        }
+        self.analysis.as_mut()
+    }
+}
+
+#[derive(Clone)]
 struct Backend {
     client: Client,
-    documents: Arc<RwLock<HashMap<Url, String>>>,
-    document_versions: Arc<RwLock<HashMap<Url, i32>>>,
-    analysis_cache: Arc<RwLock<HashMap<Url, CachedAnalysis>>>,
+    documents: Arc<RwLock<HashMap<Url, DocumentState>>>,
     workspace_analysis_cache: Arc<RwLock<HashMap<Url, (String, Arc<DocumentAnalysis>)>>>,
+    import_dependencies: Arc<RwLock<HashMap<Url, HashSet<Url>>>>,
+    workspace_occurrences_cache:
+        Arc<RwLock<HashMap<(Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>>>>,
     workspace_exports_cache: Arc<RwLock<Option<WorkspaceExportCacheEntry>>>,
     workspace_index_generation: Arc<AtomicU64>,
     workspace_index_semaphore: Arc<tokio::sync::Semaphore>,
-    analysis_locks: Arc<RwLock<HashMap<Url, Arc<tokio::sync::Mutex<()>>>>>,
+    analysis_inflight: Arc<RwLock<HashMap<AnalysisKey, InflightAnalysis>>>,
+    pending_diagnostics: Arc<RwLock<HashMap<Url, tokio::task::AbortHandle>>>,
     context_generation: Arc<AtomicU64>,
     analysis_semaphore: Arc<tokio::sync::Semaphore>,
+    background_analysis_semaphore: Arc<tokio::sync::Semaphore>,
     diagnostic_debounce_ms: Arc<AtomicU64>,
     formatting_semaphore: Arc<tokio::sync::Semaphore>,
     format_config_cache: Arc<std::sync::RwLock<HashMap<PathBuf, FormatConfigCacheEntry>>>,
     lint_config_cache: Arc<std::sync::RwLock<HashMap<PathBuf, LintConfigCacheEntry>>>,
+    import_map_cache: Arc<std::sync::RwLock<HashMap<PathBuf, ImportMapCacheEntry>>>,
+    project_database_config_cache:
+        Arc<std::sync::RwLock<HashMap<PathBuf, ProjectDatabaseConfigCacheEntry>>>,
+    db_schema_cache: Arc<std::sync::Mutex<tyrus_core::db::DbSchemaCache>>,
+    db_schema_semaphore: Arc<tokio::sync::Semaphore>,
+    project_io_semaphore: Arc<tokio::sync::Semaphore>,
     workspace_root: Arc<RwLock<Option<PathBuf>>>,
     project_roots: Arc<RwLock<HashMap<Url, PathBuf>>>,
+    watched_files_dynamic_registration: Arc<std::sync::atomic::AtomicBool>,
     env_state: Arc<RwLock<Option<EnvState>>>,
     env_config: Arc<RwLock<Option<EnvConfig>>>,
-    published_diagnostics: Arc<RwLock<HashMap<Url, Vec<Diagnostic>>>>,
 }
 
 #[derive(Clone)]
 struct CachedAnalysis {
-    source: String,
-    version: Option<i32>,
     context_generation: u64,
     analysis: Arc<DocumentAnalysis>,
+    line_index: Arc<LineIndex>,
     import_behaviors:
         Arc<tyrus_core::collections::HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>>,
     lint_diagnostics: Option<Arc<Vec<tyrus_lint::LintDiagnostic>>>,
     semantic_tokens: Option<Arc<Vec<SemanticToken>>>,
+    inlay_hints: std::collections::HashMap<(u32, u32, u32, u32), Arc<Vec<InlayHint>>>,
+}
+
+pub(crate) fn cache_inlay_hints(
+    cache: &mut std::collections::HashMap<(u32, u32, u32, u32), Arc<Vec<InlayHint>>>,
+    key: (u32, u32, u32, u32),
+    hints: Vec<InlayHint>,
+) {
+    if cache.len() >= 4 && !cache.contains_key(&key) {
+        cache.clear();
+    }
+    cache.insert(key, Arc::new(hints));
 }
 
 #[derive(Clone)]
@@ -104,17 +209,18 @@ struct LintConfigCacheEntry {
     config: tyrus_lint::LintConfig,
 }
 
-impl CachedAnalysis {
-    fn matches_document(
-        &self,
-        source: &str,
-        version: Option<i32>,
-        context_generation: u64,
-    ) -> bool {
-        self.source == source
-            && self.version == version
-            && self.context_generation == context_generation
-    }
+#[derive(Clone)]
+struct ProjectDatabaseConfigCacheEntry {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    config: std::result::Result<Option<tyrus_core::db::DatabaseConfig>, String>,
+}
+
+#[derive(Clone)]
+struct ImportMapCacheEntry {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    import_map: std::result::Result<tyrus_core::project::ImportMap, String>,
 }
 
 struct EnvState {

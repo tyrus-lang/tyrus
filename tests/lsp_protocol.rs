@@ -1,0 +1,1125 @@
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+use tempfile::TempDir;
+
+struct LspProcess {
+    child: Child,
+    input: ChildStdin,
+    output: Receiver<Value>,
+    trace: Option<Receiver<String>>,
+    next_id: u64,
+}
+
+impl LspProcess {
+    fn start(workspace: &Path) -> Self {
+        Self::start_with_trace_option(workspace, false)
+    }
+
+    fn start_with_trace(workspace: &Path) -> Self {
+        Self::start_with_trace_option(workspace, true)
+    }
+
+    fn start_with_trace_option(workspace: &Path, trace_enabled: bool) -> Self {
+        Self::start_with_options(workspace, trace_enabled, false)
+    }
+
+    fn start_with_options(
+        workspace: &Path,
+        trace_enabled: bool,
+        watched_files_dynamic_registration: bool,
+    ) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tyrus"));
+        command
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(if trace_enabled {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+        if trace_enabled {
+            command.env("TYRUS_LSP_TRACE", "1");
+        }
+        let mut child = command.spawn().expect("start tyrus lsp");
+        let input = child.stdin.take().expect("LSP stdin");
+        let mut stdout = BufReader::new(child.stdout.take().expect("LSP stdout"));
+        let (sender, output) = mpsc::sync_channel(128);
+        std::thread::spawn(move || {
+            while let Some(message) = read_lsp_message(&mut stdout) {
+                if sender.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        let trace = child.stderr.take().map(|mut stderr| {
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(&mut stderr);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|count| count > 0) {
+                    if sender.send(line.trim_end().to_string()).is_err() {
+                        break;
+                    }
+                    line.clear();
+                }
+            });
+            receiver
+        });
+        let mut server = Self {
+            child,
+            input,
+            output,
+            trace,
+            next_id: 1,
+        };
+        let root_uri = file_uri(workspace);
+        let initialized = server.request(
+            "initialize",
+            json!({
+                "processId": null,
+                "rootUri": root_uri,
+                "workspaceFolders": [{ "uri": root_uri, "name": "lsp-protocol" }],
+                "capabilities": if watched_files_dynamic_registration {
+                    json!({"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": true}}})
+                } else {
+                    json!({})
+                },
+            }),
+        );
+        assert!(initialized.get("capabilities").is_some());
+        server.notify("initialized", json!({}));
+        server
+    }
+
+    fn drain_trace(&self) -> Vec<String> {
+        self.trace
+            .as_ref()
+            .map(|trace| trace.try_iter().collect())
+            .unwrap_or_default()
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        loop {
+            let message = self.receive();
+            if message.get("id") == Some(&json!(id)) {
+                assert!(
+                    message.get("error").is_none(),
+                    "LSP request error: {message}"
+                );
+                return message.get("result").cloned().unwrap_or(Value::Null);
+            }
+        }
+    }
+
+    fn open(&mut self, path: &Path, version: i32, text: &str) {
+        self.notify(
+            "textDocument/didOpen",
+            json!({
+                "textDocument": {
+                    "uri": file_uri(path),
+                    "languageId": "tyrus",
+                    "version": version,
+                    "text": text,
+                }
+            }),
+        );
+    }
+
+    fn wait_for_diagnostic(&mut self, uri: &str, predicate: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let message = self.receive();
+            if message.get("method").and_then(Value::as_str)
+                != Some("textDocument/publishDiagnostics")
+            {
+                continue;
+            }
+            let params = &message["params"];
+            if params["uri"] == uri
+                && params["diagnostics"]
+                    .as_array()
+                    .is_some_and(|diagnostics| diagnostics.iter().any(&predicate))
+            {
+                return params["diagnostics"].clone();
+            }
+        }
+    }
+
+    fn wait_for_publications(&mut self, uri: &str, count: usize) {
+        let mut received = 0;
+        while received < count {
+            let message = self.receive();
+            if message.get("method").and_then(Value::as_str)
+                == Some("textDocument/publishDiagnostics")
+                && message["params"]["uri"] == uri
+            {
+                received += 1;
+            }
+        }
+    }
+
+    fn wait_for_publication(&mut self, uri: &str) -> Value {
+        loop {
+            let message = self.receive();
+            if message.get("method").and_then(Value::as_str)
+                == Some("textDocument/publishDiagnostics")
+                && message["params"]["uri"] == uri
+            {
+                return message["params"]["diagnostics"].clone();
+            }
+        }
+    }
+
+    fn wait_for_empty_diagnostics(&mut self, uri: &str) -> Value {
+        loop {
+            let message = self.receive();
+            if message.get("method").and_then(Value::as_str)
+                == Some("textDocument/publishDiagnostics")
+                && message["params"]["uri"] == uri
+                && message["params"]["diagnostics"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+            {
+                return message["params"]["diagnostics"].clone();
+            }
+        }
+    }
+
+    fn wait_for_close_clear(&mut self, uri: &str) {
+        loop {
+            let message = self.receive();
+            if message.get("method").and_then(Value::as_str)
+                == Some("textDocument/publishDiagnostics")
+                && message["params"]["uri"] == uri
+                && message["params"].get("version").is_none()
+            {
+                return;
+            }
+        }
+    }
+
+    fn assert_no_publication_for(&self, uri: &str, duration: Duration) {
+        let deadline = std::time::Instant::now() + duration;
+        while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
+            match self.output.recv_timeout(remaining) {
+                Ok(message)
+                    if message.get("method").and_then(Value::as_str)
+                        == Some("textDocument/publishDiagnostics")
+                        && message["params"]["uri"] == uri =>
+                {
+                    panic!("received diagnostics for closed document: {message}");
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn send(&mut self, message: Value) {
+        let body = serde_json::to_vec(&message).expect("serialize LSP message");
+        write!(self.input, "Content-Length: {}\r\n\r\n", body.len()).expect("write LSP header");
+        self.input.write_all(&body).expect("write LSP body");
+        self.input.flush().expect("flush LSP message");
+    }
+
+    fn receive(&mut self) -> Value {
+        self.output
+            .recv_timeout(Duration::from_secs(10))
+            .expect("LSP process did not send a response before the timeout")
+    }
+}
+
+#[test]
+fn registers_workspace_watchers_when_client_supports_dynamic_registration() {
+    let workspace = temp_workspace();
+    let mut lsp = LspProcess::start_with_options(workspace.path(), false, true);
+    let request = lsp.receive();
+    assert_eq!(request["method"], "client/registerCapability");
+    let registration = &request["params"]["registrations"][0];
+    assert_eq!(registration["method"], "workspace/didChangeWatchedFiles");
+    let watchers = registration["registerOptions"]["watchers"]
+        .as_array()
+        .unwrap();
+    for expected in [
+        "**/*.tyr",
+        "**/tyrus.json",
+        "**/tyrus-lint.json",
+        "**/tyrus-fmt.json",
+        "**/.env",
+        "**/.env.*",
+    ] {
+        assert!(
+            watchers
+                .iter()
+                .any(|watcher| watcher["globPattern"] == expected)
+        );
+    }
+    lsp.send(json!({"jsonrpc": "2.0", "id": request["id"], "result": null}));
+}
+
+fn read_lsp_message(output: &mut BufReader<ChildStdout>) -> Option<Value> {
+    let mut content_length = None;
+    loop {
+        let mut line = String::new();
+        if output.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        if line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length:") {
+            content_length = Some(value.trim().parse::<usize>().expect("content length"));
+        }
+    }
+    let mut body = vec![0; content_length?];
+    output.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+impl Drop for LspProcess {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn file_uri(path: &Path) -> String {
+    format!("file://{}", path.display())
+}
+
+fn temp_workspace() -> TempDir {
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    fs::create_dir(directory.path().join("src")).expect("workspace source directory");
+    directory
+}
+
+#[test]
+fn go_to_definition_uses_open_unsaved_import_targets_and_resolves_aliases() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let target_path = workspace.path().join("src/math.tyr");
+    let source = "import { answer as compute } from \"./math\";\nconst local = (value: i32): i32 => value;\nconst main = (): void => {\n    print(local(compute(1)));\n};\n";
+    let disk_target = "export const answer = (input: i32): i32 => input;\n";
+    let open_target = "const marker = 1;\nexport const answer = (input: i32): i32 => input;\n";
+    fs::write(&source_path, source).expect("write client source");
+    fs::write(&target_path, disk_target).expect("write on-disk module");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&target_path, 1, open_target);
+    lsp.open(&source_path, 1, source);
+
+    let imported_position = json!({"line": 3, "character": 17});
+    let imported = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": imported_position,
+        }),
+    );
+    assert_eq!(imported["uri"], file_uri(&target_path));
+    assert_eq!(imported["range"]["start"]["line"], 1);
+
+    let local_position = json!({"line": 3, "character": 11});
+    let local = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": local_position,
+        }),
+    );
+    assert_eq!(local["uri"], file_uri(&source_path));
+    assert_eq!(local["range"]["start"]["line"], 1);
+}
+
+#[test]
+fn go_to_definition_follows_named_and_wildcard_re_exports() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let barrel_path = workspace.path().join("src/barrel.tyr");
+    let all_path = workspace.path().join("src/all.tyr");
+    let math_path = workspace.path().join("src/math.tyr");
+    let other_path = workspace.path().join("src/other.tyr");
+    let source = "import { result as compute } from \"./barrel\";\nimport { other } from \"./all\";\nconst main = (): void => {\n    print(compute(1));\n    print(other);\n};\n";
+    fs::write(&source_path, source).expect("write source");
+    fs::write(
+        &barrel_path,
+        "export { answer as result } from \"./math\";\n",
+    )
+    .expect("write named re-export");
+    fs::write(&all_path, "export * from \"./other\";\n").expect("write wildcard re-export");
+    fs::write(
+        &math_path,
+        "export const answer = (value: i32): i32 => value;\n",
+    )
+    .expect("write named export");
+    fs::write(&other_path, "export const other = 2;\n").expect("write wildcard export");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, source);
+
+    let named = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 3, "character": 11},
+        }),
+    );
+    assert_eq!(named["uri"], file_uri(&math_path));
+    assert_eq!(named["range"]["start"]["line"], 0);
+
+    let wildcard = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 4, "character": 11},
+        }),
+    );
+    assert_eq!(wildcard["uri"], file_uri(&other_path));
+    assert_eq!(wildcard["range"]["start"]["line"], 0);
+}
+
+#[test]
+fn go_to_definition_follows_chained_re_exports_and_local_aliases() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let barrel_path = workspace.path().join("src/barrel.tyr");
+    let middle_path = workspace.path().join("src/middle.tyr");
+    let target_path = workspace.path().join("src/nested/target.tyr");
+    let source = "import { external as local } from \"./barrel\";\nconst main = (): void => {\n    print(local);\n};\n";
+    fs::write(&source_path, source).expect("write source");
+    fs::write(
+        &barrel_path,
+        "export { alias as external } from \"./middle\";\n",
+    )
+    .expect("write first re-export");
+    fs::write(
+        &middle_path,
+        "export { concrete as alias } from \"./nested/target\";\n",
+    )
+    .expect("write chained re-export");
+    fs::create_dir_all(target_path.parent().expect("target parent"))
+        .expect("create target directory");
+    fs::write(&target_path, "export const concrete: i32 = 1;\n").expect("write target");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, source);
+    let definition = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert_eq!(definition["uri"], file_uri(&target_path));
+    assert_eq!(definition["range"]["start"]["line"], 0);
+}
+
+#[test]
+fn go_to_definition_stops_at_re_export_cycles_and_missing_exports() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let first_path = workspace.path().join("src/first.tyr");
+    let second_path = workspace.path().join("src/second.tyr");
+    let source = "import { missing } from \"./first\";\nconst main = (): void => {\n    print(missing);\n};\n";
+    fs::write(&source_path, source).expect("write source");
+    fs::write(&first_path, "export * from \"./second\";\n").expect("write first module");
+    fs::write(&second_path, "export * from \"./first\";\n").expect("write second module");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, source);
+    let definition = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert!(definition.is_null());
+}
+
+#[test]
+fn go_to_definition_returns_no_fake_location_for_native_modules() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source =
+        "import { cpus } from \"tyrus:os\";\nconst main = (): void => { print(cpus()); };\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, source);
+    let definition = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 1, "character": 34},
+        }),
+    );
+    assert!(definition.is_null());
+}
+
+#[test]
+fn concurrent_hover_requests_share_analysis_across_open_documents() {
+    let workspace = temp_workspace();
+    let source_directory = workspace.path().join("src");
+    fs::create_dir_all(&source_directory).expect("create source directory");
+    let mut documents = Vec::new();
+    for index in 0..16 {
+        let path = source_directory.join(format!("document_{index}.tyr"));
+        let (ty, value) = match index % 3 {
+            0 => ("i32", "1"),
+            1 => ("string", "\"ready\""),
+            _ => ("bool", "true"),
+        };
+        let source = format!("const value: {ty} = {value};\n");
+        fs::write(&path, &source).expect("write source document");
+        documents.push((path, source, ty));
+    }
+
+    let mut lsp = LspProcess::start(workspace.path());
+    for (path, source, _) in &documents {
+        lsp.open(path, 1, source);
+    }
+    let request_ids = (0..documents.len() * 2)
+        .map(|index| 1000 + index as u64)
+        .collect::<Vec<_>>();
+    for (document_index, (path, _, _)) in documents.iter().enumerate() {
+        for request_id in &request_ids[document_index * 2..document_index * 2 + 2] {
+            lsp.send(json!({
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "textDocument/hover",
+                "params": {
+                    "textDocument": {"uri": file_uri(path)},
+                    "position": {"line": 0, "character": 6},
+                },
+            }));
+        }
+    }
+
+    let mut received = std::collections::HashSet::new();
+    while received.len() < request_ids.len() {
+        let message = lsp.receive();
+        let Some(request_id) = message.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        if !request_ids.contains(&request_id) {
+            continue;
+        }
+        let document_index = (request_id as usize - 1000) / 2;
+        assert!(
+            message["result"]
+                .to_string()
+                .contains(documents[document_index].2),
+            "unexpected hover result for request {request_id}: {message}"
+        );
+        received.insert(request_id);
+    }
+}
+
+#[test]
+fn repeated_hover_reuses_cached_analysis_without_another_computation() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = "const value: i32 = 1;\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let first_hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": 7},
+        }),
+    );
+    assert!(
+        first_hover.to_string().contains("value: i32"),
+        "{first_hover}"
+    );
+    lsp.drain_trace();
+
+    let second_hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": 7},
+        }),
+    );
+    assert!(
+        second_hover.to_string().contains("value: i32"),
+        "{second_hover}"
+    );
+    let trace = lsp.drain_trace().join("\n");
+    assert!(trace.contains("stage=analysis_cache_hit"), "{trace}");
+    assert!(!trace.contains("event=analysis_computation"), "{trace}");
+}
+
+#[test]
+fn repeated_hover_reuses_the_cached_analysis_of_an_imported_definition() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let module_path = workspace.path().join("src/module.tyr");
+    fs::write(&module_path, "export const answer: i32 = 42;\n").expect("write imported module");
+    let source = "import { answer as alias } from \"./module\";\nconst main = (): void => { print(alias); };\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let first_hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 1, "character": 34},
+        }),
+    );
+    assert!(
+        first_hover.to_string().contains("alias: i32"),
+        "{first_hover}"
+    );
+    lsp.drain_trace();
+
+    let second_hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 1, "character": 34},
+        }),
+    );
+    assert!(
+        second_hover.to_string().contains("alias: i32"),
+        "{second_hover}"
+    );
+    let trace = lsp.drain_trace().join("\n");
+    assert!(
+        trace.matches("event=workspace_analysis_cache_hit").count() >= 2,
+        "{trace}"
+    );
+}
+
+#[test]
+fn lint_config_changes_reuse_semantic_analysis_and_refresh_diagnostics() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = "const main = (): void => {\n    let unused: i32 = 1;\n};\n";
+    fs::write(&source_path, source).expect("write source");
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "no-unused-vars");
+
+    let config_path = workspace.path().join("tyrus-lint.json");
+    fs::write(
+        &config_path,
+        "{\"no-unused-vars\": \"off\", \"prefer-const\": \"off\"}\n",
+    )
+    .expect("disable unused variable lint");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({
+            "changes": [{"uri": file_uri(&config_path), "type": 2}],
+        }),
+    );
+    lsp.wait_for_publications(&uri, 1);
+    let diagnostics = lsp.wait_for_empty_diagnostics(&uri);
+    assert!(diagnostics.as_array().unwrap().is_empty());
+}
+
+#[test]
+fn project_import_alias_changes_invalidate_cached_module_configuration() {
+    let workspace = temp_workspace();
+    let source_directory = workspace.path().join("src");
+    let first_module_directory = source_directory.join("app");
+    let second_module_directory = source_directory.join("other_folder");
+    fs::create_dir_all(&first_module_directory).expect("create initial module directory");
+    fs::create_dir_all(&second_module_directory).expect("create replacement module directory");
+    let source_path = source_directory.join("main.tyr");
+    let target_name = "value.tyr";
+    fs::write(
+        first_module_directory.join(target_name),
+        "export const answer: i32 = 1;\n",
+    )
+    .expect("write initial target module");
+    fs::write(
+        second_module_directory.join(target_name),
+        "export const answer: string = \"updated\";\n",
+    )
+    .expect("write replacement target module");
+    let config_path = workspace.path().join("tyrus.json");
+    let initial_config =
+        r##"{"project":{"name":"sample","version":"0.1.0"},"imports":{"#app":"./src/app"}}"##;
+    fs::write(&config_path, initial_config).expect("write initial project config");
+    let updated_config = r##"{"project":{"name":"sample","version":"0.1.0"},"imports":{"#app":"./src/other_folder"}}"##;
+    let source = "import { answer } from \"#app/value\";\nconst main = (): void => {\n    print(answer);\n};\n";
+    fs::write(&source_path, source).expect("write importing source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    lsp.wait_for_publications(&uri, 2);
+    let first_hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert!(first_hover.to_string().contains("i32"), "{first_hover}");
+
+    fs::write(&config_path, updated_config).expect("update project import alias");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({
+            "changes": [{"uri": file_uri(&config_path), "type": 2}],
+        }),
+    );
+    lsp.wait_for_publications(&uri, 1);
+    let updated_hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert!(
+        updated_hover.to_string().contains("string"),
+        "{updated_hover}"
+    );
+
+    fs::remove_file(&config_path).expect("remove project config");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({
+            "changes": [{"uri": file_uri(&config_path), "type": 3}],
+        }),
+    );
+    let removed_config_hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert!(
+        removed_config_hover.to_string().contains("answer: unknown"),
+        "{removed_config_hover}"
+    );
+}
+
+#[test]
+fn out_of_order_changes_do_not_replace_the_latest_document_snapshot() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let initial = "const initialName: i32 = 1;\n";
+    fs::write(&source_path, initial).expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, initial);
+    lsp.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path), "version": 3},
+            "contentChanges": [{"text": "const currentName: i32 = 2;\n"}],
+        }),
+    );
+    lsp.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path), "version": 2},
+            "contentChanges": [{"text": "const staleName: i32 = 3;\n"}],
+        }),
+    );
+
+    let hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 0, "character": 9},
+        }),
+    );
+    let rendered = hover.to_string();
+    assert!(rendered.contains("currentName"), "{hover}");
+    assert!(!rendered.contains("staleName"), "{hover}");
+}
+
+#[test]
+fn incremental_changes_apply_sequential_utf16_ranges() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = "const value: string = \"A😀B\";\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, source);
+    lsp.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path), "version": 2},
+            "contentChanges": [
+                {
+                    "range": {
+                        "start": {"line": 0, "character": 24},
+                        "end": {"line": 0, "character": 26},
+                    },
+                    "rangeLength": 2,
+                    "text": "C",
+                },
+                {
+                    "range": {
+                        "start": {"line": 0, "character": 6},
+                        "end": {"line": 0, "character": 11},
+                    },
+                    "rangeLength": 5,
+                    "text": "answer",
+                },
+            ],
+        }),
+    );
+
+    let hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 0, "character": 8},
+        }),
+    );
+    assert!(hover.to_string().contains("answer"), "{hover}");
+    assert!(hover.to_string().contains("string"), "{hover}");
+}
+
+#[test]
+fn closing_document_cancels_pending_diagnostic_publication() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let uri = file_uri(&source_path);
+    fs::write(&source_path, "const value: i32 = 1;\n").expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, "const value: i32 = 1;\n");
+    lsp.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "const value: i32 = 2;\n"}],
+        }),
+    );
+    lsp.notify(
+        "textDocument/didClose",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    lsp.wait_for_close_clear(&uri);
+    lsp.assert_no_publication_for(&uri, Duration::from_millis(250));
+}
+
+#[test]
+fn watched_module_changes_reanalyze_open_importers() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let target_path = workspace.path().join("src/value.tyr");
+    let source =
+        "import { answer } from \"./value\";\nconst main = (): void => {\n    print(answer);\n};\n";
+    fs::write(&source_path, source).expect("write importing source");
+    fs::write(&target_path, "export const answer: i32 = 1;\n").expect("write target module");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let source_uri = file_uri(&source_path);
+    let target_uri = file_uri(&target_path);
+    lsp.open(&source_path, 1, source);
+    lsp.wait_for_publications(&source_uri, 2);
+
+    fs::write(&target_path, "export const answer: string = \"updated\";\n")
+        .expect("update target module");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({
+            "changes": [{"uri": target_uri, "type": 2}],
+        }),
+    );
+    lsp.wait_for_publications(&source_uri, 1);
+
+    let hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": source_uri},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert!(hover.to_string().contains("string"), "{hover}");
+
+    fs::remove_file(&target_path).expect("remove target module");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": target_uri, "type": 3}]}),
+    );
+    let diagnostics =
+        lsp.wait_for_diagnostic(&source_uri, |diagnostic| diagnostic["code"] == "E0583");
+    assert!(
+        diagnostics
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "E0583")
+    );
+}
+
+#[test]
+fn watched_module_creation_resolves_missing_imports_and_definitions() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let target_path = workspace.path().join("src/value.tyr");
+    let source =
+        "import { answer } from \"./value\";\nconst main = (): void => {\n    print(answer);\n};\n";
+    fs::write(&source_path, source).expect("write importing source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let source_uri = file_uri(&source_path);
+    let target_uri = file_uri(&target_path);
+    lsp.open(&source_path, 1, source);
+    lsp.wait_for_diagnostic(&source_uri, |diagnostic| diagnostic["code"] == "E0583");
+
+    fs::write(&target_path, "export const answer: i32 = 42;\n").expect("create target module");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({
+            "changes": [{"uri": target_uri, "type": 1}],
+        }),
+    );
+    let diagnostics = lsp.wait_for_publication(&source_uri);
+    assert!(
+        diagnostics
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| diagnostic["code"] != "E0583"),
+        "{diagnostics}"
+    );
+
+    let definition = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": source_uri},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert_eq!(definition["uri"], file_uri(&target_path));
+}
+
+#[test]
+fn code_action_protocol_returns_the_published_lint_edit() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let uri = file_uri(&source_path);
+    let source =
+        "const main = (): void => {\n    let retries: i32 = 3;\n    console.log(retries);\n};\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    lsp.open(&source_path, 1, source);
+    let diagnostics =
+        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "prefer-const");
+    lsp.drain_trace();
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "prefer-const")
+        .unwrap()
+        .clone();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    let trace = lsp.drain_trace().join("\n");
+    assert!(
+        trace.contains("quick_fix_coverage code=prefer-const diagnostics=1 actions=1"),
+        "{trace}"
+    );
+    assert!(trace.contains("event=lint_cache_hit"), "{trace}");
+    assert!(!trace.contains("event=lint_computation"), "{trace}");
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["title"] == "replace `let` with `const`")
+        .expect("prefer-const quick fix");
+    let edit = &action["edit"]["changes"][&uri][0];
+    assert_eq!(edit["newText"], "const");
+    assert_eq!(edit["range"]["start"]["line"], 1);
+
+    let updated_source = source.replace("let retries", "const retries");
+    lsp.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": updated_source}],
+        }),
+    );
+    lsp.wait_for_empty_diagnostics(&uri);
+    let stale_actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    assert!(stale_actions.as_array().unwrap().is_empty());
+}
+
+#[test]
+fn return_await_quick_fix_removes_only_the_redundant_await() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = "async function load(value: Promise<i32>): Promise<i32> { return await value; }\n";
+    fs::write(&source_path, source).expect("write source");
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let diagnostics = lsp.wait_for_diagnostic(&uri, |diagnostic| {
+        diagnostic["code"] == "no-unnecessary-await"
+    });
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "no-unnecessary-await")
+        .unwrap();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["title"] == "Remove the unnecessary `await`")
+        .expect("return await quick fix");
+    let edit = &action["edit"]["changes"][&uri][0];
+    assert_eq!(edit["newText"], "");
+    assert_eq!(edit["range"]["start"]["character"], 64);
+    assert_eq!(edit["range"]["end"]["character"], 69);
+}
+
+#[test]
+fn db_explicit_projection_quick_fix_uses_model_column_names() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @column("email_address")
+    email: string;
+}
+
+const users = db.query<User>("SELECT * FROM users", []);
+"#;
+    fs::write(&source_path, source).expect("write source");
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let diagnostics = lsp.wait_for_diagnostic(&uri, |diagnostic| {
+        diagnostic["code"] == "db-explicit-select-columns"
+    });
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "db-explicit-select-columns")
+        .unwrap();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| {
+            action["title"] == "Replace `*` with the fields declared by the result interface"
+        })
+        .expect("explicit projection quick fix");
+    let edit = &action["edit"]["changes"][&uri][0];
+    assert_eq!(edit["newText"], "\"id\", \"email_address\"");
+    assert_eq!(edit["range"]["start"]["line"], 8);
+    assert_eq!(edit["range"]["start"]["character"], 37);
+    assert_eq!(edit["range"]["end"]["character"], 38);
+}
+
+#[test]
+fn no_unused_imports_quick_fix_removes_only_the_unused_specifier() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let module_path = workspace.path().join("src/module.tyr");
+    fs::write(
+        &module_path,
+        "export const unused: i32 = 1;\nexport const used: i32 = 2;\n",
+    )
+    .expect("write imported module");
+    let source =
+        "import { unused, used } from \"./module\";\nconst main = (): void => { print(used); };\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let diagnostics =
+        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "no-unused-imports");
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "no-unused-imports")
+        .unwrap()
+        .clone();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["title"] == "remove unused import `unused`")
+        .expect("unused import quick fix");
+    let edit = &action["edit"]["changes"][&uri][0];
+    assert_eq!(edit["newText"], "");
+    assert_eq!(edit["range"]["start"]["line"], 0);
+    assert_eq!(edit["range"]["start"]["character"], 9);
+    assert_eq!(edit["range"]["end"]["line"], 0);
+    assert_eq!(edit["range"]["end"]["character"], 17);
+    let fixed = source.replacen("unused, ", "", 1);
+    assert!(fixed.starts_with("import { used }"), "{fixed}");
+}
