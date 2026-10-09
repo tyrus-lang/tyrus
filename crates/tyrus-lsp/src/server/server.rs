@@ -501,7 +501,9 @@ impl LanguageServer for Backend {
         if let Some(task) = self.pending_diagnostics.write().await.remove(&document.uri) {
             task.abort();
         }
-        self.invalidate_workspace_content_index().await;
+        if let Some(root) = self.project_root_for(&document.uri).await {
+            self.invalidate_workspace_content_index(&root, false).await;
+        }
         self.workspace_analysis_cache
             .write()
             .await
@@ -599,7 +601,9 @@ impl LanguageServer for Backend {
         {
             previous.abort();
         }
-        self.invalidate_workspace_content_index().await;
+        if let Some(root) = self.project_root_for(&params.text_document.uri).await {
+            self.invalidate_workspace_content_index(&root, false).await;
+        }
         self.workspace_analysis_cache
             .write()
             .await
@@ -665,7 +669,9 @@ impl LanguageServer for Backend {
         {
             task.abort();
         }
-        self.invalidate_workspace_content_index().await;
+        if let Some(root) = self.project_root_for(&params.text_document.uri).await {
+            self.invalidate_workspace_content_index(&root, false).await;
+        }
         self.workspace_analysis_cache
             .write()
             .await
@@ -755,13 +761,6 @@ impl LanguageServer for Backend {
         }
         let project_config_relevant = env_relevant;
         let source_file_changed = changed_uris.iter().any(|uri| uri.path().ends_with(".tyr"));
-        let source_file_inventory_changed = params.changes.iter().any(|change| {
-            change.uri.path().ends_with(".tyr")
-                && matches!(
-                    change.typ,
-                    FileChangeType::CREATED | FileChangeType::DELETED
-                )
-        });
         if env_relevant
             && params
                 .changes
@@ -853,10 +852,31 @@ impl LanguageServer for Backend {
                     .await;
             }
         }
-        if project_config_relevant || source_file_inventory_changed {
+        if project_config_relevant {
             self.invalidate_workspace_index().await;
         } else if source_file_changed {
-            self.invalidate_workspace_content_index().await;
+            let mut changed_roots = std::collections::HashMap::new();
+            for uri in &changed_uris {
+                if uri.path().ends_with(".tyr")
+                    && let Some(root) = self.project_root_for(uri).await
+                {
+                    let inventory_changed = params.changes.iter().any(|change| {
+                        change.uri == *uri
+                            && matches!(
+                                change.typ,
+                                FileChangeType::CREATED | FileChangeType::DELETED
+                            )
+                    });
+                    changed_roots
+                        .entry(root)
+                        .and_modify(|changed| *changed |= inventory_changed)
+                        .or_insert(inventory_changed);
+                }
+            }
+            for (root, inventory_changed) in changed_roots {
+                self.invalidate_workspace_content_index(&root, inventory_changed)
+                    .await;
+            }
         }
         for uri in document_uris {
             if !affected_documents.contains(&uri) || !is_tyrus_uri(&uri) {

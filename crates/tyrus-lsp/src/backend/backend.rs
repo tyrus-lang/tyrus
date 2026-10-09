@@ -744,16 +744,51 @@ impl Backend {
         self.project_roots.write().await.clear();
     }
 
-    pub(super) async fn invalidate_workspace_content_index(&self) {
+    pub(super) async fn invalidate_workspace_content_index(
+        &self,
+        changed_root: &Path,
+        inventory_changed: bool,
+    ) {
         let generation = self
             .workspace_index_generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
             + 1;
-        self.workspace_exports_cache.write().await.clear();
-        self.workspace_definitions_cache.write().await.clear();
-        self.workspace_occurrences_cache.write().await.clear();
+        self.workspace_exports_cache
+            .write()
+            .await
+            .retain(|root, entry| {
+                if root == changed_root {
+                    false
+                } else {
+                    entry.generation = generation;
+                    true
+                }
+            });
+        self.workspace_definitions_cache.write().await.retain(
+            |(uri, _), (cached_generation, _)| {
+                if uri
+                    .to_file_path()
+                    .is_ok_and(|path| path.starts_with(changed_root))
+                {
+                    false
+                } else {
+                    *cached_generation = generation;
+                    true
+                }
+            },
+        );
+        self.workspace_occurrences_cache
+            .write()
+            .await
+            .retain(|(uri, _, _), _| {
+                !uri.to_file_path()
+                    .is_ok_and(|path| path.starts_with(changed_root))
+            });
         let mut files_cache = self.workspace_files_cache.write().await;
         keep_workspace_files_cache_current(&mut files_cache, generation);
+        if inventory_changed {
+            files_cache.remove(changed_root);
+        }
     }
 
     pub(super) async fn workspace_files(&self, root: &Path, generation: u64) -> Vec<PathBuf> {
