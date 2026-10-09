@@ -103,10 +103,16 @@ where
 
     fn call(&mut self, request: tower_lsp::jsonrpc::Request) -> Self::Future {
         let started = std::time::Instant::now();
+        let method = request.method().to_owned();
         let future = self.inner.call(request);
         Box::pin(async move {
             let result = future.await;
-            trace_lsp_stage("request_dispatch_and_response_conversion", started);
+            if trace_lsp_enabled() {
+                trace_lsp_stage(&format!("request_dispatch_{method}"), started);
+            }
+            if result.as_ref().is_ok_and(|response| response.is_some()) {
+                trace_lsp_count("protocol_responses", 1);
+            }
             result
         })
     }
