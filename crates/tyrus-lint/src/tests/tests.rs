@@ -812,6 +812,31 @@ const main = (): void => {
         .collect();
     assert!(!unused.is_empty(), "expected no-unused-vars diagnostic");
     assert!(unused[0].message.contains("unused"));
+    let fix = unused[0]
+        .fix
+        .as_ref()
+        .expect("simple unused variable has a safe rename fix");
+    assert_eq!(&source[fix.range.clone()], "unused");
+    assert_eq!(fix.replacement, "_unused");
+}
+
+#[test]
+fn no_unused_vars_omits_rename_fix_for_conflicting_or_destructured_bindings() {
+    let source = r#"
+interface User { id: i32; }
+function main(user: User): void {
+    const unused: string = "x";
+    const _unused: string = "already bound";
+    const { id } = user;
+}
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let unused = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "no-unused-vars")
+        .collect::<Vec<_>>();
+    assert_eq!(unused.len(), 2);
+    assert!(unused.iter().all(|diagnostic| diagnostic.fix.is_none()));
 }
 
 #[test]
@@ -1049,7 +1074,32 @@ const main = (): void => {
 };
 "#;
     let diagnostics = lint_source(source, &LintConfig::default());
-    assert_eq!(codes(&diagnostics, "use-caught-error").len(), 1);
+    let caught_errors = codes(&diagnostics, "use-caught-error");
+    assert_eq!(caught_errors.len(), 1);
+    let fix = caught_errors[0]
+        .fix
+        .as_ref()
+        .expect("unused catch binding has a deterministic fix");
+    assert_eq!(&source[fix.range.clone()], "error");
+    assert_eq!(fix.replacement, "_error");
+}
+
+#[test]
+fn use_caught_error_omits_rename_fix_when_the_target_name_conflicts() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        const _error: string = "already bound";
+        console.log("failed");
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let caught_errors = codes(&diagnostics, "use-caught-error");
+    assert_eq!(caught_errors.len(), 1);
+    assert!(caught_errors[0].fix.is_none());
 }
 
 #[test]

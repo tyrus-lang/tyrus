@@ -148,6 +148,7 @@ const MAX_PENDING_DIAGNOSTIC_TASKS: usize = 256;
 const MAX_CACHED_CALL_PARAMETERS: usize = 256;
 pub(crate) const MAX_CACHED_CONFIG_ENTRY_WEIGHT: usize = 512 * 1024;
 pub(crate) const MAX_CACHED_CONFIG_WEIGHT: usize = 4 * 1024 * 1024;
+const MAX_CACHED_CONFIG_ENTRIES: usize = 32;
 const MAX_SCHEMA_FILE_WATCHERS: usize = 128;
 static NEXT_SCHEMA_WATCHER_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -157,14 +158,41 @@ pub(crate) fn estimated_config_cache_entry_weight(path: &std::path::Path, len: u
         .saturating_add(usize::try_from(len).unwrap_or(usize::MAX))
 }
 
-pub(crate) fn config_cache_needs_clear(
-    cache_len: usize,
-    contains_key: bool,
-    cached_weight: usize,
+pub(crate) fn evict_config_cache_entries<T>(
+    cache: &mut HashMap<PathBuf, T>,
+    replacement_path: &Path,
     entry_weight: usize,
-) -> bool {
-    (cache_len >= 32 && !contains_key)
+    mut cached_entry_weight: impl FnMut(&Path, &T) -> usize,
+) -> usize {
+    let mut cached_weight = cache.iter().fold(0usize, |total, (path, entry)| {
+        total.saturating_add(cached_entry_weight(path, entry))
+    });
+    cached_weight = cached_weight.saturating_sub(
+        cache
+            .get(replacement_path)
+            .map_or(0, |entry| cached_entry_weight(replacement_path, entry)),
+    );
+    let mut projected_count = cache.len() + usize::from(!cache.contains_key(replacement_path));
+    let mut evicted = 0;
+    while projected_count > MAX_CACHED_CONFIG_ENTRIES
         || cached_weight.saturating_add(entry_weight) > MAX_CACHED_CONFIG_WEIGHT
+    {
+        let Some(victim_path) = cache
+            .keys()
+            .filter(|path| path.as_path() != replacement_path)
+            .min()
+            .cloned()
+        else {
+            break;
+        };
+        if let Some(victim) = cache.remove(&victim_path) {
+            cached_weight =
+                cached_weight.saturating_sub(cached_entry_weight(&victim_path, &victim));
+            projected_count = projected_count.saturating_sub(1);
+            evicted += 1;
+        }
+    }
+    evicted
 }
 
 pub(crate) struct CancellationSignal {
@@ -226,6 +254,61 @@ struct IndexedExport {
     kind: SymbolKind,
     uri: Url,
     is_protected: bool,
+    metadata: Arc<IndexedExportMetadata>,
+}
+
+#[derive(Debug, Clone)]
+enum IndexedExportMetadata {
+    Function {
+        is_validator: bool,
+        type_params: Vec<tyrus_core::ast::TypeParam>,
+        parameters: Vec<IndexedParameter>,
+        return_type: tyrus_core::ast::Type,
+        throws: Vec<tyrus_core::ast::Type>,
+    },
+    Interface {
+        type_params: Vec<tyrus_core::ast::TypeParam>,
+        extends: Vec<tyrus_core::ast::Type>,
+        fields: Vec<tyrus_core::ast::Field>,
+        db_model: Option<tyrus_core::ast::DbModelMetadata>,
+    },
+    Behavior {
+        type_params: Vec<tyrus_core::ast::TypeParam>,
+        targets: Vec<tyrus_core::ast::Type>,
+        extends: Vec<tyrus_core::ast::Type>,
+        methods: Vec<IndexedBehaviorMethod>,
+        bindings: Vec<String>,
+    },
+    TypeAlias {
+        type_params: Vec<tyrus_core::ast::TypeParam>,
+        ty: tyrus_core::ast::Type,
+        merged_fields: Vec<tyrus_core::ast::Field>,
+    },
+    Enum {
+        repr: tyrus_core::ast::Type,
+        members: Vec<tyrus_core::ast::EnumMember>,
+    },
+    Value {
+        ty: Option<tyrus_core::ast::Type>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct IndexedParameter {
+    pattern: tyrus_core::ast::ParamPattern,
+    ty: tyrus_core::ast::Type,
+    optional: bool,
+    rest: bool,
+    validators: Vec<tyrus_core::ast::ValidatorDecorator>,
+}
+
+#[derive(Debug, Clone)]
+struct IndexedBehaviorMethod {
+    name: String,
+    type_params: Vec<tyrus_core::ast::TypeParam>,
+    parameters: Vec<IndexedParameter>,
+    return_type: tyrus_core::ast::Type,
+    throws: Vec<tyrus_core::ast::Type>,
 }
 
 struct WorkspaceExportCacheEntry {
@@ -234,6 +317,13 @@ struct WorkspaceExportCacheEntry {
     exports: Vec<IndexedExport>,
     export_name_order: Vec<usize>,
     interfaces: Vec<backend::ObjectInterfaceCandidate>,
+    resolved_imports: HashMap<(Url, String), Url>,
+    module_fingerprints: HashMap<Url, WorkspaceModuleFingerprint>,
+}
+
+struct WorkspaceModuleFingerprint {
+    canonical_path: PathBuf,
+    content: u64,
 }
 
 struct WorkspaceFilesCacheEntry {
@@ -359,7 +449,9 @@ pub(crate) fn cache_call_parameters(
     parameters: Option<Vec<String>>,
 ) {
     if cache.len() >= MAX_CACHED_CALL_PARAMETERS && !cache.contains_key(&callee) {
-        cache.clear();
+        if let Some(victim) = cache.keys().min().cloned() {
+            cache.remove(&victim);
+        }
     }
     cache.insert(callee, parameters);
 }
@@ -370,7 +462,9 @@ pub(crate) fn cache_inlay_hints(
     hints: Vec<InlayHint>,
 ) {
     if cache.len() >= 4 && !cache.contains_key(&key) {
-        cache.clear();
+        if let Some(victim) = cache.keys().min().copied() {
+            cache.remove(&victim);
+        }
     }
     cache.insert(key, Arc::new(hints));
 }

@@ -1,11 +1,22 @@
 use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tyrus_core::analysis::SymbolKind;
 use tyrus_core::ast::{Expr, ExprKind, ImportKind, Item, Program, Stmt, StmtKind, Type};
 use tyrus_core::collections::HashSet;
 use tyrus_core::lexer::Token;
 
-pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
+pub fn run_cancellable(
+    rule: &str,
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
+    match rule {
+        "no-unused-vars" => return no_unused_vars_cancellable(ctx, cancellation),
+        "no-unused-imports" => return no_unused_imports_cancellable(ctx, cancellation),
+        "no-unused-functions" => return no_unused_functions_cancellable(ctx, cancellation),
+        _ => {}
+    }
     match rule {
         "api-no-verb-in-path" => api_no_verb_in_path(ctx),
         "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
@@ -528,23 +539,77 @@ fn no_upward_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect()
 }
 
-fn is_used(ctx: &LintContext, declaration: &Range<usize>) -> bool {
-    ctx.analysis
-        .references
-        .iter()
-        .any(|reference| reference.definition.as_ref() == Some(declaration))
+fn used_declarations_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Option<Vec<Range<usize>>> {
+    let mut declarations = Vec::with_capacity(ctx.analysis.references.len());
+    for (index, reference) in ctx.analysis.references.iter().enumerate() {
+        if index % 256 == 0 && cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+            return None;
+        }
+        if let Some(definition) = &reference.definition {
+            declarations.push(definition.clone());
+        }
+    }
+    declarations.sort_unstable_by_key(|range| (range.start, range.end));
+    declarations.dedup();
+    (!cancellation.is_some_and(|signal| signal.load(Ordering::Acquire))).then_some(declarations)
 }
 
-fn onfail_uses_initializer_binding(
+fn reference_offsets_by_name(
     ctx: &LintContext,
-    binding: &tyrus_core::analysis::Symbol,
+) -> tyrus_core::collections::HashMap<String, Vec<usize>> {
+    let mut offsets = tyrus_core::collections::HashMap::<String, Vec<usize>>::default();
+    for reference in &ctx.analysis.references {
+        offsets
+            .entry(reference.name.clone())
+            .or_default()
+            .push(reference.range.start);
+    }
+    for references in offsets.values_mut() {
+        references.sort_unstable();
+    }
+    offsets
+}
+
+fn reference_exists_in_range(
+    offsets: &tyrus_core::collections::HashMap<String, Vec<usize>>,
+    name: &str,
+    range: &Range<usize>,
 ) -> bool {
+    let Some(references) = offsets.get(name) else {
+        return false;
+    };
+    let index = references.partition_point(|offset| *offset < range.start);
+    references
+        .get(index)
+        .is_some_and(|offset| *offset < range.end)
+}
+
+fn is_used(used: &[Range<usize>], declaration: &Range<usize>) -> bool {
+    used.binary_search_by_key(&(declaration.start, declaration.end), |range| {
+        (range.start, range.end)
+    })
+    .is_ok()
+}
+
+fn onfail_used_initializer_bindings(
+    ctx: &LintContext,
+    used: &[Range<usize>],
+    cancellation: Option<&AtomicBool>,
+) -> HashSet<Range<usize>> {
     fn visit(
         ctx: &LintContext,
+        used: &[Range<usize>],
         statements: &[tyrus_core::ast::Stmt],
-        binding: &tyrus_core::analysis::Symbol,
-    ) -> bool {
+        bindings: &mut HashSet<Range<usize>>,
+        cancellation: Option<&AtomicBool>,
+    ) {
         for statement in statements {
+            if cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+                return;
+            }
             if let StmtKind::VarDecl {
                 name,
                 onfail: Some(onfail),
@@ -553,43 +618,74 @@ fn onfail_uses_initializer_binding(
             {
                 let statement_range = statement.span.to_range();
                 let handler_range = onfail.span.to_range();
-                if name == &binding.name
-                    && statement_range.start <= binding.declaration.start
-                    && binding.declaration.end <= statement_range.end
-                    && ctx.analysis.symbols.iter().any(|handler_binding| {
-                        handler_binding.name == binding.name
-                            && handler_binding.declaration == handler_range
-                            && is_used(ctx, &handler_binding.declaration)
-                    })
-                {
-                    return true;
+                let mut handler_is_used = false;
+                for handler_binding in &ctx.analysis.symbols {
+                    if cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+                        return;
+                    }
+                    if handler_binding.name == *name
+                        && handler_binding.declaration == handler_range
+                        && is_used(used, &handler_binding.declaration)
+                    {
+                        handler_is_used = true;
+                        break;
+                    }
+                }
+                if handler_is_used {
+                    for symbol in &ctx.analysis.symbols {
+                        if cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+                            return;
+                        }
+                        if symbol.name == *name
+                            && statement_range.start <= symbol.declaration.start
+                            && symbol.declaration.end <= statement_range.end
+                        {
+                            bindings.insert(symbol.declaration.clone());
+                        }
+                    }
                 }
             }
 
-            let nested_used = match statement.kind() {
+            match statement.kind() {
                 StmtKind::Defer { body, .. }
                 | StmtKind::While { body, .. }
                 | StmtKind::DoWhile { body, .. }
                 | StmtKind::ForOf { body, .. }
-                | StmtKind::ForIn { body, .. } => visit(ctx, body, binding),
+                | StmtKind::ForIn { body, .. } => visit(ctx, used, body, bindings, cancellation),
                 StmtKind::For {
                     init, update, body, ..
                 } => {
-                    visit(ctx, std::slice::from_ref(init), binding)
-                        || visit(ctx, std::slice::from_ref(update), binding)
-                        || visit(ctx, body, binding)
+                    visit(
+                        ctx,
+                        used,
+                        std::slice::from_ref(init),
+                        bindings,
+                        cancellation,
+                    );
+                    visit(
+                        ctx,
+                        used,
+                        std::slice::from_ref(update),
+                        bindings,
+                        cancellation,
+                    );
+                    visit(ctx, used, body, bindings, cancellation);
                 }
                 StmtKind::Switch { cases, default, .. } => {
-                    cases.iter().any(|case| visit(ctx, &case.body, binding))
-                        || default
-                            .as_ref()
-                            .is_some_and(|body| visit(ctx, body, binding))
+                    for case in cases {
+                        visit(ctx, used, &case.body, bindings, cancellation);
+                    }
+                    if let Some(body) = default {
+                        visit(ctx, used, body, bindings, cancellation);
+                    }
                 }
                 StmtKind::Match { arms, default, .. } => {
-                    arms.iter().any(|arm| visit(ctx, &arm.body, binding))
-                        || default
-                            .as_ref()
-                            .is_some_and(|body| visit(ctx, body, binding))
+                    for arm in arms {
+                        visit(ctx, used, &arm.body, bindings, cancellation);
+                    }
+                    if let Some(body) = default {
+                        visit(ctx, used, body, bindings, cancellation);
+                    }
                 }
                 StmtKind::TryCatch {
                     try_body,
@@ -597,11 +693,11 @@ fn onfail_uses_initializer_binding(
                     finally_body,
                     ..
                 } => {
-                    visit(ctx, try_body, binding)
-                        || visit(ctx, catch_body, binding)
-                        || finally_body
-                            .as_ref()
-                            .is_some_and(|body| visit(ctx, body, binding))
+                    visit(ctx, used, try_body, bindings, cancellation);
+                    visit(ctx, used, catch_body, bindings, cancellation);
+                    if let Some(body) = finally_body {
+                        visit(ctx, used, body, bindings, cancellation);
+                    }
                 }
                 StmtKind::Expr(Expr {
                     kind:
@@ -612,35 +708,43 @@ fn onfail_uses_initializer_binding(
                         },
                     ..
                 }) => {
-                    visit(ctx, then_block, binding)
-                        || else_block
-                            .as_ref()
-                            .is_some_and(|body| visit(ctx, body, binding))
+                    visit(ctx, used, then_block, bindings, cancellation);
+                    if let Some(body) = else_block {
+                        visit(ctx, used, body, bindings, cancellation);
+                    }
                 }
-                _ => false,
-            };
-            if nested_used {
-                return true;
+                _ => {}
             }
 
-            let mut arrow_used = false;
             for_each_value_expr(statement, &mut |expr| {
+                if cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+                    return;
+                }
                 if let ExprKind::ArrowFn { body, .. } = expr.kind() {
-                    arrow_used |= visit(ctx, body, binding);
+                    visit(ctx, used, body, bindings, cancellation);
                 }
             });
-            if arrow_used {
-                return true;
-            }
         }
-        false
     }
 
-    ctx.program.items.iter().any(|item| match item {
-        Item::FnDecl { body, .. } => visit(ctx, body, binding),
-        Item::Stmt(statement) => visit(ctx, std::slice::from_ref(statement), binding),
-        _ => false,
-    })
+    let mut bindings = HashSet::default();
+    for item in &ctx.program.items {
+        if cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+            return bindings;
+        }
+        match item {
+            Item::FnDecl { body, .. } => visit(ctx, used, body, &mut bindings, cancellation),
+            Item::Stmt(statement) => visit(
+                ctx,
+                used,
+                std::slice::from_ref(statement),
+                &mut bindings,
+                cancellation,
+            ),
+            _ => {}
+        }
+    }
+    bindings
 }
 
 fn deferred_var_names(program: &Program) -> HashSet<String> {
@@ -790,20 +894,33 @@ fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_unused_vars_cancellable(ctx, None)
+}
+
+fn no_unused_vars_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let deferred = deferred_var_names(ctx.program);
-    ctx.analysis
-        .symbols
-        .iter()
-        .filter(|symbol| {
-            symbol.kind == SymbolKind::Variable
-                && !symbol.exported
-                && !symbol.name.starts_with('_')
-                && !deferred.contains(&symbol.name)
-        })
-        .filter(|symbol| {
-            !is_used(ctx, &symbol.declaration) && !onfail_uses_initializer_binding(ctx, symbol)
-        })
-        .map(|symbol| RuleDiagnostic {
+    let Some(used) = used_declarations_cancellable(ctx, cancellation) else {
+        return Vec::new();
+    };
+    let onfail_used = onfail_used_initializer_bindings(ctx, &used, cancellation);
+    let mut diagnostics = Vec::new();
+    for symbol in &ctx.analysis.symbols {
+        if cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+            return diagnostics;
+        }
+        if symbol.kind != SymbolKind::Variable
+            || symbol.exported
+            || symbol.name.starts_with('_')
+            || deferred.contains(&symbol.name)
+            || is_used(&used, &symbol.declaration)
+            || onfail_used.contains(&symbol.declaration)
+        {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
             range: symbol.declaration.clone(),
             message: format!("variable `{}` is never used", symbol.name),
             help: Some(format!(
@@ -811,29 +928,90 @@ fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 symbol.name
             )),
             note: None,
-            fix: None,
-        })
-        .collect()
+            fix: unused_variable_rename_fix(ctx, symbol),
+        });
+    }
+    diagnostics
+}
+
+fn unused_variable_rename_fix(
+    ctx: &LintContext,
+    symbol: &tyrus_core::analysis::Symbol,
+) -> Option<LintFix> {
+    if ctx.source.get(symbol.declaration.clone())? != symbol.name {
+        return None;
+    }
+    let token_index = ctx
+        .tokens
+        .binary_search_by_key(&symbol.declaration.start, |token| token.range.start)
+        .ok()?;
+    if ctx.tokens[token_index].range != symbol.declaration {
+        return None;
+    }
+    if token_index == 0 || !matches!(ctx.tokens[token_index - 1].token, Token::Const | Token::Let) {
+        return None;
+    }
+    let replacement = format!("_{}", symbol.name);
+    if ctx
+        .analysis
+        .symbols
+        .iter()
+        .any(|candidate| candidate.name == replacement && candidate.scope == symbol.scope)
+    {
+        return None;
+    }
+    Some(LintFix {
+        message: format!("Rename `{}` to `{replacement}`", symbol.name),
+        range: symbol.declaration.clone(),
+        replacement,
+    })
 }
 
 fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    ctx.analysis
+    no_unused_imports_cancellable(ctx, None)
+}
+
+fn no_unused_imports_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
+    let Some(used) = used_declarations_cancellable(ctx, cancellation) else {
+        return Vec::new();
+    };
+    let used_as_type = ctx
+        .analysis
         .symbols
         .iter()
-        .filter(|symbol| symbol.kind == SymbolKind::Import && !symbol.name.starts_with('_'))
-        .filter(|symbol| !is_used(ctx, &symbol.declaration))
-        .filter(|symbol| !is_used_as_a_type(ctx, &symbol.name))
-        .map(|symbol| {
-            let fix = unused_import_fix(ctx, &symbol.name);
-            RuleDiagnostic {
-                range: symbol.declaration.clone(),
-                message: format!("import `{}` is never used", symbol.name),
-                help: Some("remove the unused import".to_string()),
-                note: None,
-                fix,
-            }
+        .filter(|symbol| symbol.kind != SymbolKind::Import)
+        .flat_map(|symbol| {
+            symbol
+                .ty
+                .split(|character: char| !character.is_alphanumeric() && character != '_')
         })
-        .collect()
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect::<HashSet<_>>();
+    let mut diagnostics = Vec::new();
+    for symbol in &ctx.analysis.symbols {
+        if cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+            return diagnostics;
+        }
+        if symbol.kind != SymbolKind::Import
+            || symbol.name.starts_with('_')
+            || is_used(&used, &symbol.declaration)
+            || used_as_type.contains(&symbol.name)
+        {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
+            range: symbol.declaration.clone(),
+            message: format!("import `{}` is never used", symbol.name),
+            help: Some("remove the unused import".to_string()),
+            note: None,
+            fix: unused_import_fix(ctx, &symbol.name),
+        });
+    }
+    diagnostics
 }
 
 fn unused_import_fix(ctx: &LintContext, name: &str) -> Option<LintFix> {
@@ -890,36 +1068,39 @@ fn unused_import_fix(ctx: &LintContext, name: &str) -> Option<LintFix> {
     None
 }
 
-fn is_used_as_a_type(ctx: &LintContext, name: &str) -> bool {
-    fn mentions(text: &str, name: &str) -> bool {
-        text.split(|c: char| !c.is_alphanumeric() && c != '_')
-            .any(|word| word == name)
-    }
-    ctx.analysis
-        .symbols
-        .iter()
-        .any(|symbol| symbol.kind != SymbolKind::Import && mentions(&symbol.ty, name))
+fn no_unused_functions(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_unused_functions_cancellable(ctx, None)
 }
 
-fn no_unused_functions(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    ctx.analysis
-        .symbols
-        .iter()
-        .filter(|symbol| {
-            symbol.kind == SymbolKind::Function
-                && !symbol.exported
-                && symbol.name != "main"
-                && !symbol.name.starts_with('_')
-        })
-        .filter(|symbol| !is_used(ctx, &symbol.declaration))
-        .map(|symbol| RuleDiagnostic {
+fn no_unused_functions_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
+    let Some(used) = used_declarations_cancellable(ctx, cancellation) else {
+        return Vec::new();
+    };
+    let mut diagnostics = Vec::new();
+    for symbol in &ctx.analysis.symbols {
+        if cancellation.is_some_and(|signal| signal.load(Ordering::Acquire)) {
+            return diagnostics;
+        }
+        if symbol.kind != SymbolKind::Function
+            || symbol.exported
+            || symbol.name == "main"
+            || symbol.name.starts_with('_')
+            || is_used(&used, &symbol.declaration)
+        {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
             range: symbol.declaration.clone(),
             message: format!("function `{}` is never used", symbol.name),
             help: Some("remove it, or export it if it is part of the public API".to_string()),
             note: None,
             fix: None,
-        })
-        .collect()
+        });
+    }
+    diagnostics
 }
 
 fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
@@ -1705,6 +1886,7 @@ fn is_catch_block(tokens: &[SpannedToken], brace_index: usize) -> bool {
 
 fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
+    let reference_offsets = reference_offsets_by_name(ctx);
     let mut diagnostics = Vec::new();
     for (index, spanned) in tokens.iter().enumerate() {
         if !matches!(spanned.token, Token::Catch) {
@@ -1725,14 +1907,25 @@ fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         let Some((open, close)) = brace_block_after(tokens, index) else {
             continue;
         };
-        let body_start = tokens[open].range.end;
-        let body_end = tokens[close].range.start;
-        let used = ctx.analysis.references.iter().any(|reference| {
-            reference.name == *name
-                && body_start <= reference.range.start
-                && reference.range.end <= body_end
-        });
+        let body = tokens[open].range.end..tokens[close].range.start;
+        let used = reference_exists_in_range(&reference_offsets, name, &body);
         if !used {
+            let ignored_name = format!("_{name}");
+            let fix = ctx
+                .analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.declaration == binding.range)
+                .filter(|binding_symbol| {
+                    !ctx.analysis.symbols.iter().any(|symbol| {
+                        symbol.name == ignored_name && symbol.scope == binding_symbol.scope
+                    })
+                })
+                .map(|_| LintFix {
+                    message: format!("Rename `{name}` to `{ignored_name}`"),
+                    range: binding.range.clone(),
+                    replacement: ignored_name,
+                });
             diagnostics.push(RuleDiagnostic {
                 range: binding.range.clone(),
                 message: format!("caught error `{name}` is never used"),
@@ -1740,7 +1933,7 @@ fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                     "use the error, or rename it to `_{name}` to mark it intentionally ignored"
                 )),
                 note: None,
-                fix: None,
+                fix,
             });
         }
     }

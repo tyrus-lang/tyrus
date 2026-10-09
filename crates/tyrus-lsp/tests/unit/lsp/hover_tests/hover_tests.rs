@@ -160,8 +160,9 @@ pub(super) fn diagnostic_hover_uses_markdown_with_tyrus_fix_example() {
 #[test]
 pub(super) fn native_promise_hover_describes_current_support() {
     let source = "const value: Promise<i32> = getValue();\n";
+    let analysis = analyze(source);
     let offset = source.find("Promise").unwrap();
-    let (range, markdown) = crate::server::native_promise_hover_at(source, offset).unwrap();
+    let (range, markdown) = crate::server::native_promise_hover_at(&analysis, offset).unwrap();
     assert_eq!(range, offset..offset + "Promise".len());
     assert!(markdown.contains("Promise<T>"));
     assert!(markdown.contains("native asynchronous result type"));
@@ -171,8 +172,9 @@ pub(super) fn native_promise_hover_describes_current_support() {
 #[test]
 pub(super) fn result_hover_describes_success_and_error_payloads() {
     let source = "const value: Result<i32, string> = load();\n";
+    let analysis = analyze(source);
     let offset = source.find("Result").unwrap();
-    let (range, markdown) = crate::server::native_promise_hover_at(source, offset).unwrap();
+    let (range, markdown) = crate::server::native_promise_hover_at(&analysis, offset).unwrap();
     assert_eq!(range, offset..offset + "Result".len());
     assert!(markdown.contains("Result<T, E>"));
     assert!(markdown.contains("success value"));
@@ -182,11 +184,13 @@ pub(super) fn result_hover_describes_success_and_error_payloads() {
 #[test]
 pub(super) fn native_async_error_hovers_show_public_fields() {
     let source = "type Failure = Error | AggregateError;\n";
+    let analysis = analyze(source);
     let error_offset = source.find("Error").unwrap();
-    let (_, error) = crate::server::native_promise_hover_at(source, error_offset).unwrap();
+    let (_, error) = crate::server::native_promise_hover_at(&analysis, error_offset).unwrap();
     assert!(error.contains("readonly message: string"));
     let aggregate_offset = source.find("AggregateError").unwrap();
-    let (_, aggregate) = crate::server::native_promise_hover_at(source, aggregate_offset).unwrap();
+    let (_, aggregate) =
+        crate::server::native_promise_hover_at(&analysis, aggregate_offset).unwrap();
     assert!(aggregate.contains("readonly errors: Error[]"));
 }
 

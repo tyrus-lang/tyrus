@@ -3,6 +3,116 @@ use crate::backend::*;
 use tyrus_core::collections::HashMap;
 use tyrus_core::doc_comments::DocComment;
 
+fn indexed_parameters(parameters: &[tyrus_core::ast::Param]) -> Vec<IndexedParameter> {
+    parameters
+        .iter()
+        .map(|parameter| IndexedParameter {
+            pattern: parameter.pattern.clone(),
+            ty: parameter.ty.clone(),
+            optional: parameter.optional,
+            rest: parameter.rest,
+            validators: parameter.decorators.clone(),
+        })
+        .collect()
+}
+
+fn indexed_export_metadata(analysis: &DocumentAnalysis, symbol: &Symbol) -> IndexedExportMetadata {
+    let Some(program) = analysis.program.as_ref() else {
+        return IndexedExportMetadata::Value {
+            ty: symbol.semantic_type.clone(),
+        };
+    };
+    let Some(item) = program.items.iter().find(|item| {
+        let same_name = match item {
+            tyrus_core::ast::Item::FnDecl { name, .. }
+            | tyrus_core::ast::Item::InterfaceDecl { name, .. }
+            | tyrus_core::ast::Item::BehaviorInterfaceDecl { name, .. }
+            | tyrus_core::ast::Item::TypeAlias { name, .. }
+            | tyrus_core::ast::Item::EnumDecl { name, .. } => name == &symbol.name,
+            tyrus_core::ast::Item::Stmt(statement) => matches!(
+                statement.kind(),
+                tyrus_core::ast::StmtKind::VarDecl { name, .. } if name == &symbol.name
+            ),
+        };
+        let item_range = item.span().to_range();
+        same_name
+            && item_range.start <= symbol.declaration.start
+            && symbol.declaration.end <= item_range.end
+    }) else {
+        return IndexedExportMetadata::Value {
+            ty: symbol.semantic_type.clone(),
+        };
+    };
+    match item {
+        tyrus_core::ast::Item::FnDecl {
+            is_validator,
+            type_params,
+            params,
+            ret_type,
+            throws,
+            ..
+        } => IndexedExportMetadata::Function {
+            is_validator: *is_validator,
+            type_params: type_params.clone(),
+            parameters: indexed_parameters(params),
+            return_type: ret_type.clone(),
+            throws: throws.clone(),
+        },
+        tyrus_core::ast::Item::InterfaceDecl {
+            type_params,
+            extends,
+            fields,
+            db_model,
+            ..
+        } => IndexedExportMetadata::Interface {
+            type_params: type_params.clone(),
+            extends: extends.clone(),
+            fields: fields.clone(),
+            db_model: db_model.clone(),
+        },
+        tyrus_core::ast::Item::BehaviorInterfaceDecl {
+            type_params,
+            targets,
+            extends,
+            methods,
+            bindings,
+            ..
+        } => IndexedExportMetadata::Behavior {
+            type_params: type_params.clone(),
+            targets: targets.clone(),
+            extends: extends.clone(),
+            methods: methods
+                .iter()
+                .map(|method| IndexedBehaviorMethod {
+                    name: method.name.clone(),
+                    type_params: method.type_params.clone(),
+                    parameters: indexed_parameters(&method.params),
+                    return_type: method.ret_type.clone(),
+                    throws: method.throws.clone(),
+                })
+                .collect(),
+            bindings: bindings.clone(),
+        },
+        tyrus_core::ast::Item::TypeAlias {
+            type_params,
+            ty,
+            merged_fields,
+            ..
+        } => IndexedExportMetadata::TypeAlias {
+            type_params: type_params.clone(),
+            ty: ty.clone(),
+            merged_fields: merged_fields.clone(),
+        },
+        tyrus_core::ast::Item::EnumDecl { repr, members, .. } => IndexedExportMetadata::Enum {
+            repr: repr.clone(),
+            members: members.clone(),
+        },
+        tyrus_core::ast::Item::Stmt(_) => IndexedExportMetadata::Value {
+            ty: symbol.semantic_type.clone(),
+        },
+    }
+}
+
 impl Backend {
     pub(super) async fn add_import_diagnostics(
         &self,
@@ -568,73 +678,95 @@ impl Backend {
                 (None, None)
             };
             let total_files = files.len();
-            let (built, interfaces, analyses, weight) = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                let mut exports = Vec::new();
-                let mut interfaces = Vec::new();
-                let mut analyses = Vec::new();
-                for (index, path) in files.into_iter().enumerate() {
-                    if index % 32 == 0
-                        && let Some(sender) = &progress_sender
-                    {
-                        let _ = sender.send(index + 1);
-                    }
-                    let Ok(uri) = Url::from_file_path(&path) else {
-                        continue;
-                    };
-                    let source = read_workspace_source(&path, &uri, &documents);
-                    let Some(source) = source else { continue };
-                    let protected_names =
-                        tyrus_core::module_loader::protected_export_names(&source);
-                    let analysis = cached_analyses
-                        .get(&uri)
-                        .filter(|(cached_source, _)| cached_source == &source)
-                        .map(|(_, analysis)| Arc::clone(analysis))
-                        .unwrap_or_else(|| Arc::new(analyze(&source)));
-                    for symbol in &analysis.symbols {
-                        if symbol.kind == SymbolKind::Interface {
-                            if let Some(Type::Object(fields)) = symbol.semantic_type.as_ref() {
-                                interfaces.push(ObjectInterfaceCandidate {
+            let (built, interfaces, analyses, module_imports, module_fingerprints) =
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    let mut exports = Vec::new();
+                    let mut interfaces = Vec::new();
+                    let mut analyses = Vec::new();
+                    let mut module_imports = std::collections::HashSet::new();
+                    let mut module_fingerprints = std::collections::HashMap::new();
+                    for (index, path) in files.into_iter().enumerate() {
+                        if index % 32 == 0
+                            && let Some(sender) = &progress_sender
+                        {
+                            let _ = sender.send(index + 1);
+                        }
+                        let Ok(uri) = Url::from_file_path(&path) else {
+                            continue;
+                        };
+                        let source = read_workspace_source(&path, &uri, &documents);
+                        let Some(source) = source else { continue };
+                        let protected_names =
+                            tyrus_core::module_loader::protected_export_names(&source);
+                        let analysis = cached_analyses
+                            .get(&uri)
+                            .filter(|(cached_source, _)| cached_source == &source)
+                            .map(|(_, analysis)| Arc::clone(analysis))
+                            .unwrap_or_else(|| Arc::new(analyze(&source)));
+                        module_fingerprints.insert(
+                            uri.clone(),
+                            WorkspaceModuleFingerprint {
+                                canonical_path: std::fs::canonicalize(&path)
+                                    .unwrap_or_else(|_| path.clone()),
+                                content: workspace_content_fingerprint(&source),
+                            },
+                        );
+                        for symbol in &analysis.symbols {
+                            if symbol.kind == SymbolKind::Import
+                                && let Some(import_source) = symbol.import_source.as_deref()
+                            {
+                                module_imports.insert((uri.clone(), import_source.to_string()));
+                            }
+                            if symbol.kind == SymbolKind::Interface {
+                                if let Some(Type::Object(fields)) = symbol.semantic_type.as_ref() {
+                                    interfaces.push(ObjectInterfaceCandidate {
+                                        name: symbol.name.clone(),
+                                        fields: fields.clone(),
+                                        exported: symbol.exported,
+                                        uri: uri.clone(),
+                                    });
+                                }
+                            }
+                            if symbol.exported {
+                                exports.push(IndexedExport {
+                                    is_protected: protected_names.contains(&symbol.name),
                                     name: symbol.name.clone(),
-                                    fields: fields.clone(),
-                                    exported: symbol.exported,
+                                    ty: symbol.ty.clone(),
+                                    parameters: symbol
+                                        .parameters
+                                        .iter()
+                                        .map(|parameter| {
+                                            parameter
+                                                .pattern
+                                                .binding_names()
+                                                .first()
+                                                .copied()
+                                                .unwrap_or("param")
+                                                .to_string()
+                                        })
+                                        .collect(),
+                                    kind: symbol.kind,
                                     uri: uri.clone(),
+                                    metadata: Arc::new(indexed_export_metadata(&analysis, symbol)),
                                 });
                             }
                         }
-                        if symbol.exported {
-                            exports.push(IndexedExport {
-                                is_protected: protected_names.contains(&symbol.name),
-                                name: symbol.name.clone(),
-                                ty: symbol.ty.clone(),
-                                parameters: symbol
-                                    .parameters
-                                    .iter()
-                                    .map(|parameter| {
-                                        parameter
-                                            .pattern
-                                            .binding_names()
-                                            .first()
-                                            .copied()
-                                            .unwrap_or("param")
-                                            .to_string()
-                                    })
-                                    .collect(),
-                                kind: symbol.kind,
-                                uri: uri.clone(),
-                            });
-                        }
+                        analyses.push((uri, source, analysis));
                     }
-                    analyses.push((uri, source, analysis));
-                }
-                if let Some(sender) = &progress_sender {
-                    let _ = sender.send(total_files);
-                }
-                let weight = estimated_workspace_export_weight(&exports, &interfaces);
-                (exports, interfaces, analyses, weight)
-            })
-            .await
-            .unwrap_or_default();
+                    if let Some(sender) = &progress_sender {
+                        let _ = sender.send(total_files);
+                    }
+                    (
+                        exports,
+                        interfaces,
+                        analyses,
+                        module_imports,
+                        module_fingerprints,
+                    )
+                })
+                .await
+                .unwrap_or_default();
             if let Some(reporter) = progress_reporter {
                 let _ = reporter.await;
             }
@@ -644,6 +776,23 @@ impl Backend {
                     insert_cached_workspace_analysis(&mut cache, uri, &source, analysis);
                 }
             }
+            let mut resolved_imports = std::collections::HashMap::new();
+            for (importer, source) in module_imports {
+                let Some(target) = self.resolve_module_source(&importer, &source).await else {
+                    continue;
+                };
+                if let Ok(target_uri) = Url::from_file_path(target) {
+                    resolved_imports.insert((importer, source), target_uri);
+                }
+            }
+            let weight = estimated_workspace_export_weight(
+                &built,
+                &interfaces,
+                &resolved_imports,
+                &module_fingerprints,
+            );
+            trace_lsp_count("workspace_modules_indexed", module_fingerprints.len());
+            trace_lsp_count("workspace_import_edges_indexed", resolved_imports.len());
             let returned_interfaces = if include_interfaces {
                 interfaces.clone()
             } else {
@@ -658,9 +807,7 @@ impl Backend {
             {
                 let mut cache = self.workspace_exports_cache.write().await;
                 if weight <= MAX_CACHED_WORKSPACE_EXPORT_WEIGHT {
-                    if cache.len() >= MAX_CACHED_WORKSPACE_ROOTS && !cache.contains_key(&root) {
-                        cache.clear();
-                    }
+                    evict_workspace_root_cache_entries(&mut cache, &root);
                     let cached_weight = cache
                         .iter()
                         .filter(|(cached_root, _)| *cached_root != &root)
@@ -676,6 +823,8 @@ impl Backend {
                                 exports: built.clone(),
                                 export_name_order,
                                 interfaces,
+                                resolved_imports,
+                                module_fingerprints,
                             },
                         );
                     }
@@ -1015,5 +1164,60 @@ impl Backend {
             sections.push(format!("[Go to definition]({link})"));
         }
         sections.join("\n\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_exports_retain_type_checker_metadata() {
+        let source = r#"
+@model("users", { timestamps: false }) export interface User { name: string; }
+export const displayName = (user: User): string => user.name;
+export interface UserMethods at User { displayName; }
+export type UserId = string;
+export enum UserState { Active = 0, Disabled = 1 }
+export function loadUser(): User throws Error { throw new Error("missing"); }
+"#;
+        let analysis = tyrus_core::analysis::analyze(source);
+        let metadata_for = |name: &str| {
+            let symbol = analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.exported && symbol.name == name)
+                .expect("exported symbol exists");
+            indexed_export_metadata(&analysis, symbol)
+        };
+
+        assert!(matches!(
+            metadata_for("loadUser"),
+            IndexedExportMetadata::Function {
+                is_validator: false,
+                throws,
+                ..
+            } if !throws.is_empty()
+        ));
+        assert!(matches!(
+            metadata_for("User"),
+            IndexedExportMetadata::Interface {
+                db_model: Some(_),
+                fields,
+                ..
+            } if !fields.is_empty()
+        ));
+        assert!(matches!(
+            metadata_for("UserMethods"),
+            IndexedExportMetadata::Behavior { methods, .. } if !methods.is_empty()
+        ));
+        assert!(matches!(
+            metadata_for("UserId"),
+            IndexedExportMetadata::TypeAlias { .. }
+        ));
+        assert!(matches!(
+            metadata_for("UserState"),
+            IndexedExportMetadata::Enum { members, .. } if !members.is_empty()
+        ));
     }
 }

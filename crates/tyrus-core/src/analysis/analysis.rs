@@ -122,11 +122,18 @@ pub struct CallSite {
 #[derive(Debug, Clone, Default)]
 pub struct DocumentAnalysis {
     pub symbols: Vec<Symbol>,
+    pub symbol_name_index: Vec<usize>,
+    pub import_symbol_index: Vec<usize>,
+    pub import_symbol_count: usize,
+    pub named_export_index: Vec<usize>,
+    pub wildcard_export_index: Vec<usize>,
     pub references: Vec<Reference>,
     pub symbol_declaration_index: Vec<usize>,
     pub reference_range_index: Vec<usize>,
     pub references_by_definition: HashMap<(usize, usize), Vec<Range<usize>>>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
+    pub diagnostic_range_index: Vec<(usize, usize, usize)>,
+    pub diagnostic_range_prefix_max_end: Vec<usize>,
     pub node_spans: Vec<NodeSpan>,
     pub expression_types: Vec<ExpressionTypeInfo>,
     pub expression_type_index: Vec<usize>,
@@ -140,6 +147,15 @@ pub struct DocumentAnalysis {
 }
 
 impl DocumentAnalysis {
+    pub fn token_at_inclusive(&self, offset: usize) -> Option<&SpannedToken> {
+        let index = self
+            .tokens
+            .partition_point(|token| token.range.end < offset);
+        self.tokens
+            .get(index)
+            .filter(|token| token.range.start <= offset && offset <= token.range.end)
+    }
+
     pub fn symbol_at(&self, offset: usize) -> Option<&Symbol> {
         if let Some(symbol) = self.symbol_at_indexed(offset) {
             return Some(symbol);
@@ -197,7 +213,74 @@ impl DocumentAnalysis {
     }
 
     pub fn symbol_named(&self, name: &str) -> Option<&Symbol> {
-        self.symbols.iter().find(|symbol| symbol.name == name)
+        if self.symbol_name_index.len() != self.symbols.len() {
+            return self.symbols.iter().find(|symbol| symbol.name == name);
+        }
+        let start = self
+            .symbol_name_index
+            .partition_point(|index| self.symbols[*index].name.as_str() < name);
+        self.symbol_name_index[start..]
+            .iter()
+            .take_while(|index| self.symbols[**index].name == name)
+            .min()
+            .map(|index| &self.symbols[*index])
+    }
+
+    pub fn exported_symbol_named(&self, name: &str) -> Option<&Symbol> {
+        if self.symbol_name_index.len() != self.symbols.len() {
+            return self
+                .symbols
+                .iter()
+                .find(|symbol| symbol.exported && symbol.name == name);
+        }
+        let start = self
+            .symbol_name_index
+            .partition_point(|index| self.symbols[*index].name.as_str() < name);
+        self.symbol_name_index[start..]
+            .iter()
+            .take_while(|index| self.symbols[**index].name == name)
+            .find_map(|index| self.symbols[*index].exported.then(|| &self.symbols[*index]))
+    }
+
+    pub fn imported_symbol_indexes_named(&self, name: &str) -> Option<&[usize]> {
+        if self.program.is_none() || self.import_symbol_index.len() != self.import_symbol_count {
+            return None;
+        }
+        let start = self.import_symbol_index.partition_point(|index| {
+            self.symbols[*index]
+                .imported_name
+                .as_deref()
+                .unwrap_or(&self.symbols[*index].name)
+                < name
+        });
+        let end = self.import_symbol_index.partition_point(|index| {
+            self.symbols[*index]
+                .imported_name
+                .as_deref()
+                .unwrap_or(&self.symbols[*index].name)
+                <= name
+        });
+        Some(&self.import_symbol_index[start..end])
+    }
+
+    pub fn named_export_indexes(&self, name: &str) -> &[usize] {
+        let start = self.named_export_index.partition_point(|index| {
+            self.program
+                .as_ref()
+                .and_then(|program| program.exports[*index].exported_name())
+                .is_some_and(|exported| exported < name)
+        });
+        let end = self.named_export_index.partition_point(|index| {
+            self.program
+                .as_ref()
+                .and_then(|program| program.exports[*index].exported_name())
+                .is_some_and(|exported| exported <= name)
+        });
+        &self.named_export_index[start..end]
+    }
+
+    pub fn wildcard_export_indexes(&self) -> &[usize] {
+        &self.wildcard_export_index
     }
 
     pub fn symbol_by_declaration(&self, range: &Range<usize>) -> Option<&Symbol> {
@@ -217,6 +300,30 @@ impl DocumentAnalysis {
             .find_map(|index| {
                 (self.symbols[*index].declaration == *range).then(|| &self.symbols[*index])
             })
+    }
+
+    pub fn diagnostic_at(&self, offset: usize) -> Option<&AnalysisDiagnostic> {
+        if self.diagnostic_range_index.is_empty() {
+            return self.diagnostics.iter().find(|diagnostic| {
+                diagnostic.range.contains(&offset)
+                    || diagnostic
+                        .related
+                        .iter()
+                        .any(|related| related.range.contains(&offset))
+            });
+        }
+        let first = self
+            .diagnostic_range_prefix_max_end
+            .partition_point(|maximum_end| *maximum_end <= offset);
+        let end = self
+            .diagnostic_range_index
+            .partition_point(|(start, _, _)| *start <= offset);
+        self.diagnostic_range_index[first.min(end)..end]
+            .iter()
+            .filter(|(_, range_end, _)| *range_end > offset)
+            .map(|(_, _, diagnostic_index)| diagnostic_index)
+            .min()
+            .map(|diagnostic_index| &self.diagnostics[*diagnostic_index])
     }
 
     pub fn type_at(&self, offset: usize) -> Option<&ExpressionTypeInfo> {
@@ -245,6 +352,30 @@ impl DocumentAnalysis {
                 )
             })
             .map(|index| &self.expression_types[*index])
+    }
+
+    pub fn call_site_at(&self, offset: usize) -> Option<&CallSite> {
+        if self.call_site_prefix_max_end.len() != self.call_sites.len() {
+            return self
+                .call_sites
+                .iter()
+                .filter(|call| call.range.contains(&offset))
+                .min_by_key(|call| call.range.end - call.range.start);
+        }
+        let first = self
+            .call_site_prefix_max_end
+            .partition_point(|maximum_end| *maximum_end <= offset);
+        let end = self
+            .call_sites
+            .partition_point(|call| call.range.start <= offset);
+        self.call_sites[first.min(end)..end]
+            .iter()
+            .enumerate()
+            .filter(|(_, call)| call.range.contains(&offset))
+            .min_by_key(|(index, call)| {
+                (call.range.end - call.range.start, first.min(end) + *index)
+            })
+            .map(|(_, call)| call)
     }
 
     pub fn parameter_refs(&self, _source: &str) -> Vec<Range<usize>> {
@@ -1100,6 +1231,76 @@ fn analyze_parsed_program(
 
     let mut symbol_declaration_index = (0..symbols.len()).collect::<Vec<_>>();
     symbol_declaration_index.sort_by_key(|index| symbols[*index].declaration.start);
+    let mut symbol_name_index = (0..symbols.len()).collect::<Vec<_>>();
+    symbol_name_index.sort_by(|left, right| {
+        symbols[*left]
+            .name
+            .cmp(&symbols[*right].name)
+            .then_with(|| left.cmp(right))
+    });
+    let mut import_symbol_index = symbols
+        .iter()
+        .enumerate()
+        .filter_map(|(index, symbol)| (symbol.kind == SymbolKind::Import).then_some(index))
+        .collect::<Vec<_>>();
+    import_symbol_index.sort_by(|left, right| {
+        symbols[*left]
+            .imported_name
+            .as_deref()
+            .unwrap_or(&symbols[*left].name)
+            .cmp(
+                symbols[*right]
+                    .imported_name
+                    .as_deref()
+                    .unwrap_or(&symbols[*right].name),
+            )
+            .then_with(|| left.cmp(right))
+    });
+    let import_symbol_count = import_symbol_index.len();
+    let mut named_export_index = lint_program
+        .exports
+        .iter()
+        .enumerate()
+        .filter_map(|(index, export)| export.exported_name().map(|_| index))
+        .collect::<Vec<_>>();
+    named_export_index.sort_by(|left, right| {
+        lint_program.exports[*left]
+            .exported_name()
+            .cmp(&lint_program.exports[*right].exported_name())
+            .then_with(|| left.cmp(right))
+    });
+    let wildcard_export_index = lint_program
+        .exports
+        .iter()
+        .enumerate()
+        .filter_map(|(index, export)| {
+            matches!(export, crate::ast::ExportDecl::All { .. }).then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let mut diagnostic_range_index = diagnostics
+        .iter()
+        .enumerate()
+        .flat_map(|(diagnostic_index, diagnostic)| {
+            std::iter::once((
+                diagnostic.range.start,
+                diagnostic.range.end,
+                diagnostic_index,
+            ))
+            .chain(
+                diagnostic
+                    .related
+                    .iter()
+                    .map(move |related| (related.range.start, related.range.end, diagnostic_index)),
+            )
+        })
+        .collect::<Vec<_>>();
+    diagnostic_range_index.sort_by_key(|(start, _, diagnostic_index)| (*start, *diagnostic_index));
+    let mut diagnostic_range_prefix_max_end = Vec::with_capacity(diagnostic_range_index.len());
+    let mut maximum_diagnostic_end = 0;
+    for (_, range_end, _) in &diagnostic_range_index {
+        maximum_diagnostic_end = maximum_diagnostic_end.max(*range_end);
+        diagnostic_range_prefix_max_end.push(maximum_diagnostic_end);
+    }
     let mut reference_range_index = (0..references.len()).collect::<Vec<_>>();
     reference_range_index.sort_by_key(|index| references[*index].range.start);
     let mut references_by_definition = HashMap::default();
@@ -1122,11 +1323,18 @@ fn analyze_parsed_program(
 
     DocumentAnalysis {
         symbols,
+        symbol_name_index,
+        import_symbol_index,
+        import_symbol_count,
+        named_export_index,
+        wildcard_export_index,
         references,
         symbol_declaration_index,
         reference_range_index,
         references_by_definition,
         diagnostics,
+        diagnostic_range_index,
+        diagnostic_range_prefix_max_end,
         node_spans,
         expression_types,
         expression_type_index,

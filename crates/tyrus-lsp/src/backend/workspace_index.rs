@@ -37,23 +37,7 @@ impl Backend {
             estimated_workspace_definition_weight(&key, location.as_ref(), &dependencies);
         if entry_weight <= MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT {
             let mut cache = self.workspace_definitions_cache.write().await;
-            let cached_weight = cache
-                .iter()
-                .filter(|(cached_key, _)| *cached_key != &key)
-                .fold(0usize, |total, (cached_key, entry)| {
-                    total.saturating_add(estimated_workspace_definition_weight(
-                        cached_key,
-                        entry.location.as_ref(),
-                        &entry.dependencies,
-                    ))
-                });
-            if (cache.len() >= MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES
-                && !cache.contains_key(&key))
-                || cached_weight.saturating_add(entry_weight)
-                    > MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT
-            {
-                cache.clear();
-            }
+            evict_workspace_definition_cache_entries(&mut cache, &key, entry_weight);
             cache.insert(
                 key,
                 WorkspaceDefinitionCacheEntry {
@@ -86,17 +70,19 @@ impl Backend {
             let Some(program) = analysis.program.as_ref() else {
                 continue;
             };
-            let mut wildcard_targets = Vec::new();
-            for export in &program.exports {
+            let wildcard_targets = analysis
+                .wildcard_export_indexes()
+                .iter()
+                .filter_map(|index| match &program.exports[*index] {
+                    tyrus_core::ast::ExportDecl::All { source, .. } => Some(source.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            for export_index in analysis.named_export_indexes(&name) {
+                let export = &program.exports[*export_index];
                 match export {
-                    tyrus_core::ast::ExportDecl::Named {
-                        exported, local, ..
-                    } if exported == &name => {
-                        let Some(symbol) = analysis
-                            .symbols
-                            .iter()
-                            .find(|candidate| candidate.name == *local)
-                        else {
+                    tyrus_core::ast::ExportDecl::Named { local, .. } => {
+                        let Some(symbol) = analysis.symbol_named(local) else {
                             continue;
                         };
                         if symbol.kind == SymbolKind::Import {
@@ -129,11 +115,10 @@ impl Backend {
                         }
                     }
                     tyrus_core::ast::ExportDecl::Re {
-                        exported,
                         imported,
                         source: import_source,
                         ..
-                    } if exported == &name => {
+                    } => {
                         if let Some(target) = self
                             .resolve_module_source(&uri, import_source)
                             .await
@@ -142,20 +127,12 @@ impl Backend {
                             pending.push_front((target, imported.clone()));
                         }
                     }
-                    tyrus_core::ast::ExportDecl::All {
-                        source: import_source,
-                        ..
-                    } => {
-                        wildcard_targets.push(import_source.clone());
+                    tyrus_core::ast::ExportDecl::All { .. } => {
+                        unreachable!("wildcard exports are stored in a separate document index")
                     }
-                    _ => {}
                 }
             }
-            if let Some(symbol) = analysis
-                .symbols
-                .iter()
-                .find(|candidate| candidate.exported && candidate.name == name)
-            {
+            if let Some(symbol) = analysis.exported_symbol_named(&name) {
                 return (
                     Some(Location {
                         uri: uri.clone(),
@@ -208,9 +185,7 @@ impl Backend {
             }
             if let Some(root) = &root {
                 let mut roots = self.project_roots.write().await;
-                if project_root_cache_needs_clear(roots.len(), roots.contains_key(uri)) {
-                    roots.clear();
-                }
+                evict_project_root_cache_entries(&mut roots, uri);
                 if self
                     .workspace_roots_generation
                     .load(std::sync::atomic::Ordering::Acquire)
@@ -248,7 +223,45 @@ impl Backend {
         None
     }
 
-    async fn resolve_module_source(&self, importer_uri: &Url, source: &str) -> Option<PathBuf> {
+    pub(super) async fn resolve_module_source(
+        &self,
+        importer_uri: &Url,
+        source: &str,
+    ) -> Option<PathBuf> {
+        if let Some(root) = self.project_root_for(importer_uri).await {
+            let generation = self.workspace_index_generation_for(&root).await;
+            let cached = self
+                .workspace_exports_cache
+                .read()
+                .await
+                .get(&root)
+                .filter(|entry| entry.generation == generation)
+                .and_then(|entry| {
+                    Some((
+                        entry
+                            .resolved_imports
+                            .get(&(importer_uri.clone(), source.to_string()))?
+                            .clone(),
+                        entry.module_fingerprints.get(importer_uri)?.content,
+                    ))
+                });
+            if let Some((target, fingerprint)) = cached {
+                let open_source = self
+                    .documents
+                    .read()
+                    .await
+                    .get(importer_uri)
+                    .map(|document| document.text.clone());
+                if open_source
+                    .as_deref()
+                    .is_none_or(|source| workspace_content_fingerprint(source) == fingerprint)
+                {
+                    trace_lsp_event("workspace_import_graph_cache_hit");
+                    return target.to_file_path().ok();
+                }
+                trace_lsp_event("workspace_import_graph_fingerprint_miss");
+            }
+        }
         if source.starts_with('#') {
             let root = self.project_root_for(importer_uri).await?;
             return self
@@ -382,6 +395,20 @@ impl Backend {
                 }
             }
         }
+        let indexed_import_targets = self
+            .workspace_exports_cache
+            .read()
+            .await
+            .get(&root)
+            .filter(|entry| entry.generation == generation)
+            .map(|entry| {
+                entry
+                    .resolved_imports
+                    .iter()
+                    .map(|(key, target)| (key.clone(), target.clone()))
+                    .collect::<HashMap<_, _>>()
+            })
+            .unwrap_or_default();
         let occurrences = cross_file_occurrences_with_resolved_aliases(
             &files,
             &analyses,
@@ -389,6 +416,7 @@ impl Backend {
             exported_name,
             rename,
             &resolved_aliases,
+            &indexed_import_targets,
         );
         if self.workspace_index_generation_for(&root).await != generation {
             return Vec::new();
@@ -397,13 +425,9 @@ impl Backend {
         if self.workspace_index_generation_for(&root).await != generation {
             return Vec::new();
         }
-        let occurrence_weight = estimated_occurrences_weight(&occurrences);
-        if cache.len() >= MAX_CACHED_OCCURRENCES_ENTRIES {
-            cache.clear();
-        }
-        if occurrence_weight <= MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT
-            && occurrence_weight <= MAX_CACHED_OCCURRENCES_WEIGHT
-        {
+        let occurrence_weight = estimated_occurrence_cache_entry_weight(&cache_key, &occurrences);
+        if occurrence_weight <= MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT {
+            evict_workspace_occurrence_cache_entries(&mut cache, &cache_key, occurrence_weight);
             cache.insert(cache_key, occurrences.clone());
         }
         trace_lsp_stage("workspace_occurrences_index", workspace_index_started);

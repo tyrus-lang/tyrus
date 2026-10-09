@@ -2728,6 +2728,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             kind,
             uri: Url::parse(module).expect("native module URI must be valid"),
             is_protected: false,
+            metadata: Arc::new(IndexedExportMetadata::Value { ty: None }),
         }
     })
     .collect()

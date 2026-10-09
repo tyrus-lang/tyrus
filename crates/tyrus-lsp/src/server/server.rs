@@ -283,6 +283,38 @@ impl LanguageServer for Backend {
     }
 
     async fn shutdown(&self) -> Result<()> {
+        self.invalidate_analysis_cache().await;
+        let pending_diagnostics = std::mem::take(&mut *self.pending_diagnostics.write().await);
+        for task in pending_diagnostics.into_values() {
+            task.abort();
+        }
+        self.documents.write().await.clear();
+        self.analysis_inflight.write().await.clear();
+        self.workspace_analysis_cache.write().await.clear();
+        self.import_dependencies.write().await.clear();
+        self.project_roots.write().await.clear();
+        self.workspace_exports_cache.write().await.clear();
+        self.workspace_definitions_cache.write().await.clear();
+        self.workspace_occurrences_cache.write().await.clear();
+        self.workspace_files_cache.write().await.clear();
+        self.workspace_root_generations.write().await.clear();
+        *self.workspace_root.write().await = None;
+        self.workspace_roots.write().await.clear();
+        self.env_state.write().await.take();
+        self.env_config.write().await.take();
+        self.schema_file_watchers.lock().await.clear();
+        if let Ok(mut cache) = self.format_config_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.lint_config_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.import_map_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.project_database_config_cache.write() {
+            cache.clear();
+        }
         Ok(())
     }
 
@@ -454,25 +486,12 @@ impl LanguageServer for Backend {
                             && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT
                             && let Ok(mut cache) = config_cache.write()
                         {
-                            let cached_weight =
-                                cache.iter().fold(0usize, |total, (path, entry)| {
-                                    total.saturating_add(estimated_config_cache_entry_weight(
-                                        path, entry.len,
-                                    ))
-                                });
-                            if config_cache_needs_clear(
-                                cache.len(),
-                                cache.contains_key(&config_path),
-                                cached_weight.saturating_sub(cache.get(&config_path).map_or(
-                                    0,
-                                    |entry| {
-                                        estimated_config_cache_entry_weight(&config_path, entry.len)
-                                    },
-                                )),
+                            evict_config_cache_entries(
+                                &mut cache,
+                                &config_path,
                                 entry_weight,
-                            ) {
-                                cache.clear();
-                            }
+                                |path, entry| estimated_config_cache_entry_weight(path, entry.len),
+                            );
                             cache.insert(
                                 config_path,
                                 FormatConfigCacheEntry {
@@ -559,12 +578,12 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&document.uri) {
             return;
         }
-        let Some(queue_permit) = self.acquire_diagnostic_task_permit().await else {
-            return;
-        };
         let backend = self.clone();
         let task_uri = document.uri.clone();
         let task = tokio::spawn(async move {
+            let Some(queue_permit) = backend.acquire_diagnostic_task_permit().await else {
+                return;
+            };
             let _queue_permit = queue_permit;
             if backend
                 .document_matches(&document.uri, &document.text, Some(document.version))
@@ -664,21 +683,24 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&params.text_document.uri) {
             return;
         }
-        let Some(queue_permit) = self.acquire_diagnostic_task_permit().await else {
-            return;
-        };
         let backend = self.clone();
         let uri = params.text_document.uri;
         let task_uri = uri.clone();
         let version = params.text_document.version;
         let task = tokio::spawn(async move {
-            let _queue_permit = queue_permit;
             tokio::time::sleep(std::time::Duration::from_millis(
                 backend
                     .diagnostic_debounce_ms
                     .load(std::sync::atomic::Ordering::Acquire),
             ))
             .await;
+            if !backend.document_matches(&uri, &source, Some(version)).await {
+                return;
+            }
+            let Some(queue_permit) = backend.acquire_diagnostic_task_permit().await else {
+                return;
+            };
+            let _queue_permit = queue_permit;
             if backend.document_matches(&uri, &source, Some(version)).await {
                 backend.publish_analysis(uri, &source, Some(version)).await;
             }
@@ -966,12 +988,12 @@ impl LanguageServer for Backend {
             if let Some(previous) = self.pending_diagnostics.write().await.remove(&uri) {
                 previous.abort();
             }
-            let Some(queue_permit) = self.acquire_diagnostic_task_permit().await else {
-                continue;
-            };
             let backend = self.clone();
             let task_uri = uri.clone();
             let task = tokio::spawn(async move {
+                let Some(queue_permit) = backend.acquire_diagnostic_task_permit().await else {
+                    return;
+                };
                 let _queue_permit = queue_permit;
                 let Some(source) = backend.source(&uri).await else {
                     return;
@@ -1037,13 +1059,7 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
-        if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
-            diagnostic.range.contains(&offset)
-                || diagnostic
-                    .related
-                    .iter()
-                    .any(|related| related.range.contains(&offset))
-        }) {
+        if let Some(diagnostic) = analysis.diagnostic_at(offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -1087,7 +1103,7 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
-        if let Some((range, markdown)) = native_promise_hover_at(&source, offset) {
+        if let Some((range, markdown)) = native_promise_hover_at(&analysis, offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -1118,7 +1134,7 @@ impl LanguageServer for Backend {
         let symbol = analysis.symbol_at(offset);
         trace_lsp_stage("hover_symbol_lookup", symbol_lookup_started);
         if symbol.is_none() {
-            if let Some((range, markdown)) = global_builtin_hover_at(&source, offset) {
+            if let Some((range, markdown)) = global_builtin_hover_at(&analysis, offset) {
                 return Ok(Some(Hover {
                     contents: HoverContents::Markup(MarkupContent {
                         kind: MarkupKind::Markdown,
@@ -2289,11 +2305,7 @@ fn automatic_data_hover_at(
     analysis: &DocumentAnalysis,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
-    let call = analysis
-        .call_sites
-        .iter()
-        .filter(|call| call.range.contains(&offset))
-        .min_by_key(|call| call.range.end - call.range.start)?;
+    let call = analysis.call_site_at(offset)?;
     let receiver = call.receiver.as_deref()?;
     let automatic = tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(&call.callee);
     let (automatic, type_name) = if let Some(automatic) = automatic {
@@ -4027,15 +4039,14 @@ fn function_parameters_open(tokens: &[tyrus_lint::SpannedToken], name: &str) -> 
 }
 
 pub(super) fn native_promise_hover_at(
-    source: &str,
+    analysis: &DocumentAnalysis,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
-    let tokens = tyrus_lint::lex(source);
-    let token = tokens.iter().find(|token| {
-        token.range.start <= offset
-            && offset <= token.range.end
-            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "Promise" | "Result" | "Error" | "AggregateError"))
-    })?;
+    let token = analysis.token_at_inclusive(offset)?;
+    if !matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "Promise" | "Result" | "Error" | "AggregateError"))
+    {
+        return None;
+    }
     let name = match &token.token {
         tyrus_core::lexer::Token::Ident(name) => name.as_str(),
         _ => unreachable!(),
@@ -4076,15 +4087,14 @@ pub(super) fn native_promise_hover_at(
 }
 
 pub(super) fn global_builtin_hover_at(
-    source: &str,
+    analysis: &DocumentAnalysis,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
-    let tokens = tyrus_lint::lex(source);
-    let token = tokens.iter().find(|token| {
-        token.range.start <= offset
-            && offset <= token.range.end
-            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "parseDecimal" | "isNaN"))
-    })?;
+    let token = analysis.token_at_inclusive(offset)?;
+    if !matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "parseDecimal" | "isNaN"))
+    {
+        return None;
+    }
     let tyrus_core::lexer::Token::Ident(name) = &token.token else {
         return None;
     };

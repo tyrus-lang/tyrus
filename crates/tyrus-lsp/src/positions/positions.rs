@@ -124,7 +124,7 @@ pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> 
 }
 
 pub(super) fn imported_specifier_range(
-    source: &str,
+    analysis: &DocumentAnalysis,
     imported: &str,
     local: &str,
     declaration: &std::ops::Range<usize>,
@@ -133,19 +133,23 @@ pub(super) fn imported_specifier_range(
     if imported == local {
         return Some(declaration.clone());
     }
-    let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
-    for index in 0..tokens.len().saturating_sub(2) {
-        let (first, range) = &tokens[index];
-        let (middle, _) = &tokens[index + 1];
-        let (last, _) = &tokens[index + 2];
-        if matches!(first, Token::Ident(name) if name == imported)
-            && matches!(middle, Token::As)
-            && matches!(last, Token::Ident(name) if name == local)
-        {
-            return Some(range.clone());
-        }
-    }
-    None
+    let start = analysis
+        .tokens
+        .partition_point(|token| token.range.end < declaration.start);
+    let local_index = analysis.tokens[start..]
+        .iter()
+        .take_while(|token| token.range.start < declaration.end)
+        .position(|token| {
+            token.range.start <= declaration.start
+                && declaration.end <= token.range.end
+                && matches!(&token.token, Token::Ident(name) if name == local)
+        })?
+        .saturating_add(start);
+    let imported_index = local_index.checked_sub(2)?;
+    let as_index = local_index.checked_sub(1)?;
+    (matches!(&analysis.tokens.get(as_index)?.token, Token::As)
+        && matches!(&analysis.tokens.get(imported_index)?.token, Token::Ident(name) if name == imported))
+        .then(|| analysis.tokens[imported_index].range.clone())
 }
 
 pub(super) fn signature_active_parameter(
@@ -212,6 +216,7 @@ pub(super) fn cross_file_occurrences_with_analyses(
         exported_name,
         rename,
         &tyrus_core::collections::HashMap::default(),
+        &tyrus_core::collections::HashMap::default(),
     )
 }
 
@@ -222,57 +227,67 @@ pub(super) fn cross_file_occurrences_with_resolved_aliases(
     exported_name: &str,
     rename: bool,
     resolved_aliases: &tyrus_core::collections::HashMap<String, Url>,
+    resolved_import_targets: &tyrus_core::collections::HashMap<(Url, String), Url>,
 ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
     let mut result = Vec::new();
-    for (file_uri, source) in files {
+    for (file_uri, _) in files {
         let Some(analysis) = analyses.get(file_uri) else {
             continue;
         };
         let mut ranges = Vec::new();
         if file_uri == defining_uri {
-            if let Some(symbol) = analysis
-                .symbols
-                .iter()
-                .find(|symbol| symbol.exported && symbol.name == exported_name)
-            {
+            if let Some(symbol) = analysis.exported_symbol_named(exported_name) {
                 ranges.extend(symbol_occurrence_ranges(analysis, symbol));
             }
         } else {
-            for symbol in analysis
-                .symbols
-                .iter()
-                .filter(|symbol| symbol.kind == SymbolKind::Import)
-            {
+            let Ok(document) = file_uri.to_file_path() else {
+                continue;
+            };
+            let mut process_import = |symbol: &Symbol| {
                 let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
                 if imported != exported_name {
-                    continue;
+                    return;
                 }
                 let Some(import_source) = symbol.import_source.as_deref() else {
-                    continue;
+                    return;
                 };
-                let Ok(document) = file_uri.to_file_path() else {
-                    continue;
-                };
-                let resolves_here = if import_source.starts_with('#') {
-                    resolved_aliases
-                        .get(import_source)
-                        .is_some_and(|target| target == defining_uri)
-                } else {
-                    resolve_import_path(&document, import_source)
-                        .and_then(|path| Url::from_file_path(path).ok())
-                        .is_some_and(|target| target == *defining_uri)
-                };
+                let cached_target =
+                    resolved_import_targets.get(&(file_uri.clone(), import_source.to_string()));
+                let resolves_here = cached_target.is_some_and(|target| target == defining_uri)
+                    || (cached_target.is_none()
+                        && if import_source.starts_with('#') {
+                            resolved_aliases
+                                .get(import_source)
+                                .is_some_and(|target| target == defining_uri)
+                        } else {
+                            resolve_import_path(&document, import_source)
+                                .and_then(|path| Url::from_file_path(path).ok())
+                                .is_some_and(|target| target == *defining_uri)
+                        });
                 if !resolves_here {
-                    continue;
+                    return;
                 }
                 let aliased = symbol.name.as_str() != imported;
                 if let Some(specifier) =
-                    imported_specifier_range(source, imported, &symbol.name, &symbol.declaration)
+                    imported_specifier_range(analysis, imported, &symbol.name, &symbol.declaration)
                 {
                     ranges.push(specifier);
                 }
                 if !rename || !aliased {
                     ranges.extend(symbol_occurrence_ranges(analysis, symbol));
+                }
+            };
+            if let Some(import_indexes) = analysis.imported_symbol_indexes_named(exported_name) {
+                for index in import_indexes {
+                    process_import(&analysis.symbols[*index]);
+                }
+            } else {
+                for symbol in analysis
+                    .symbols
+                    .iter()
+                    .filter(|symbol| symbol.kind == SymbolKind::Import)
+                {
+                    process_import(symbol);
                 }
             }
         }

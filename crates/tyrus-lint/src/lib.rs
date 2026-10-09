@@ -908,7 +908,7 @@ fn lint_rules_with_program_cancellable(
         }
         let severity = config.severity(rule.name);
         let started = std::time::Instant::now();
-        let rule_diagnostics = rules::run(rule.name, &context);
+        let rule_diagnostics = rules::run_cancellable(rule.name, &context, cancellation);
         if cancellation.is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire)) {
             return None;
         }

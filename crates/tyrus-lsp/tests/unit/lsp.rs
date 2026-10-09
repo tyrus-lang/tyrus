@@ -45,9 +45,10 @@ fn inlay_hint_cache_bounds_the_number_of_visible_ranges() {
     for line in 0..5 {
         crate::cache_inlay_hints(&mut cache, (line, 0, line + 1, 0), Vec::new());
     }
-    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.len(), 4);
     assert!(cache.contains_key(&(4, 0, 5, 0)));
     assert!(!cache.contains_key(&(0, 0, 1, 0)));
+    assert!(cache.contains_key(&(1, 0, 2, 0)));
 }
 
 #[test]
@@ -57,8 +58,10 @@ fn call_parameter_cache_is_bounded_and_caches_missing_signatures() {
         cache_call_parameters(&mut cache, format!("callee{index}"), Some(Vec::new()));
     }
     cache_call_parameters(&mut cache, "unknown".to_string(), None);
-    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.len(), MAX_CACHED_CALL_PARAMETERS);
     assert_eq!(cache.get("unknown"), Some(&None));
+    assert!(!cache.contains_key("callee0"));
+    assert!(cache.contains_key("callee1"));
 }
 
 #[path = "lsp/completion_tests/completion_tests.rs"]

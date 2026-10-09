@@ -43,7 +43,8 @@ pub(super) fn parse_decimal_builtin_has_completion_hover_and_signature_metadata(
         Some("(text: string) => decimal?")
     );
     let source = "const value = parseDecimal(\"19.3\");";
-    let (range, markdown) = global_builtin_hover_at(source, 18).unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (range, markdown) = global_builtin_hover_at(&analysis, 18).unwrap();
     assert_eq!(&source[range], "parseDecimal");
     assert!(markdown.contains("decimal?"));
 }
@@ -70,7 +71,8 @@ pub(super) fn is_nan_builtin_has_completion_hover_and_signature_metadata() {
         Some("(value: f32 | f64 | f128) => boolean")
     );
     let source = "const invalid = isNaN(NaN);";
-    let (range, markdown) = global_builtin_hover_at(source, 18).unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (range, markdown) = global_builtin_hover_at(&analysis, 18).unwrap();
     assert_eq!(&source[range], "isNaN");
     assert!(markdown.contains("boolean"));
 }

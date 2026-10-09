@@ -1801,3 +1801,94 @@ fn no_unused_imports_quick_fix_removes_only_the_unused_specifier() {
     let fixed = source.replacen("unused, ", "", 1);
     assert!(fixed.starts_with("import { used }"), "{fixed}");
 }
+
+#[test]
+fn unused_caught_error_quick_fix_prefixes_only_the_binding() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = "const main = (): void => {\n    try {\n        print(\"ok\");\n    } catch (error: Error) {\n        print(\"failed\");\n    }\n};\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let diagnostics =
+        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "use-caught-error");
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "use-caught-error")
+        .unwrap()
+        .clone();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["title"] == "Rename `error` to `_error`")
+        .expect("unused catch binding quick fix");
+    let edit = &action["edit"]["changes"][&uri][0];
+    assert_eq!(edit["newText"], "_error");
+    let binding_column = source.lines().nth(3).unwrap().find("error").unwrap() as u64;
+    assert_eq!(edit["range"]["start"]["line"], 3);
+    assert_eq!(edit["range"]["start"]["character"], binding_column);
+    assert_eq!(
+        edit["range"]["end"]["character"],
+        binding_column + "error".len() as u64
+    );
+    let fixed = source.replacen("catch (error:", "catch (_error:", 1);
+    assert!(fixed.contains("catch (_error: Error)"), "{fixed}");
+}
+
+#[test]
+fn unused_simple_variable_quick_fix_prefixes_the_binding_when_name_is_available() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = "function main(): void {\n    const unused: string = \"x\";\n}\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let diagnostics =
+        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "no-unused-vars");
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| {
+            diagnostic["code"] == "no-unused-vars"
+                && diagnostic["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("`unused`"))
+        })
+        .unwrap()
+        .clone();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["title"] == "Rename `unused` to `_unused`")
+        .expect("unused variable quick fix");
+    let edit = &action["edit"]["changes"][&uri][0];
+    assert_eq!(edit["newText"], "_unused");
+    assert_eq!(edit["range"]["start"]["line"], 1);
+    assert_eq!(edit["range"]["start"]["character"], 10);
+    assert_eq!(edit["range"]["end"]["character"], 16);
+}

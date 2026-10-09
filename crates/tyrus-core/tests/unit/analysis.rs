@@ -748,6 +748,149 @@ fn tuple_destructuring_bindings_get_positional_types() {
 }
 
 #[test]
+fn symbol_name_index_preserves_first_match_and_omits_unknown_names() {
+    let analysis = analyze(
+        "export const alpha: i32 = 1;\nconst beta: string = \"value\";\nexport const gamma: bool = true;\n",
+    );
+    for symbol in &analysis.symbols {
+        let expected = analysis
+            .symbols
+            .iter()
+            .find(|candidate| candidate.name == symbol.name)
+            .map(|candidate| candidate.declaration.clone());
+        assert_eq!(
+            analysis
+                .symbol_named(&symbol.name)
+                .map(|candidate| candidate.declaration.clone()),
+            expected
+        );
+        let expected_export = analysis
+            .symbols
+            .iter()
+            .find(|candidate| candidate.exported && candidate.name == symbol.name)
+            .map(|candidate| candidate.declaration.clone());
+        assert_eq!(
+            analysis
+                .exported_symbol_named(&symbol.name)
+                .map(|candidate| candidate.declaration.clone()),
+            expected_export
+        );
+    }
+    assert!(analysis.symbol_named("missingSymbol").is_none());
+    assert!(analysis.exported_symbol_named("missingSymbol").is_none());
+}
+
+#[test]
+fn diagnostic_range_index_matches_linear_primary_and_related_lookup() {
+    let source = "const value: i32 = \"text\";\nconst other: bool = 1;\n";
+    let analysis = analyze(source);
+    assert!(!analysis.diagnostics.is_empty());
+    for offset in 0..=source.len() {
+        let expected = analysis.diagnostics.iter().find(|diagnostic| {
+            diagnostic.range.contains(&offset)
+                || diagnostic
+                    .related
+                    .iter()
+                    .any(|related| related.range.contains(&offset))
+        });
+        assert_eq!(
+            analysis
+                .diagnostic_at(offset)
+                .map(|diagnostic| diagnostic.range.clone()),
+            expected.map(|diagnostic| diagnostic.range.clone()),
+            "diagnostic lookup differs at byte offset {offset}"
+        );
+    }
+}
+
+#[test]
+fn call_site_interval_index_matches_linear_narrowest_call_lookup() {
+    let source = "function render(value: string): string { return value.trim().toUpperCase(); }\n";
+    let analysis = analyze(source);
+    assert!(analysis.call_sites.len() > 1);
+    for offset in 0..=source.len() {
+        let expected = analysis
+            .call_sites
+            .iter()
+            .filter(|call| call.range.contains(&offset))
+            .min_by_key(|call| call.range.end - call.range.start);
+        assert_eq!(
+            analysis.call_site_at(offset).map(|call| call.range.clone()),
+            expected.map(|call| call.range.clone()),
+            "call-site lookup differs at byte offset {offset}"
+        );
+    }
+}
+
+#[test]
+fn token_interval_lookup_matches_linear_inclusive_cursor_lookup() {
+    let source = "const value: Result<i32, string> = load(\"input\");\n";
+    let analysis = analyze(source);
+    for offset in 0..=source.len() {
+        let expected = analysis
+            .tokens
+            .iter()
+            .find(|token| token.range.start <= offset && offset <= token.range.end);
+        assert_eq!(
+            analysis
+                .token_at_inclusive(offset)
+                .map(|token| token.range.clone()),
+            expected.map(|token| token.range.clone()),
+            "token lookup differs at byte offset {offset}"
+        );
+    }
+}
+
+#[test]
+fn imported_symbol_name_index_matches_linear_import_filtering() {
+    let source =
+        "import { alpha as localAlpha, beta } from \"./module\";\nconst value = localAlpha;\n";
+    let analysis = analyze(source);
+    for imported_name in ["alpha", "beta", "missing"] {
+        let expected = analysis
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, symbol)| {
+                symbol.kind == SymbolKind::Import
+                    && symbol.imported_name.as_deref() == Some(imported_name)
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            analysis.imported_symbol_indexes_named(imported_name),
+            Some(expected.as_slice())
+        );
+    }
+}
+
+#[test]
+fn export_name_indexes_match_linear_named_and_wildcard_lookup() {
+    let source =
+        "export const alpha: i32 = 1;\nexport { alpha as beta };\nexport * from \"./other\";\n";
+    let analysis = analyze(source);
+    let program = analysis.program.as_ref().unwrap();
+    for name in ["alpha", "beta", "missing"] {
+        let expected = program
+            .exports
+            .iter()
+            .enumerate()
+            .filter(|(_, export)| export.exported_name() == Some(name))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        assert_eq!(analysis.named_export_indexes(name), expected.as_slice());
+    }
+    let expected_wildcards = program
+        .exports
+        .iter()
+        .enumerate()
+        .filter(|(_, export)| matches!(export, crate::ast::ExportDecl::All { .. }))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert_eq!(analysis.wildcard_export_indexes(), expected_wildcards);
+}
+
+#[test]
 fn undeclared_wildcard_read_points_at_the_read_not_the_discard_site() {
     let source =
         "const pair: [i32, string] = [1, \"one\"];\nconst [count, _] = pair;\nconsole.log(_);\n";

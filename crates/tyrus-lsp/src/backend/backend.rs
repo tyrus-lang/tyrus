@@ -29,16 +29,93 @@ pub(super) const MAX_CACHED_WORKSPACE_EXPORT_WEIGHT: usize = 64 * 1024 * 1024;
 pub(super) const MAX_CACHED_WORKSPACE_EXPORTS_WEIGHT: usize = 128 * 1024 * 1024;
 pub(super) const WORKSPACE_INDEX_CONCURRENCY: usize = 2;
 
+pub(super) fn evict_workspace_root_cache_entries<T>(
+    cache: &mut std::collections::HashMap<PathBuf, T>,
+    replacement_root: &Path,
+) {
+    while cache.len() >= MAX_CACHED_WORKSPACE_ROOTS && !cache.contains_key(replacement_root) {
+        let Some(victim) = cache
+            .keys()
+            .filter(|root| root.as_path() != replacement_root)
+            .min()
+            .cloned()
+        else {
+            break;
+        };
+        cache.remove(&victim);
+    }
+}
+
 pub(super) fn estimated_occurrences_weight(
     occurrences: &[(Url, Vec<std::ops::Range<usize>>)],
 ) -> usize {
     occurrences.iter().fold(0usize, |total, (uri, ranges)| {
-        total.saturating_add(uri.as_str().len()).saturating_add(
-            ranges
-                .len()
-                .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
-        )
+        total
+            .saturating_add(std::mem::size_of::<(Url, Vec<std::ops::Range<usize>>)>())
+            .saturating_add(uri.as_str().len())
+            .saturating_add(
+                ranges
+                    .len()
+                    .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
+            )
     })
+}
+
+pub(super) fn estimated_occurrence_cache_entry_weight(
+    key: &(Url, String, bool),
+    occurrences: &[(Url, Vec<std::ops::Range<usize>>)],
+) -> usize {
+    std::mem::size_of::<((Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>)>()
+        .saturating_add(key.0.as_str().len())
+        .saturating_add(key.1.len())
+        .saturating_add(estimated_occurrences_weight(occurrences))
+}
+
+pub(super) fn evict_workspace_occurrence_cache_entries<S: std::hash::BuildHasher>(
+    cache: &mut std::collections::HashMap<
+        (Url, String, bool),
+        Vec<(Url, Vec<std::ops::Range<usize>>)>,
+        S,
+    >,
+    replacement_key: &(Url, String, bool),
+    replacement_weight: usize,
+) -> usize {
+    let existing_weight = cache.get(replacement_key).map_or(0, |occurrences| {
+        estimated_occurrence_cache_entry_weight(replacement_key, occurrences)
+    });
+    let mut cached_weight = cache.iter().fold(0usize, |total, (key, occurrences)| {
+        total.saturating_add(estimated_occurrence_cache_entry_weight(key, occurrences))
+    });
+    cached_weight = cached_weight.saturating_sub(existing_weight);
+    let mut projected_count = cache.len() + usize::from(!cache.contains_key(replacement_key));
+    let mut evicted = 0;
+    while projected_count > MAX_CACHED_OCCURRENCES_ENTRIES
+        || cached_weight.saturating_add(replacement_weight) > MAX_CACHED_OCCURRENCES_WEIGHT
+    {
+        let Some(victim_key) = cache
+            .keys()
+            .filter(|key| *key != replacement_key)
+            .min_by(|left, right| {
+                left.0
+                    .as_str()
+                    .cmp(right.0.as_str())
+                    .then_with(|| left.1.cmp(&right.1))
+                    .then_with(|| left.2.cmp(&right.2))
+            })
+            .cloned()
+        else {
+            break;
+        };
+        if let Some(occurrences) = cache.remove(&victim_key) {
+            cached_weight = cached_weight.saturating_sub(estimated_occurrence_cache_entry_weight(
+                &victim_key,
+                &occurrences,
+            ));
+            projected_count = projected_count.saturating_sub(1);
+            evicted += 1;
+        }
+    }
+    evicted
 }
 
 pub(super) fn estimated_workspace_definition_weight(
@@ -63,8 +140,73 @@ pub(super) fn estimated_workspace_definition_weight(
         )
 }
 
-pub(super) fn project_root_cache_needs_clear(cache_len: usize, contains_uri: bool) -> bool {
-    cache_len >= MAX_CACHED_PROJECT_ROOTS && !contains_uri
+pub(super) fn evict_workspace_definition_cache_entries<S: std::hash::BuildHasher>(
+    cache: &mut std::collections::HashMap<(Url, String), WorkspaceDefinitionCacheEntry, S>,
+    replacement_key: &(Url, String),
+    replacement_weight: usize,
+) -> usize {
+    let existing_weight = cache.get(replacement_key).map_or(0, |entry| {
+        estimated_workspace_definition_weight(
+            replacement_key,
+            entry.location.as_ref(),
+            &entry.dependencies,
+        )
+    });
+    let mut cached_weight = cache.iter().fold(0usize, |total, (key, entry)| {
+        total.saturating_add(estimated_workspace_definition_weight(
+            key,
+            entry.location.as_ref(),
+            &entry.dependencies,
+        ))
+    });
+    cached_weight = cached_weight.saturating_sub(existing_weight);
+    let mut projected_count = cache.len() + usize::from(!cache.contains_key(replacement_key));
+    let mut evicted = 0;
+    while projected_count > MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES
+        || cached_weight.saturating_add(replacement_weight)
+            > MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT
+    {
+        let Some(victim_key) = cache
+            .keys()
+            .filter(|key| *key != replacement_key)
+            .min_by(|left, right| {
+                left.0
+                    .as_str()
+                    .cmp(right.0.as_str())
+                    .then_with(|| left.1.cmp(&right.1))
+            })
+            .cloned()
+        else {
+            break;
+        };
+        if let Some(entry) = cache.remove(&victim_key) {
+            cached_weight = cached_weight.saturating_sub(estimated_workspace_definition_weight(
+                &victim_key,
+                entry.location.as_ref(),
+                &entry.dependencies,
+            ));
+            projected_count = projected_count.saturating_sub(1);
+            evicted += 1;
+        }
+    }
+    evicted
+}
+
+pub(super) fn evict_project_root_cache_entries<S: std::hash::BuildHasher>(
+    cache: &mut std::collections::HashMap<Url, (u64, PathBuf), S>,
+    replacement_uri: &Url,
+) {
+    while cache.len() >= MAX_CACHED_PROJECT_ROOTS && !cache.contains_key(replacement_uri) {
+        let Some(victim) = cache
+            .keys()
+            .filter(|uri| *uri != replacement_uri)
+            .min_by(|left, right| left.as_str().cmp(right.as_str()))
+            .cloned()
+        else {
+            break;
+        };
+        cache.remove(&victim);
+    }
 }
 
 fn workspace_occurrence_cache_depends_on_root(
@@ -97,6 +239,8 @@ pub(super) fn read_workspace_source(
 pub(super) fn estimated_workspace_export_weight(
     exports: &[IndexedExport],
     interfaces: &[ObjectInterfaceCandidate],
+    resolved_imports: &std::collections::HashMap<(Url, String), Url>,
+    module_fingerprints: &std::collections::HashMap<Url, WorkspaceModuleFingerprint>,
 ) -> usize {
     let export_weight = exports.iter().fold(0usize, |total, export| {
         total
@@ -105,6 +249,9 @@ pub(super) fn estimated_workspace_export_weight(
             .saturating_add(export.ty.len())
             .saturating_add(export.uri.as_str().len())
             .saturating_add(export.parameters.iter().map(String::len).sum::<usize>())
+            .saturating_add(estimated_indexed_export_metadata_weight(
+                export.metadata.as_ref(),
+            ))
     });
     interfaces
         .iter()
@@ -122,6 +269,138 @@ pub(super) fn estimated_workspace_export_weight(
                 )
         })
         .saturating_add(exports.len().saturating_mul(std::mem::size_of::<usize>()))
+        .saturating_add(resolved_imports.iter().fold(
+            0usize,
+            |total, ((importer, source), target)| {
+                total
+                    .saturating_add(std::mem::size_of::<((Url, String), Url)>())
+                    .saturating_add(importer.as_str().len())
+                    .saturating_add(source.len())
+                    .saturating_add(target.as_str().len())
+            },
+        ))
+        .saturating_add(
+            module_fingerprints
+                .iter()
+                .fold(0usize, |total, (uri, fingerprint)| {
+                    total
+                        .saturating_add(std::mem::size_of::<(Url, WorkspaceModuleFingerprint)>())
+                        .saturating_add(uri.as_str().len())
+                        .saturating_add(fingerprint.canonical_path.to_string_lossy().len())
+                }),
+        )
+}
+
+fn debug_value_weight<T: std::fmt::Debug>(value: &T) -> usize {
+    format!("{value:?}").len()
+}
+
+fn estimated_indexed_parameter_weight(parameter: &IndexedParameter) -> usize {
+    std::mem::size_of::<IndexedParameter>()
+        .saturating_add(debug_value_weight(&parameter.pattern))
+        .saturating_add(debug_value_weight(&parameter.ty))
+        .saturating_add(parameter.optional as usize)
+        .saturating_add(parameter.rest as usize)
+        .saturating_add(
+            parameter
+                .validators
+                .iter()
+                .map(debug_value_weight)
+                .sum::<usize>(),
+        )
+}
+
+fn estimated_behavior_method_weight(method: &IndexedBehaviorMethod) -> usize {
+    std::mem::size_of::<IndexedBehaviorMethod>()
+        .saturating_add(method.name.len())
+        .saturating_add(
+            method
+                .type_params
+                .iter()
+                .map(debug_value_weight)
+                .sum::<usize>(),
+        )
+        .saturating_add(
+            method
+                .parameters
+                .iter()
+                .map(estimated_indexed_parameter_weight)
+                .sum::<usize>(),
+        )
+        .saturating_add(debug_value_weight(&method.return_type))
+        .saturating_add(method.throws.iter().map(debug_value_weight).sum::<usize>())
+}
+
+fn estimated_indexed_export_metadata_weight(metadata: &IndexedExportMetadata) -> usize {
+    match metadata {
+        IndexedExportMetadata::Function {
+            is_validator,
+            type_params,
+            parameters,
+            return_type,
+            throws,
+        } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(*is_validator as usize)
+            .saturating_add(type_params.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(
+                parameters
+                    .iter()
+                    .map(estimated_indexed_parameter_weight)
+                    .sum::<usize>(),
+            )
+            .saturating_add(debug_value_weight(return_type))
+            .saturating_add(throws.iter().map(debug_value_weight).sum::<usize>()),
+        IndexedExportMetadata::Interface {
+            type_params,
+            extends,
+            fields,
+            db_model,
+        } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(type_params.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(extends.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(fields.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(db_model.as_ref().map_or(0, debug_value_weight)),
+        IndexedExportMetadata::Behavior {
+            type_params,
+            targets,
+            extends,
+            methods,
+            bindings,
+        } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(type_params.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(targets.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(extends.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(
+                methods
+                    .iter()
+                    .map(estimated_behavior_method_weight)
+                    .sum::<usize>(),
+            )
+            .saturating_add(bindings.iter().map(String::len).sum::<usize>()),
+        IndexedExportMetadata::TypeAlias {
+            type_params,
+            ty,
+            merged_fields,
+        } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(type_params.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(debug_value_weight(ty))
+            .saturating_add(merged_fields.iter().map(debug_value_weight).sum::<usize>()),
+        IndexedExportMetadata::Enum { repr, members } => {
+            std::mem::size_of::<IndexedExportMetadata>()
+                .saturating_add(debug_value_weight(repr))
+                .saturating_add(members.iter().map(debug_value_weight).sum::<usize>())
+        }
+        IndexedExportMetadata::Value { ty } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(ty.as_ref().map_or(0, debug_value_weight)),
+    }
+}
+
+pub(super) fn workspace_content_fingerprint(source: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    hasher.finish()
 }
 
 pub(super) fn update_workspace_roots(
@@ -171,6 +450,192 @@ fn normalized_file_uri(path: &Path) -> Option<Url> {
     Url::from_file_path(normalized).ok()
 }
 
+fn estimated_document_analysis_weight(analysis: &DocumentAnalysis, source_len: usize) -> usize {
+    let symbol_weight = analysis.symbols.iter().fold(
+        analysis
+            .symbols
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::Symbol>()),
+        |total, symbol| {
+            total
+                .saturating_add(symbol.name.len())
+                .saturating_add(symbol.ty.len())
+                .saturating_add(symbol.import_source.as_ref().map_or(0, String::len))
+                .saturating_add(symbol.imported_name.as_ref().map_or(0, String::len))
+                .saturating_add(
+                    symbol
+                        .parameters
+                        .len()
+                        .saturating_mul(std::mem::size_of::<tyrus_core::ast::Param>()),
+                )
+        },
+    );
+    let reference_weight = analysis.references.iter().fold(
+        analysis
+            .references
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::Reference>()),
+        |total, reference| total.saturating_add(reference.name.len()),
+    );
+    let diagnostic_weight = analysis.diagnostics.iter().fold(
+        analysis
+            .diagnostics
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::AnalysisDiagnostic>()),
+        |total, diagnostic| {
+            total
+                .saturating_add(diagnostic.code.len())
+                .saturating_add(diagnostic.message.len())
+                .saturating_add(
+                    diagnostic
+                        .help
+                        .iter()
+                        .fold(0usize, |weight, help| weight.saturating_add(help.len())),
+                )
+                .saturating_add(diagnostic.related.iter().fold(0usize, |weight, related| {
+                    weight
+                        .saturating_add(std::mem::size_of::<
+                            tyrus_core::analysis::AnalysisRelatedInformation,
+                        >())
+                        .saturating_add(related.message.len())
+                }))
+        },
+    );
+    let expression_weight = analysis.expression_types.iter().fold(
+        analysis
+            .expression_types
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::ExpressionTypeInfo>()),
+        |total, expression| total.saturating_add(expression.ty.len()),
+    );
+    let call_site_weight = analysis.call_sites.iter().fold(
+        analysis
+            .call_sites
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::CallSite>()),
+        |total, call| {
+            total
+                .saturating_add(call.callee.len())
+                .saturating_add(call.receiver.as_ref().map_or(0, String::len))
+                .saturating_add(
+                    call.arguments
+                        .len()
+                        .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
+                )
+        },
+    );
+    let reference_index_weight = analysis
+        .references_by_definition
+        .len()
+        .saturating_mul(std::mem::size_of::<(
+            (usize, usize),
+            Vec<std::ops::Range<usize>>,
+        )>())
+        .saturating_add(analysis.references_by_definition.values().fold(
+            0usize,
+            |total, ranges| {
+                total.saturating_add(
+                    ranges
+                        .len()
+                        .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
+                )
+            },
+        ));
+    let indexed_storage_weight = analysis
+        .symbol_declaration_index
+        .len()
+        .saturating_mul(std::mem::size_of::<usize>())
+        .saturating_add(
+            analysis
+                .symbol_name_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .import_symbol_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .named_export_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .wildcard_export_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .reference_range_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .diagnostic_range_index
+                .len()
+                .saturating_mul(std::mem::size_of::<(usize, usize, usize)>()),
+        )
+        .saturating_add(
+            analysis
+                .diagnostic_range_prefix_max_end
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .expression_type_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .expression_type_prefix_max_end
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .call_site_prefix_max_end
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        );
+    source_len
+        .saturating_mul(8)
+        .saturating_add(std::mem::size_of::<DocumentAnalysis>())
+        .saturating_add(symbol_weight)
+        .saturating_add(reference_weight)
+        .saturating_add(diagnostic_weight)
+        .saturating_add(expression_weight)
+        .saturating_add(call_site_weight)
+        .saturating_add(reference_index_weight)
+        .saturating_add(indexed_storage_weight)
+        .saturating_add(
+            analysis
+                .node_spans
+                .len()
+                .saturating_mul(std::mem::size_of::<tyrus_core::analysis::NodeSpan>()),
+        )
+        .saturating_add(
+            analysis
+                .tokens
+                .len()
+                .saturating_mul(std::mem::size_of::<tyrus_core::analysis::SpannedToken>()),
+        )
+        .saturating_add(
+            analysis
+                .program
+                .as_ref()
+                .map_or(0, |_| std::mem::size_of::<tyrus_core::ast::Program>()),
+        )
+        .max(1024)
+}
+
 fn estimated_analysis_weight(analysis: &CachedAnalysis, source_len: usize) -> usize {
     let inlay_weight = analysis.inlay_hints.values().fold(0usize, |total, hints| {
         hints.iter().fold(total, |total, hint| {
@@ -203,8 +668,88 @@ fn estimated_analysis_weight(analysis: &CachedAnalysis, source_len: usize) -> us
                     .saturating_add(callee.len())
                     .saturating_add(parameter_weight)
             });
-    source_len
-        .saturating_mul(8)
+    let import_behavior_weight = analysis.import_behaviors.iter().fold(
+        analysis
+            .import_behaviors
+            .len()
+            .saturating_mul(std::mem::size_of::<(
+                String,
+                tyrus_core::ast::BehaviorInterfaceInfo,
+            )>()),
+        |total, (name, behavior)| {
+            let method_weight = |methods: &[tyrus_core::ast::BehaviorMethod]| {
+                methods.iter().fold(0usize, |weight, method| {
+                    weight
+                        .saturating_add(std::mem::size_of::<tyrus_core::ast::BehaviorMethod>())
+                        .saturating_add(method.name.len())
+                        .saturating_add(
+                            method
+                                .params
+                                .len()
+                                .saturating_mul(std::mem::size_of::<tyrus_core::ast::Param>()),
+                        )
+                        .saturating_add(
+                            method
+                                .type_params
+                                .len()
+                                .saturating_mul(std::mem::size_of::<tyrus_core::ast::TypeParam>()),
+                        )
+                        .saturating_add(
+                            method
+                                .throws
+                                .len()
+                                .saturating_mul(std::mem::size_of::<tyrus_core::ast::Type>()),
+                        )
+                        .saturating_add(
+                            method
+                                .body
+                                .len()
+                                .saturating_mul(std::mem::size_of::<tyrus_core::ast::Stmt>()),
+                        )
+                })
+            };
+            total
+                .saturating_add(name.len())
+                .saturating_add(
+                    behavior
+                        .targets
+                        .len()
+                        .saturating_mul(std::mem::size_of::<tyrus_core::ast::Type>()),
+                )
+                .saturating_add(
+                    behavior
+                        .extends
+                        .len()
+                        .saturating_mul(std::mem::size_of::<tyrus_core::ast::Type>()),
+                )
+                .saturating_add(behavior.bindings.iter().map(String::len).sum::<usize>())
+                .saturating_add(method_weight(&behavior.methods))
+                .saturating_add(method_weight(&behavior.binding_methods))
+        },
+    );
+    let lint_diagnostic_weight = analysis.lint_diagnostics.as_ref().map_or(0, |diagnostics| {
+        diagnostics.iter().fold(
+            diagnostics
+                .len()
+                .saturating_mul(std::mem::size_of::<tyrus_lint::LintDiagnostic>()),
+            |total, diagnostic| {
+                total
+                    .saturating_add(diagnostic.code.len())
+                    .saturating_add(diagnostic.message.len())
+                    .saturating_add(diagnostic.help.as_ref().map_or(0, String::len))
+                    .saturating_add(diagnostic.note.as_ref().map_or(0, String::len))
+                    .saturating_add(diagnostic.fix.as_ref().map_or(0, |fix| {
+                        std::mem::size_of::<tyrus_lint::LintFix>()
+                            .saturating_add(fix.message.len())
+                            .saturating_add(fix.replacement.len())
+                    }))
+            },
+        )
+    });
+    estimated_document_analysis_weight(&analysis.analysis, source_len)
+        .saturating_add(std::mem::size_of::<CachedAnalysis>())
+        .saturating_add(import_behavior_weight)
+        .saturating_add(lint_diagnostic_weight)
         .saturating_add(inlay_weight)
         .saturating_add(semantic_weight)
         .saturating_add(call_parameter_weight)
@@ -263,13 +808,13 @@ pub(super) fn insert_cached_workspace_analysis(
     source: &str,
     analysis: Arc<DocumentAnalysis>,
 ) {
-    let entry_weight = source.len().saturating_mul(8).max(1024);
+    let entry_weight = estimated_document_analysis_weight(&analysis, source.len());
     if entry_weight > MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT {
         return;
     }
     cache.remove(&uri);
-    let mut weight = cache.values().fold(0usize, |total, (source, _)| {
-        total.saturating_add(source.len().saturating_mul(8).max(1024))
+    let mut weight = cache.values().fold(0usize, |total, (source, analysis)| {
+        total.saturating_add(estimated_document_analysis_weight(analysis, source.len()))
     });
     while cache.len() >= MAX_CACHED_ANALYSES
         || weight.saturating_add(entry_weight) > MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT
@@ -277,8 +822,9 @@ pub(super) fn insert_cached_workspace_analysis(
         let Some(victim) = cache.keys().next().cloned() else {
             break;
         };
-        if let Some((source, _)) = cache.remove(&victim) {
-            weight = weight.saturating_sub(source.len().saturating_mul(8).max(1024));
+        if let Some((source, analysis)) = cache.remove(&victim) {
+            weight =
+                weight.saturating_sub(estimated_document_analysis_weight(&analysis, source.len()));
         }
     }
     cache.insert(uri, (source.to_string(), analysis));
@@ -893,26 +1439,53 @@ impl Backend {
         changed_root: &Path,
         inventory_changed: bool,
     ) {
-        let mut root_generations = self.workspace_root_generations.write().await;
-        let reset_all = root_generations.len() >= MAX_CACHED_WORKSPACE_ROOTS
-            && !root_generations.contains_key(changed_root);
-        if reset_all {
-            root_generations.clear();
-            self.workspace_index_generation
-                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        }
-        let root_generation = self
-            .workspace_generation_counter
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-            + 1;
-        root_generations.insert(changed_root.to_path_buf(), root_generation);
-        drop(root_generations);
-        if reset_all {
-            self.workspace_exports_cache.write().await.clear();
-            self.workspace_definitions_cache.write().await.clear();
-            self.workspace_occurrences_cache.write().await.clear();
-            self.workspace_files_cache.write().await.clear();
-            return;
+        let evicted_root = {
+            let mut root_generations = self.workspace_root_generations.write().await;
+            let evicted_root = if root_generations.len() >= MAX_CACHED_WORKSPACE_ROOTS
+                && !root_generations.contains_key(changed_root)
+            {
+                let victim = root_generations.keys().min().cloned();
+                if let Some(victim) = &victim {
+                    root_generations.remove(victim);
+                }
+                victim
+            } else {
+                None
+            };
+            let root_generation = self
+                .workspace_generation_counter
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                + 1;
+            root_generations.insert(changed_root.to_path_buf(), root_generation);
+            evicted_root
+        };
+        if let Some(evicted_root) = evicted_root {
+            self.workspace_exports_cache
+                .write()
+                .await
+                .retain(|root, _| root != &evicted_root);
+            self.workspace_files_cache
+                .write()
+                .await
+                .retain(|root, _| root != &evicted_root);
+            self.workspace_definitions_cache
+                .write()
+                .await
+                .retain(|(uri, _), entry| {
+                    !uri.to_file_path()
+                        .is_ok_and(|path| path.starts_with(&evicted_root))
+                        && !entry.dependencies.iter().any(|dependency| {
+                            dependency
+                                .to_file_path()
+                                .is_ok_and(|path| path.starts_with(&evicted_root))
+                        })
+                });
+            self.workspace_occurrences_cache
+                .write()
+                .await
+                .retain(|(uri, _, _), occurrences| {
+                    !workspace_occurrence_cache_depends_on_root(uri, occurrences, &evicted_root)
+                });
         }
         self.workspace_exports_cache
             .write()
@@ -1051,9 +1624,7 @@ impl Backend {
             let current_generation = self.workspace_index_generation_for(&root_path).await;
             let mut cache = self.workspace_files_cache.write().await;
             if current_generation == generation {
-                if cache.len() >= MAX_CACHED_WORKSPACE_ROOTS && !cache.contains_key(&root_path) {
-                    cache.clear();
-                }
+                evict_workspace_root_cache_entries(&mut cache, &root_path);
                 let cached_paths = cache
                     .iter()
                     .filter(|(cached_root, _)| *cached_root != &root_path)
@@ -1608,21 +2179,12 @@ impl Backend {
             let entry_weight = estimated_config_cache_entry_weight(&root_for_cache, len);
             if config.is_ok() && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT {
                 if let Ok(mut cache) = config_cache.write() {
-                    let cached_weight = cache.iter().fold(0usize, |total, (path, entry)| {
-                        total.saturating_add(estimated_config_cache_entry_weight(path, entry.len))
-                    });
-                    if config_cache_needs_clear(
-                        cache.len(),
-                        cache.contains_key(&root_for_cache),
-                        cached_weight.saturating_sub(
-                            cache.get(&root_for_cache).map_or(0, |entry| {
-                                estimated_config_cache_entry_weight(&root_for_cache, entry.len)
-                            }),
-                        ),
+                    evict_config_cache_entries(
+                        &mut cache,
+                        &root_for_cache,
                         entry_weight,
-                    ) {
-                        cache.clear();
-                    }
+                        |path, entry| estimated_config_cache_entry_weight(path, entry.len),
+                    );
                     cache.insert(
                         root_for_cache,
                         ProjectDatabaseConfigCacheEntry {
@@ -1794,19 +2356,9 @@ impl Backend {
             let entry_weight = estimated_config_cache_entry_weight(&root, len);
             if import_map.is_ok() && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT {
                 if let Ok(mut cache) = import_map_cache.write() {
-                    let cached_weight = cache.iter().fold(0usize, |total, (path, entry)| {
-                        total.saturating_add(estimated_config_cache_entry_weight(path, entry.len))
+                    evict_config_cache_entries(&mut cache, &root, entry_weight, |path, entry| {
+                        estimated_config_cache_entry_weight(path, entry.len)
                     });
-                    if config_cache_needs_clear(
-                        cache.len(),
-                        cache.contains_key(&root),
-                        cached_weight.saturating_sub(cache.get(&root).map_or(0, |entry| {
-                            estimated_config_cache_entry_weight(&root, entry.len)
-                        })),
-                        entry_weight,
-                    ) {
-                        cache.clear();
-                    }
                     cache.insert(
                         root,
                         ImportMapCacheEntry {
@@ -2056,19 +2608,10 @@ impl Backend {
                 && estimated_config_cache_entry_weight(&cache_path, len)
                     <= MAX_CACHED_CONFIG_ENTRY_WEIGHT
             {
-                let cached_weight = cache.iter().fold(0usize, |total, (path, entry)| {
-                    total.saturating_add(estimated_config_cache_entry_weight(path, entry.len))
+                let entry_weight = estimated_config_cache_entry_weight(&cache_path, len);
+                evict_config_cache_entries(&mut cache, &cache_path, entry_weight, |path, entry| {
+                    estimated_config_cache_entry_weight(path, entry.len)
                 });
-                if config_cache_needs_clear(
-                    cache.len(),
-                    cache.contains_key(&cache_path),
-                    cached_weight.saturating_sub(cache.get(&cache_path).map_or(0, |entry| {
-                        estimated_config_cache_entry_weight(&cache_path, entry.len)
-                    })),
-                    estimated_config_cache_entry_weight(&cache_path, len),
-                ) {
-                    cache.clear();
-                }
                 cache.insert(
                     cache_path,
                     LintConfigCacheEntry {
@@ -2739,20 +3282,24 @@ mod tests {
         MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT, MAX_CACHED_OCCURRENCES_WEIGHT,
         MAX_CACHED_PROJECT_ROOTS, MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT,
         MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES, MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT,
-        WorkspaceFilesCacheEntry, acquire_cancellable_permit, analysis_is_cancelled,
-        analysis_retry_allowed, automatic_data_call_signature, containing_workspace_root,
-        estimated_occurrences_weight, estimated_workspace_definition_weight,
-        insert_cached_analysis, insert_cached_workspace_analysis, project_root_cache_needs_clear,
-        register_implicit_db_error_fields, update_workspace_files_cache_for_root,
-        update_workspace_roots, workspace_export_is_visible,
+        MAX_CACHED_WORKSPACE_ROOTS, WorkspaceFilesCacheEntry, acquire_cancellable_permit,
+        analysis_is_cancelled, analysis_retry_allowed, automatic_data_call_signature,
+        containing_workspace_root, estimated_document_analysis_weight,
+        estimated_occurrence_cache_entry_weight, estimated_occurrences_weight,
+        estimated_workspace_definition_weight, evict_project_root_cache_entries,
+        evict_workspace_definition_cache_entries, evict_workspace_occurrence_cache_entries,
+        evict_workspace_root_cache_entries, insert_cached_analysis,
+        insert_cached_workspace_analysis, register_implicit_db_error_fields,
+        update_workspace_files_cache_for_root, update_workspace_roots,
+        workspace_content_fingerprint, workspace_export_is_visible,
         workspace_occurrence_cache_depends_on_root,
     };
     use crate::WorkspaceGeneration;
     use crate::{
-        MAX_CACHED_CONFIG_ENTRY_WEIGHT, MAX_CACHED_CONFIG_WEIGHT, config_cache_needs_clear,
-        estimated_config_cache_entry_weight,
+        MAX_CACHED_CONFIG_ENTRY_WEIGHT, MAX_CACHED_CONFIG_WEIGHT,
+        estimated_config_cache_entry_weight, evict_config_cache_entries,
     };
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use tower_lsp::lsp_types::Url;
     use tyrus_core::analysis::DocumentAnalysis;
@@ -2788,6 +3335,7 @@ mod tests {
                 kind: SymbolKind::Variable,
                 uri: Url::parse("file:///workspace/source.tyr").unwrap(),
                 is_protected: false,
+                metadata: Arc::new(crate::IndexedExportMetadata::Value { ty: None }),
             })
             .collect::<Vec<_>>();
 
@@ -2812,6 +3360,7 @@ mod tests {
                 kind: SymbolKind::Variable,
                 uri: Url::parse("file:///workspace/source.tyr").unwrap(),
                 is_protected: false,
+                metadata: Arc::new(crate::IndexedExportMetadata::Value { ty: None }),
             })
             .collect::<Vec<_>>();
         let name_order = Backend::indexed_export_name_order(&exports);
@@ -2885,12 +3434,96 @@ mod tests {
         let weight = estimated_occurrences_weight(&occurrences);
         assert_eq!(
             weight,
-            "file:///workspace/main.tyr".len() + 2 * std::mem::size_of::<std::ops::Range<usize>>()
+            std::mem::size_of::<(Url, Vec<std::ops::Range<usize>>)>()
+                + "file:///workspace/main.tyr".len()
+                + 2 * std::mem::size_of::<std::ops::Range<usize>>()
         );
+        let key = (
+            Url::parse("file:///workspace/module.tyr").unwrap(),
+            "exportedName".to_string(),
+            false,
+        );
+        assert!(estimated_occurrence_cache_entry_weight(&key, &occurrences) > weight);
         assert!(
             MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT * MAX_CACHED_OCCURRENCES_ENTRIES
                 <= MAX_CACHED_OCCURRENCES_WEIGHT
         );
+    }
+
+    #[test]
+    fn occurrence_cache_eviction_preserves_unrelated_entries() {
+        let mut cache = HashMap::default();
+        for index in 0..MAX_CACHED_OCCURRENCES_ENTRIES {
+            let key = (
+                Url::parse(&format!("file:///workspace/{index:04}.tyr")).unwrap(),
+                "exported".to_string(),
+                false,
+            );
+            let value = vec![(key.0.clone(), vec![0..std::mem::size_of::<usize>()])];
+            cache.insert(key, value);
+        }
+        let replacement_key = (
+            Url::parse("file:///workspace/zzzz.tyr").unwrap(),
+            "exported".to_string(),
+            false,
+        );
+        let replacement = vec![(replacement_key.0.clone(), vec![0..4])];
+        let replacement_weight =
+            estimated_occurrence_cache_entry_weight(&replacement_key, &replacement);
+        assert_eq!(
+            evict_workspace_occurrence_cache_entries(
+                &mut cache,
+                &replacement_key,
+                replacement_weight,
+            ),
+            1
+        );
+        cache.insert(replacement_key.clone(), replacement);
+        assert_eq!(cache.len(), MAX_CACHED_OCCURRENCES_ENTRIES);
+        assert!(
+            !cache
+                .keys()
+                .any(|(uri, _, _)| uri.as_str().ends_with("0000.tyr"))
+        );
+        assert!(
+            cache
+                .keys()
+                .any(|(uri, _, _)| uri.as_str().ends_with("0001.tyr"))
+        );
+        let weight_replacement_key = (
+            Url::parse("file:///workspace/weight-replacement.tyr").unwrap(),
+            "largeExport".to_string(),
+            true,
+        );
+        assert!(
+            evict_workspace_occurrence_cache_entries(
+                &mut cache,
+                &weight_replacement_key,
+                MAX_CACHED_OCCURRENCES_WEIGHT,
+            ) > 0
+        );
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn document_analysis_cache_weight_estimate_counts_semantic_records() {
+        let source_len = 256;
+        let empty = DocumentAnalysis::default();
+        let base_weight = estimated_document_analysis_weight(&empty, source_len);
+        let mut populated = DocumentAnalysis::default();
+        populated.references.push(tyrus_core::analysis::Reference {
+            name: "referencedName".to_string(),
+            range: 16..30,
+            definition: Some(0..8),
+        });
+        populated
+            .expression_types
+            .push(tyrus_core::analysis::ExpressionTypeInfo {
+                range: 16..30,
+                ty: "Map<string, Result<i32, Error>>".to_string(),
+            });
+        let populated_weight = estimated_document_analysis_weight(&populated, source_len);
+        assert!(populated_weight > base_weight);
     }
 
     #[test]
@@ -2910,40 +3543,166 @@ mod tests {
     }
 
     #[test]
+    fn workspace_definition_cache_eviction_preserves_unrelated_entries() {
+        let mut cache = std::collections::HashMap::new();
+        for index in 0..MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES {
+            let key = (
+                Url::parse(&format!("file:///workspace/{index:04}.tyr")).unwrap(),
+                "exported".to_string(),
+            );
+            cache.insert(
+                key,
+                crate::WorkspaceDefinitionCacheEntry {
+                    generation: WorkspaceGeneration { global: 0, root: 0 },
+                    location: None,
+                    dependencies: std::collections::HashSet::new(),
+                },
+            );
+        }
+        let replacement_key = (
+            Url::parse("file:///workspace/zzzz.tyr").unwrap(),
+            "exported".to_string(),
+        );
+        let replacement_weight = estimated_workspace_definition_weight(
+            &replacement_key,
+            None,
+            &std::collections::HashSet::new(),
+        );
+        assert_eq!(
+            evict_workspace_definition_cache_entries(
+                &mut cache,
+                &replacement_key,
+                replacement_weight,
+            ),
+            1
+        );
+        cache.insert(
+            replacement_key.clone(),
+            crate::WorkspaceDefinitionCacheEntry {
+                generation: WorkspaceGeneration { global: 0, root: 0 },
+                location: None,
+                dependencies: std::collections::HashSet::new(),
+            },
+        );
+        assert_eq!(cache.len(), MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES);
+        assert!(
+            !cache
+                .keys()
+                .any(|(uri, _)| uri.as_str().ends_with("0000.tyr"))
+        );
+        assert!(
+            cache
+                .keys()
+                .any(|(uri, _)| uri.as_str().ends_with("0001.tyr"))
+        );
+        let overweight_key = (
+            Url::parse("file:///workspace/weight-replacement.tyr").unwrap(),
+            "largeExport".to_string(),
+        );
+        assert!(
+            evict_workspace_definition_cache_entries(
+                &mut cache,
+                &overweight_key,
+                MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT,
+            ) > 0
+        );
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn workspace_root_cache_eviction_preserves_unrelated_roots() {
+        let mut cache = std::collections::HashMap::new();
+        for index in 0..MAX_CACHED_WORKSPACE_ROOTS {
+            cache.insert(PathBuf::from(format!("/workspace/{index}")), index);
+        }
+        let replacement_root = Path::new("/workspace/new");
+        evict_workspace_root_cache_entries(&mut cache, replacement_root);
+        cache.insert(replacement_root.to_path_buf(), MAX_CACHED_WORKSPACE_ROOTS);
+        assert_eq!(cache.len(), MAX_CACHED_WORKSPACE_ROOTS);
+        assert!(!cache.contains_key(Path::new("/workspace/0")));
+        assert!(cache.contains_key(Path::new("/workspace/1")));
+        assert!(cache.contains_key(replacement_root));
+    }
+
+    #[test]
+    fn workspace_content_fingerprint_is_stable_and_tracks_source_changes() {
+        let original = "import { value } from './value';\n";
+        assert_eq!(
+            workspace_content_fingerprint(original),
+            workspace_content_fingerprint(original)
+        );
+        assert_ne!(
+            workspace_content_fingerprint(original),
+            workspace_content_fingerprint("import { other } from './value';\n")
+        );
+    }
+
+    #[test]
     fn configuration_cache_limits_weight_and_preserves_replacements() {
         let path = Path::new("/workspace/tyrus.json");
         let weight = estimated_config_cache_entry_weight(path, 128);
         assert!(weight > 128);
         assert!(weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT);
-        assert!(!config_cache_needs_clear(
-            32,
-            true,
-            MAX_CACHED_CONFIG_WEIGHT - weight,
-            weight
-        ));
-        assert!(config_cache_needs_clear(32, false, 0, weight));
-        assert!(config_cache_needs_clear(
-            1,
-            false,
-            MAX_CACHED_CONFIG_WEIGHT,
-            weight
-        ));
+        let mut cache = std::collections::HashMap::new();
+        for index in 0..32 {
+            cache.insert(
+                PathBuf::from(format!("/workspace/{index:02}/tyrus.json")),
+                1usize,
+            );
+        }
+        let replacement = PathBuf::from("/workspace/00/tyrus.json");
+        assert_eq!(
+            evict_config_cache_entries(&mut cache, &replacement, 100, |_, weight| *weight),
+            0
+        );
+        cache.insert(replacement.clone(), 100);
+        let new_path = PathBuf::from("/workspace/99/tyrus.json");
+        assert_eq!(
+            evict_config_cache_entries(&mut cache, &new_path, 1, |_, weight| *weight),
+            1
+        );
+        cache.insert(new_path, 1);
+        assert!(!cache.contains_key(&replacement));
+        assert!(cache.contains_key(&PathBuf::from("/workspace/01/tyrus.json")));
+        assert_eq!(cache.len(), 32);
+
+        let mut weight_cache = std::collections::HashMap::new();
+        for index in 0..8 {
+            weight_cache.insert(
+                PathBuf::from(format!("/workspace/weight-{index}")),
+                512 * 1024,
+            );
+        }
+        let replacement = PathBuf::from("/workspace/weight-new");
+        assert_eq!(
+            evict_config_cache_entries(&mut weight_cache, &replacement, 512 * 1024, |_, weight| {
+                *weight
+            },),
+            1
+        );
+        weight_cache.insert(replacement.clone(), 512 * 1024);
+        assert_eq!(weight_cache.len(), 8);
+        assert!(weight_cache.contains_key(&replacement));
+        assert_eq!(
+            weight_cache.values().sum::<usize>(),
+            MAX_CACHED_CONFIG_WEIGHT
+        );
     }
 
     #[test]
-    fn project_root_cache_preserves_entries_when_replacing_a_uri_at_capacity() {
-        assert!(project_root_cache_needs_clear(
-            MAX_CACHED_PROJECT_ROOTS,
-            false
-        ));
-        assert!(!project_root_cache_needs_clear(
-            MAX_CACHED_PROJECT_ROOTS,
-            true
-        ));
-        assert!(!project_root_cache_needs_clear(
-            MAX_CACHED_PROJECT_ROOTS - 1,
-            false
-        ));
+    fn project_root_cache_evicts_only_one_deterministic_uri_at_capacity() {
+        let mut cache = std::collections::HashMap::new();
+        for index in 0..MAX_CACHED_PROJECT_ROOTS {
+            let uri = Url::parse(&format!("file:///workspace/{index:04}.tyr")).unwrap();
+            cache.insert(uri, (0, PathBuf::from("/workspace")));
+        }
+        let replacement = Url::parse("file:///workspace/zzzz.tyr").unwrap();
+        evict_project_root_cache_entries(&mut cache, &replacement);
+        cache.insert(replacement.clone(), (0, PathBuf::from("/workspace")));
+        assert_eq!(cache.len(), MAX_CACHED_PROJECT_ROOTS);
+        assert!(!cache.contains_key(&Url::parse("file:///workspace/0000.tyr").unwrap()));
+        assert!(cache.contains_key(&Url::parse("file:///workspace/0001.tyr").unwrap()));
+        assert!(cache.contains_key(&replacement));
     }
 
     #[test]
@@ -3152,6 +3911,7 @@ mod tests {
             kind: tyrus_core::analysis::SymbolKind::Variable,
             uri: Url::from_file_path("/tmp/workspace/src/private/module.tyr").unwrap(),
             is_protected: true,
+            metadata: Arc::new(crate::IndexedExportMetadata::Value { ty: None }),
         };
         assert!(workspace_export_is_visible(
             &export,
