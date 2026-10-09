@@ -16,6 +16,13 @@ fn indexed_parameters(parameters: &[tyrus_core::ast::Param]) -> Vec<IndexedParam
         .collect()
 }
 
+fn indexed_export_location(source: &str, uri: &Url, symbol: &Symbol) -> Location {
+    Location {
+        uri: uri.clone(),
+        range: byte_range_to_lsp(source, symbol.declaration.clone()),
+    }
+}
+
 fn indexed_export_metadata(analysis: &DocumentAnalysis, symbol: &Symbol) -> IndexedExportMetadata {
     let Some(program) = analysis.program.as_ref() else {
         return IndexedExportMetadata::Value {
@@ -748,6 +755,9 @@ impl Backend {
                                         .collect(),
                                     kind: symbol.kind,
                                     uri: uri.clone(),
+                                    definition: Some(indexed_export_location(
+                                        &source, &uri, symbol,
+                                    )),
                                     metadata: Arc::new(indexed_export_metadata(&analysis, symbol)),
                                 });
                             }
@@ -1170,6 +1180,25 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexed_export_location_uses_the_source_utf16_range() {
+        let source = "const label = \"🦀\";\nexport const value = 1;";
+        let uri = Url::parse("file:///workspace/module.tyr").unwrap();
+        let analysis = tyrus_core::analysis::analyze(source);
+        let symbol = analysis
+            .symbols
+            .iter()
+            .find(|symbol| symbol.exported && symbol.name == "value")
+            .expect("exported value exists");
+
+        let location = indexed_export_location(source, &uri, symbol);
+
+        assert_eq!(location.uri, uri);
+        assert_eq!(location.range.start.line, 1);
+        assert_eq!(location.range.start.character, 13);
+        assert_eq!(location.range.end.character, 18);
+    }
 
     #[test]
     fn indexed_exports_retain_type_checker_metadata() {

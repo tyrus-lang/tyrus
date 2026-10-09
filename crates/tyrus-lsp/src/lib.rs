@@ -259,6 +259,7 @@ struct IndexedExport {
     parameters: Vec<String>,
     kind: SymbolKind,
     uri: Url,
+    definition: Option<Location>,
     is_protected: bool,
     metadata: Arc<IndexedExportMetadata>,
 }

@@ -248,6 +248,12 @@ pub(super) fn estimated_workspace_export_weight(
             .saturating_add(export.name.len())
             .saturating_add(export.ty.len())
             .saturating_add(export.uri.as_str().len())
+            .saturating_add(
+                export
+                    .definition
+                    .as_ref()
+                    .map_or(0, |location| location.uri.as_str().len()),
+            )
             .saturating_add(export.parameters.iter().map(String::len).sum::<usize>())
             .saturating_add(estimated_indexed_export_metadata_weight(
                 export.metadata.as_ref(),
@@ -3334,6 +3340,7 @@ mod tests {
                 parameters: Vec::new(),
                 kind: SymbolKind::Variable,
                 uri: Url::parse("file:///workspace/source.tyr").unwrap(),
+                definition: None,
                 is_protected: false,
                 metadata: Arc::new(crate::IndexedExportMetadata::Value { ty: None }),
             })
@@ -3359,6 +3366,7 @@ mod tests {
                 parameters: Vec::new(),
                 kind: SymbolKind::Variable,
                 uri: Url::parse("file:///workspace/source.tyr").unwrap(),
+                definition: None,
                 is_protected: false,
                 metadata: Arc::new(crate::IndexedExportMetadata::Value { ty: None }),
             })
@@ -3910,6 +3918,7 @@ mod tests {
             parameters: Vec::new(),
             kind: tyrus_core::analysis::SymbolKind::Variable,
             uri: Url::from_file_path("/tmp/workspace/src/private/module.tyr").unwrap(),
+            definition: None,
             is_protected: true,
             metadata: Arc::new(crate::IndexedExportMetadata::Value { ty: None }),
         };

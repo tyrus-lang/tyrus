@@ -27,6 +27,41 @@ impl Backend {
             trace_lsp_event("workspace_definition_cache_hit");
             return cached.location.clone();
         }
+        let indexed_definition = {
+            let cache = self.workspace_exports_cache.read().await;
+            cache.get(&root).and_then(|entry| {
+                if entry.generation != generation {
+                    return None;
+                }
+                let start = entry
+                    .export_name_order
+                    .partition_point(|index| entry.exports[*index].name.as_str() < imported);
+                let export = entry.export_name_order[start..]
+                    .iter()
+                    .take_while(|index| entry.exports[**index].name == imported)
+                    .map(|index| &entry.exports[*index])
+                    .find(|export| export.uri == target_uri && export.kind != SymbolKind::Import)?;
+                let fingerprint = entry.module_fingerprints.get(&target_uri)?.content;
+                Some((export.definition.clone()?, fingerprint))
+            })
+        };
+        if let Some((location, fingerprint)) = indexed_definition {
+            let open_source = self
+                .documents
+                .read()
+                .await
+                .get(&target_uri)
+                .map(|document| document.text.clone());
+            if open_source
+                .as_deref()
+                .is_none_or(|source| workspace_content_fingerprint(source) == fingerprint)
+                && self.workspace_index_generation_for(&root).await == generation
+            {
+                trace_lsp_event("workspace_definition_index_hit");
+                return Some(location);
+            }
+            trace_lsp_event("workspace_definition_index_fingerprint_miss");
+        }
         let (location, dependencies) = self
             .export_definition_at(target_uri, imported.to_string())
             .await;
