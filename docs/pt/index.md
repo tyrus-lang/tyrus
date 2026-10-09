@@ -12,22 +12,22 @@ hero:
       text: Começar
       link: /pt/docs/getting-started
     - theme: alt
-      text: Ver Exemplos
-      link: /pt/api-examples
+      text: Explorar Módulos
+      link: /pt/modules/
 features:
   - title: Binários nativos
-    details: Compilação baseada em LLVM com runtime em Rust e sem dependência de Node.js.
+    details: Compilação baseada em LLVM para arquivos .tyr com runtime nativo e sem dependência de Node.js.
   - title: Segurança por default
-    details: Ownership, borrowing, nullability, checagens numéricas, validators e exaustividade antes de produção.
+    details: Ownership, borrowing, Non-Lexical Lifetimes, limites numéricos, validadores e exaustividade antes de produção.
   - title: Tooling enterprise para APIs
-    details: Scaffold de projeto, formatter, linter, LSP, suporte VS Code, convenções HTTP e módulos nativos juntos.
+    details: Scaffolding, formatter, linter, LSP, suporte VS Code, ambientes selados e 20 módulos nativos juntos.
 ---
 
 <section class="tyrus-home-section tyrus-home-split">
 <div>
 <p class="tyrus-home-eyebrow">Linguagem backend compilada para times TypeScript</p>
-<h2>Escreva código familiar. Entregue services nativos.</h2>
-<p>Tyrus mantém a forma de sintaxe que desenvolvedores TypeScript já conhecem e adiciona execução nativa, semântica de memória determinística, diagnósticos precisos e tooling focado em backend.</p>
+<h2>Escreva código familiar em .tyr. Entregue services nativos.</h2>
+<p>Tyrus mantém a forma de sintaxe que desenvolvedores TypeScript já conhecem em arquivos <code>.tyr</code> e adiciona execução nativa, semântica de memória determinística com NLL, diagnósticos precisos e tooling focado em backend.</p>
 <div class="tyrus-home-counters">
 <StatCounter :value="0" label="Garbage Collector" suffix="" />
 <StatCounter :value="0" label="Node.js necessário" suffix="" />
@@ -42,36 +42,49 @@ features:
 </section>
 
 <section class="tyrus-home-section">
-<p class="tyrus-home-eyebrow">Uma toolchain de linguagem, não só um parser</p>
+<p class="tyrus-home-eyebrow">Superpoderes da linguagem</p>
 <div class="tyrus-home-glow-grid">
 <GlowCard size="md">
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12l2 2l4-4"/></g></svg></template>
+<template #title>Decorators de validação</template>
+<template #description>@email, @minLength, @min, @regex, @unique e mais. Validação declarativa em interfaces sem boilerplate em runtime.</template>
+</GlowCard>
+<GlowCard size="md">
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 2L3 14h9l-1 8l10-12h-9l1-8z"/></svg></template>
+<template #title>Comptime em compilação</template>
+<template #description>Execute lógica pura durante a compilação com comptime(...). Pré-compute tabelas de lookup, constantes e configurações com zero custo em runtime.</template>
+</GlowCard>
+<GlowCard size="md">
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g></svg></template>
+<template #title>Env selado e espelho</template>
+<template #description>Criptografe o .env em target/.env.sealed com impressões digitais binárias. O espelho .env.example é sincronizado automaticamente a cada mudança.</template>
+</GlowCard>
+<GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></svg></template>
-<template #title>Tipos que compilam para código nativo</template>
-<template #description>Larguras numéricas primitivas, valores opcionais, interfaces, arrays, tuplas, unions e assinaturas de função.</template>
-</GlowCard>
-<GlowCard size="md">
-<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01"/></svg></template>
-<template #title>Diagnósticos feitos para ação</template>
-<template #description>Códigos estáveis, ranges precisos, help, exemplos de falha de runtime e Quick Fixes no editor.</template>
-</GlowCard>
-<GlowCard size="md">
-<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4"/></svg></template>
-<template #title>VS Code movido pelo LSP</template>
-<template #description>Completion, hover, signature help, inlay hints, semantic tokens, warnings, erros e code actions.</template>
-</GlowCard>
-<GlowCard size="md">
-<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 6L9 17l-5-5"/></svg></template>
-<template #title>Lint de arquitetura de API</template>
-<template #description>Regras para controllers, services, repositories, status codes, match exaustivo, código não usado e fixes seguros.</template>
+<template #title>Novos tipos e decimal</template>
+<template #description>Inteiros de largura fixa u8..u128 e i8..i128, f32, f64, aritmética exata de 128 bits com decimal, char e tipos Result&lt;T, E&gt; nativos.</template>
 </GlowCard>
 </div>
 </section>
 
 <section class="tyrus-home-section tyrus-home-split">
 <div>
+<p class="tyrus-home-eyebrow">Segurança determinística de memória</p>
+<h2>Ownership, borrowing e NLL.</h2>
+<p>Segurança de memória sem garbage collector. Tipos que não são Copy movem por atribuição, enquanto empréstimos são validados em compilação. Com Non-Lexical Lifetimes (NLL), os empréstimos expiram após o último uso real, liberando variáveis para mutação imediata sem esperar o término do bloco.</p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/ownership-nll.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
 <p class="tyrus-home-eyebrow">Pattern matching exaustivo</p>
 <h2>Combine qualquer forma. Estreite cada branch.</h2>
-<p>Unions marcadas e <code>match</code> com guard clauses dão controle Rust-grade em sintaxe TypeScript. O compilador garante que toda variante é tratada e estreita os tipos em cada ramo.</p>
+<p>Unions marcadas, variantes de enums algébricos e <code>match</code> com guard clauses dão controle Rust-grade em sintaxe TypeScript. O compilador garante que toda variante é tratada e estreita os tipos em cada ramo.</p>
 </div>
 <div>
 
@@ -80,11 +93,11 @@ features:
 </div>
 </section>
 
-<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<section class="tyrus-home-section tyrus-home-split">
 <div>
 <p class="tyrus-home-eyebrow">Sem null. Sem undefined. Só <code>T?</code></p>
 <h2>Ausência é um estado, não um valor.</h2>
-<p>Um <code>return;</code> vazio produz ausência. <code>?. </code> e <code>??</code> propagam de forma segura. O compilador força você a tratar o caso ausente antes que o valor chegue em produção, sem surpresas em runtime.</p>
+<p>Um <code>return;</code> vazio produz ausência. <code>?.</code> e <code>??</code> propagam de forma segura. O compilador força você a tratar o caso ausente antes que o valor chegue em produção, sem surpresas em runtime.</p>
 </div>
 <div>
 
@@ -93,7 +106,7 @@ features:
 </div>
 </section>
 
-<section class="tyrus-home-section tyrus-home-split">
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
 <div>
 <p class="tyrus-home-eyebrow">Operador pipe</p>
 <h2>Dados fluem de cima para baixo.</h2>
@@ -106,29 +119,156 @@ features:
 </div>
 </section>
 
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Kernels numéricos de alta performance</p>
+<h2>Métodos algébricos de ponto flutuante.</h2>
+<p>Os primitivos <code>f32</code> e <code>f64</code> fornecem <code>algebraicAdd</code>, <code>algebraicSub</code>, <code>algebraicMul</code>, <code>algebraicDiv</code> e <code>algebraicRem</code>. Eles concedem permissão explícita ao compilador para reassociar cálculos de ponto flutuante para vetorização SIMD e aceleração matemática em hardware.</p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/algebraic-float.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
+<p class="tyrus-home-eyebrow">Proteção de segredos em produção</p>
+<h2>Env selado e .env.example sincronizado.</h2>
+<p>A configuração <code>security.envSealed</code> criptografa o <code>.env</code> em <code>target/.env.sealed</code> com chaves assimétricas e insere uma impressão digital no binário para que contêineres nunca exponham segredos em texto puro. Em desenvolvimento, o compilador espelha chaves e comentários em <code>.env.example</code> com valores limpos automaticamente.</p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/sealed-env.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Avaliação em tempo de compilação</p>
+<h2>Execute código durante a compilação. Custo zero em runtime.</h2>
+<p>Funções declaradas com <code>comptime</code> executam durante a compilação e incorporam seu resultado como escalares ou literais estáticos diretamente no binário. Calcule tabelas de lookup, constantes matemáticas e configurações com tipagem completa.</p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/comptime.md -->
+
+</div>
+</section>
+
 <section class="tyrus-home-section">
-<p class="tyrus-home-eyebrow">Superpoderes da linguagem</p>
+<p class="tyrus-home-eyebrow">Uma toolchain de linguagem, não só um parser</p>
 <div class="tyrus-home-glow-grid">
 <GlowCard size="md">
-<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2a2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1m8 0h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg></template>
-<template #title>Programação em nível de tipo</template>
-<template #description>Tipos condicionais, <code>infer</code>, <code>ReturnType</code>, <code>Partial</code>, <code>Omit</code> e <code>Record</code>, a álgebra completa de tipos TypeScript, compilada para nativo.</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4 7l8-4l8 4v10l-8 4l-8-4zm8 14V11m8-4l-8 4l-8-4"/></svg></template>
+<template #title>Binários nativos em .tyr</template>
+<template #description>Geração de código LLVM produz executáveis de máquina independentes, com inicialização instantânea e baixo uso de memória.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12l2 2l4-4"/></g></svg></template>
-<template #title>Decorators de validação</template>
-<template #description><code>@email</code>, <code>@min</code>, <code>@regex</code>, <code>@unique</code> e mais, validação declarativa em interfaces sem boilerplate.</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01"/></svg></template>
+<template #title>Diagnósticos feitos para ação</template>
+<template #description>Códigos estáveis, ranges precisos, help, exemplos de falha de runtime e Quick Fixes no editor.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g></svg></template>
-<template #title>Crypto nativo</template>
-<template #description>SHA-256, Argon2, AES, HMAC, JWT, UUID v7, embutido no runtime, sem pacotes npm.</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4"/></svg></template>
+<template #title>VS Code movido pelo LSP</template>
+<template #description>Completion, hover, signature help, inlay hints, semantic tokens, warnings, erros e code actions.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2M6.453 15h11.094M8.5 2h7"/></svg></template>
-<template #title>Testes integrados</template>
-<template #description><code>describe</code>, <code>it</code> e <code>expect</code> do <code>tyrus:test</code> em arquivos <code>*.test.tyr</code>, teste seu código sem instalar framework.</template>
+<template #title>Test runner integrado</template>
+<template #description>describe, it e expect do tyrus:test em arquivos *.test.tyr, teste seu código sem instalar frameworks externos.</template>
 </GlowCard>
+</div>
+</section>
+
+<section class="tyrus-home-section">
+<p class="tyrus-home-eyebrow">Baterias incluídas</p>
+<h2>Módulos nativos integrados. Zero dependências npm.</h2>
+<p>Tudo o que é necessário para construir serviços backend resilientes, ferramentas de CLI e software de sistemas já faz parte do runtime do Tyrus.</p>
+<div class="tyrus-home-grid">
+<a class="tyrus-home-card" href="/pt/modules/http/">
+<strong>tyrus:http</strong>
+<span>Servidor HTTP/1.1 e HTTP/2, rotas automáticas, Swagger e WebSocket.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/db/">
+<strong>tyrus:db</strong>
+<span>Cliente de banco e ORM integrado para PostgreSQL, MySQL, SQLite e MongoDB.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/crypto/">
+<strong>tyrus:crypto</strong>
+<span>Argon2, SHA-256, SHA-512, AES-GCM, HMAC, JWT, UUID v7 e CSPRNG.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/task/">
+<strong>tyrus:task</strong>
+<span>Runtime assíncrono, spawn multi-thread, canais, mutex, rwlock e cancelamento.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/fs/">
+<strong>tyrus:fs</strong>
+<span>Sistema de arquivos síncrono e assíncrono, escrita atômica, streams, glob e watch.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/os/">
+<strong>tyrus:os</strong>
+<span>Metadados do sistema, núcleos de CPU, estatísticas de memória, temperaturas e notificações.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/net/">
+<strong>tyrus:net</strong>
+<span>Sockets TCP e UDP, resolução DNS, consulta reversa, ping e traceroute.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/temporal/">
+<strong>tyrus:temporal</strong>
+<span>Manipulação moderna de data, hora, duração e fuso horário com sintaxe ergonômica.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/test/">
+<strong>tyrus:test</strong>
+<span>Test runner integrado com describe, it e expect para arquivos *.test.tyr.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/cli/">
+<strong>tyrus:cli</strong>
+<span>Prompts interativos de terminal: select, multiselect, password, confirm e input.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/compress/">
+<strong>tyrus:compress</strong>
+<span>Streams de compressão e descompressão com Zstandard, Brotli, Gzip e Deflate.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/archive/">
+<strong>tyrus:archive</strong>
+<span>Criação, inspeção e extração de arquivos nos formatos Tar e Zip.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/simd/">
+<strong>tyrus:simd</strong>
+<span>Intrínsecos de matemática vetorial portáveis para computação de alto volume.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/memory/">
+<strong>tyrus:memory</strong>
+<span>Operações determinísticas de memória: sizeOf, alignOf, zeroize, swap e replace.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/algorithm/">
+<strong>tyrus:algorithm</strong>
+<span>Mais de 50 estruturas de dados e algoritmos: Dijkstra, A*, Trie e Red-Black Tree.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/process/">
+<strong>tyrus:process</strong>
+<span>Processos filhos, execução de comandos, sinais e monitoramento de recursos.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/stream/">
+<strong>tyrus:stream</strong>
+<span>Primitivos combináveis de streaming binário e de texto para alto desempenho de E/S.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/encoding/">
+<strong>tyrus:encoding</strong>
+<span>Codecs nativos para Hex, Base64, URL encoding, Varint, CSV e JSON.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/math/">
+<strong>tyrus:math</strong>
+<span>Constantes, trigonometria, teoria dos números, geometria e combinatória.</span>
+</a>
+<a class="tyrus-home-card" href="/pt/modules/utils/">
+<strong>tyrus:utils</strong>
+<span>Estilização de texto no terminal com styleText, cores ANSI e banners FIGlet.</span>
+</a>
 </div>
 </section>
 
