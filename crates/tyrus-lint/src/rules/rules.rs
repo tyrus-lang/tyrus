@@ -45,12 +45,12 @@ pub fn run_cancellable(
         _ => {}
     }
     let diagnostics = match rule {
-        "api-no-verb-in-path" => api_no_verb_in_path(ctx),
-        "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
-        "controller-no-try-catch" => controller_no_try_catch(ctx),
-        "db-explicit-select-columns" => db_explicit_select_columns(ctx),
-        "db-no-extra-select-columns" => db_no_extra_select_columns(ctx),
-        "http-no-raw-status-code" => http_no_raw_status_code(ctx),
+        "api-no-verb-in-path" => api_no_verb_in_path(ctx, cancellation),
+        "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx, cancellation),
+        "controller-no-try-catch" => controller_no_try_catch(ctx, cancellation),
+        "db-explicit-select-columns" => db_explicit_select_columns(ctx, cancellation),
+        "db-no-extra-select-columns" => db_no_extra_select_columns(ctx, cancellation),
+        "http-no-raw-status-code" => http_no_raw_status_code(ctx, cancellation),
         "export-protect-no-effect" => export_protect_no_effect(ctx),
         "no-layer-skip" => no_layer_skip(ctx),
         "no-unused-vars" => no_unused_vars(ctx),
@@ -89,9 +89,15 @@ fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|signal| signal.load(Ordering::Acquire))
 }
 
-fn db_no_extra_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn db_no_extra_select_columns(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let mut diagnostics = Vec::new();
     for index in 0..ctx.tokens.len().saturating_sub(7) {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(&ctx.tokens[index].token, Token::Ident(name) if name == "db")
             || !matches!(ctx.tokens[index + 1].token, Token::Dot)
             || !matches!(&ctx.tokens[index + 2].token, Token::Ident(name) if name == "query")
@@ -178,9 +184,15 @@ fn db_no_extra_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
-fn db_explicit_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn db_explicit_select_columns(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let mut diagnostics = Vec::new();
     for index in 0..ctx.tokens.len().saturating_sub(6) {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(&ctx.tokens[index].token, Token::Ident(name) if name == "db")
             || !matches!(ctx.tokens[index + 1].token, Token::Dot)
             || !matches!(&ctx.tokens[index + 2].token, Token::Ident(name) if name == "query")
@@ -286,10 +298,13 @@ struct RoutePath<'a> {
     range: Range<usize>,
 }
 
-fn route_paths<'a>(ctx: &'a LintContext) -> Vec<RoutePath<'a>> {
+fn route_paths<'a>(ctx: &'a LintContext, cancellation: Option<&AtomicBool>) -> Vec<RoutePath<'a>> {
     let mut paths = Vec::new();
     let tokens = ctx.tokens;
     for index in 0..tokens.len() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(tokens[index].token, Token::Dot) {
             continue;
         }
@@ -345,8 +360,11 @@ fn segment_starts_with_verb(segment: &str) -> Option<&'static str> {
     })
 }
 
-fn api_no_verb_in_path(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    route_paths(ctx)
+fn api_no_verb_in_path(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
+    route_paths(ctx, cancellation)
         .into_iter()
         .filter_map(|route| {
             let verb = route_static_segments(route.path)
@@ -366,8 +384,11 @@ fn api_no_verb_in_path(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect()
 }
 
-fn api_prefer_resource_nouns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    route_paths(ctx)
+fn api_prefer_resource_nouns(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
+    route_paths(ctx, cancellation)
         .into_iter()
         .filter_map(|route| {
             let first = route_static_segments(route.path).into_iter().next()?;
@@ -383,10 +404,16 @@ fn api_prefer_resource_nouns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect()
 }
 
-fn http_no_raw_status_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn http_no_raw_status_code(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
     for index in 0..tokens.len() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(tokens[index].token, Token::Dot) {
             continue;
         }
@@ -500,14 +527,22 @@ fn api_layer_imports<'a>(
         .collect()
 }
 
-fn controller_no_try_catch(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn controller_no_try_catch(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     if current_api_layer(ctx) != Some(ApiLayer::Controllers) {
         return Vec::new();
     }
-    ctx.tokens
-        .iter()
-        .filter(|token| matches!(token.token, Token::Try | Token::Catch))
-        .map(|token| RuleDiagnostic {
+    let mut diagnostics = Vec::new();
+    for (index, token) in ctx.tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
+        if !matches!(token.token, Token::Try | Token::Catch) {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
             range: token.range.clone(),
             message: "controller module should not catch expected errors".to_string(),
             help: Some(
@@ -516,8 +551,9 @@ fn controller_no_try_catch(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             ),
             note: None,
             fix: None,
-        })
-        .collect()
+        });
+    }
+    diagnostics
 }
 
 fn no_layer_skip(ctx: &LintContext) -> Vec<RuleDiagnostic> {

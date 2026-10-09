@@ -702,35 +702,72 @@ pub fn parse_for_analysis_cancellable(
     source: &str,
     cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<(Vec<SpannedToken>, Program), ParseForAnalysis> {
+    parse_for_analysis_cancellable_with_metrics(source, cancellation).0
+}
+
+/// Timings and token count collected while lexing and parsing one document.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParseForAnalysisMetrics {
+    pub lexing: std::time::Duration,
+    pub parsing: std::time::Duration,
+    pub token_count: usize,
+}
+
+/// Lexes and parses a document while reporting the cost of each stage.
+pub fn parse_for_analysis_cancellable_with_metrics(
+    source: &str,
+    cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (
+    Result<(Vec<SpannedToken>, Program), ParseForAnalysis>,
+    ParseForAnalysisMetrics,
+) {
+    let mut metrics = ParseForAnalysisMetrics::default();
     if cancellation.load(std::sync::atomic::Ordering::Acquire) {
-        return Err(ParseForAnalysis::Cancelled);
+        return (Err(ParseForAnalysis::Cancelled), metrics);
     }
-    let spanned = crate::lexer::lex_spanned_cancellable(source, &cancellation).map_err(
-        |error| match error {
-            crate::lexer::LexControlError::Lex(error) => ParseForAnalysis::Lex(error),
-            crate::lexer::LexControlError::Cancelled => ParseForAnalysis::Cancelled,
-        },
-    )?;
+    let lexing_started = std::time::Instant::now();
+    let spanned = match crate::lexer::lex_spanned_cancellable(source, &cancellation) {
+        Ok(spanned) => spanned,
+        Err(crate::lexer::LexControlError::Lex(error)) => {
+            metrics.lexing = lexing_started.elapsed();
+            return (Err(ParseForAnalysis::Lex(error)), metrics);
+        }
+        Err(crate::lexer::LexControlError::Cancelled) => {
+            metrics.lexing = lexing_started.elapsed();
+            return (Err(ParseForAnalysis::Cancelled), metrics);
+        }
+    };
+    metrics.lexing = lexing_started.elapsed();
+    metrics.token_count = spanned.len();
     if cancellation.load(std::sync::atomic::Ordering::Acquire) {
-        return Err(ParseForAnalysis::Cancelled);
+        return (Err(ParseForAnalysis::Cancelled), metrics);
     }
     let (parser_tokens, parser_ranges) = spanned.into_iter().unzip();
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges)
         .with_cancellation(std::sync::Arc::clone(&cancellation));
+    let parsing_started = std::time::Instant::now();
     let program = match parser.parse_program() {
         Ok(program) => program,
-        Err(_) if parser.is_cancelled() => return Err(ParseForAnalysis::Cancelled),
+        Err(_) if parser.is_cancelled() => {
+            metrics.parsing = parsing_started.elapsed();
+            return (Err(ParseForAnalysis::Cancelled), metrics);
+        }
         Err(error) => {
+            metrics.parsing = parsing_started.elapsed();
             let range = error
                 .span
                 .clone()
                 .or_else(|| parser.position_range())
                 .unwrap_or(0..source.len().min(1));
-            return Err(ParseForAnalysis::Parse(Box::new(error), range));
+            return (
+                Err(ParseForAnalysis::Parse(Box::new(error), range)),
+                metrics,
+            );
         }
     };
+    metrics.parsing = parsing_started.elapsed();
     if parser.is_cancelled() {
-        return Err(ParseForAnalysis::Cancelled);
+        return (Err(ParseForAnalysis::Cancelled), metrics);
     }
     let (parser_tokens, parser_ranges) = parser.into_tokens();
     let tokens = parser_tokens
@@ -738,7 +775,7 @@ pub fn parse_for_analysis_cancellable(
         .zip(parser_ranges)
         .map(|(token, range)| SpannedToken { token, range })
         .collect::<Vec<_>>();
-    Ok((tokens, program))
+    (Ok((tokens, program)), metrics)
 }
 
 /// What `parse_for_analysis` could not do.
@@ -3963,6 +4000,20 @@ mod cancellation_tests {
             ),
             Err(AnalysisCancelled)
         ));
+    }
+
+    #[test]
+    fn cancellable_parser_reports_separate_lexing_and_parsing_metrics() {
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let (parsed, metrics) = super::parse_for_analysis_cancellable_with_metrics(
+            "const value: i32 = 1;",
+            cancellation,
+        );
+        let (tokens, _) = match parsed {
+            Ok(parsed) => parsed,
+            Err(_) => panic!("source should parse"),
+        };
+        assert_eq!(metrics.token_count, tokens.len());
     }
 }
 

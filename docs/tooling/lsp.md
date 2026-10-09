@@ -32,7 +32,7 @@ Compiler and linter diagnostics should preserve stable codes, accurate ranges, r
 
 ## Performance Diagnostics
 
-Set `TYRUS_LSP_TRACE=1` in the server process to write stage timings to stderr. Trace output contains stage names and durations only, including project configuration, import map, and database schema cache/load timing, workspace analysis cache events, and code action counts by diagnostic code; it does not include document text or paths. LSP messages continue to use stdio.
+Set `TYRUS_LSP_TRACE=1` in the server process to write stage timings to stderr. Trace output contains stage names and durations only, including separate lexing and parsing timings, retained token counts, project configuration, import map, and database schema cache/load timing, workspace analysis cache events, and code action counts by diagnostic code; it does not include document text or paths. LSP messages continue to use stdio.
 
 Run the protocol benchmark from the repository root. `--fixture-lines` generates a temporary source fixture; `--fixture-profile` selects flat, nested, comment-dense, or multi-import source; `--fixture-imports` sets the module count for the imports profile; `--open-documents` opens multiple generated documents concurrently; and `--trace` enables server timings during the run. `--enforce-budget` requires a generated fixture and fails when a provider, diagnostics, cold completion, or hover after change exceeds its initial p95 budget. The output separates process spawn from the initialize request, reports first, p50, and p95 request latency, and samples child-process CPU, peak RSS, and physical read/write bytes from `/proc` when supported; these counters do not measure allocations or filesystem reads served from cache:
 

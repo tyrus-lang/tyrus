@@ -94,22 +94,21 @@ impl super::Backend {
         {
             return (DocumentAnalysis::default(), HashMap::default());
         }
-        let parsing_started = std::time::Instant::now();
-        let parsed = match tyrus_core::analysis::parse_for_analysis_cancellable(
-            source,
-            Arc::clone(&cancellation),
-        ) {
+        let (parse_result, parse_metrics) =
+            tyrus_core::analysis::parse_for_analysis_cancellable_with_metrics(
+                source,
+                Arc::clone(&cancellation),
+            );
+        trace_lsp_duration("lexing", parse_metrics.lexing);
+        trace_lsp_duration("parsing", parse_metrics.parsing);
+        trace_lsp_count("document_lexed_tokens", parse_metrics.token_count);
+        let parsed = match parse_result {
             Ok(parsed) => Some(parsed),
             Err(tyrus_core::analysis::ParseForAnalysis::Cancelled) => {
                 return (DocumentAnalysis::default(), HashMap::default());
             }
             Err(_) => None,
         };
-        trace_lsp_stage("parsing", parsing_started);
-        trace_lsp_count(
-            "document_lexed_tokens",
-            parsed.as_ref().map_or(0, |(tokens, _)| tokens.len()),
-        );
         if !document_snapshot::analysis_snapshot_is_current(
             self,
             uri,
