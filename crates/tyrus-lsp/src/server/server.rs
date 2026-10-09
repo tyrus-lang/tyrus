@@ -42,6 +42,8 @@ async fn quick_fixes_for_diagnostics_on_worker(
 #[tower_lsp::async_trait]
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        let _initialize_span = trace_lsp_span("initialize_request");
+        let workspace_roots_started = std::time::Instant::now();
         let watched_files_dynamic_registration = params
             .capabilities
             .workspace
@@ -69,7 +71,9 @@ impl LanguageServer for Backend {
         *self.workspace_root.write().await = root;
         *self.workspace_roots.write().await = roots;
         self.invalidate_project_roots().await;
+        trace_lsp_stage("initialize_workspace_roots", workspace_roots_started);
 
+        let options_started = std::time::Instant::now();
         let options = InitializationOptions::parse(&params.initialization_options);
         let format_enable = options.format_enable;
         self.diagnostic_debounce_ms.store(
@@ -86,7 +90,9 @@ impl LanguageServer for Backend {
         );
         *self.workspace_scan_excluded_directories.write().await =
             options.workspace_exclude_directories;
+        trace_lsp_stage("initialize_options", options_started);
 
+        let capabilities_started = std::time::Instant::now();
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
@@ -163,9 +169,12 @@ impl LanguageServer for Backend {
                 version: Some(env!("CARGO_PKG_VERSION").to_string()),
             }),
         })
+        .inspect(|_| trace_lsp_stage("initialize_capabilities", capabilities_started))
     }
 
     async fn initialized(&self, _: InitializedParams) {
+        let _initialized_span = trace_lsp_span("initialized_notification");
+        let watchers_started = std::time::Instant::now();
         if self
             .watched_files_dynamic_registration
             .load(std::sync::atomic::Ordering::Acquire)
@@ -201,7 +210,10 @@ impl LanguageServer for Backend {
                     .await;
             }
         }
+        trace_lsp_stage("initialized_watch_registration", watchers_started);
+        let environment_started = std::time::Instant::now();
         self.reload_env().await;
+        trace_lsp_stage("initialized_environment_reload", environment_started);
         self.client
             .log_message(MessageType::INFO, "tyrus Language Server initialized")
             .await;

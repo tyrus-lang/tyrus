@@ -50,7 +50,10 @@ def response_for(process, request_id):
         else:
             message = receive(process)
         if message.get("method") == "textDocument/publishDiagnostics":
-            DIAGNOSTICS.append((time.perf_counter(), message.get("params", {}).get("uri")))
+            params = message.get("params", {})
+            DIAGNOSTICS.append(
+                (time.perf_counter(), params.get("uri"), params.get("diagnostics", []))
+            )
             continue
         if message.get("id") == request_id:
             if "error" in message:
@@ -62,12 +65,15 @@ def response_for(process, request_id):
 
 def wait_for_diagnostic(process, uri, after_count, matching_events=1):
     while True:
-        matching = [timestamp for timestamp, published_uri in DIAGNOSTICS[after_count:] if published_uri == uri]
+        matching = [timestamp for timestamp, published_uri, _ in DIAGNOSTICS[after_count:] if published_uri == uri]
         if len(matching) >= matching_events:
             return matching[matching_events - 1]
         message = receive(process)
         if message.get("method") == "textDocument/publishDiagnostics":
-            DIAGNOSTICS.append((time.perf_counter(), message.get("params", {}).get("uri")))
+            params = message.get("params", {})
+            DIAGNOSTICS.append(
+                (time.perf_counter(), params.get("uri"), params.get("diagnostics", []))
+            )
         elif isinstance(message.get("id"), int):
             PENDING_RESPONSES[message["id"]] = message
 
@@ -194,7 +200,11 @@ def main():
                 (workspace / "src" / f"module{index}.tyr").write_text(
                     f"export const value{index}: i32 = {index};\n", encoding="utf-8"
                 )
-        lines = imports + ["const double = (value: i32): i32 => value * 2;", "const main = (): void => {"]
+        lines = imports + [
+            "const benchmarkUnused: i32 = 0;",
+            "const double = (value: i32): i32 => value * 2;",
+            "const main = (): void => {",
+        ]
         remaining = args.fixture_lines - len(lines) - 1
         if args.fixture_profile == "comments":
             statement_count = max(1, remaining // 2)
@@ -300,7 +310,15 @@ def main():
         open_batch_ms = (max(diagnostic_times.values()) - open_started) * 1000
         print(f"workspaceOpenDiagnostics: documents={len(open_documents)} total={open_batch_ms:.3f}ms")
         document = {"uri": uri}
-        symbol_line = len(imports)
+        symbol_line = len(imports) + 1
+        published_diagnostics = next(
+            (
+                diagnostics
+                for _, published_uri, diagnostics in reversed(DIAGNOSTICS)
+                if published_uri == uri
+            ),
+            [],
+        )
         requests = {
             "hover": ("textDocument/hover", {"textDocument": document, "position": {"line": symbol_line, "character": 6}}),
             "completion": ("textDocument/completion", {"textDocument": document, "position": {"line": symbol_line + 1, "character": 10}}),
@@ -310,7 +328,7 @@ def main():
             "rename": ("textDocument/rename", {"textDocument": document, "position": {"line": symbol_line, "character": 6}, "newName": "renamedMain"}),
             "inlayHint": ("textDocument/inlayHint", {"textDocument": document, "range": {"start": {"line": 0, "character": 0}, "end": {"line": len(source.splitlines()), "character": 0}}}),
             "codeLens": ("textDocument/codeLens", {"textDocument": document}),
-            "codeAction": ("textDocument/codeAction", {"textDocument": document, "range": {"start": {"line": 0, "character": 0}, "end": {"line": len(source.splitlines()), "character": 0}}, "context": {"diagnostics": []}}),
+            "codeAction": ("textDocument/codeAction", {"textDocument": document, "range": {"start": {"line": 0, "character": 0}, "end": {"line": len(source.splitlines()), "character": 0}}, "context": {"diagnostics": published_diagnostics}}),
             "semanticTokens": ("textDocument/semanticTokens/full", {"textDocument": document}),
             "formatting": ("textDocument/formatting", {"textDocument": document, "options": {"tabSize": 4, "insertSpaces": True}}),
         }
@@ -344,6 +362,17 @@ def main():
         budgets = latency_budgets(len(source.splitlines())) if args.enforce_budget else None
         for name, (method, params) in requests.items():
             first, first_response = request_with_response(method, params)
+            if name == "semanticTokens":
+                token_data = first_response.get("data", []) if isinstance(first_response, dict) else []
+                if isinstance(token_data, list):
+                    print(
+                        f"semanticTokensPayload: bytes={len(json.dumps(first_response, separators=(',', ':')).encode())} tokens={len(token_data) // 5}"
+                    )
+            if name == "codeAction":
+                action_count = len(first_response) if isinstance(first_response, list) else 0
+                print(
+                    f"codeActionResults: diagnostics={len(params.get('context', {}).get('diagnostics', []))} actions={action_count}"
+                )
             if name == "definitionImported":
                 if not isinstance(first_response, dict) or not first_response.get("uri", "").endswith("module0.tyr"):
                     raise RuntimeError("imported Go to Definition did not resolve to module0.tyr")

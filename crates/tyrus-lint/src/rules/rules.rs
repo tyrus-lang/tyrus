@@ -51,13 +51,13 @@ pub fn run_cancellable(
         "db-explicit-select-columns" => db_explicit_select_columns(ctx, cancellation),
         "db-no-extra-select-columns" => db_no_extra_select_columns(ctx, cancellation),
         "http-no-raw-status-code" => http_no_raw_status_code(ctx, cancellation),
-        "export-protect-no-effect" => export_protect_no_effect(ctx),
-        "no-layer-skip" => no_layer_skip(ctx),
+        "export-protect-no-effect" => export_protect_no_effect(ctx, cancellation),
+        "no-layer-skip" => no_layer_skip(ctx, cancellation),
         "no-unused-vars" => no_unused_vars(ctx),
         "no-unused-imports" => no_unused_imports(ctx),
         "no-unused-functions" => no_unused_functions(ctx),
         "no-duplicate-imports" => no_duplicate_imports(ctx),
-        "no-upward-imports" => no_upward_imports(ctx),
+        "no-upward-imports" => no_upward_imports_cancellable(ctx, cancellation),
         "prefer-const" => prefer_const(ctx),
         "no-shadow" => no_shadow(ctx),
         "no-null-literal" => no_null_literal(ctx),
@@ -71,11 +71,11 @@ pub fn run_cancellable(
         "prefer-nullish-coalescing" => prefer_nullish_coalescing(ctx),
         "no-unnecessary-await" => no_unnecessary_await(ctx),
         "no-unnecessary-allocation" => no_unnecessary_allocation(ctx),
-        "no-uninitialized-variable" => no_uninitialized_variable(ctx),
+        "no-uninitialized-variable" => no_uninitialized_variable_cancellable(ctx, cancellation),
         "no-string-concat-in-loop" => no_string_concat_in_loop(ctx),
-        "repository-no-http-error" => repository_no_http_error(ctx),
-        "route-no-business-logic" => route_no_business_logic(ctx),
-        "service-no-reply" => service_no_reply(ctx),
+        "repository-no-http-error" => repository_no_http_error(ctx, cancellation),
+        "route-no-business-logic" => route_no_business_logic(ctx, cancellation),
+        "service-no-reply" => service_no_reply(ctx, cancellation),
         _ => Vec::new(),
     };
     if cancellation_requested(cancellation) {
@@ -512,19 +512,24 @@ fn import_api_layer(source: &str) -> Option<ApiLayer> {
 
 fn api_layer_imports<'a>(
     ctx: &'a LintContext,
+    cancellation: Option<&AtomicBool>,
 ) -> Vec<(&'a tyrus_core::analysis::Symbol, ApiLayer)> {
-    ctx.analysis
-        .symbols
-        .iter()
-        .filter_map(|symbol| {
-            if symbol.kind != SymbolKind::Import {
-                return None;
-            }
-            let source = symbol.import_source.as_deref()?;
-            let layer = import_api_layer(source)?;
-            Some((symbol, layer))
-        })
-        .collect()
+    let mut imports = Vec::new();
+    for (index, symbol) in ctx.analysis.symbols.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
+        if symbol.kind != SymbolKind::Import {
+            continue;
+        }
+        let Some(source) = symbol.import_source.as_deref() else {
+            continue;
+        };
+        if let Some(layer) = import_api_layer(source) {
+            imports.push((symbol, layer));
+        }
+    }
+    imports
 }
 
 fn controller_no_try_catch(
@@ -556,21 +561,25 @@ fn controller_no_try_catch(
     diagnostics
 }
 
-fn no_layer_skip(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn no_layer_skip(ctx: &LintContext, cancellation: Option<&AtomicBool>) -> Vec<RuleDiagnostic> {
     let Some(current) = current_api_layer(ctx) else {
         return Vec::new();
     };
-    api_layer_imports(ctx)
-        .into_iter()
-        .filter_map(|(symbol, target)| {
-            let skips_layer = matches!(
-                (current, target),
-                (
-                    ApiLayer::Routes,
-                    ApiLayer::Services | ApiLayer::Repositories
-                ) | (ApiLayer::Controllers, ApiLayer::Repositories)
-            );
-            skips_layer.then(|| RuleDiagnostic {
+    let imports = api_layer_imports(ctx, cancellation);
+    let mut diagnostics = Vec::new();
+    for (index, (symbol, target)) in imports.into_iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
+        let skips_layer = matches!(
+            (current, target),
+            (
+                ApiLayer::Routes,
+                ApiLayer::Services | ApiLayer::Repositories
+            ) | (ApiLayer::Controllers, ApiLayer::Repositories)
+        );
+        if skips_layer {
+            diagnostics.push(RuleDiagnostic {
                 range: symbol.declaration.clone(),
                 message: format!(
                     "`{}` imports `{}` and skips the expected API layer",
@@ -583,19 +592,29 @@ fn no_layer_skip(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 ),
                 note: None,
                 fix: None,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    diagnostics
 }
 
-fn no_upward_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn no_upward_imports_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let Some(current) = current_api_layer(ctx) else {
         return Vec::new();
     };
-    api_layer_imports(ctx)
-        .into_iter()
-        .filter(|(_, target)| *target < current)
-        .map(|(symbol, target)| RuleDiagnostic {
+    let imports = api_layer_imports(ctx, cancellation);
+    let mut diagnostics = Vec::new();
+    for (index, (symbol, target)) in imports.into_iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
+        if target >= current {
+            continue;
+        }
+        diagnostics.push(RuleDiagnostic {
             range: symbol.declaration.clone(),
             message: format!(
                 "`{}` module must not import upward from `{}`",
@@ -607,8 +626,9 @@ fn no_upward_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             ),
             note: None,
             fix: None,
-        })
-        .collect()
+        });
+    }
+    diagnostics
 }
 
 fn used_declarations_cancellable(
@@ -1028,10 +1048,6 @@ fn for_each_value_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
     }
 }
 
-fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    no_uninitialized_variable_cancellable(ctx, None)
-}
-
 fn no_uninitialized_variable_cancellable(
     ctx: &LintContext,
     cancellation: Option<&AtomicBool>,
@@ -1275,12 +1291,18 @@ fn no_unused_functions_cancellable(
     diagnostics
 }
 
-fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn repository_no_http_error(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     if current_api_layer(ctx) != Some(ApiLayer::Repositories) {
         return Vec::new();
     }
     let mut diagnostics = Vec::new();
-    for symbol in &ctx.analysis.symbols {
+    for (index, symbol) in ctx.analysis.symbols.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if symbol.kind == SymbolKind::Import
             && symbol.import_source.as_deref() == Some("tyrus:http")
             && symbol.imported_name.as_deref().unwrap_or(&symbol.name) == "HttpReply"
@@ -1297,7 +1319,10 @@ fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             });
         }
     }
-    for reference in &ctx.analysis.references {
+    for (index, reference) in ctx.analysis.references.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if reference.name == "HttpReply" {
             diagnostics.push(RuleDiagnostic {
                 range: reference.range.clone(),
@@ -1314,12 +1339,18 @@ fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
-fn route_no_business_logic(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn route_no_business_logic(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     if current_api_layer(ctx) != Some(ApiLayer::Routes) {
         return Vec::new();
     }
     let mut diagnostics = Vec::new();
-    for (symbol, target) in api_layer_imports(ctx) {
+    for (index, (symbol, target)) in api_layer_imports(ctx, cancellation).into_iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if matches!(target, ApiLayer::Services | ApiLayer::Repositories) {
             diagnostics.push(RuleDiagnostic {
                 range: symbol.declaration.clone(),
@@ -1336,13 +1367,19 @@ fn route_no_business_logic(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             });
         }
     }
-    diagnostics.extend(inline_route_handler_diagnostics(ctx));
+    diagnostics.extend(inline_route_handler_diagnostics(ctx, cancellation));
     diagnostics
 }
 
-fn inline_route_handler_diagnostics(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn inline_route_handler_diagnostics(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let mut diagnostics = Vec::new();
     for (index, token) in ctx.tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(&token.token, Token::Ident(name) if name == "handler") {
             continue;
         }
@@ -1355,6 +1392,9 @@ fn inline_route_handler_diagnostics(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         let mut depth = 0i32;
         let mut cursor = index + 2;
         while let Some(candidate) = ctx.tokens.get(cursor) {
+            if cursor % 256 == 0 && cancellation_requested(cancellation) {
+                return Vec::new();
+            }
             match candidate.token {
                 Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
                 Token::RParen | Token::RBracket | Token::RBrace => {
@@ -1382,12 +1422,15 @@ fn inline_route_handler_diagnostics(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
-fn service_no_reply(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn service_no_reply(ctx: &LintContext, cancellation: Option<&AtomicBool>) -> Vec<RuleDiagnostic> {
     if !is_service_file(ctx) {
         return Vec::new();
     }
     let mut diagnostics = Vec::new();
-    for symbol in &ctx.analysis.symbols {
+    for (index, symbol) in ctx.analysis.symbols.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if symbol.kind == SymbolKind::Import
             && symbol.import_source.as_deref() == Some("tyrus:http")
             && matches!(
@@ -1421,7 +1464,10 @@ fn service_no_reply(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             });
         }
     }
-    for reference in &ctx.analysis.references {
+    for (index, reference) in ctx.analysis.references.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if reference.name == "reply" {
             diagnostics.push(RuleDiagnostic {
                 range: reference.range.clone(),
@@ -1441,7 +1487,10 @@ fn service_no_reply(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 /// `export protect` scopes a name to the declaring directory and its
 /// descendants. In the source root that is every file the compiler would accept
 /// anyway, so the modifier is dead weight rather than a restriction.
-fn export_protect_no_effect(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+fn export_protect_no_effect(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let Some(file) = ctx.file else {
         return Vec::new();
     };
@@ -1455,7 +1504,10 @@ fn export_protect_no_effect(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         return Vec::new();
     }
     let mut diagnostics = Vec::new();
-    for export in &ctx.program.exports {
+    for (index, export) in ctx.program.exports.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         let tyrus_core::ast::ExportDecl::Named {
             exported,
             visibility: tyrus_core::ast::Visibility::Protect,
