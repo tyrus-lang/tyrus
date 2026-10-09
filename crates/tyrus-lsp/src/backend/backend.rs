@@ -1440,6 +1440,47 @@ impl Backend {
         self.project_roots.write().await.clear();
     }
 
+    pub(super) async fn detach_workspace_roots(&self, removed_roots: &HashSet<PathBuf>) {
+        let contains_path = |path: &Path| removed_roots.iter().any(|root| path.starts_with(root));
+        let mut evicted = 0usize;
+        let mut generations = self.workspace_root_generations.write().await;
+        let previous = generations.len();
+        generations.retain(|root, _| !contains_path(root));
+        evicted += previous - generations.len();
+        drop(generations);
+        let mut exports = self.workspace_exports_cache.write().await;
+        let previous = exports.len();
+        exports.retain(|root, _| !contains_path(root));
+        evicted += previous - exports.len();
+        drop(exports);
+        let mut files = self.workspace_files_cache.write().await;
+        let previous = files.len();
+        files.retain(|root, _| !contains_path(root));
+        evicted += previous - files.len();
+        drop(files);
+        let mut definitions = self.workspace_definitions_cache.write().await;
+        let previous = definitions.len();
+        definitions.retain(|(uri, _), entry| {
+            !uri.to_file_path().is_ok_and(|path| contains_path(&path))
+                && !entry.dependencies.iter().any(|dependency| {
+                    dependency
+                        .to_file_path()
+                        .is_ok_and(|path| contains_path(&path))
+                })
+        });
+        evicted += previous - definitions.len();
+        drop(definitions);
+        let mut occurrences = self.workspace_occurrences_cache.write().await;
+        let previous = occurrences.len();
+        occurrences.retain(|(uri, _, _), occurrences| {
+            !removed_roots
+                .iter()
+                .any(|root| workspace_occurrence_cache_depends_on_root(uri, occurrences, root))
+        });
+        evicted += previous - occurrences.len();
+        trace_lsp_count("workspace_detached_cache_entries", evicted);
+    }
+
     pub(super) async fn invalidate_workspace_content_index(
         &self,
         changed_root: &Path,

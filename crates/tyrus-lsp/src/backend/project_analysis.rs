@@ -685,13 +685,27 @@ impl Backend {
                 (None, None)
             };
             let total_files = files.len();
-            let (built, interfaces, analyses, module_imports, module_fingerprints) =
+            let mut import_maps = HashMap::default();
+            let mut module_roots = HashMap::default();
+            for path in &files {
+                let Ok(uri) = Url::from_file_path(path) else {
+                    continue;
+                };
+                let module_root = nearest_project_root(path).unwrap_or_else(|| root.clone());
+                module_roots.insert(uri, module_root.clone());
+                if !import_maps.contains_key(&module_root)
+                    && let Ok(import_map) = self.import_map_for_root(&module_root).await
+                {
+                    import_maps.insert(module_root, import_map);
+                }
+            }
+            let (built, interfaces, analyses, resolved_imports, module_fingerprints) =
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
                     let mut exports = Vec::new();
                     let mut interfaces = Vec::new();
                     let mut analyses = Vec::new();
-                    let mut module_imports = std::collections::HashSet::new();
+                    let mut resolved_imports = std::collections::HashMap::new();
                     let mut module_fingerprints = std::collections::HashMap::new();
                     for (index, path) in files.into_iter().enumerate() {
                         if index % 32 == 0
@@ -723,7 +737,25 @@ impl Backend {
                             if symbol.kind == SymbolKind::Import
                                 && let Some(import_source) = symbol.import_source.as_deref()
                             {
-                                module_imports.insert((uri.clone(), import_source.to_string()));
+                                let target = if import_source.starts_with('#') {
+                                    module_roots.get(&uri).and_then(|root| {
+                                        import_maps.get(root).and_then(|map| {
+                                            map.resolve(root, import_source).ok().flatten()
+                                        })
+                                    })
+                                } else if import_source.starts_with("tyrus:") {
+                                    None
+                                } else {
+                                    resolve_import_path(&path, import_source)
+                                };
+                                if let Some(target) = target
+                                    && let Ok(target_uri) = Url::from_file_path(target)
+                                {
+                                    resolved_imports.insert(
+                                        (uri.clone(), import_source.to_string()),
+                                        target_uri,
+                                    );
+                                }
                             }
                             if symbol.kind == SymbolKind::Interface {
                                 if let Some(Type::Object(fields)) = symbol.semantic_type.as_ref() {
@@ -771,7 +803,7 @@ impl Backend {
                         exports,
                         interfaces,
                         analyses,
-                        module_imports,
+                        resolved_imports,
                         module_fingerprints,
                     )
                 })
@@ -784,15 +816,6 @@ impl Backend {
                 let mut cache = self.workspace_analysis_cache.write().await;
                 for (uri, source, analysis) in analyses {
                     insert_cached_workspace_analysis(&mut cache, uri, &source, analysis);
-                }
-            }
-            let mut resolved_imports = std::collections::HashMap::new();
-            for (importer, source) in module_imports {
-                let Some(target) = self.resolve_module_source(&importer, &source).await else {
-                    continue;
-                };
-                if let Ok(target_uri) = Url::from_file_path(target) {
-                    resolved_imports.insert((importer, source), target_uri);
                 }
             }
             let weight = estimated_workspace_export_weight(

@@ -294,9 +294,18 @@ fn registers_workspace_watchers_when_client_supports_dynamic_registration() {
 fn workspace_folder_changes_retarget_cross_file_references() {
     let first_workspace = temp_workspace();
     let second_workspace = temp_workspace();
+    let first_target_path = first_workspace.path().join("src/lib.tyr");
+    let first_importer_path = first_workspace.path().join("src/main.tyr");
     let target_path = second_workspace.path().join("src/lib.tyr");
     let importer_path = second_workspace.path().join("src/main.tyr");
+    fs::create_dir_all(first_target_path.parent().unwrap()).unwrap();
     fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+    fs::write(&first_target_path, "export const shared = 1;\n").unwrap();
+    fs::write(
+        &first_importer_path,
+        "import { shared } from \"./lib.tyr\";\nprint(shared);\n",
+    )
+    .unwrap();
     fs::write(&target_path, "export const shared = 1;\n").unwrap();
     fs::write(
         &importer_path,
@@ -304,7 +313,27 @@ fn workspace_folder_changes_retarget_cross_file_references() {
     )
     .unwrap();
 
-    let mut lsp = LspProcess::start(first_workspace.path());
+    let mut lsp = LspProcess::start_with_trace(first_workspace.path());
+    lsp.open(&first_target_path, 1, "export const shared = 1;\n");
+    lsp.open(
+        &first_importer_path,
+        1,
+        "import { shared } from \"./lib.tyr\";\nprint(shared);\n",
+    );
+    let first_references = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": file_uri(&first_target_path)},
+            "position": {"line": 0, "character": 13},
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    assert!(first_references.as_array().is_some_and(|locations| {
+        locations
+            .iter()
+            .any(|location| location["uri"] == file_uri(&first_importer_path))
+    }));
+    lsp.drain_trace();
     lsp.notify(
         "workspace/didChangeWorkspaceFolders",
         json!({
@@ -335,6 +364,14 @@ fn workspace_folder_changes_retarget_cross_file_references() {
             .iter()
             .any(|location| location["uri"] == file_uri(&importer_path)),
         "workspace references must include the importer in the newly added root: {locations:?}"
+    );
+    let trace = lsp.drain_trace().join("\n");
+    assert!(
+        trace.lines().any(
+            |line| line.contains("count=workspace_detached_cache_entries")
+                && !line.ends_with("value=0")
+        ),
+        "detaching a warmed workspace must evict its cached indexes: {trace}"
     );
 }
 
@@ -423,7 +460,7 @@ fn custom_database_schema_watcher_reanalyzes_open_documents_on_change() {
     assert!(trace.contains("stage=database_schema_cache"), "{trace}");
     assert!(trace.contains("event=analysis_computation"), "{trace}");
     assert!(
-        trace.contains("stage=request_dispatch_and_response_conversion"),
+        trace.contains("stage=request_dispatch_workspace_didChangeWatchedFiles"),
         "{trace}"
     );
 
@@ -572,6 +609,15 @@ fn repeated_go_to_definition_reuses_the_versioned_import_target() {
     let mut lsp = LspProcess::start_with_trace(workspace.path());
     lsp.open(&target_path, 1, target);
     lsp.open(&source_path, 1, source);
+    let _ = lsp.request(
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 1, "character": 7},
+            "context": {"triggerKind": 1},
+        }),
+    );
+    lsp.drain_trace();
     let params = json!({
         "textDocument": {"uri": file_uri(&source_path)},
         "position": {"line": 1, "character": 7},
@@ -579,7 +625,11 @@ fn repeated_go_to_definition_reuses_the_versioned_import_target() {
 
     let first = lsp.request("textDocument/definition", params.clone());
     assert_eq!(first["uri"], file_uri(&target_path));
-    lsp.drain_trace();
+    let trace = lsp.drain_trace().join("\n");
+    assert!(
+        trace.contains("event=workspace_definition_index_hit"),
+        "a warm export index should serve a direct definition: {trace}"
+    );
 
     let second = lsp.request("textDocument/definition", params);
     assert_eq!(second, first);

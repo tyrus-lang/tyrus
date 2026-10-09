@@ -221,13 +221,14 @@ impl LanguageServer for Backend {
             .filter_map(|folder| folder.uri.to_file_path().ok())
             .collect::<Vec<_>>();
         let mut roots = self.workspace_roots.write().await;
-        backend::update_workspace_roots(&mut roots, &removed, added);
+        backend::update_workspace_roots(&mut roots, &removed, added.clone());
         let next_root = roots.first().cloned();
         drop(roots);
         *self.workspace_root.write().await = next_root;
         self.invalidate_project_roots().await;
         self.import_dependencies.write().await.clear();
         if !removed.is_empty() {
+            self.detach_workspace_roots(&removed).await;
             self.workspace_analysis_cache
                 .write()
                 .await
@@ -277,7 +278,19 @@ impl LanguageServer for Backend {
                     .await;
             }
         }
-        self.invalidate_workspace_index().await;
+        let changed_roots = removed.iter().chain(added.iter()).collect::<Vec<_>>();
+        let affected_roots = roots
+            .iter()
+            .filter(|root| {
+                changed_roots
+                    .iter()
+                    .any(|changed| root.starts_with(changed) || changed.starts_with(root))
+            })
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        for root in affected_roots {
+            self.invalidate_workspace_content_index(&root, true).await;
+        }
         self.reload_env().await;
         self.reanalyze_open_documents().await;
     }
