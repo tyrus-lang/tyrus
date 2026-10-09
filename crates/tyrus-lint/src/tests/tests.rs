@@ -352,7 +352,7 @@ fn cancellable_lint_stops_without_publishing_partial_rule_results() {
 }
 
 #[test]
-fn cancellation_aware_rules_stop_before_scanning_cancelled_inputs() {
+fn cancellable_lint_dispatch_stops_before_running_cancelled_rules() {
     let source = "import { value } from \"./value\";\nlet item = null;\nprint(value!);\n";
     let analysis = tyrus_core::analysis::analyze(source);
     let program = analysis.program.as_ref().expect("program exists");
@@ -368,6 +368,15 @@ fn cancellation_aware_rules_stop_before_scanning_cancelled_inputs() {
     let cancellation = std::sync::atomic::AtomicBool::new(true);
 
     for rule in [
+        "api-no-verb-in-path",
+        "api-prefer-resource-nouns",
+        "controller-no-try-catch",
+        "db-explicit-select-columns",
+        "db-no-extra-select-columns",
+        "http-no-raw-status-code",
+        "export-protect-no-effect",
+        "no-layer-skip",
+        "no-upward-imports",
         "no-null-literal",
         "no-duplicate-imports",
         "no-force-unwrap",
@@ -379,6 +388,10 @@ fn cancellation_aware_rules_stop_before_scanning_cancelled_inputs() {
         "no-unnecessary-allocation",
         "no-unnecessary-await",
         "no-string-concat-in-loop",
+        "no-uninitialized-variable",
+        "repository-no-http-error",
+        "route-no-business-logic",
+        "service-no-reply",
         "no-unsafe-finally",
         "no-empty-catch",
         "no-empty-block",

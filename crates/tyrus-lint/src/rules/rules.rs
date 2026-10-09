@@ -11,6 +11,9 @@ pub fn run_cancellable(
     ctx: &LintContext,
     cancellation: Option<&AtomicBool>,
 ) -> Vec<RuleDiagnostic> {
+    if cancellation_requested(cancellation) {
+        return Vec::new();
+    }
     match rule {
         "no-unused-vars" => return no_unused_vars_cancellable(ctx, cancellation),
         "no-unused-imports" => return no_unused_imports_cancellable(ctx, cancellation),
@@ -31,6 +34,9 @@ pub fn run_cancellable(
         "no-unnecessary-await" => return no_unnecessary_await_cancellable(ctx, cancellation),
         "no-string-concat-in-loop" => {
             return no_string_concat_in_loop_cancellable(ctx, cancellation);
+        }
+        "no-uninitialized-variable" => {
+            return no_uninitialized_variable_cancellable(ctx, cancellation);
         }
         "no-unsafe-finally" => return no_unsafe_finally_cancellable(ctx, cancellation),
         "no-empty-catch" => return no_empty_catch_cancellable(ctx, cancellation),
@@ -776,25 +782,56 @@ fn onfail_used_initializer_bindings(
     bindings
 }
 
-fn deferred_var_names(program: &Program) -> HashSet<String> {
+fn deferred_var_names_cancellable(
+    program: &Program,
+    cancellation: Option<&AtomicBool>,
+) -> Option<HashSet<String>> {
     let mut names = HashSet::default();
-    for item in &program.items {
+    for (index, item) in program.items.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return None;
+        }
         match item {
-            Item::FnDecl { body, .. } => collect_deferred(body, &mut names),
-            Item::Stmt(statement) => collect_deferred_stmt(statement, &mut names),
+            Item::FnDecl { body, .. } => {
+                if !collect_deferred(body, &mut names, cancellation) {
+                    return None;
+                }
+            }
+            Item::Stmt(statement) => {
+                if !collect_deferred_stmt(statement, &mut names, cancellation) {
+                    return None;
+                }
+            }
             _ => {}
         }
     }
-    names
+    (!cancellation_requested(cancellation)).then_some(names)
 }
 
-fn collect_deferred(body: &[Stmt], names: &mut HashSet<String>) {
-    for statement in body {
-        collect_deferred_stmt(statement, names);
+fn collect_deferred(
+    body: &[Stmt],
+    names: &mut HashSet<String>,
+    cancellation: Option<&AtomicBool>,
+) -> bool {
+    for (index, statement) in body.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return false;
+        }
+        if !collect_deferred_stmt(statement, names, cancellation) {
+            return false;
+        }
     }
+    true
 }
 
-fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
+fn collect_deferred_stmt(
+    statement: &Stmt,
+    names: &mut HashSet<String>,
+    cancellation: Option<&AtomicBool>,
+) -> bool {
+    if cancellation_requested(cancellation) {
+        return false;
+    }
     if let Stmt {
         kind: StmtKind::VarDecl {
             name, value: None, ..
@@ -818,36 +855,62 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
         ..
     } = statement
     {
-        collect_deferred(then_block, names);
+        if !collect_deferred(then_block, names, cancellation) {
+            return false;
+        }
         if let Some(else_block) = else_block {
-            collect_deferred(else_block, names);
+            if !collect_deferred(else_block, names, cancellation) {
+                return false;
+            }
         }
     }
     match statement.kind() {
         StmtKind::While { body, .. }
         | StmtKind::DoWhile { body, .. }
         | StmtKind::ForOf { body, .. }
-        | StmtKind::ForIn { body, .. } => collect_deferred(body, names),
+        | StmtKind::ForIn { body, .. } => {
+            if !collect_deferred(body, names, cancellation) {
+                return false;
+            }
+        }
         StmtKind::For {
             init, update, body, ..
         } => {
-            collect_deferred_stmt(init, names);
-            collect_deferred_stmt(update, names);
-            collect_deferred(body, names);
+            if !collect_deferred_stmt(init, names, cancellation)
+                || !collect_deferred_stmt(update, names, cancellation)
+                || !collect_deferred(body, names, cancellation)
+            {
+                return false;
+            }
         }
         StmtKind::Switch { cases, default, .. } => {
-            cases
-                .iter()
-                .for_each(|case| collect_deferred(&case.body, names));
+            for (index, case) in cases.iter().enumerate() {
+                if index % 256 == 0 && cancellation_requested(cancellation) {
+                    return false;
+                }
+                if !collect_deferred(&case.body, names, cancellation) {
+                    return false;
+                }
+            }
             if let Some(default) = default {
-                collect_deferred(default, names);
+                if !collect_deferred(default, names, cancellation) {
+                    return false;
+                }
             }
         }
         StmtKind::Match { arms, default, .. } => {
-            arms.iter()
-                .for_each(|arm| collect_deferred(&arm.body, names));
+            for (index, arm) in arms.iter().enumerate() {
+                if index % 256 == 0 && cancellation_requested(cancellation) {
+                    return false;
+                }
+                if !collect_deferred(&arm.body, names, cancellation) {
+                    return false;
+                }
+            }
             if let Some(default) = default {
-                collect_deferred(default, names);
+                if !collect_deferred(default, names, cancellation) {
+                    return false;
+                }
             }
         }
         StmtKind::TryCatch {
@@ -856,19 +919,30 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
             finally_body,
             ..
         } => {
-            collect_deferred(try_body, names);
-            collect_deferred(catch_body, names);
+            if !collect_deferred(try_body, names, cancellation)
+                || !collect_deferred(catch_body, names, cancellation)
+            {
+                return false;
+            }
             if let Some(finally_body) = finally_body {
-                collect_deferred(finally_body, names);
+                if !collect_deferred(finally_body, names, cancellation) {
+                    return false;
+                }
             }
         }
         _ => {}
     }
+    let mut complete = true;
     for_each_value_expr(statement, &mut |expr| {
+        if cancellation_requested(cancellation) {
+            complete = false;
+            return;
+        }
         if let ExprKind::ArrowFn { body, .. } = expr.kind() {
-            collect_deferred(body, names);
+            complete &= collect_deferred(body, names, cancellation);
         }
     });
+    complete && !cancellation_requested(cancellation)
 }
 
 fn no_null_literal(ctx: &LintContext) -> Vec<RuleDiagnostic> {
@@ -914,24 +988,38 @@ fn for_each_value_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
 }
 
 fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    ctx.analysis
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.code == tyrus_core::definite_assignment::USE_BEFORE_ASSIGN
-                || (diagnostic.code == tyrus_core::definite_assignment::NEVER_ASSIGNED
-                    && diagnostic
-                        .message
-                        .contains("declared but never assigned a value"))
-        })
-        .map(|diagnostic| RuleDiagnostic {
-            range: diagnostic.range.clone(),
-            message: diagnostic.message.clone(),
-            help: diagnostic.help.first().cloned(),
-            note: None,
-            fix: None,
-        })
-        .collect()
+    no_uninitialized_variable_cancellable(ctx, None)
+}
+
+fn no_uninitialized_variable_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for (index, diagnostic) in ctx.analysis.diagnostics.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
+        if diagnostic.code == tyrus_core::definite_assignment::USE_BEFORE_ASSIGN
+            || (diagnostic.code == tyrus_core::definite_assignment::NEVER_ASSIGNED
+                && diagnostic
+                    .message
+                    .contains("declared but never assigned a value"))
+        {
+            diagnostics.push(RuleDiagnostic {
+                range: diagnostic.range.clone(),
+                message: diagnostic.message.clone(),
+                help: diagnostic.help.first().cloned(),
+                note: None,
+                fix: None,
+            });
+        }
+    }
+    if cancellation_requested(cancellation) {
+        Vec::new()
+    } else {
+        diagnostics
+    }
 }
 
 fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
@@ -942,7 +1030,9 @@ fn no_unused_vars_cancellable(
     ctx: &LintContext,
     cancellation: Option<&AtomicBool>,
 ) -> Vec<RuleDiagnostic> {
-    let deferred = deferred_var_names(ctx.program);
+    let Some(deferred) = deferred_var_names_cancellable(ctx.program, cancellation) else {
+        return Vec::new();
+    };
     let Some(used) = used_declarations_cancellable(ctx, cancellation) else {
         return Vec::new();
     };
@@ -1433,7 +1523,9 @@ fn prefer_const_cancellable(
     if cancellation_requested(cancellation) {
         return Vec::new();
     }
-    let deferred = deferred_var_names(ctx.program);
+    let Some(deferred) = deferred_var_names_cancellable(ctx.program, cancellation) else {
+        return Vec::new();
+    };
     if cancellation_requested(cancellation) {
         return Vec::new();
     }
