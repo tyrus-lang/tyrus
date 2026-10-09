@@ -3209,7 +3209,7 @@ pub(super) fn index_lint_fixes<'a>(
     for diagnostic in diagnostics {
         if let Some(fix) = diagnostic.fix.as_ref() {
             index
-                .entry((diagnostic.code.clone(), fix.range.start))
+                .entry((diagnostic.code.clone(), diagnostic.range.start))
                 .or_insert(fix);
         }
     }

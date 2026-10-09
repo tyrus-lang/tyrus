@@ -2882,8 +2882,9 @@ fn declared_type_completion_items(source: &str, program: &Program) -> Vec<Comple
                 .match_indices(name)
                 .map(|(index, _)| index)
                 .find(|index| {
-                    source[..*index].trim_end().ends_with("interface ")
-                        || source[..*index].trim_end().ends_with("type ")
+                    source[..*index].trim_end().ends_with("interface")
+                        || source[..*index].trim_end().ends_with("type")
+                        || source[..*index].trim_end().ends_with("enum")
                 })
                 .unwrap_or(0);
             let anchor = declaration_doc_anchor(source, decl_start);

@@ -242,7 +242,14 @@ impl LspProcess {
     fn receive(&mut self) -> Value {
         self.output
             .recv_timeout(Duration::from_secs(10))
-            .expect("LSP process did not send a response before the timeout")
+            .unwrap_or_else(|error| {
+                let trace = self
+                    .trace
+                    .as_ref()
+                    .map(|trace| trace.try_iter().collect::<Vec<_>>().join("\n"))
+                    .unwrap_or_default();
+                panic!("LSP process did not send a response before the timeout: {error}\n{trace}");
+            })
     }
 }
 
@@ -501,7 +508,7 @@ fn repeated_go_to_definition_reuses_the_versioned_import_target() {
     fs::write(&source_path, source).expect("write importing source");
     fs::write(&target_path, target).expect("write imported module");
 
-    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    let mut lsp = LspProcess::start(workspace.path());
     lsp.open(&target_path, 1, target);
     lsp.open(&source_path, 1, source);
     let params = json!({
@@ -746,7 +753,7 @@ fn repeated_hover_reuses_cached_analysis_without_another_computation() {
     let source = "const value: i32 = 1;\n";
     fs::write(&source_path, source).expect("write source");
 
-    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    let mut lsp = LspProcess::start(workspace.path());
     let uri = file_uri(&source_path);
     lsp.open(&source_path, 1, source);
     let first_hover = lsp.request(
@@ -1045,7 +1052,7 @@ fn watched_module_changes_reanalyze_open_importers() {
     fs::write(&source_path, source).expect("write importing source");
     fs::write(&target_path, "export const answer: i32 = 1;\n").expect("write target module");
 
-    let mut lsp = LspProcess::start(workspace.path());
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
     let source_uri = file_uri(&source_path);
     let target_uri = file_uri(&target_path);
     lsp.open(&source_path, 1, source);
@@ -1108,7 +1115,8 @@ fn watched_module_creation_resolves_missing_imports_and_definitions() {
             "changes": [{"uri": target_uri, "type": 1}],
         }),
     );
-    let diagnostics = lsp.wait_for_publication(&source_uri);
+    let diagnostics =
+        lsp.wait_for_diagnostic(&source_uri, |diagnostic| diagnostic["code"] == "E3308");
     assert!(
         diagnostics
             .as_array()
@@ -1159,7 +1167,9 @@ fn code_action_protocol_returns_the_published_lint_edit() {
     );
     let trace = lsp.drain_trace().join("\n");
     assert!(
-        trace.contains("quick_fix_coverage code=prefer-const diagnostics=1 actions=1"),
+        trace.contains(
+            "quick_fix_coverage code=prefer-const diagnostics=1 eligible=1 with_actions=1"
+        ),
         "{trace}"
     );
     assert!(trace.contains("event=lint_cache_hit"), "{trace}");
