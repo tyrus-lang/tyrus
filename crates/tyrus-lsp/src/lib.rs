@@ -80,12 +80,16 @@ mod imports;
 mod native;
 #[path = "positions/positions.rs"]
 mod positions;
+#[path = "backend/project_analysis.rs"]
+mod project_analysis;
 #[path = "server/server.rs"]
 mod server;
 #[path = "sql/sql.rs"]
 mod sql;
 #[path = "workspace/workspace.rs"]
 mod workspace;
+#[path = "backend/workspace_index.rs"]
+mod workspace_index;
 
 use completion::*;
 use imports::*;
@@ -165,14 +169,13 @@ struct IndexedExport {
 }
 
 struct WorkspaceExportCacheEntry {
-    root: PathBuf,
     generation: u64,
+    estimated_weight: usize,
     exports: Vec<IndexedExport>,
     interfaces: Vec<backend::ObjectInterfaceCandidate>,
 }
 
 struct WorkspaceFilesCacheEntry {
-    root: PathBuf,
     generation: u64,
     files: Vec<PathBuf>,
 }
@@ -226,8 +229,8 @@ struct Backend {
     workspace_definitions_cache: Arc<RwLock<HashMap<(Url, String), (u64, Option<Location>)>>>,
     workspace_occurrences_cache:
         Arc<RwLock<HashMap<(Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>>>>,
-    workspace_exports_cache: Arc<RwLock<Option<WorkspaceExportCacheEntry>>>,
-    workspace_files_cache: Arc<RwLock<Option<WorkspaceFilesCacheEntry>>>,
+    workspace_exports_cache: Arc<RwLock<HashMap<PathBuf, WorkspaceExportCacheEntry>>>,
+    workspace_files_cache: Arc<RwLock<HashMap<PathBuf, WorkspaceFilesCacheEntry>>>,
     workspace_index_generation: Arc<AtomicU64>,
     workspace_index_semaphore: Arc<tokio::sync::Semaphore>,
     workspace_scan_max_files: Arc<std::sync::atomic::AtomicUsize>,
@@ -254,7 +257,9 @@ struct Backend {
     db_schema_semaphore: Arc<tokio::sync::Semaphore>,
     project_io_semaphore: Arc<tokio::sync::Semaphore>,
     workspace_root: Arc<RwLock<Option<PathBuf>>>,
-    project_roots: Arc<RwLock<HashMap<Url, PathBuf>>>,
+    workspace_roots: Arc<RwLock<Vec<PathBuf>>>,
+    workspace_roots_generation: Arc<AtomicU64>,
+    project_roots: Arc<RwLock<HashMap<Url, (u64, PathBuf)>>>,
     watched_files_dynamic_registration: Arc<std::sync::atomic::AtomicBool>,
     env_state: Arc<RwLock<Option<EnvState>>>,
     env_config: Arc<RwLock<Option<EnvConfig>>>,

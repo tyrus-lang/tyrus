@@ -1,0 +1,364 @@
+use super::*;
+use crate::backend::*;
+use tyrus_core::collections::HashMap;
+
+impl Backend {
+    pub(super) async fn imported_definition(
+        &self,
+        document_uri: &Url,
+        symbol: &Symbol,
+    ) -> Option<Location> {
+        let source = symbol.import_source.as_deref()?;
+        if source.starts_with("tyrus:") {
+            return None;
+        }
+        let document = document_uri.to_file_path().ok()?;
+        let target = resolve_import_path(&document, source)?;
+        let target_uri = Url::from_file_path(&target).ok()?;
+        let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+        let key = (target_uri.clone(), imported.to_string());
+        let generation = self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if let Some((cached_generation, location)) =
+            self.workspace_definitions_cache.read().await.get(&key)
+            && *cached_generation == generation
+        {
+            trace_lsp_event("workspace_definition_cache_hit");
+            return location.clone();
+        }
+        let location = self
+            .export_definition_at(target_uri, imported.to_string())
+            .await;
+        if self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            != generation
+        {
+            return None;
+        }
+        let mut cache = self.workspace_definitions_cache.write().await;
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(key, (generation, location.clone()));
+        location
+    }
+
+    async fn export_definition_at(&self, uri: Url, exported_name: String) -> Option<Location> {
+        let mut pending = std::collections::VecDeque::from([(uri, exported_name)]);
+        let mut visited = HashSet::new();
+        while let Some((uri, name)) = pending.pop_front() {
+            if visited.len() >= 128 || !visited.insert((uri.clone(), name.clone())) {
+                continue;
+            }
+            let source = self.source(&uri).await?;
+            let analysis = self.workspace_analysis_for(&uri, &source).await;
+            let program = analysis.program.as_ref()?;
+            let mut wildcard_targets = Vec::new();
+            for export in &program.exports {
+                match export {
+                    tyrus_core::ast::ExportDecl::Named {
+                        exported, local, ..
+                    } if exported == &name => {
+                        let symbol = analysis
+                            .symbols
+                            .iter()
+                            .find(|candidate| candidate.name == *local)?;
+                        if symbol.kind == SymbolKind::Import {
+                            let import_source = symbol.import_source.as_deref()?;
+                            let path =
+                                resolve_import_path(&uri.to_file_path().ok()?, import_source)?;
+                            pending.push_front((
+                                Url::from_file_path(path).ok()?,
+                                symbol
+                                    .imported_name
+                                    .as_deref()
+                                    .unwrap_or(&symbol.name)
+                                    .to_string(),
+                            ));
+                        } else {
+                            return Some(Location {
+                                uri: uri.clone(),
+                                range: byte_range_to_lsp(&source, symbol.declaration.clone()),
+                            });
+                        }
+                    }
+                    tyrus_core::ast::ExportDecl::Re {
+                        exported,
+                        imported,
+                        source: import_source,
+                        ..
+                    } if exported == &name => {
+                        let path = resolve_import_path(&uri.to_file_path().ok()?, import_source)?;
+                        pending.push_front((Url::from_file_path(path).ok()?, imported.clone()));
+                    }
+                    tyrus_core::ast::ExportDecl::All {
+                        source: import_source,
+                        ..
+                    } => {
+                        wildcard_targets.push(import_source.as_str());
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(symbol) = analysis
+                .symbols
+                .iter()
+                .find(|candidate| candidate.exported && candidate.name == name)
+            {
+                return Some(Location {
+                    uri: uri.clone(),
+                    range: byte_range_to_lsp(&source, symbol.declaration.clone()),
+                });
+            }
+            let path = uri.to_file_path().ok()?;
+            for import_source in wildcard_targets.into_iter().rev() {
+                if let Some(target) = resolve_import_path(&path, import_source)
+                    .and_then(|target| Url::from_file_path(target).ok())
+                {
+                    pending.push_front((target, name.clone()));
+                }
+            }
+        }
+        None
+    }
+
+    pub(super) async fn project_root_for(&self, uri: &Url) -> Option<PathBuf> {
+        let roots_generation = self
+            .workspace_roots_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if let Some((cached_generation, root)) = self.project_roots.read().await.get(uri)
+            && *cached_generation == roots_generation
+        {
+            return Some(root.clone());
+        }
+        if let Ok(path) = uri.to_file_path() {
+            let workspace_root = {
+                let roots = self.workspace_roots.read().await;
+                containing_workspace_root(&path, &roots)
+            }
+            .or(self.workspace_root.read().await.clone());
+            let root = nearest_project_root(&path)
+                .or(workspace_root)
+                .or_else(|| path.parent().map(Path::to_path_buf));
+            if self
+                .workspace_roots_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != roots_generation
+            {
+                return None;
+            }
+            if let Some(root) = &root {
+                let mut roots = self.project_roots.write().await;
+                if roots.len() >= 512 {
+                    roots.clear();
+                }
+                if self
+                    .workspace_roots_generation
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    == roots_generation
+                {
+                    roots.insert(uri.clone(), (roots_generation, root.clone()));
+                }
+            }
+            return root;
+        }
+        self.workspace_root.read().await.clone()
+    }
+
+    pub(super) async fn resolve_symbol_target(
+        &self,
+        uri: &Url,
+        symbol: &Symbol,
+    ) -> Option<(Url, String)> {
+        if symbol.kind == SymbolKind::Import {
+            let source = symbol.import_source.as_deref()?;
+            if source.starts_with("tyrus:") {
+                return None;
+            }
+            let document = uri.to_file_path().ok()?;
+            let target = resolve_import_path(&document, source)?;
+            let target_uri = Url::from_file_path(target).ok()?;
+            let exported = symbol
+                .imported_name
+                .clone()
+                .unwrap_or_else(|| symbol.name.clone());
+            return Some((target_uri, exported));
+        }
+        if symbol.exported {
+            return Some((uri.clone(), symbol.name.clone()));
+        }
+        None
+    }
+
+    pub(super) async fn cross_file_occurrences(
+        &self,
+        defining_uri: &Url,
+        exported_name: &str,
+        rename: bool,
+    ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+        let workspace_index_started = std::time::Instant::now();
+        let generation = self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let cache_key = (defining_uri.clone(), exported_name.to_string(), rename);
+        if let Some(occurrences) = self
+            .workspace_occurrences_cache
+            .read()
+            .await
+            .get(&cache_key)
+            .cloned()
+        {
+            if self
+                .workspace_index_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == generation
+            {
+                trace_lsp_stage("workspace_occurrences_cache_hit", workspace_index_started);
+                return occurrences;
+            }
+        }
+        let Some(root) = self.project_root_for(defining_uri).await else {
+            return Vec::new();
+        };
+        let paths = self.workspace_files(&root, generation).await;
+        let documents = {
+            let documents = self.documents.read().await;
+            paths
+                .iter()
+                .filter_map(|path| {
+                    let uri = Url::from_file_path(path).ok()?;
+                    documents
+                        .get(&uri)
+                        .map(|document| (uri, document.text.clone()))
+                })
+                .collect::<HashMap<_, _>>()
+        };
+        let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
+            .acquire_owned()
+            .await
+        else {
+            return Vec::new();
+        };
+        let files = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            paths
+                .into_iter()
+                .filter_map(|path| {
+                    let uri = Url::from_file_path(&path).ok()?;
+                    let source = read_workspace_source(&path, &uri, &documents)?;
+                    Some((uri, source))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        let mut analyses = HashMap::default();
+        let mut pending = tokio::task::JoinSet::new();
+        let mut remaining_files = files.iter();
+        for _ in 0..WORKSPACE_INDEX_CONCURRENCY {
+            let Some((file_uri, source)) = remaining_files.next() else {
+                break;
+            };
+            let backend = self.clone();
+            let file_uri = file_uri.clone();
+            let source = source.clone();
+            pending.spawn(async move {
+                let analysis = backend.workspace_analysis_for(&file_uri, &source).await;
+                (file_uri, analysis)
+            });
+        }
+        while let Some(result) = pending.join_next().await {
+            if self
+                .workspace_index_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != generation
+            {
+                pending.abort_all();
+                return Vec::new();
+            }
+            if let Ok((file_uri, analysis)) = result {
+                analyses.insert(file_uri, analysis);
+            }
+            if let Some((file_uri, source)) = remaining_files.next() {
+                let backend = self.clone();
+                let file_uri = file_uri.clone();
+                let source = source.clone();
+                pending.spawn(async move {
+                    let analysis = backend.workspace_analysis_for(&file_uri, &source).await;
+                    (file_uri, analysis)
+                });
+            }
+        }
+        let occurrences = cross_file_occurrences_with_analyses(
+            &files,
+            &analyses,
+            defining_uri,
+            exported_name,
+            rename,
+        );
+        if self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            != generation
+        {
+            return Vec::new();
+        }
+        let mut cache = self.workspace_occurrences_cache.write().await;
+        if self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            != generation
+        {
+            return Vec::new();
+        }
+        let occurrence_weight = estimated_occurrences_weight(&occurrences);
+        if cache.len() >= MAX_CACHED_OCCURRENCES_ENTRIES {
+            cache.clear();
+        }
+        if occurrence_weight <= MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT
+            && occurrence_weight <= MAX_CACHED_OCCURRENCES_WEIGHT
+        {
+            cache.insert(cache_key, occurrences.clone());
+        }
+        trace_lsp_stage("workspace_occurrences_index", workspace_index_started);
+        occurrences
+    }
+
+    pub(super) async fn workspace_analysis_for(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Arc<DocumentAnalysis> {
+        if let Some(analysis) = self
+            .workspace_analysis_cache
+            .read()
+            .await
+            .get(uri)
+            .filter(|(cached_source, _)| cached_source == source)
+            .map(|(_, analysis)| Arc::clone(analysis))
+        {
+            trace_lsp_event("workspace_analysis_cache_hit");
+            return analysis;
+        }
+        trace_lsp_event("workspace_analysis_computation");
+        let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
+            .acquire_owned()
+            .await
+        else {
+            return Arc::new(DocumentAnalysis::default());
+        };
+        let source_for_analysis = source.to_string();
+        let analysis = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            analyze(&source_for_analysis)
+        })
+        .await
+        .unwrap_or_default();
+        let analysis = Arc::new(analysis);
+        let mut cache = self.workspace_analysis_cache.write().await;
+        insert_cached_workspace_analysis(&mut cache, uri.clone(), source, Arc::clone(&analysis));
+        analysis
+    }
+}

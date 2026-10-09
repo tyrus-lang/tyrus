@@ -636,6 +636,36 @@ pub(super) fn ambiguous_result_return_offers_ok_and_err_quick_fixes() {
 }
 
 #[test]
+pub(super) fn unambiguous_result_return_offers_only_the_matching_constructor() {
+    let source = "function choose(): Result<string, boolean> { return \"value\"; }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3074")
+        .expect("the unwrapped success value should report E3074");
+    let uri = Url::parse("file:///workspace/main.tyr").unwrap();
+    let current_path = std::path::PathBuf::from("/workspace/main.tyr");
+    let published = diagnostic_to_lsp(&uri, source, diagnostic);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &[],
+        std::slice::from_ref(&published),
+    );
+    let titles = actions
+        .iter()
+        .filter_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action.title.as_str()),
+            CodeActionOrCommand::Command(_) => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["Return this value as `Ok(...)`"]);
+}
+
+#[test]
 pub(super) fn result_return_constructor_quick_fix_wraps_the_precise_payload_range() {
     let source = "function choose(): Result<string, boolean> { return \"value\"; }\n";
     let uri = Url::parse("file:///test.tyr").unwrap();

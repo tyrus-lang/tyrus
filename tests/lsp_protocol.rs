@@ -93,6 +93,10 @@ impl LspProcess {
             }),
         );
         assert!(initialized.get("capabilities").is_some());
+        assert_eq!(
+            initialized["capabilities"]["workspace"]["workspaceFolders"]["supported"],
+            true
+        );
         server.notify("initialized", json!({}));
         server
     }
@@ -268,6 +272,54 @@ fn registers_workspace_watchers_when_client_supports_dynamic_registration() {
         );
     }
     lsp.send(json!({"jsonrpc": "2.0", "id": request["id"], "result": null}));
+}
+
+#[test]
+fn workspace_folder_changes_retarget_cross_file_references() {
+    let first_workspace = temp_workspace();
+    let second_workspace = temp_workspace();
+    let target_path = second_workspace.path().join("src/lib.tyr");
+    let importer_path = second_workspace.path().join("src/main.tyr");
+    fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+    fs::write(&target_path, "export const shared = 1;\n").unwrap();
+    fs::write(
+        &importer_path,
+        "import { shared } from \"./lib.tyr\";\nprint(shared);\n",
+    )
+    .unwrap();
+
+    let mut lsp = LspProcess::start(first_workspace.path());
+    lsp.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({
+            "event": {
+                "added": [{"uri": file_uri(second_workspace.path()), "name": "second"}],
+                "removed": [{"uri": file_uri(first_workspace.path()), "name": "first"}],
+            }
+        }),
+    );
+    lsp.open(&target_path, 1, "export const shared = 1;\n");
+    lsp.open(
+        &importer_path,
+        1,
+        "import { shared } from \"./lib.tyr\";\nprint(shared);\n",
+    );
+
+    let references = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": file_uri(&target_path)},
+            "position": {"line": 0, "character": 13},
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    let locations = references.as_array().expect("references response");
+    assert!(
+        locations
+            .iter()
+            .any(|location| location["uri"] == file_uri(&importer_path)),
+        "workspace references must include the importer in the newly added root: {locations:?}"
+    );
 }
 
 #[test]

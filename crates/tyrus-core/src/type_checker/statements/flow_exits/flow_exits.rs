@@ -132,9 +132,9 @@ impl TypeChecker {
                         });
                         if !matches!(actual, ValueType::Error) {
                             let (code, constructor, payload) = if success_match && !error_match {
-                                ("result-return-requires-ok", "Ok", success.as_ref())
+                                ("E3074", "Ok", success.as_ref())
                             } else if error_match && !success_match {
-                                ("result-return-requires-err", "Err", error.as_ref())
+                                ("E3074", "Err", error.as_ref())
                             } else if success_match && error_match {
                                 self.error_at_with_help(
                                     "E3074",

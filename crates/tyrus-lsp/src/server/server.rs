@@ -53,14 +53,22 @@ impl LanguageServer for Backend {
             watched_files_dynamic_registration,
             std::sync::atomic::Ordering::Release,
         );
-        let root = params
+        let mut roots = params
             .workspace_folders
             .as_ref()
-            .and_then(|folders| folders.first())
-            .and_then(|folder| folder.uri.to_file_path().ok())
-            .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
+            .into_iter()
+            .flatten()
+            .filter_map(|folder| folder.uri.to_file_path().ok())
+            .collect::<Vec<_>>();
+        if roots.is_empty()
+            && let Some(root) = params.root_uri.and_then(|uri| uri.to_file_path().ok())
+        {
+            roots.push(root);
+        }
+        let root = roots.first().cloned();
         *self.workspace_root.write().await = root;
-        self.project_roots.write().await.clear();
+        *self.workspace_roots.write().await = roots;
+        self.invalidate_project_roots().await;
 
         let options = InitializationOptions::parse(&params.initialization_options);
         let format_enable = options.format_enable;
@@ -131,6 +139,13 @@ impl LanguageServer for Backend {
                         },
                     ),
                 ),
+                workspace: Some(WorkspaceServerCapabilities {
+                    workspace_folders: Some(WorkspaceFoldersServerCapabilities {
+                        supported: Some(true),
+                        change_notifications: Some(OneOf::Left(true)),
+                    }),
+                    ..WorkspaceServerCapabilities::default()
+                }),
                 ..ServerCapabilities::default()
             },
             server_info: Some(ServerInfo {
@@ -180,6 +195,48 @@ impl LanguageServer for Backend {
         self.client
             .log_message(MessageType::INFO, "tyrus Language Server initialized")
             .await;
+    }
+
+    async fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
+        let removed = params
+            .event
+            .removed
+            .iter()
+            .filter_map(|folder| folder.uri.to_file_path().ok())
+            .collect::<std::collections::HashSet<_>>();
+        let added = params
+            .event
+            .added
+            .into_iter()
+            .filter_map(|folder| folder.uri.to_file_path().ok())
+            .collect::<Vec<_>>();
+        let mut roots = self.workspace_roots.write().await;
+        backend::update_workspace_roots(&mut roots, &removed, added);
+        let next_root = roots.first().cloned();
+        drop(roots);
+        *self.workspace_root.write().await = next_root;
+        self.invalidate_project_roots().await;
+        self.import_dependencies.write().await.clear();
+        if let Ok(mut cache) = self.format_config_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.lint_config_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.import_map_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.project_database_config_cache.write() {
+            cache.clear();
+        }
+        let roots = self.workspace_roots.read().await.clone();
+        self.schema_file_watchers
+            .lock()
+            .await
+            .retain(|root, _| roots.iter().any(|workspace| root.starts_with(workspace)));
+        self.invalidate_workspace_index().await;
+        self.reload_env().await;
+        self.reanalyze_open_documents().await;
     }
 
     async fn shutdown(&self) -> Result<()> {
@@ -343,8 +400,13 @@ impl LanguageServer for Backend {
                     {
                         config
                     } else {
-                        let config = tyrus_fmt::config::Config::load(&dir);
-                        if let Ok(mut cache) = config_cache.write() {
+                        let loaded = tyrus_fmt::config::Config::try_load(&dir);
+                        let (config, should_cache) = match loaded {
+                            Ok(Some(config)) => (config, true),
+                            Ok(None) => (tyrus_fmt::config::Config::default(), true),
+                            Err(_) => (tyrus_fmt::config::Config::default(), false),
+                        };
+                        if should_cache && let Ok(mut cache) = config_cache.write() {
                             if cache.len() >= 32 {
                                 cache.clear();
                             }
@@ -649,7 +711,7 @@ impl LanguageServer for Backend {
                 .iter()
                 .any(|change| change.uri.path().rsplit('/').next() == Some("tyrus.json"))
         {
-            self.project_roots.write().await.clear();
+            self.invalidate_project_roots().await;
         }
         if env_relevant {
             self.reload_env().await;
@@ -1512,18 +1574,28 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let line_index = self.line_index_for(&uri, &source).await;
+        let range_conversion_started = std::time::Instant::now();
         let visible_start = line_index.position_to_byte_offset(&source, params.range.start);
         let visible_end = line_index.position_to_byte_offset(&source, params.range.end);
-        let mut hints = Vec::new();
+        trace_lsp_stage("inlay_range_position_conversion", range_conversion_started);
+        let call_sites_started = std::time::Instant::now();
+        let call_sites = call_sites_in_range(&analysis, visible_start, visible_end);
+        trace_lsp_stage("inlay_call_site_filter", call_sites_started);
+        trace_lsp_count("inlay_visible_call_sites", call_sites.len());
+        let mut pending_hints = Vec::new();
         let mut parameter_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+        let parameter_generation_started = std::time::Instant::now();
+        let mut parameter_resolution = std::time::Duration::ZERO;
 
-        for call in call_sites_in_range(&analysis, visible_start, visible_end) {
+        for call in call_sites {
             let parameters = if let Some(parameters) = parameter_cache.get(&call.callee) {
                 parameters.clone()
             } else {
+                let started = std::time::Instant::now();
                 let parameters = self
                     .call_parameter_names(&uri, &analysis, &call.callee)
                     .await;
+                parameter_resolution = parameter_resolution.saturating_add(started.elapsed());
                 parameter_cache.insert(call.callee.clone(), parameters.clone());
                 parameters
             };
@@ -1531,16 +1603,7 @@ impl LanguageServer for Backend {
                 continue;
             };
             let mut push_hint = |offset: usize, label: String| {
-                hints.push(InlayHint {
-                    position: line_index.byte_offset_to_position(&source, offset),
-                    label: InlayHintLabel::String(label),
-                    kind: Some(InlayHintKind::PARAMETER),
-                    text_edits: None,
-                    tooltip: None,
-                    padding_left: None,
-                    padding_right: Some(true),
-                    data: None,
-                });
+                pending_hints.push((offset, label, InlayHintKind::PARAMETER));
             };
             if let (Some(piped), Some(name), Some(first_arg)) = (
                 &call.piped_value,
@@ -1567,30 +1630,52 @@ impl LanguageServer for Backend {
                 }
             }
         }
+        trace_lsp_stage(
+            "inlay_parameter_hint_generation",
+            parameter_generation_started,
+        );
+        trace_lsp_duration("inlay_signature_parameter_resolution", parameter_resolution);
+        trace_lsp_count("inlay_signature_cache_misses", parameter_cache.len());
 
+        let inferred_types_started = std::time::Instant::now();
         for (offset, ty) in inferred_type_hints(&source, &analysis) {
             if offset < visible_start || offset > visible_end {
                 continue;
             }
-            hints.push(inferred_type_inlay_hint_with_index(
-                &source,
-                offset,
-                &ty,
-                &line_index,
-            ));
+            pending_hints.push((offset, format!(": {ty}"), InlayHintKind::TYPE));
         }
+        trace_lsp_stage(
+            "inlay_inferred_type_hint_generation",
+            inferred_types_started,
+        );
 
+        let return_types_started = std::time::Instant::now();
         for (offset, ty) in fn_return_type_hints(&source, &analysis) {
             if offset < visible_start || offset > visible_end {
                 continue;
             }
-            hints.push(inferred_type_inlay_hint_with_index(
-                &source,
-                offset,
-                &ty,
-                &line_index,
-            ));
+            pending_hints.push((offset, format!(": {ty}"), InlayHintKind::TYPE));
         }
+        trace_lsp_stage("inlay_return_type_hint_generation", return_types_started);
+        let position_conversion_started = std::time::Instant::now();
+        let hints = pending_hints
+            .into_iter()
+            .map(|(offset, label, kind)| InlayHint {
+                position: line_index.byte_offset_to_position(&source, offset),
+                label: InlayHintLabel::String(label),
+                kind: Some(kind),
+                text_edits: None,
+                tooltip: None,
+                padding_left: None,
+                padding_right: Some(true),
+                data: None,
+            })
+            .collect::<Vec<_>>();
+        trace_lsp_stage(
+            "inlay_hint_position_conversion",
+            position_conversion_started,
+        );
+        trace_lsp_count("inlay_hints_returned", hints.len());
         if self.document_matches(&uri, &source, version).await
             && self
                 .context_generation
@@ -1886,8 +1971,7 @@ pub(super) fn diagnostic_has_quick_fix_candidate(diagnostic: &Diagnostic) -> boo
     }
     matches!(
         code.as_str(),
-        "result-ambiguous-return"
-            | "E0308"
+        "E0308"
             | "E0310"
             | "E0382"
             | "E0412"
@@ -1907,8 +1991,6 @@ pub(super) fn diagnostic_has_quick_fix_candidate(diagnostic: &Diagnostic) -> boo
             | "E3308"
             | "E3311"
             | "E3312"
-            | "result-return-requires-ok"
-            | "result-return-requires-err"
     ) || is_validator_diagnostic(diagnostic)
         || is_promise_modifier_diagnostic(diagnostic)
         || code == tyrus_core::comptime::INVALID_TARGET
@@ -2088,24 +2170,21 @@ fn quick_fixes_for_diagnostics_with_analysis(
     });
     let shared_tokens = shared_tokens.as_deref().unwrap_or_default();
     for diagnostic in diagnostics {
-        if diagnostic_code_is(diagnostic, "result-ambiguous-return") {
-            push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
-            continue;
-        }
         if diagnostic_code_is(diagnostic, "E3074") {
-            push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
-            continue;
-        }
-        if diagnostic_code_is(diagnostic, "result-return-requires-ok") {
-            push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Ok");
+            let helps = diagnostic_help_strings(diagnostic);
+            let needs_ok = helps.iter().any(|help| help.contains("`Ok(...)`"));
+            let needs_err = helps.iter().any(|help| help.contains("`Err(...)`"));
+            if needs_ok && needs_err {
+                push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
+            } else if needs_ok {
+                push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Ok");
+            } else if needs_err {
+                push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Err");
+            }
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3075") {
             push_result_void_ok_code_action(&mut actions, uri, diagnostic);
-            continue;
-        }
-        if diagnostic_code_is(diagnostic, "result-return-requires-err") {
-            push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Err");
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3079") {
@@ -4617,6 +4696,7 @@ pub(crate) fn inferred_type_inlay_hint(source: &str, offset: usize, ty: &str) ->
     inferred_type_inlay_hint_with_index(source, offset, ty, &LineIndex::new(source))
 }
 
+#[cfg(test)]
 fn inferred_type_inlay_hint_with_index(
     source: &str,
     offset: usize,
