@@ -170,7 +170,7 @@ impl super::Backend {
         let import_diagnostics = analysis
             .diagnostics
             .iter()
-            .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
+            .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583" | "E3308"))
             .cloned()
             .collect::<Vec<_>>();
         register_implicit_db_error_fields(&import_db_models, &mut import_interfaces);

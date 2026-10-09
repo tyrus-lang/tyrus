@@ -342,7 +342,11 @@ fn custom_database_schema_watcher_reanalyzes_open_documents_on_change() {
     let project_config = tyrus_core::project::project_config_json_with_database(
         "schema-watcher",
         None,
-        Some(json!({"backend": "sqlite", "schema": "schemas/current.json"})),
+        Some(json!({
+            "backend": "sqlite",
+            "path": "data.db",
+            "schema": "schemas/current.json"
+        })),
     );
     fs::write(workspace.path().join("tyrus.json"), project_config)
         .expect("write project configuration");
@@ -508,7 +512,7 @@ fn repeated_go_to_definition_reuses_the_versioned_import_target() {
     fs::write(&source_path, source).expect("write importing source");
     fs::write(&target_path, target).expect("write imported module");
 
-    let mut lsp = LspProcess::start(workspace.path());
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
     lsp.open(&target_path, 1, target);
     lsp.open(&source_path, 1, source);
     let params = json!({
@@ -753,7 +757,7 @@ fn repeated_hover_reuses_cached_analysis_without_another_computation() {
     let source = "const value: i32 = 1;\n";
     fs::write(&source_path, source).expect("write source");
 
-    let mut lsp = LspProcess::start(workspace.path());
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
     let uri = file_uri(&source_path);
     lsp.open(&source_path, 1, source);
     let first_hover = lsp.request(
@@ -854,6 +858,58 @@ fn lint_config_changes_reuse_semantic_analysis_and_refresh_diagnostics() {
     lsp.wait_for_publications(&uri, 1);
     let diagnostics = lsp.wait_for_empty_diagnostics(&uri);
     assert!(diagnostics.as_array().unwrap().is_empty());
+}
+
+#[test]
+fn lint_config_changes_invalidate_only_documents_in_their_project() {
+    let workspace = temp_workspace();
+    let mut documents = Vec::new();
+    for project in ["first", "second"] {
+        let project_root = workspace.path().join(project);
+        let source_directory = project_root.join("src");
+        fs::create_dir_all(&source_directory).expect("create project source directory");
+        fs::write(
+            project_root.join("tyrus.json"),
+            tyrus_core::project::project_config_json(project, None),
+        )
+        .expect("write project configuration");
+        let source_path = source_directory.join("main.tyr");
+        let source = "const main = (): void => { let value: i32 = 1; print(value); };\n";
+        fs::write(&source_path, source).expect("write source");
+        documents.push((project, project_root, source_path, source));
+    }
+
+    let mut lsp = LspProcess::start(workspace.path());
+    for (_, _, source_path, source) in &documents {
+        lsp.open(source_path, 1, source);
+    }
+    for (_, _, source_path, _) in &documents {
+        let uri = file_uri(source_path);
+        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "prefer-const");
+    }
+
+    let first_config = documents[0].1.join("tyrus-lint.json");
+    fs::write(&first_config, "{\"prefer-const\": \"off\"}\n")
+        .expect("disable prefer-const in the first project");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": file_uri(&first_config), "type": 2}]}),
+    );
+
+    let first_uri = file_uri(&documents[0].2);
+    let cleared_diagnostics = lsp.wait_for_publication(&first_uri);
+    assert!(cleared_diagnostics.as_array().unwrap().is_empty());
+    let diagnostics = lsp.wait_for_publication(&first_uri);
+    assert!(
+        diagnostics
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| diagnostic["code"] != "prefer-const"),
+        "{diagnostics}"
+    );
+    let second_uri = file_uri(&documents[1].2);
+    lsp.assert_no_publication_for(&second_uri, Duration::from_millis(250));
 }
 
 #[test]
@@ -1115,8 +1171,7 @@ fn watched_module_creation_resolves_missing_imports_and_definitions() {
             "changes": [{"uri": target_uri, "type": 1}],
         }),
     );
-    let diagnostics =
-        lsp.wait_for_diagnostic(&source_uri, |diagnostic| diagnostic["code"] == "E3308");
+    let diagnostics = lsp.wait_for_publication(&source_uri);
     assert!(
         diagnostics
             .as_array()
@@ -1247,7 +1302,7 @@ fn protected_import_quick_fix_reuses_the_published_analysis_snapshot() {
     fs::write(&source_path, source).expect("write importing source");
     fs::write(&declaring_path, declaring_source).expect("write protected declaration");
 
-    let mut lsp = LspProcess::start(workspace.path());
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
     let source_uri = file_uri(&source_path);
     let declaring_uri = file_uri(&declaring_path);
     lsp.open(&source_path, 1, source);

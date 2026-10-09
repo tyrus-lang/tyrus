@@ -224,6 +224,7 @@ impl Backend {
                 &target,
                 imported,
             ) {
+                trace_lsp_event("protected_import_violation");
                 analysis.diagnostics.push(AnalysisDiagnostic {
                     code: "E3308".to_string(),
                     range: import.declaration.clone(),

@@ -1337,6 +1337,11 @@ impl Backend {
         })
         .await
         .map_err(|_| "project configuration worker failed".to_string())?;
+        trace_lsp_event(if config.is_ok() {
+            "project_database_config_valid"
+        } else {
+            "project_database_config_invalid"
+        });
         trace_lsp_stage("project_database_config_load", config_load_started);
         trace_lsp_stage("project_database_config_cache", config_started);
         self.configure_schema_file_watcher(&root, config.as_ref().ok().and_then(Option::as_ref))
@@ -1357,14 +1362,21 @@ impl Backend {
         }
         let root = root.to_path_buf();
         let Some(root_uri) = Url::from_directory_path(&root).ok() else {
+            trace_lsp_event("database_schema_watcher_invalid_root");
             return;
         };
         let next_schema = config.map(|config| config.schema.clone());
+        trace_lsp_event(if next_schema.is_some() {
+            "database_schema_watcher_configured"
+        } else {
+            "database_schema_watcher_unconfigured"
+        });
         let next_path = next_schema.as_ref().map(|schema| root.join(schema));
         let (previous, next) = {
             let mut watchers = self.schema_file_watchers.lock().await;
             let current = watchers.get(&root).cloned();
             if current.as_ref().map(|(path, _)| path) == next_path.as_ref() {
+                trace_lsp_event("database_schema_watcher_unchanged");
                 return;
             }
             let mut previous = watchers.remove(&root).into_iter().collect::<Vec<_>>();
@@ -1413,6 +1425,7 @@ impl Backend {
                 .ok(),
             };
             if let Err(error) = client.register_capability(vec![registration]).await {
+                trace_lsp_event("database_schema_watcher_registration_failed");
                 let mut watchers = watchers.lock().await;
                 if watchers
                     .get(&root)
@@ -1428,6 +1441,7 @@ impl Backend {
                     )
                     .await;
             } else {
+                trace_lsp_event("database_schema_watcher_registered");
                 let is_current = watchers
                     .lock()
                     .await
@@ -1679,11 +1693,16 @@ impl Backend {
     }
 
     pub(super) async fn lint_config_for(&self, uri: &Url) -> tyrus_lint::LintConfig {
-        let directory = self.workspace_root.read().await.clone().or_else(|| {
-            uri.to_file_path()
-                .ok()
-                .and_then(|path| path.parent().map(Path::to_path_buf))
-        });
+        let workspace_root = self.workspace_root.read().await.clone();
+        let directory = self
+            .project_root_for(uri)
+            .await
+            .or(workspace_root)
+            .or_else(|| {
+                uri.to_file_path()
+                    .ok()
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+            });
         let Some(directory) = directory else {
             return tyrus_lint::LintConfig::default();
         };

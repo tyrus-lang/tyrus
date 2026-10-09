@@ -217,6 +217,16 @@ impl LanguageServer for Backend {
         *self.workspace_root.write().await = next_root;
         self.invalidate_project_roots().await;
         self.import_dependencies.write().await.clear();
+        if !removed.is_empty() {
+            self.workspace_analysis_cache
+                .write()
+                .await
+                .retain(|uri, _| {
+                    uri.to_file_path()
+                        .ok()
+                        .is_none_or(|path| !removed.iter().any(|root| path.starts_with(root)))
+                });
+        }
         if let Ok(mut cache) = self.format_config_cache.write() {
             cache.clear();
         }
@@ -230,10 +240,33 @@ impl LanguageServer for Backend {
             cache.clear();
         }
         let roots = self.workspace_roots.read().await.clone();
-        self.schema_file_watchers
-            .lock()
-            .await
-            .retain(|root, _| roots.iter().any(|workspace| root.starts_with(workspace)));
+        let removed_schema_watchers = {
+            let mut watchers = self.schema_file_watchers.lock().await;
+            let removed = watchers
+                .iter()
+                .filter(|(root, _)| !roots.iter().any(|workspace| root.starts_with(workspace)))
+                .map(|(_, (_, registration_id))| registration_id.clone())
+                .collect::<Vec<_>>();
+            watchers.retain(|root, _| roots.iter().any(|workspace| root.starts_with(workspace)));
+            removed
+        };
+        for registration_id in removed_schema_watchers {
+            if let Err(error) = self
+                .client
+                .unregister_capability(vec![Unregistration {
+                    id: registration_id,
+                    method: "workspace/didChangeWatchedFiles".to_string(),
+                }])
+                .await
+            {
+                self.client
+                    .log_message(
+                        MessageType::WARNING,
+                        format!("Could not unregister database schema watcher: {error}"),
+                    )
+                    .await;
+            }
+        }
         self.invalidate_workspace_index().await;
         self.reload_env().await;
         self.reanalyze_open_documents().await;
@@ -677,25 +710,49 @@ impl LanguageServer for Backend {
             .collect::<std::collections::HashSet<_>>();
         let schema_snapshot_changed = !schema_roots.is_empty();
         let mut affected_documents = self.import_dependents(&changed_uris).await;
-        let formatter_config_changed = params
-            .changes
+        let formatter_config_paths = changed_paths
             .iter()
-            .any(|change| change.uri.path().rsplit('/').next() == Some("tyrus-fmt.json"));
-        if formatter_config_changed && let Ok(mut cache) = self.format_config_cache.write() {
-            cache.clear();
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name == "tyrus-fmt.json")
+            })
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        if !formatter_config_paths.is_empty()
+            && let Ok(mut cache) = self.format_config_cache.write()
+        {
+            cache.retain(|path, _| !formatter_config_paths.contains(path));
         }
-        let lint_config_changed = params
-            .changes
+        let lint_config_paths = changed_paths
             .iter()
-            .any(|change| change.uri.path().rsplit('/').next() == Some("tyrus-lint.json"));
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name == "tyrus-lint.json")
+            })
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        let lint_config_changed = !lint_config_paths.is_empty();
         if lint_config_changed && let Ok(mut cache) = self.lint_config_cache.write() {
-            cache.clear();
+            cache.retain(|path, _| !lint_config_paths.contains(path));
         }
         let env_relevant = params.changes.iter().any(|change| {
             change.uri.path().rsplit('/').next().is_some_and(|name| {
                 name == "tyrus.json" || name == ".env" || name.starts_with(".env.")
             })
         });
+        let project_config_roots = changed_paths
+            .iter()
+            .filter(|path| path.file_name().is_some_and(|name| name == "tyrus.json"))
+            .filter_map(|path| path.parent().map(Path::to_path_buf))
+            .collect::<std::collections::HashSet<_>>();
+        if !project_config_roots.is_empty() {
+            if let Ok(mut cache) = self.import_map_cache.write() {
+                cache.retain(|root, _| !project_config_roots.contains(root));
+            }
+            if let Ok(mut cache) = self.project_database_config_cache.write() {
+                cache.retain(|root, _| !project_config_roots.contains(root));
+            }
+        }
         let project_config_relevant = env_relevant;
         let source_file_changed = changed_uris.iter().any(|uri| uri.path().ends_with(".tyr"));
         let source_file_inventory_changed = params.changes.iter().any(|change| {
@@ -723,6 +780,14 @@ impl LanguageServer for Backend {
             .keys()
             .cloned()
             .collect::<Vec<_>>();
+        for document_uri in &document_uris {
+            let Some(root) = self.project_root_for(document_uri).await else {
+                continue;
+            };
+            if lint_config_paths.contains(&root.join("tyrus-lint.json")) {
+                affected_documents.insert(document_uri.clone());
+            }
+        }
         if schema_snapshot_changed {
             for document_uri in &document_uris {
                 if self
@@ -741,8 +806,17 @@ impl LanguageServer for Backend {
                 .filter(|changed| document_uris.contains(changed))
                 .cloned(),
         );
-        if project_config_relevant || lint_config_changed {
+        if project_config_relevant {
             affected_documents.extend(document_uris.iter().cloned());
+        }
+        if lint_config_changed {
+            for (uri, document) in self.documents.write().await.iter_mut() {
+                if affected_documents.contains(uri)
+                    && let Some(analysis) = document.analysis.as_mut()
+                {
+                    analysis.lint_diagnostics = None;
+                }
+            }
         }
         if project_config_relevant {
             self.invalidate_analysis_cache().await;

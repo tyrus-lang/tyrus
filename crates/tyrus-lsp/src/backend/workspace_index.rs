@@ -134,11 +134,15 @@ impl Backend {
             return Some(root.clone());
         }
         if let Ok(path) = uri.to_file_path() {
-            let workspace_root = {
+            let (containing_root, has_workspace_roots) = {
                 let roots = self.workspace_roots.read().await;
-                containing_workspace_root(&path, &roots)
-            }
-            .or(self.workspace_root.read().await.clone());
+                (containing_workspace_root(&path, &roots), !roots.is_empty())
+            };
+            let workspace_root = containing_root.or(if has_workspace_roots {
+                None
+            } else {
+                self.workspace_root.read().await.clone()
+            });
             let root = nearest_project_root(&path)
                 .or(workspace_root)
                 .or_else(|| path.parent().map(Path::to_path_buf));
