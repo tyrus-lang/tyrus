@@ -835,6 +835,9 @@ impl LanguageServer for Backend {
         let analysis = self
             .analysis_for(&text_document.text_document.uri, &source)
             .await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
         if !self
             .current_document_matches(&text_document.text_document.uri, &source)
             .await
@@ -879,6 +882,16 @@ impl LanguageServer for Backend {
                 .db_schema_for_uri(&text_document.text_document.uri)
                 .await
             {
+                if context_generation
+                    != self
+                        .context_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    || !self
+                        .current_document_matches(&text_document.text_document.uri, &source)
+                        .await
+                {
+                    return Ok(None);
+                }
                 if let Some((range, markdown)) = sql_hover_at(&source, offset, &snapshot) {
                     return Ok(Some(Hover {
                         contents: HoverContents::Markup(MarkupContent {
@@ -968,6 +981,16 @@ impl LanguageServer for Backend {
             )
             .await;
         trace_lsp_stage("hover_interface_documentation", interface_hover_started);
+        if context_generation
+            != self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+            || !self
+                .current_document_matches(&text_document.text_document.uri, &source)
+                .await
+        {
+            return Ok(None);
+        }
         if let Some(value) = interface_hover {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
@@ -1004,6 +1027,16 @@ impl LanguageServer for Backend {
                 let location = self
                     .imported_definition(&text_document.text_document.uri, symbol)
                     .await;
+                if context_generation
+                    != self
+                        .context_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    || !self
+                        .current_document_matches(&text_document.text_document.uri, &source)
+                        .await
+                {
+                    return Ok(None);
+                }
                 if let Some(location) = location {
                     if let Some(target_source) = self.source(&location.uri).await {
                         if let Some(target) = self
@@ -1030,6 +1063,16 @@ impl LanguageServer for Backend {
             documentation.as_ref(),
         );
         trace_lsp_stage("hover_markdown_render", hover_render_started);
+        if context_generation
+            != self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+            || !self
+                .current_document_matches(&text_document.text_document.uri, &source)
+                .await
+        {
+            return Ok(None);
+        }
         Ok(Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,

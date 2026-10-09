@@ -582,12 +582,29 @@ impl Backend {
     pub(super) async fn reanalyze_open_documents(&self) {
         self.invalidate_analysis_cache().await;
         let documents = self.documents.read().await.clone();
-        for (uri, document) in documents {
-            if !is_tyrus_uri(&uri) {
+        let mut documents = documents.into_iter().filter(|(uri, _)| is_tyrus_uri(uri));
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..BACKGROUND_ANALYSIS_WORKER_LIMIT {
+            let Some((uri, document)) = documents.next() else {
+                break;
+            };
+            let backend = self.clone();
+            tasks.spawn(async move {
+                backend
+                    .publish_analysis(uri, &document.text, Some(document.version))
+                    .await;
+            });
+        }
+        while tasks.join_next().await.is_some() {
+            let Some((uri, document)) = documents.next() else {
                 continue;
-            }
-            self.publish_analysis(uri, &document.text, Some(document.version))
-                .await;
+            };
+            let backend = self.clone();
+            tasks.spawn(async move {
+                backend
+                    .publish_analysis(uri, &document.text, Some(document.version))
+                    .await;
+            });
         }
     }
 
@@ -676,7 +693,11 @@ impl Backend {
         if let Some(document) = self.documents.read().await.get(uri) {
             return Some(document.text.clone());
         }
-        fs::read_to_string(uri.to_file_path().ok()?).ok()
+        let path = uri.to_file_path().ok()?;
+        let started = std::time::Instant::now();
+        let source = fs::read_to_string(path).ok();
+        trace_lsp_stage("document_source_filesystem_read", started);
+        source
     }
 
     pub(super) async fn invalidate_analysis_cache(&self) {
@@ -1552,7 +1573,12 @@ impl Backend {
         let lint_analysis = Arc::clone(&analysis);
         let lint_started = std::time::Instant::now();
         let lint_worker_queue_started = std::time::Instant::now();
-        if cancellation.is_cancelled() {
+        if cancellation.is_cancelled()
+            || self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != context_generation
+        {
             return;
         }
         let Some(permit) = acquire_cancellable_permit(
@@ -1600,6 +1626,7 @@ impl Backend {
             return;
         }
         let line_index = self.line_index_for(&uri, source).await;
+        let published_diagnostics = diagnostics.clone();
         let mut cache = self.documents.write().await;
         if self
             .context_generation
@@ -1607,6 +1634,11 @@ impl Backend {
             != context_generation
             || cancellation.is_cancelled()
         {
+            return;
+        }
+        if !cache.get(&uri).is_some_and(|document| {
+            document.text == source && Some(document.version) == current_version
+        }) {
             return;
         }
         insert_cached_analysis(
@@ -1625,14 +1657,19 @@ impl Backend {
                 inlay_hints: std::collections::HashMap::new(),
             },
         );
-        drop(cache);
-        if let Some(document) = self.documents.write().await.get_mut(&uri)
+        if let Some(document) = cache.get_mut(&uri)
             && document.text == source
             && Some(document.version) == current_version
         {
-            document.published_diagnostics = diagnostics.clone();
+            document.published_diagnostics = published_diagnostics;
         }
-        if cancellation.is_cancelled() {
+        drop(cache);
+        if cancellation.is_cancelled()
+            || self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != context_generation
+        {
             return;
         }
         self.client
