@@ -774,6 +774,7 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+        trace_lsp_event("watched_files_change_received");
         let changed_uris = params
             .changes
             .iter()
@@ -793,6 +794,8 @@ impl LanguageServer for Backend {
             .collect::<std::collections::HashSet<_>>();
         let schema_snapshot_changed = !schema_roots.is_empty();
         let mut affected_documents = self.import_dependents(&changed_uris).await;
+        trace_lsp_event("watched_files_import_dependents_resolved");
+        trace_lsp_count("watched_files_initial_dependents", affected_documents.len());
         let formatter_config_paths = changed_paths
             .iter()
             .filter(|path| {
@@ -874,6 +877,7 @@ impl LanguageServer for Backend {
         if global_context_changed {
             self.reload_env().await;
         }
+        trace_lsp_event("watched_files_project_context_updated");
         let document_uris = self
             .documents
             .read()
@@ -901,6 +905,8 @@ impl LanguageServer for Backend {
                 }
             }
         }
+        trace_lsp_event("watched_files_affected_documents_resolved");
+        trace_lsp_count("watched_files_affected_documents", affected_documents.len());
         affected_documents.extend(
             changed_uris
                 .iter()
@@ -962,6 +968,7 @@ impl LanguageServer for Backend {
                 .await
                 .retain(|uri, _| !changed_uris.contains(uri));
         }
+        trace_lsp_event("watched_files_analysis_invalidated");
         if project_config_relevant
             || source_file_changed
             || lint_config_changed
@@ -1006,6 +1013,7 @@ impl LanguageServer for Backend {
                     .await;
             }
         }
+        trace_lsp_event("watched_files_workspace_index_invalidated");
         for uri in document_uris {
             if !affected_documents.contains(&uri) || !is_tyrus_uri(&uri) {
                 continue;
@@ -1031,6 +1039,7 @@ impl LanguageServer for Backend {
                 previous.abort();
             }
         }
+        trace_lsp_event("watched_files_reanalysis_scheduled");
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {

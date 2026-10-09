@@ -530,6 +530,68 @@ impl Backend {
                 });
             }
         }
+        let reexport_sources = analysis
+            .program
+            .as_ref()
+            .into_iter()
+            .flat_map(|program| program.exports.iter())
+            .filter_map(|export| match export {
+                tyrus_core::ast::ExportDecl::Re { source, .. }
+                | tyrus_core::ast::ExportDecl::All { source, .. } => Some(source.clone()),
+                tyrus_core::ast::ExportDecl::Named { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        for source in reexport_sources {
+            if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
+            let target = if source.starts_with('#') {
+                match self.project_root_for(uri).await {
+                    Some(root) => self
+                        .import_map_for_root(&root)
+                        .await
+                        .ok()
+                        .and_then(|imports| imports.resolve(&root, &source).ok().flatten()),
+                    None => None,
+                }
+            } else {
+                resolve_import_path(&document_path, &source)
+            };
+            let Some(target) = target else {
+                continue;
+            };
+            let Ok(target_uri) = Url::from_file_path(&target) else {
+                continue;
+            };
+            dependency_updates
+                .entry(uri.clone())
+                .or_default()
+                .insert(target_uri.clone());
+            if import_depth >= 32 || !module_stack.insert(target_uri.clone()) {
+                continue;
+            }
+            let Some(target_source) = self.source(&target_uri).await else {
+                module_stack.remove(&target_uri);
+                continue;
+            };
+            let mut target_analysis = self
+                .workspace_analysis_for(&target_uri, &target_source)
+                .await
+                .as_ref()
+                .clone();
+            let _ = Box::pin(self.add_import_diagnostics(
+                &target_uri,
+                &target_source,
+                db_backend,
+                &mut target_analysis,
+                import_depth + 1,
+                dependency_updates,
+                module_stack,
+                cancellation,
+            ))
+            .await;
+            module_stack.remove(&target_uri);
+        }
         if import_db_models.values().any(|model| model.timestamps) {
             reachable_interfaces
                 .entry("Instant".to_string())

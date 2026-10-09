@@ -13,6 +13,7 @@ struct LspProcess {
     output: Receiver<Value>,
     trace: Option<Receiver<String>>,
     progress: Vec<Value>,
+    deferred: Vec<Value>,
     next_id: u64,
 }
 
@@ -78,6 +79,7 @@ impl LspProcess {
             output,
             trace,
             progress: Vec::new(),
+            deferred: Vec::new(),
             next_id: 1,
         };
         let root_uri = file_uri(workspace);
@@ -133,7 +135,24 @@ impl LspProcess {
         }
     }
 
-    fn take_progress(&mut self) -> Vec<Value> {
+    fn take_progress_until_end(&mut self, token: &str) -> Vec<Value> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !self.progress.iter().any(|message| {
+            message["params"]["token"] == token && message["params"]["value"]["kind"] == "end"
+        }) {
+            let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                break;
+            };
+            match self.output.recv_timeout(remaining) {
+                Ok(message)
+                    if message.get("method").and_then(Value::as_str) == Some("$/progress") =>
+                {
+                    self.progress.push(message);
+                }
+                Ok(message) => self.deferred.push(message),
+                Err(_) => break,
+            }
+        }
         std::mem::take(&mut self.progress)
     }
 
@@ -249,6 +268,9 @@ impl LspProcess {
     }
 
     fn receive(&mut self) -> Value {
+        if !self.deferred.is_empty() {
+            return self.deferred.remove(0);
+        }
         self.output
             .recv_timeout(Duration::from_secs(10))
             .unwrap_or_else(|error| {
@@ -460,7 +482,7 @@ fn custom_database_schema_watcher_reanalyzes_open_documents_on_change() {
     assert!(trace.contains("stage=database_schema_cache"), "{trace}");
     assert!(trace.contains("event=analysis_computation"), "{trace}");
     assert!(
-        trace.contains("stage=request_dispatch_workspace_didChangeWatchedFiles"),
+        trace.contains("stage=request_dispatch_workspace/didChangeWatchedFiles"),
         "{trace}"
     );
 
@@ -539,7 +561,7 @@ fn workspace_completion_reports_progress_for_large_indexes() {
         }),
     );
 
-    let progress = lsp.take_progress();
+    let progress = lsp.take_progress_until_end("workspace-completion-index");
     assert!(progress.iter().any(|message| {
         message["params"]["token"] == "workspace-completion-index"
             && message["params"]["value"]["kind"] == "begin"
@@ -627,7 +649,7 @@ fn repeated_go_to_definition_reuses_the_versioned_import_target() {
     assert_eq!(first["uri"], file_uri(&target_path));
     let trace = lsp.drain_trace().join("\n");
     assert!(
-        trace.contains("event=workspace_definition_index_hit"),
+        trace.contains("event=workspace_definition_cache_hit"),
         "a warm export index should serve a direct definition: {trace}"
     );
 
@@ -1544,7 +1566,7 @@ fn watched_module_changes_reanalyze_transitive_importers() {
         "workspace/didChangeWatchedFiles",
         json!({"changes": [{"uri": target_uri, "type": 2}]}),
     );
-    lsp.wait_for_publications(&source_uri, 1);
+    lsp.wait_for_publications(&source_uri, 2);
 
     let hover = lsp.request(
         "textDocument/hover",

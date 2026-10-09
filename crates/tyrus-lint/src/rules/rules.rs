@@ -2275,29 +2275,17 @@ fn use_caught_error_cancellable(
         let used = reference_exists_in_range(&reference_offsets, name, &body);
         if !used {
             let ignored_name = format!("_{name}");
-            let mut binding_scope = None;
+            let mut has_collision = false;
             for (symbol_index, symbol) in ctx.analysis.symbols.iter().enumerate() {
                 if symbol_index % 256 == 0 && cancellation_requested(cancellation) {
                     return Vec::new();
                 }
-                if symbol.declaration == binding.range {
-                    binding_scope = Some(symbol.scope.clone());
+                if symbol.name == ignored_name {
+                    has_collision = true;
                     break;
                 }
             }
-            let mut has_collision = false;
-            if let Some(scope) = &binding_scope {
-                for (symbol_index, symbol) in ctx.analysis.symbols.iter().enumerate() {
-                    if symbol_index % 256 == 0 && cancellation_requested(cancellation) {
-                        return Vec::new();
-                    }
-                    if symbol.name == ignored_name && &symbol.scope == scope {
-                        has_collision = true;
-                        break;
-                    }
-                }
-            }
-            let fix = binding_scope.filter(|_| !has_collision).map(|_| LintFix {
+            let fix = (!has_collision).then(|| LintFix {
                 message: format!("Rename `{name}` to `{ignored_name}`"),
                 range: binding.range.clone(),
                 replacement: ignored_name,
