@@ -12,6 +12,7 @@ struct LspProcess {
     input: ChildStdin,
     output: Receiver<Value>,
     trace: Option<Receiver<String>>,
+    progress: Vec<Value>,
     next_id: u64,
 }
 
@@ -76,6 +77,7 @@ impl LspProcess {
             input,
             output,
             trace,
+            progress: Vec::new(),
             next_id: 1,
         };
         let root_uri = file_uri(workspace);
@@ -125,7 +127,14 @@ impl LspProcess {
                 );
                 return message.get("result").cloned().unwrap_or(Value::Null);
             }
+            if message.get("method").and_then(Value::as_str) == Some("$/progress") {
+                self.progress.push(message);
+            }
         }
+    }
+
+    fn take_progress(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.progress)
     }
 
     fn open(&mut self, path: &Path, version: i32, text: &str) {
@@ -223,7 +232,7 @@ impl LspProcess {
                         == Some("textDocument/publishDiagnostics")
                         && message["params"]["uri"] == uri =>
                 {
-                    panic!("received diagnostics for closed document: {message}");
+                    panic!("received unexpected diagnostics publication: {message}");
                 }
                 Ok(_) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => return,
@@ -466,6 +475,50 @@ fn temp_workspace() -> TempDir {
     let directory = tempfile::tempdir().expect("temporary workspace");
     fs::create_dir(directory.path().join("src")).expect("workspace source directory");
     directory
+}
+
+#[test]
+fn workspace_completion_reports_progress_for_large_indexes() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = "const main = (): void => { sym };\n";
+    fs::write(&source_path, source).expect("write completion source");
+    for index in 0..256 {
+        fs::write(
+            workspace.path().join(format!("src/module_{index}.tyr")),
+            format!("export const symbol_{index} = {index};\n"),
+        )
+        .expect("write workspace module");
+    }
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, source);
+    let _ = lsp.request(
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 0, "character": 30},
+            "workDoneToken": "workspace-completion-index",
+        }),
+    );
+
+    let progress = lsp.take_progress();
+    assert!(progress.iter().any(|message| {
+        message["params"]["token"] == "workspace-completion-index"
+            && message["params"]["value"]["kind"] == "begin"
+    }));
+    assert!(progress.iter().any(|message| {
+        message["params"]["token"] == "workspace-completion-index"
+            && message["params"]["value"]["kind"] == "report"
+            && message["params"]["value"]["percentage"]
+                .as_u64()
+                .unwrap_or(0)
+                > 0
+    }));
+    assert!(progress.iter().any(|message| {
+        message["params"]["token"] == "workspace-completion-index"
+            && message["params"]["value"]["kind"] == "end"
+    }));
 }
 
 #[test]
@@ -1007,6 +1060,48 @@ fn project_import_alias_changes_invalidate_cached_module_configuration() {
     let uri = file_uri(&source_path);
     lsp.open(&source_path, 1, source);
     lsp.wait_for_publications(&uri, 2);
+    let definition = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert_eq!(
+        definition["uri"],
+        file_uri(&first_module_directory.join(target_name))
+    );
+    let references = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 11},
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    assert!(
+        references.as_array().is_some_and(|locations| {
+            locations.iter().any(|location| location["uri"] == uri)
+                && locations.iter().any(|location| {
+                    location["uri"] == file_uri(&first_module_directory.join(target_name))
+                })
+        }),
+        "path alias references should include the importer and target: {references}"
+    );
+    let rename = lsp.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 11},
+            "newName": "renamedAnswer",
+        }),
+    );
+    assert!(rename["changes"].get(&uri).is_some());
+    assert!(
+        rename["changes"]
+            .get(file_uri(&first_module_directory.join(target_name)))
+            .is_some()
+    );
     let first_hover = lsp.request(
         "textDocument/hover",
         json!({
@@ -1024,6 +1119,17 @@ fn project_import_alias_changes_invalidate_cached_module_configuration() {
         }),
     );
     lsp.wait_for_publications(&uri, 1);
+    let updated_definition = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert_eq!(
+        updated_definition["uri"],
+        file_uri(&second_module_directory.join(target_name))
+    );
     let updated_hover = lsp.request(
         "textDocument/hover",
         json!({
@@ -1053,6 +1159,81 @@ fn project_import_alias_changes_invalidate_cached_module_configuration() {
     assert!(
         removed_config_hover.to_string().contains("answer: unknown"),
         "{removed_config_hover}"
+    );
+}
+
+#[test]
+fn nested_project_alias_changes_refresh_cross_file_occurrence_results() {
+    let workspace = temp_workspace();
+    let project_root = workspace.path().join("app");
+    let source_directory = project_root.join("src");
+    let first_directory = project_root.join("first");
+    let second_directory = project_root.join("second");
+    fs::create_dir_all(&source_directory).expect("create nested project source directory");
+    fs::create_dir_all(&first_directory).expect("create first alias target directory");
+    fs::create_dir_all(&second_directory).expect("create second alias target directory");
+    let first_target = first_directory.join("value.tyr");
+    let second_target = second_directory.join("value.tyr");
+    let source_path = source_directory.join("main.tyr");
+    let source = "import { answer } from \"#shared/value\";\nprint(answer);\n";
+    let config_path = project_root.join("tyrus.json");
+    fs::write(
+        &config_path,
+        r##"{"project":{"name":"app","version":"0.1.0"},"imports":{"#shared":"./first"}}"##,
+    )
+    .expect("write initial nested project config");
+    fs::write(&first_target, "export const answer: i32 = 1;\n").expect("write first target");
+    fs::write(
+        &second_target,
+        "export const answer: string = \"second\";\n",
+    )
+    .expect("write second target");
+    fs::write(&source_path, source).expect("write importing source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    lsp.wait_for_publications(&uri, 2);
+    let first_references = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 1, "character": 8},
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    assert!(first_references.as_array().is_some_and(|locations| {
+        locations
+            .iter()
+            .any(|location| location["uri"] == file_uri(&first_target))
+    }));
+
+    fs::write(
+        &config_path,
+        r##"{"project":{"name":"app","version":"0.1.0"},"imports":{"#shared":"./second"}}"##,
+    )
+    .expect("update nested project import alias");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": file_uri(&config_path), "type": 2}]}),
+    );
+    lsp.wait_for_publications(&uri, 2);
+    let second_references = lsp.request(
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 1, "character": 8},
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    assert!(
+        second_references.as_array().is_some_and(|locations| {
+            locations.iter().any(|location| location["uri"] == uri)
+                && locations
+                    .iter()
+                    .any(|location| location["uri"] == file_uri(&second_target))
+        }),
+        "nested alias invalidation should refresh cross-file references: {second_references}"
     );
 }
 
@@ -1162,6 +1343,29 @@ fn closing_document_cancels_pending_diagnostic_publication() {
 }
 
 #[test]
+fn unrelated_nested_env_changes_do_not_invalidate_workspace_documents() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let source = "const main = (): void => { let value: i32 = 1; print(value); };\n";
+    fs::write(&source_path, source).expect("write source");
+    let nested_directory = workspace.path().join("nested");
+    fs::create_dir_all(&nested_directory).expect("create unrelated directory");
+    let nested_env = nested_directory.join(".env");
+    fs::write(&nested_env, "UNRELATED=value\n").expect("write unrelated environment file");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, source);
+    let uri = file_uri(&source_path);
+    lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "prefer-const");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": file_uri(&nested_env), "type": 2}]}),
+    );
+
+    lsp.assert_no_publication_for(&uri, Duration::from_millis(300));
+}
+
+#[test]
 fn watched_module_changes_reanalyze_open_importers() {
     let workspace = temp_workspace();
     let source_path = workspace.path().join("src/main.tyr");
@@ -1247,6 +1451,27 @@ fn watched_module_changes_reanalyze_transitive_importers() {
         }),
     );
     assert!(hover.to_string().contains("string"), "{hover}");
+}
+
+#[test]
+fn cyclic_import_analysis_publishes_for_both_open_modules() {
+    let workspace = temp_workspace();
+    let first_path = workspace.path().join("src/first.tyr");
+    let second_path = workspace.path().join("src/second.tyr");
+    let first_source =
+        "import { secondValue } from \"./second\";\nexport const firstValue: i32 = secondValue;\n";
+    let second_source =
+        "import { firstValue } from \"./first\";\nexport const secondValue: i32 = firstValue;\n";
+    fs::write(&first_path, first_source).expect("write first cyclic module");
+    fs::write(&second_path, second_source).expect("write second cyclic module");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&first_path, 1, first_source);
+    lsp.open(&second_path, 1, second_source);
+    let first_diagnostics = lsp.wait_for_publication(&file_uri(&first_path));
+    let second_diagnostics = lsp.wait_for_publication(&file_uri(&second_path));
+    assert!(first_diagnostics.is_array());
+    assert!(second_diagnostics.is_array());
 }
 
 #[test]

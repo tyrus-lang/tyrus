@@ -12,7 +12,8 @@ impl Backend {
         analysis: &mut DocumentAnalysis,
         import_depth: usize,
         dependency_updates: &mut HashMap<Url, HashSet<Url>>,
-        cancellation: &std::sync::atomic::AtomicBool,
+        module_stack: &mut HashSet<Url>,
+        cancellation: &Arc<std::sync::atomic::AtomicBool>,
     ) -> (
         HashMap<String, Type>,
         HashMap<String, Vec<Field>>,
@@ -246,7 +247,7 @@ impl Backend {
                 continue;
             }
             let mut transitive_interfaces = HashMap::default();
-            let target_analysis = if import_depth < 32 {
+            let target_analysis = if import_depth < 32 && module_stack.insert(target_uri.clone()) {
                 let mut dependency_analysis = self
                     .workspace_analysis_for(&target_uri, &target_source)
                     .await
@@ -270,9 +271,11 @@ impl Backend {
                     &mut dependency_analysis,
                     import_depth + 1,
                     dependency_updates,
+                    module_stack,
                     cancellation,
                 ))
                 .await;
+                module_stack.remove(&target_uri);
                 transitive_interfaces.extend(dependency_interfaces.clone());
                 transitive_interfaces.extend(dependency_reachable_interfaces.clone());
                 let has_dependency_context = !dependency_types.is_empty()
@@ -288,7 +291,7 @@ impl Backend {
                 if !has_dependency_context && db_backend.is_none() {
                     dependency_analysis
                 } else {
-                    tyrus_core::analysis::analyze_with_context(
+                    tyrus_core::analysis::analyze_with_context_cancellable(
                         &target_source,
                         tyrus_core::analysis::AnalyzeContext {
                             import_types: Some(&dependency_types),
@@ -307,16 +310,23 @@ impl Backend {
                             db_schema_error: None,
                             db_backend,
                         },
+                        Arc::clone(cancellation),
                     )
+                    .unwrap_or_default()
                 }
             } else {
-                tyrus_core::analysis::analyze_with_context(
+                if import_depth < 32 && module_stack.contains(&target_uri) {
+                    trace_lsp_event("import_cycle_cutoff");
+                }
+                tyrus_core::analysis::analyze_with_context_cancellable(
                     &target_source,
                     tyrus_core::analysis::AnalyzeContext {
                         db_backend,
                         ..tyrus_core::analysis::AnalyzeContext::default()
                     },
+                    Arc::clone(cancellation),
                 )
+                .unwrap_or_default()
             };
             let target_program = target_analysis.program.as_ref();
             if let Some(target) = target_analysis
@@ -467,7 +477,11 @@ impl Backend {
             .filter(|entry| entry.generation == generation)
             .map(|entry| {
                 (
-                    Self::filter_indexed_exports(&entry.exports, prefix),
+                    Self::filter_indexed_exports_with_name_order(
+                        &entry.exports,
+                        &entry.export_name_order,
+                        prefix,
+                    ),
                     include_interfaces
                         .then(|| entry.interfaces.clone())
                         .unwrap_or_default(),
@@ -526,12 +540,45 @@ impl Backend {
                     })
                     .collect::<HashMap<_, _>>()
             };
+            let (progress_sender, progress_reporter) = if let Some(token) = progress.clone() {
+                let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<usize>();
+                let client = self.client.clone();
+                let total_files = files.len();
+                let reporter = tokio::spawn(async move {
+                    while let Some(completed) = receiver.recv().await {
+                        let percentage = completed.saturating_mul(100) / total_files.max(1);
+                        client
+                            .send_notification::<notification::Progress>(ProgressParams {
+                                token: token.clone(),
+                                value: ProgressParamsValue::WorkDone(WorkDoneProgress::Report(
+                                    WorkDoneProgressReport {
+                                        cancellable: Some(false),
+                                        message: Some(format!(
+                                            "Indexing file {completed} of {total_files}"
+                                        )),
+                                        percentage: Some(percentage.min(99) as u32),
+                                    },
+                                )),
+                            })
+                            .await;
+                    }
+                });
+                (Some(sender), Some(reporter))
+            } else {
+                (None, None)
+            };
+            let total_files = files.len();
             let (built, interfaces, analyses, weight) = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 let mut exports = Vec::new();
                 let mut interfaces = Vec::new();
                 let mut analyses = Vec::new();
-                for path in files {
+                for (index, path) in files.into_iter().enumerate() {
+                    if index % 32 == 0
+                        && let Some(sender) = &progress_sender
+                    {
+                        let _ = sender.send(index + 1);
+                    }
                     let Ok(uri) = Url::from_file_path(&path) else {
                         continue;
                     };
@@ -580,11 +627,17 @@ impl Backend {
                     }
                     analyses.push((uri, source, analysis));
                 }
+                if let Some(sender) = &progress_sender {
+                    let _ = sender.send(total_files);
+                }
                 let weight = estimated_workspace_export_weight(&exports, &interfaces);
                 (exports, interfaces, analyses, weight)
             })
             .await
             .unwrap_or_default();
+            if let Some(reporter) = progress_reporter {
+                let _ = reporter.await;
+            }
             {
                 let mut cache = self.workspace_analysis_cache.write().await;
                 for (uri, source, analysis) in analyses {
@@ -596,6 +649,9 @@ impl Backend {
             } else {
                 Vec::new()
             };
+            let export_name_order = Self::indexed_export_name_order(&built);
+            let filtered_exports =
+                Self::filter_indexed_exports_with_name_order(&built, &export_name_order, prefix);
             self.end_workspace_index_progress(progress).await;
             let returned_interfaces = if self.workspace_index_generation_for(&root).await
                 == generation
@@ -618,6 +674,7 @@ impl Backend {
                                 generation,
                                 estimated_weight: weight,
                                 exports: built.clone(),
+                                export_name_order,
                                 interfaces,
                             },
                         );
@@ -628,10 +685,7 @@ impl Backend {
                 Vec::new()
             };
             trace_lsp_stage("workspace_exports_build", index_started);
-            (
-                Self::filter_indexed_exports(&built, prefix),
-                returned_interfaces,
-            )
+            (filtered_exports, returned_interfaces)
         };
         for mut export in workspace_exports {
             if !workspace_export_is_visible(&export, for_file) {
@@ -651,6 +705,43 @@ impl Backend {
             .iter()
             .filter(|export| prefix.is_none_or(|prefix| export.name.starts_with(prefix)))
             .cloned()
+            .collect()
+    }
+
+    pub(super) fn indexed_export_name_order(exports: &[IndexedExport]) -> Vec<usize> {
+        let mut order = (0..exports.len()).collect::<Vec<_>>();
+        order.sort_unstable_by(|left, right| {
+            exports[*left]
+                .name
+                .cmp(&exports[*right].name)
+                .then_with(|| left.cmp(right))
+        });
+        order
+    }
+
+    pub(super) fn filter_indexed_exports_with_name_order(
+        exports: &[IndexedExport],
+        name_order: &[usize],
+        prefix: Option<&str>,
+    ) -> Vec<IndexedExport> {
+        let Some(prefix) = prefix else {
+            return exports.to_vec();
+        };
+        if prefix.is_empty() {
+            return exports.to_vec();
+        }
+        let start = name_order.partition_point(|index| exports[*index].name.as_str() < prefix);
+        let mut matching_indices = Vec::new();
+        for index in &name_order[start..] {
+            if !exports[*index].name.starts_with(prefix) {
+                break;
+            }
+            matching_indices.push(*index);
+        }
+        matching_indices.sort_unstable();
+        matching_indices
+            .into_iter()
+            .map(|index| exports[index].clone())
             .collect()
     }
 

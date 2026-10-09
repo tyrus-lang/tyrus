@@ -142,6 +142,7 @@ impl super::Backend {
         };
         let import_resolution_started = std::time::Instant::now();
         let mut dependency_updates = HashMap::default();
+        let mut module_stack = HashSet::from([uri.clone()]);
         let (
             mut import_types,
             mut import_interfaces,
@@ -161,6 +162,7 @@ impl super::Backend {
                 &mut analysis,
                 0,
                 &mut dependency_updates,
+                &mut module_stack,
                 &cancellation,
             )
             .await;

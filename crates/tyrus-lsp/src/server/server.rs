@@ -449,8 +449,28 @@ impl LanguageServer for Backend {
                             Ok(None) => (tyrus_fmt::config::Config::default(), true),
                             Err(_) => (tyrus_fmt::config::Config::default(), false),
                         };
-                        if should_cache && let Ok(mut cache) = config_cache.write() {
-                            if cache.len() >= 32 {
+                        let entry_weight = estimated_config_cache_entry_weight(&config_path, len);
+                        if should_cache
+                            && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT
+                            && let Ok(mut cache) = config_cache.write()
+                        {
+                            let cached_weight =
+                                cache.iter().fold(0usize, |total, (path, entry)| {
+                                    total.saturating_add(estimated_config_cache_entry_weight(
+                                        path, entry.len,
+                                    ))
+                                });
+                            if config_cache_needs_clear(
+                                cache.len(),
+                                cache.contains_key(&config_path),
+                                cached_weight.saturating_sub(cache.get(&config_path).map_or(
+                                    0,
+                                    |entry| {
+                                        estimated_config_cache_entry_weight(&config_path, entry.len)
+                                    },
+                                )),
+                                entry_weight,
+                            ) {
                                 cache.clear();
                             }
                             cache.insert(
@@ -751,11 +771,6 @@ impl LanguageServer for Backend {
         if lint_config_changed && let Ok(mut cache) = self.lint_config_cache.write() {
             cache.retain(|path, _| !lint_config_paths.contains(path));
         }
-        let env_relevant = params.changes.iter().any(|change| {
-            change.uri.path().rsplit('/').next().is_some_and(|name| {
-                name == "tyrus.json" || name == ".env" || name.starts_with(".env.")
-            })
-        });
         let project_config_roots = changed_paths
             .iter()
             .filter(|path| path.file_name().is_some_and(|name| name == "tyrus.json"))
@@ -769,28 +784,47 @@ impl LanguageServer for Backend {
                 cache.retain(|root, _| !project_config_roots.contains(root));
             }
         }
-        let project_config_relevant = env_relevant;
         let workspace_config_root = self.workspace_root.read().await.clone();
-        let global_context_changed = params.changes.iter().any(|change| {
-            change
-                .uri
-                .path()
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name == ".env" || name.starts_with(".env."))
-        }) || workspace_config_root
+        let workspace_config_changed = workspace_config_root
             .as_ref()
             .is_some_and(|root| project_config_roots.contains(root));
-        let source_file_changed = changed_uris.iter().any(|uri| uri.path().ends_with(".tyr"));
-        if env_relevant
-            && params
-                .changes
-                .iter()
-                .any(|change| change.uri.path().rsplit('/').next() == Some("tyrus.json"))
+        let active_env_uri = if let Some(uri) = self
+            .env_state
+            .read()
+            .await
+            .as_ref()
+            .map(|state| state.env_uri.clone())
         {
+            Some(uri)
+        } else {
+            self.env_config
+                .read()
+                .await
+                .as_ref()
+                .map(|config| config.uri.clone())
+        };
+        let env_file_changed = changed_uris.iter().any(|uri| {
+            if active_env_uri.as_ref() == Some(uri) {
+                return true;
+            }
+            let Ok(path) = uri.to_file_path() else {
+                return false;
+            };
+            workspace_config_root.as_ref().is_some_and(|root| {
+                path.parent() == Some(root.as_path())
+                    && path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name == ".env" || name.starts_with(".env."))
+            })
+        });
+        let project_config_relevant = !project_config_roots.is_empty() || env_file_changed;
+        let global_context_changed = workspace_config_changed || env_file_changed;
+        let source_file_changed = changed_uris.iter().any(|uri| uri.path().ends_with(".tyr"));
+        if !project_config_roots.is_empty() {
             self.invalidate_project_roots().await;
         }
-        if env_relevant {
+        if global_context_changed {
             self.reload_env().await;
         }
         let document_uris = self
@@ -1892,13 +1926,16 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&uri) {
             return Ok(Some(Vec::new()));
         }
-        let diagnostics = self
-            .documents
-            .read()
-            .await
+        let diagnostics_lock_wait_started = std::time::Instant::now();
+        let documents = self.documents.read().await;
+        trace_lsp_stage("diagnostics_cache_lock_wait", diagnostics_lock_wait_started);
+        let diagnostics_lock_hold_started = std::time::Instant::now();
+        let diagnostics = documents
             .get(&uri)
             .map(|document| document.published_diagnostics.clone())
             .unwrap_or_default();
+        drop(documents);
+        trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
         if diagnostics.is_empty() {
             return Ok(Some(Vec::new()));
         }
@@ -1975,13 +2012,16 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let source = Arc::new(source);
-        let published_diagnostics = self
-            .documents
-            .read()
-            .await
+        let diagnostics_lock_wait_started = std::time::Instant::now();
+        let documents = self.documents.read().await;
+        trace_lsp_stage("diagnostics_cache_lock_wait", diagnostics_lock_wait_started);
+        let diagnostics_lock_hold_started = std::time::Instant::now();
+        let published_diagnostics = documents
             .get(&uri)
             .map(|document| document.published_diagnostics.clone())
             .unwrap_or_default();
+        drop(documents);
+        trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
         let diagnostics = params
             .context
             .diagnostics

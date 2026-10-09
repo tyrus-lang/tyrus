@@ -12,8 +12,7 @@ impl Backend {
         if source.starts_with("tyrus:") {
             return None;
         }
-        let document = document_uri.to_file_path().ok()?;
-        let target = resolve_import_path(&document, source)?;
+        let target = self.resolve_module_source(document_uri, source).await?;
         let target_uri = Url::from_file_path(&target).ok()?;
         let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
         let key = (target_uri.clone(), imported.to_string());
@@ -34,18 +33,36 @@ impl Backend {
         if self.workspace_index_generation_for(&root).await != generation {
             return None;
         }
-        let mut cache = self.workspace_definitions_cache.write().await;
-        if cache.len() >= 512 {
-            cache.clear();
+        let entry_weight =
+            estimated_workspace_definition_weight(&key, location.as_ref(), &dependencies);
+        if entry_weight <= MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT {
+            let mut cache = self.workspace_definitions_cache.write().await;
+            let cached_weight = cache
+                .iter()
+                .filter(|(cached_key, _)| *cached_key != &key)
+                .fold(0usize, |total, (cached_key, entry)| {
+                    total.saturating_add(estimated_workspace_definition_weight(
+                        cached_key,
+                        entry.location.as_ref(),
+                        &entry.dependencies,
+                    ))
+                });
+            if (cache.len() >= MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES
+                && !cache.contains_key(&key))
+                || cached_weight.saturating_add(entry_weight)
+                    > MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT
+            {
+                cache.clear();
+            }
+            cache.insert(
+                key,
+                WorkspaceDefinitionCacheEntry {
+                    generation,
+                    location: location.clone(),
+                    dependencies,
+                },
+            );
         }
-        cache.insert(
-            key,
-            WorkspaceDefinitionCacheEntry {
-                generation,
-                location: location.clone(),
-                dependencies,
-            },
-        );
         location
     }
 
@@ -86,10 +103,7 @@ impl Backend {
                             let Some(import_source) = symbol.import_source.as_deref() else {
                                 continue;
                             };
-                            let Some(path) = uri
-                                .to_file_path()
-                                .ok()
-                                .and_then(|path| resolve_import_path(&path, import_source))
+                            let Some(path) = self.resolve_module_source(&uri, import_source).await
                             else {
                                 continue;
                             };
@@ -120,10 +134,9 @@ impl Backend {
                         source: import_source,
                         ..
                     } if exported == &name => {
-                        if let Some(target) = uri
-                            .to_file_path()
-                            .ok()
-                            .and_then(|path| resolve_import_path(&path, import_source))
+                        if let Some(target) = self
+                            .resolve_module_source(&uri, import_source)
+                            .await
                             .and_then(|path| Url::from_file_path(path).ok())
                         {
                             pending.push_front((target, imported.clone()));
@@ -133,7 +146,7 @@ impl Backend {
                         source: import_source,
                         ..
                     } => {
-                        wildcard_targets.push(import_source.as_str());
+                        wildcard_targets.push(import_source.clone());
                     }
                     _ => {}
                 }
@@ -151,11 +164,10 @@ impl Backend {
                     dependencies,
                 );
             }
-            let Ok(path) = uri.to_file_path() else {
-                continue;
-            };
             for import_source in wildcard_targets.into_iter().rev() {
-                if let Some(target) = resolve_import_path(&path, import_source)
+                if let Some(target) = self
+                    .resolve_module_source(&uri, &import_source)
+                    .await
                     .and_then(|target| Url::from_file_path(target).ok())
                 {
                     pending.push_front((target, name.clone()));
@@ -196,7 +208,7 @@ impl Backend {
             }
             if let Some(root) = &root {
                 let mut roots = self.project_roots.write().await;
-                if roots.len() >= 512 {
+                if project_root_cache_needs_clear(roots.len(), roots.contains_key(uri)) {
                     roots.clear();
                 }
                 if self
@@ -222,8 +234,7 @@ impl Backend {
             if source.starts_with("tyrus:") {
                 return None;
             }
-            let document = uri.to_file_path().ok()?;
-            let target = resolve_import_path(&document, source)?;
+            let target = self.resolve_module_source(uri, source).await?;
             let target_uri = Url::from_file_path(target).ok()?;
             let exported = symbol
                 .imported_name
@@ -235,6 +246,21 @@ impl Backend {
             return Some((uri.clone(), symbol.name.clone()));
         }
         None
+    }
+
+    async fn resolve_module_source(&self, importer_uri: &Url, source: &str) -> Option<PathBuf> {
+        if source.starts_with('#') {
+            let root = self.project_root_for(importer_uri).await?;
+            return self
+                .import_map_for_root(&root)
+                .await
+                .ok()?
+                .resolve(&root, source)
+                .ok()
+                .flatten();
+        }
+        let importer_path = importer_uri.to_file_path().ok()?;
+        resolve_import_path(&importer_path, source)
     }
 
     pub(super) async fn cross_file_occurrences(
@@ -326,12 +352,43 @@ impl Backend {
                 });
             }
         }
-        let occurrences = cross_file_occurrences_with_analyses(
+        let mut resolved_aliases = HashMap::default();
+        let has_path_aliases = analyses.values().any(|analysis| {
+            analysis.symbols.iter().any(|symbol| {
+                symbol.kind == SymbolKind::Import
+                    && symbol
+                        .import_source
+                        .as_deref()
+                        .is_some_and(|source| source.starts_with('#'))
+            })
+        });
+        if has_path_aliases && let Ok(import_map) = self.import_map_for_root(&root).await {
+            for analysis in analyses.values() {
+                for source in analysis
+                    .symbols
+                    .iter()
+                    .filter(|symbol| symbol.kind == SymbolKind::Import)
+                    .filter_map(|symbol| symbol.import_source.as_deref())
+                    .filter(|source| source.starts_with('#'))
+                {
+                    if resolved_aliases.contains_key(source) {
+                        continue;
+                    }
+                    if let Ok(Some(path)) = import_map.resolve(&root, source)
+                        && let Ok(uri) = Url::from_file_path(path)
+                    {
+                        resolved_aliases.insert(source.to_string(), uri);
+                    }
+                }
+            }
+        }
+        let occurrences = cross_file_occurrences_with_resolved_aliases(
             &files,
             &analyses,
             defining_uri,
             exported_name,
             rename,
+            &resolved_aliases,
         );
         if self.workspace_index_generation_for(&root).await != generation {
             return Vec::new();

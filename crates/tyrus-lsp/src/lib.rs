@@ -146,8 +146,26 @@ const ANALYSIS_WORKER_LIMIT: usize = 4;
 const BACKGROUND_ANALYSIS_WORKER_LIMIT: usize = ANALYSIS_WORKER_LIMIT - 1;
 const MAX_PENDING_DIAGNOSTIC_TASKS: usize = 256;
 const MAX_CACHED_CALL_PARAMETERS: usize = 256;
+pub(crate) const MAX_CACHED_CONFIG_ENTRY_WEIGHT: usize = 512 * 1024;
+pub(crate) const MAX_CACHED_CONFIG_WEIGHT: usize = 4 * 1024 * 1024;
 const MAX_SCHEMA_FILE_WATCHERS: usize = 128;
 static NEXT_SCHEMA_WATCHER_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn estimated_config_cache_entry_weight(path: &std::path::Path, len: u64) -> usize {
+    std::mem::size_of::<PathBuf>()
+        .saturating_add(path.as_os_str().len())
+        .saturating_add(usize::try_from(len).unwrap_or(usize::MAX))
+}
+
+pub(crate) fn config_cache_needs_clear(
+    cache_len: usize,
+    contains_key: bool,
+    cached_weight: usize,
+    entry_weight: usize,
+) -> bool {
+    (cache_len >= 32 && !contains_key)
+        || cached_weight.saturating_add(entry_weight) > MAX_CACHED_CONFIG_WEIGHT
+}
 
 pub(crate) struct CancellationSignal {
     cancelled: Arc<std::sync::atomic::AtomicBool>,
@@ -214,6 +232,7 @@ struct WorkspaceExportCacheEntry {
     generation: WorkspaceGeneration,
     estimated_weight: usize,
     exports: Vec<IndexedExport>,
+    export_name_order: Vec<usize>,
     interfaces: Vec<backend::ObjectInterfaceCandidate>,
 }
 

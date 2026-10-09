@@ -20,6 +20,9 @@ pub(super) const MAX_CACHED_OCCURRENCES_WEIGHT: usize = 32 * 1024 * 1024;
 pub(super) const MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT: usize = 64 * 1024;
 pub(super) const MAX_CACHED_OCCURRENCES_ENTRIES: usize = 512;
 pub(super) const MAX_CACHED_WORKSPACE_ROOTS: usize = 8;
+pub(super) const MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT: usize = 8 * 1024 * 1024;
+pub(super) const MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES: usize = 512;
+pub(super) const MAX_CACHED_PROJECT_ROOTS: usize = 512;
 const WORKSPACE_PROGRESS_MIN_FILES: usize = 256;
 pub(super) const MAX_CACHED_WORKSPACE_FILE_PATHS: usize = 100_000;
 pub(super) const MAX_CACHED_WORKSPACE_EXPORT_WEIGHT: usize = 64 * 1024 * 1024;
@@ -36,6 +39,45 @@ pub(super) fn estimated_occurrences_weight(
                 .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
         )
     })
+}
+
+pub(super) fn estimated_workspace_definition_weight(
+    key: &(Url, String),
+    location: Option<&Location>,
+    dependencies: &std::collections::HashSet<Url>,
+) -> usize {
+    std::mem::size_of::<WorkspaceDefinitionCacheEntry>()
+        .saturating_add(key.0.as_str().len())
+        .saturating_add(key.1.len())
+        .saturating_add(location.map_or(0, |location| location.uri.as_str().len()))
+        .saturating_add(
+            dependencies
+                .iter()
+                .map(|uri| uri.as_str().len())
+                .sum::<usize>(),
+        )
+        .saturating_add(
+            dependencies
+                .len()
+                .saturating_mul(std::mem::size_of::<Url>()),
+        )
+}
+
+pub(super) fn project_root_cache_needs_clear(cache_len: usize, contains_uri: bool) -> bool {
+    cache_len >= MAX_CACHED_PROJECT_ROOTS && !contains_uri
+}
+
+fn workspace_occurrence_cache_depends_on_root(
+    defining_uri: &Url,
+    occurrences: &[(Url, Vec<std::ops::Range<usize>>)],
+    root: &Path,
+) -> bool {
+    defining_uri
+        .to_file_path()
+        .is_ok_and(|path| path.starts_with(root))
+        || occurrences
+            .iter()
+            .any(|(uri, _)| uri.to_file_path().is_ok_and(|path| path.starts_with(root)))
 }
 
 pub(super) fn read_workspace_source(
@@ -64,19 +106,22 @@ pub(super) fn estimated_workspace_export_weight(
             .saturating_add(export.uri.as_str().len())
             .saturating_add(export.parameters.iter().map(String::len).sum::<usize>())
     });
-    interfaces.iter().fold(export_weight, |total, interface| {
-        total
-            .saturating_add(std::mem::size_of::<ObjectInterfaceCandidate>())
-            .saturating_add(interface.name.len())
-            .saturating_add(interface.uri.as_str().len())
-            .saturating_add(
-                interface
-                    .fields
-                    .iter()
-                    .map(|field| std::mem::size_of::<Field>() + format!("{field:?}").len())
-                    .sum::<usize>(),
-            )
-    })
+    interfaces
+        .iter()
+        .fold(export_weight, |total, interface| {
+            total
+                .saturating_add(std::mem::size_of::<ObjectInterfaceCandidate>())
+                .saturating_add(interface.name.len())
+                .saturating_add(interface.uri.as_str().len())
+                .saturating_add(
+                    interface
+                        .fields
+                        .iter()
+                        .map(|field| std::mem::size_of::<Field>() + format!("{field:?}").len())
+                        .sum::<usize>(),
+                )
+        })
+        .saturating_add(exports.len().saturating_mul(std::mem::size_of::<usize>()))
 }
 
 pub(super) fn update_workspace_roots(
@@ -530,23 +575,36 @@ impl Backend {
     }
 
     pub(super) async fn env_schema(&self) -> Option<tyrus_core::env::EnvSchema> {
-        self.env_state
-            .read()
-            .await
-            .as_ref()
-            .map(|state| state.schema.clone())
+        let wait_started = std::time::Instant::now();
+        let state = self.env_state.read().await;
+        trace_lsp_stage("env_state_lock_wait", wait_started);
+        let hold_started = std::time::Instant::now();
+        let schema = state.as_ref().map(|state| state.schema.clone());
+        drop(state);
+        trace_lsp_stage("env_state_lock_hold", hold_started);
+        schema
     }
 
     pub(super) async fn is_env_document(&self, uri: &Url) -> bool {
-        self.env_config
-            .read()
-            .await
-            .as_ref()
-            .is_some_and(|config| &config.uri == uri)
+        let wait_started = std::time::Instant::now();
+        let config = self.env_config.read().await;
+        trace_lsp_stage("env_config_lock_wait", wait_started);
+        let hold_started = std::time::Instant::now();
+        let is_env = config.as_ref().is_some_and(|config| &config.uri == uri);
+        drop(config);
+        trace_lsp_stage("env_config_lock_hold", hold_started);
+        is_env
     }
 
     pub(super) async fn reload_env_from_buffer(&self, uri: &Url, source: &str) {
-        let Some(config) = self.env_config.read().await.clone() else {
+        let config_wait_started = std::time::Instant::now();
+        let config_guard = self.env_config.read().await;
+        trace_lsp_stage("env_config_lock_wait", config_wait_started);
+        let config_hold_started = std::time::Instant::now();
+        let config = config_guard.clone();
+        drop(config_guard);
+        trace_lsp_stage("env_config_lock_hold", config_hold_started);
+        let Some(config) = config else {
             return;
         };
         let (vars, mut diagnostics) = tyrus_core::env::parse_env_source(source);
@@ -572,10 +630,16 @@ impl Backend {
             .iter()
             .map(|diagnostic| diagnostic_to_lsp(uri, source, diagnostic))
             .collect::<Vec<_>>();
-        *self.env_state.write().await = Some(EnvState {
+        let state_wait_started = std::time::Instant::now();
+        let mut state = self.env_state.write().await;
+        trace_lsp_stage("env_state_lock_wait", state_wait_started);
+        let state_hold_started = std::time::Instant::now();
+        *state = Some(EnvState {
             schema,
             env_uri: uri.clone(),
         });
+        drop(state);
+        trace_lsp_stage("env_state_lock_hold", state_hold_started);
         self.client
             .publish_diagnostics(uri.clone(), lsp_diagnostics, None)
             .await;
@@ -584,40 +648,66 @@ impl Backend {
 
     pub(super) async fn reanalyze_open_documents(&self) {
         self.invalidate_analysis_cache().await;
-        let documents = self.documents.read().await.clone();
-        let mut documents = documents.into_iter().filter(|(uri, _)| is_tyrus_uri(uri));
+        let mut document_uris = self
+            .documents
+            .read()
+            .await
+            .iter()
+            .filter(|(uri, _)| is_tyrus_uri(uri))
+            .map(|(uri, _)| uri.clone())
+            .collect::<Vec<_>>()
+            .into_iter();
         let mut tasks = tokio::task::JoinSet::new();
         for _ in 0..BACKGROUND_ANALYSIS_WORKER_LIMIT {
-            let Some((uri, document)) = documents.next() else {
+            let Some((uri, source, version)) =
+                self.next_open_document_snapshot(&mut document_uris).await
+            else {
                 break;
             };
             let backend = self.clone();
             tasks.spawn(async move {
-                backend
-                    .publish_analysis(uri, &document.text, Some(document.version))
-                    .await;
+                backend.publish_analysis(uri, &source, Some(version)).await;
             });
         }
         while tasks.join_next().await.is_some() {
-            let Some((uri, document)) = documents.next() else {
+            let Some((uri, source, version)) =
+                self.next_open_document_snapshot(&mut document_uris).await
+            else {
                 continue;
             };
             let backend = self.clone();
             tasks.spawn(async move {
-                backend
-                    .publish_analysis(uri, &document.text, Some(document.version))
-                    .await;
+                backend.publish_analysis(uri, &source, Some(version)).await;
             });
         }
     }
 
+    async fn next_open_document_snapshot(
+        &self,
+        document_uris: &mut impl Iterator<Item = Url>,
+    ) -> Option<(Url, String, i32)> {
+        for uri in document_uris {
+            let snapshot = {
+                let documents = self.documents.read().await;
+                documents
+                    .get(&uri)
+                    .map(|document| (document.text.clone(), document.version))
+            };
+            if let Some((source, version)) = snapshot {
+                return Some((uri, source, version));
+            }
+        }
+        None
+    }
+
     pub(super) async fn reload_env(&self) {
-        let previous_uri = self
-            .env_state
-            .read()
-            .await
-            .as_ref()
-            .map(|state| state.env_uri.clone());
+        let state_wait_started = std::time::Instant::now();
+        let state = self.env_state.read().await;
+        trace_lsp_stage("env_state_lock_wait", state_wait_started);
+        let state_hold_started = std::time::Instant::now();
+        let previous_uri = state.as_ref().map(|state| state.env_uri.clone());
+        drop(state);
+        trace_lsp_stage("env_state_lock_hold", state_hold_started);
         let root = self.workspace_root.read().await.clone();
 
         let mut next: Option<EnvState> = None;
@@ -672,8 +762,20 @@ impl Backend {
         }
 
         let next_uri = next.as_ref().map(|state| state.env_uri.clone());
-        *self.env_state.write().await = next;
-        *self.env_config.write().await = env_config;
+        let state_wait_started = std::time::Instant::now();
+        let mut state = self.env_state.write().await;
+        trace_lsp_stage("env_state_lock_wait", state_wait_started);
+        let state_hold_started = std::time::Instant::now();
+        *state = next;
+        drop(state);
+        trace_lsp_stage("env_state_lock_hold", state_hold_started);
+        let config_wait_started = std::time::Instant::now();
+        let mut config = self.env_config.write().await;
+        trace_lsp_stage("env_config_lock_wait", config_wait_started);
+        let config_hold_started = std::time::Instant::now();
+        *config = env_config;
+        drop(config);
+        trace_lsp_stage("env_config_lock_hold", config_hold_started);
         if let Some(previous) = previous_uri.filter(|previous| Some(previous) != next_uri.as_ref())
         {
             self.client
@@ -831,9 +933,8 @@ impl Backend {
         self.workspace_occurrences_cache
             .write()
             .await
-            .retain(|(uri, _, _), _| {
-                !uri.to_file_path()
-                    .is_ok_and(|path| path.starts_with(changed_root))
+            .retain(|(uri, _, _), occurrences| {
+                !workspace_occurrence_cache_depends_on_root(uri, occurrences, changed_root)
             });
         let generation = self.workspace_index_generation_for(changed_root).await;
         let mut files_cache = self.workspace_files_cache.write().await;
@@ -1098,6 +1199,22 @@ impl Backend {
     }
 
     pub(super) async fn analysis_for(&self, uri: &Url, source: &str) -> Arc<DocumentAnalysis> {
+        for attempt in 0..3 {
+            let analysis = self.analysis_for_snapshot(uri, source).await;
+            if !analysis_is_cancelled(&analysis) {
+                return analysis;
+            }
+            let version = self.document_version(uri).await;
+            let document_is_current = self.document_matches(uri, source, version).await;
+            if !analysis_retry_allowed(&analysis, document_is_current, attempt) {
+                return analysis;
+            }
+            trace_lsp_event("analysis_retry_after_invalidation");
+        }
+        Arc::new(DocumentAnalysis::default())
+    }
+
+    async fn analysis_for_snapshot(&self, uri: &Url, source: &str) -> Arc<DocumentAnalysis> {
         let analysis_started = std::time::Instant::now();
         let version = self.document_version(uri).await;
         let context_generation = self
@@ -1488,9 +1605,22 @@ impl Backend {
             let _permit = permit;
             let config =
                 tyrus_core::project::load_project(&root_for_load).map(|project| project.database);
-            if config.is_ok() {
+            let entry_weight = estimated_config_cache_entry_weight(&root_for_cache, len);
+            if config.is_ok() && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT {
                 if let Ok(mut cache) = config_cache.write() {
-                    if cache.len() >= 32 {
+                    let cached_weight = cache.iter().fold(0usize, |total, (path, entry)| {
+                        total.saturating_add(estimated_config_cache_entry_weight(path, entry.len))
+                    });
+                    if config_cache_needs_clear(
+                        cache.len(),
+                        cache.contains_key(&root_for_cache),
+                        cached_weight.saturating_sub(
+                            cache.get(&root_for_cache).map_or(0, |entry| {
+                                estimated_config_cache_entry_weight(&root_for_cache, entry.len)
+                            }),
+                        ),
+                        entry_weight,
+                    ) {
                         cache.clear();
                     }
                     cache.insert(
@@ -1661,9 +1791,20 @@ impl Backend {
         let import_map = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let import_map = tyrus_core::project::ImportMap::load(&root);
-            if import_map.is_ok() {
+            let entry_weight = estimated_config_cache_entry_weight(&root, len);
+            if import_map.is_ok() && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT {
                 if let Ok(mut cache) = import_map_cache.write() {
-                    if cache.len() >= 32 {
+                    let cached_weight = cache.iter().fold(0usize, |total, (path, entry)| {
+                        total.saturating_add(estimated_config_cache_entry_weight(path, entry.len))
+                    });
+                    if config_cache_needs_clear(
+                        cache.len(),
+                        cache.contains_key(&root),
+                        cached_weight.saturating_sub(cache.get(&root).map_or(0, |entry| {
+                            estimated_config_cache_entry_weight(&root, entry.len)
+                        })),
+                        entry_weight,
+                    ) {
                         cache.clear();
                     }
                     cache.insert(
@@ -1811,18 +1952,25 @@ impl Backend {
         }
         let line_index = self.line_index_for(&uri, source).await;
         let published_diagnostics = diagnostics.clone();
+        let diagnostics_lock_wait_started = std::time::Instant::now();
         let mut cache = self.documents.write().await;
+        trace_lsp_stage("diagnostics_cache_lock_wait", diagnostics_lock_wait_started);
+        let diagnostics_lock_hold_started = std::time::Instant::now();
         if self
             .context_generation
             .load(std::sync::atomic::Ordering::Acquire)
             != context_generation
             || cancellation.is_cancelled()
         {
+            drop(cache);
+            trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
             return;
         }
         if !cache.get(&uri).is_some_and(|document| {
             document.text == source && Some(document.version) == current_version
         }) {
+            drop(cache);
+            trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
             return;
         }
         insert_cached_analysis(
@@ -1848,6 +1996,7 @@ impl Backend {
             document.published_diagnostics = published_diagnostics;
         }
         drop(cache);
+        trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
         if cancellation.is_cancelled()
             || self
                 .context_generation
@@ -1904,8 +2053,20 @@ impl Backend {
             let loaded = tyrus_lint::LintConfig::load(&directory);
             if let Ok(config) = &loaded
                 && let Ok(mut cache) = cache.write()
+                && estimated_config_cache_entry_weight(&cache_path, len)
+                    <= MAX_CACHED_CONFIG_ENTRY_WEIGHT
             {
-                if cache.len() >= 32 {
+                let cached_weight = cache.iter().fold(0usize, |total, (path, entry)| {
+                    total.saturating_add(estimated_config_cache_entry_weight(path, entry.len))
+                });
+                if config_cache_needs_clear(
+                    cache.len(),
+                    cache.contains_key(&cache_path),
+                    cached_weight.saturating_sub(cache.get(&cache_path).map_or(0, |entry| {
+                        estimated_config_cache_entry_weight(&cache_path, entry.len)
+                    })),
+                    estimated_config_cache_entry_weight(&cache_path, len),
+                ) {
                     cache.clear();
                 }
                 cache.insert(
@@ -2554,6 +2715,21 @@ pub(super) fn workspace_export_is_visible(export: &IndexedExport, for_file: Opti
     })
 }
 
+fn analysis_is_cancelled(analysis: &DocumentAnalysis) -> bool {
+    analysis.program.is_none()
+        && analysis.symbols.is_empty()
+        && analysis.references.is_empty()
+        && analysis.diagnostics.is_empty()
+}
+
+fn analysis_retry_allowed(
+    analysis: &DocumentAnalysis,
+    document_is_current: bool,
+    attempt: usize,
+) -> bool {
+    analysis_is_cancelled(analysis) && document_is_current && attempt < 2
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2561,13 +2737,21 @@ mod tests {
         CancellationOnDrop, CancellationSignal, DocumentState, IndexedExport,
         InitializationOptions, LineIndex, MAX_CACHED_ANALYSES, MAX_CACHED_OCCURRENCES_ENTRIES,
         MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT, MAX_CACHED_OCCURRENCES_WEIGHT,
-        MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT, WorkspaceFilesCacheEntry, acquire_cancellable_permit,
-        automatic_data_call_signature, containing_workspace_root, estimated_occurrences_weight,
-        insert_cached_analysis, insert_cached_workspace_analysis,
+        MAX_CACHED_PROJECT_ROOTS, MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT,
+        MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES, MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT,
+        WorkspaceFilesCacheEntry, acquire_cancellable_permit, analysis_is_cancelled,
+        analysis_retry_allowed, automatic_data_call_signature, containing_workspace_root,
+        estimated_occurrences_weight, estimated_workspace_definition_weight,
+        insert_cached_analysis, insert_cached_workspace_analysis, project_root_cache_needs_clear,
         register_implicit_db_error_fields, update_workspace_files_cache_for_root,
         update_workspace_roots, workspace_export_is_visible,
+        workspace_occurrence_cache_depends_on_root,
     };
     use crate::WorkspaceGeneration;
+    use crate::{
+        MAX_CACHED_CONFIG_ENTRY_WEIGHT, MAX_CACHED_CONFIG_WEIGHT, config_cache_needs_clear,
+        estimated_config_cache_entry_weight,
+    };
     use std::path::Path;
     use std::sync::Arc;
     use tower_lsp::lsp_types::Url;
@@ -2575,6 +2759,23 @@ mod tests {
     use tyrus_core::analysis::SymbolKind;
     use tyrus_core::ast::{DbModelMetadata, Type};
     use tyrus_core::collections::HashMap;
+
+    #[test]
+    fn cancelled_analysis_sentinel_is_distinguishable_from_completed_analysis() {
+        assert!(analysis_is_cancelled(&DocumentAnalysis::default()));
+        let completed = tyrus_core::analysis::analyze("const value: i32 = 1;");
+        assert!(!analysis_is_cancelled(&completed));
+    }
+
+    #[test]
+    fn cancelled_analysis_retries_only_for_current_snapshots_within_the_retry_limit() {
+        let cancelled = DocumentAnalysis::default();
+        let completed = tyrus_core::analysis::analyze("const value: i32 = 1;");
+        assert!(analysis_retry_allowed(&cancelled, true, 0));
+        assert!(!analysis_retry_allowed(&cancelled, false, 0));
+        assert!(!analysis_retry_allowed(&cancelled, true, 2));
+        assert!(!analysis_retry_allowed(&completed, true, 0));
+    }
 
     #[test]
     fn export_prefix_filter_preserves_order_and_omits_nonmatches() {
@@ -2598,6 +2799,38 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["prelude", "prefix"]
         );
+    }
+
+    #[test]
+    fn indexed_export_prefix_filter_matches_linear_results_in_original_order() {
+        let exports = ["Alpine", "Beta", "Alpha", "AlphaBeta", "alphabet"]
+            .into_iter()
+            .map(|name| IndexedExport {
+                name: name.to_string(),
+                ty: "string".to_string(),
+                parameters: Vec::new(),
+                kind: SymbolKind::Variable,
+                uri: Url::parse("file:///workspace/source.tyr").unwrap(),
+                is_protected: false,
+            })
+            .collect::<Vec<_>>();
+        let name_order = Backend::indexed_export_name_order(&exports);
+
+        for prefix in ["Al", "Alpha", "alphabet", "missing"] {
+            let indexed = Backend::filter_indexed_exports_with_name_order(
+                &exports,
+                &name_order,
+                Some(prefix),
+            );
+            let linear = Backend::filter_indexed_exports(&exports, Some(prefix));
+            assert_eq!(
+                indexed
+                    .iter()
+                    .map(|export| &export.name)
+                    .collect::<Vec<_>>(),
+                linear.iter().map(|export| &export.name).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
@@ -2658,6 +2891,76 @@ mod tests {
             MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT * MAX_CACHED_OCCURRENCES_ENTRIES
                 <= MAX_CACHED_OCCURRENCES_WEIGHT
         );
+    }
+
+    #[test]
+    fn workspace_definition_cache_weight_estimate_counts_dependency_urls() {
+        let key = (
+            Url::parse("file:///workspace/module.tyr").unwrap(),
+            "exportedName".to_string(),
+        );
+        let dependencies = std::collections::HashSet::from([
+            Url::parse("file:///workspace/module.tyr").unwrap(),
+            Url::parse("file:///workspace/reexport.tyr").unwrap(),
+        ]);
+        let weight = estimated_workspace_definition_weight(&key, None, &dependencies);
+        assert!(weight > std::mem::size_of::<crate::WorkspaceDefinitionCacheEntry>());
+        assert!(weight <= MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT);
+        assert!(MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES > 0);
+    }
+
+    #[test]
+    fn configuration_cache_limits_weight_and_preserves_replacements() {
+        let path = Path::new("/workspace/tyrus.json");
+        let weight = estimated_config_cache_entry_weight(path, 128);
+        assert!(weight > 128);
+        assert!(weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT);
+        assert!(!config_cache_needs_clear(
+            32,
+            true,
+            MAX_CACHED_CONFIG_WEIGHT - weight,
+            weight
+        ));
+        assert!(config_cache_needs_clear(32, false, 0, weight));
+        assert!(config_cache_needs_clear(
+            1,
+            false,
+            MAX_CACHED_CONFIG_WEIGHT,
+            weight
+        ));
+    }
+
+    #[test]
+    fn project_root_cache_preserves_entries_when_replacing_a_uri_at_capacity() {
+        assert!(project_root_cache_needs_clear(
+            MAX_CACHED_PROJECT_ROOTS,
+            false
+        ));
+        assert!(!project_root_cache_needs_clear(
+            MAX_CACHED_PROJECT_ROOTS,
+            true
+        ));
+        assert!(!project_root_cache_needs_clear(
+            MAX_CACHED_PROJECT_ROOTS - 1,
+            false
+        ));
+    }
+
+    #[test]
+    fn occurrence_cache_invalidation_tracks_importers_in_the_changed_root() {
+        let defining_uri = Url::parse("file:///workspace/shared/module.tyr").unwrap();
+        let occurrence_uri = Url::parse("file:///workspace/app/src/main.tyr").unwrap();
+        let occurrences = vec![(occurrence_uri, vec![4..10])];
+        assert!(workspace_occurrence_cache_depends_on_root(
+            &defining_uri,
+            &occurrences,
+            Path::new("/workspace/app")
+        ));
+        assert!(!workspace_occurrence_cache_depends_on_root(
+            &defining_uri,
+            &occurrences,
+            Path::new("/workspace/other")
+        ));
     }
 
     #[tokio::test]

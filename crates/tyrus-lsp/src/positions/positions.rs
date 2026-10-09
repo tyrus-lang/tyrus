@@ -197,12 +197,31 @@ pub(super) fn cross_file_occurrences_in(
     cross_file_occurrences_with_analyses(files, &analyses, defining_uri, exported_name, rename)
 }
 
+#[cfg(test)]
 pub(super) fn cross_file_occurrences_with_analyses(
     files: &[(Url, String)],
     analyses: &tyrus_core::collections::HashMap<Url, Arc<DocumentAnalysis>>,
     defining_uri: &Url,
     exported_name: &str,
     rename: bool,
+) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+    cross_file_occurrences_with_resolved_aliases(
+        files,
+        analyses,
+        defining_uri,
+        exported_name,
+        rename,
+        &tyrus_core::collections::HashMap::default(),
+    )
+}
+
+pub(super) fn cross_file_occurrences_with_resolved_aliases(
+    files: &[(Url, String)],
+    analyses: &tyrus_core::collections::HashMap<Url, Arc<DocumentAnalysis>>,
+    defining_uri: &Url,
+    exported_name: &str,
+    rename: bool,
+    resolved_aliases: &tyrus_core::collections::HashMap<String, Url>,
 ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
     let mut result = Vec::new();
     for (file_uri, source) in files {
@@ -234,9 +253,15 @@ pub(super) fn cross_file_occurrences_with_analyses(
                 let Ok(document) = file_uri.to_file_path() else {
                     continue;
                 };
-                let resolves_here = resolve_import_path(&document, import_source)
-                    .and_then(|path| Url::from_file_path(path).ok())
-                    .is_some_and(|target| target == *defining_uri);
+                let resolves_here = if import_source.starts_with('#') {
+                    resolved_aliases
+                        .get(import_source)
+                        .is_some_and(|target| target == defining_uri)
+                } else {
+                    resolve_import_path(&document, import_source)
+                        .and_then(|path| Url::from_file_path(path).ok())
+                        .is_some_and(|target| target == *defining_uri)
+                };
                 if !resolves_here {
                     continue;
                 }
