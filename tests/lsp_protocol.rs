@@ -1324,6 +1324,59 @@ fn out_of_order_changes_do_not_replace_the_latest_document_snapshot() {
 }
 
 #[test]
+fn rapid_changes_publish_only_the_latest_diagnostic_snapshot() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let initial = "const initialValue: i32 = 0;\n";
+    fs::write(&source_path, initial).expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, initial);
+
+    for version in 2..=24 {
+        let text = if version == 24 {
+            "const latestValue: i32 = 42;\n"
+        } else if version % 2 == 0 {
+            "const staleValue: i32 = \"wrong type\";\n"
+        } else {
+            "const transientValue: i32 = 1;\n"
+        };
+        lsp.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": uri, "version": version},
+                "contentChanges": [{"text": text}],
+            }),
+        );
+    }
+
+    loop {
+        let message = lsp.receive();
+        if message["method"] == "textDocument/publishDiagnostics"
+            && message["params"]["uri"] == uri
+            && message["params"]["version"] == 24
+        {
+            assert_eq!(message["params"]["diagnostics"], json!([]));
+            break;
+        }
+    }
+
+    let hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": 6},
+        }),
+    );
+    let rendered = hover.to_string();
+    assert!(rendered.contains("latestValue"), "{hover}");
+    assert!(!rendered.contains("staleValue"), "{hover}");
+    assert!(!rendered.contains("transientValue"), "{hover}");
+    lsp.assert_no_publication_for(&uri, Duration::from_millis(100));
+}
+
+#[test]
 fn incremental_changes_apply_sequential_utf16_ranges() {
     let workspace = temp_workspace();
     let source_path = workspace.path().join("src/main.tyr");
