@@ -352,6 +352,46 @@ fn cancellable_lint_stops_without_publishing_partial_rule_results() {
 }
 
 #[test]
+fn cancellation_aware_rules_stop_before_scanning_cancelled_inputs() {
+    let source = "import { value } from \"./value\";\nlet item = null;\nprint(value!);\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    let program = analysis.program.as_ref().expect("program exists");
+    let config = LintConfig::default();
+    let context = crate::LintContext {
+        source,
+        file: None,
+        program,
+        tokens: &analysis.tokens,
+        analysis: &analysis,
+        config: &config,
+    };
+    let cancellation = std::sync::atomic::AtomicBool::new(true);
+
+    for rule in [
+        "no-null-literal",
+        "no-duplicate-imports",
+        "no-force-unwrap",
+        "no-unreachable-code",
+        "no-duplicate-case",
+        "no-shadow",
+        "prefer-const",
+        "prefer-nullish-coalescing",
+        "no-unnecessary-allocation",
+        "no-unnecessary-await",
+        "no-string-concat-in-loop",
+        "no-unsafe-finally",
+        "no-empty-catch",
+        "no-empty-block",
+        "use-caught-error",
+    ] {
+        assert!(
+            crate::rules::run_cancellable(rule, &context, Some(&cancellation)).is_empty(),
+            "cancelled rule {rule} must not return partial diagnostics"
+        );
+    }
+}
+
+#[test]
 fn project_lint_loads_configured_env_schema_before_reporting_compiler_diagnostics() {
     let root = std::env::temp_dir().join(format!("tyrus-lint-env-schema-{}", std::process::id()));
     let src = root.join("src");

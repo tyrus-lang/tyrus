@@ -15,6 +15,27 @@ pub fn run_cancellable(
         "no-unused-vars" => return no_unused_vars_cancellable(ctx, cancellation),
         "no-unused-imports" => return no_unused_imports_cancellable(ctx, cancellation),
         "no-unused-functions" => return no_unused_functions_cancellable(ctx, cancellation),
+        "no-null-literal" => return no_null_literal_cancellable(ctx, cancellation),
+        "no-duplicate-imports" => return no_duplicate_imports_cancellable(ctx, cancellation),
+        "no-force-unwrap" => return no_force_unwrap_cancellable(ctx, cancellation),
+        "no-unreachable-code" => return no_unreachable_code_cancellable(ctx, cancellation),
+        "no-duplicate-case" => return no_duplicate_case_cancellable(ctx, cancellation),
+        "no-shadow" => return no_shadow_cancellable(ctx, cancellation),
+        "prefer-const" => return prefer_const_cancellable(ctx, cancellation),
+        "prefer-nullish-coalescing" => {
+            return prefer_nullish_coalescing_cancellable(ctx, cancellation);
+        }
+        "no-unnecessary-allocation" => {
+            return no_unnecessary_allocation_cancellable(ctx, cancellation);
+        }
+        "no-unnecessary-await" => return no_unnecessary_await_cancellable(ctx, cancellation),
+        "no-string-concat-in-loop" => {
+            return no_string_concat_in_loop_cancellable(ctx, cancellation);
+        }
+        "no-unsafe-finally" => return no_unsafe_finally_cancellable(ctx, cancellation),
+        "no-empty-catch" => return no_empty_catch_cancellable(ctx, cancellation),
+        "no-empty-block" => return no_empty_block_cancellable(ctx, cancellation),
+        "use-caught-error" => return use_caught_error_cancellable(ctx, cancellation),
         _ => {}
     }
     match rule {
@@ -51,6 +72,10 @@ pub fn run_cancellable(
         "service-no-reply" => service_no_reply(ctx),
         _ => Vec::new(),
     }
+}
+
+fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
+    cancellation.is_some_and(|signal| signal.load(Ordering::Acquire))
 }
 
 fn db_no_extra_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
@@ -557,11 +582,15 @@ fn used_declarations_cancellable(
     (!cancellation.is_some_and(|signal| signal.load(Ordering::Acquire))).then_some(declarations)
 }
 
-fn reference_offsets_by_name(
+fn reference_offsets_by_name_with_cancellation(
     ctx: &LintContext,
-) -> tyrus_core::collections::HashMap<String, Vec<usize>> {
+    cancellation: Option<&AtomicBool>,
+) -> Option<tyrus_core::collections::HashMap<String, Vec<usize>>> {
     let mut offsets = tyrus_core::collections::HashMap::<String, Vec<usize>>::default();
-    for reference in &ctx.analysis.references {
+    for (index, reference) in ctx.analysis.references.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return None;
+        }
         offsets
             .entry(reference.name.clone())
             .or_default()
@@ -570,7 +599,7 @@ fn reference_offsets_by_name(
     for references in offsets.values_mut() {
         references.sort_unstable();
     }
-    offsets
+    (!cancellation_requested(cancellation)).then_some(offsets)
 }
 
 fn reference_exists_in_range(
@@ -843,22 +872,34 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
 }
 
 fn no_null_literal(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    ctx.tokens
-        .iter()
-        .filter(|token| matches!(token.token, Token::Null))
-        .map(|token| RuleDiagnostic {
-            range: token.range.clone(),
-            message: "`null` is not a value in tyrus".to_string(),
-            help: Some(
-                "use `T?` for nullable types and omit optional values instead".to_string(),
-            ),
-            note: Some(
-                "absence is represented by optional fields, optional parameters, and external boundaries"
-                    .to_string(),
-            ),
-            fix: None,
-        })
-        .collect()
+    no_null_literal_cancellable(ctx, None)
+}
+
+fn no_null_literal_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for (index, token) in ctx.tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
+        if matches!(token.token, Token::Null) {
+            diagnostics.push(RuleDiagnostic {
+                range: token.range.clone(),
+                message: "`null` is not a value in tyrus".to_string(),
+                help: Some(
+                    "use `T?` for nullable types and omit optional values instead".to_string(),
+                ),
+                note: Some(
+                    "absence is represented by optional fields, optional parameters, and external boundaries"
+                        .to_string(),
+                ),
+                fix: None,
+            });
+        }
+    }
+    diagnostics
 }
 
 fn for_each_value_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
@@ -1319,6 +1360,13 @@ fn is_service_file(ctx: &LintContext) -> bool {
 }
 
 fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_shadow_cancellable(ctx, None)
+}
+
+fn no_shadow_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let bindings: Vec<_> = ctx
         .analysis
         .symbols
@@ -1326,7 +1374,11 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .filter(|symbol| matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter))
         .collect();
     let mut diagnostics = Vec::new();
+    let mut comparisons = 0usize;
     for inner in &bindings {
+        if cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         let is_onfail_binding = ctx
             .source
             .get(inner.declaration.clone())
@@ -1334,14 +1386,24 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         if is_onfail_binding {
             continue;
         }
-        let outer = bindings.iter().find(|outer| {
-            outer.name == inner.name
-                && outer.declaration != inner.declaration
-                && outer.scope.start <= inner.scope.start
-                && inner.scope.end <= outer.scope.end
-                && (outer.scope.start < inner.scope.start || inner.scope.end < outer.scope.end)
-                && outer.declaration.start < inner.declaration.start
-        });
+        let mut outer = None;
+        for candidate in &bindings {
+            comparisons += 1;
+            if comparisons % 256 == 0 && cancellation_requested(cancellation) {
+                return Vec::new();
+            }
+            if candidate.name == inner.name
+                && candidate.declaration != inner.declaration
+                && candidate.scope.start <= inner.scope.start
+                && inner.scope.end <= candidate.scope.end
+                && (candidate.scope.start < inner.scope.start
+                    || inner.scope.end < candidate.scope.end)
+                && candidate.declaration.start < inner.declaration.start
+            {
+                outer = Some(candidate);
+                break;
+            }
+        }
         if let Some(outer) = outer {
             let (line, _) = crate::line_column(ctx.source, outer.declaration.start);
             diagnostics.push(RuleDiagnostic {
@@ -1357,15 +1419,32 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    prefer_const_cancellable(ctx, None)
+}
+
+fn prefer_const_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
+    if cancellation_requested(cancellation) {
+        return Vec::new();
+    }
     let mutated = collect_mutated_names(ctx.program);
+    if cancellation_requested(cancellation) {
+        return Vec::new();
+    }
     let deferred = deferred_var_names(ctx.program);
+    if cancellation_requested(cancellation) {
+        return Vec::new();
+    }
     let mut diagnostics = Vec::new();
-    for symbol in ctx
-        .analysis
-        .symbols
-        .iter()
-        .filter(|symbol| symbol.kind == SymbolKind::Variable && !symbol.exported)
-    {
+    for (index, symbol) in ctx.analysis.symbols.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
+        if symbol.kind != SymbolKind::Variable || symbol.exported {
+            continue;
+        }
         if deferred.contains(&symbol.name) {
             continue;
         }
@@ -1387,7 +1466,11 @@ fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             }),
         });
     }
-    diagnostics
+    if cancellation_requested(cancellation) {
+        Vec::new()
+    } else {
+        diagnostics
+    }
 }
 
 fn preceding_let_keyword(
@@ -1650,9 +1733,19 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
 }
 
 fn no_duplicate_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_duplicate_imports_cancellable(ctx, None)
+}
+
+fn no_duplicate_imports_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let mut seen: HashSet<String> = HashSet::default();
     let mut diagnostics = Vec::new();
     for (index, spanned) in ctx.tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(spanned.token, Token::From) {
             continue;
         }
@@ -1678,8 +1771,18 @@ fn no_duplicate_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_force_unwrap(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_force_unwrap_cancellable(ctx, None)
+}
+
+fn no_force_unwrap_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let mut diagnostics = Vec::new();
     for (index, spanned) in ctx.tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(spanned.token, Token::Bang) {
             continue;
         }
@@ -1709,9 +1812,19 @@ fn no_force_unwrap(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_unreachable_code_cancellable(ctx, None)
+}
+
+fn no_unreachable_code_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
     for (index, spanned) in tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(
             spanned.token,
             Token::Return | Token::Throw | Token::Break | Token::Continue
@@ -1722,6 +1835,9 @@ fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         let mut cursor = index + 1;
         let mut ended_with_semicolon = false;
         while let Some(token) = tokens.get(cursor) {
+            if cursor % 256 == 0 && cancellation_requested(cancellation) {
+                return Vec::new();
+            }
             match token.token {
                 Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
                 Token::RParen | Token::RBracket => depth -= 1,
@@ -1756,16 +1872,29 @@ fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_unsafe_finally(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_unsafe_finally_cancellable(ctx, None)
+}
+
+fn no_unsafe_finally_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
     for (index, spanned) in tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(spanned.token, Token::Finally) {
             continue;
         }
-        let Some((open, close)) = brace_block_after(tokens, index) else {
+        let Some((open, close)) = brace_block_after_cancellable(tokens, index, cancellation) else {
             continue;
         };
-        for token in &tokens[open + 1..close] {
+        for (offset, token) in tokens[open + 1..close].iter().enumerate() {
+            if offset % 256 == 0 && cancellation_requested(cancellation) {
+                return Vec::new();
+            }
             if matches!(
                 token.token,
                 Token::Return | Token::Throw | Token::Break | Token::Continue
@@ -1785,13 +1914,25 @@ fn no_unsafe_finally(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_empty_catch(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_empty_catch_cancellable(ctx, None)
+}
+
+fn no_empty_catch_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
     for (index, spanned) in tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(spanned.token, Token::Catch) {
             continue;
         }
-        let Some((open_index, close_index)) = brace_block_after(tokens, index) else {
+        let Some((open_index, close_index)) =
+            brace_block_after_cancellable(tokens, index, cancellation)
+        else {
             continue;
         };
         let open = tokens[open_index].range.end;
@@ -1816,9 +1957,19 @@ fn no_empty_catch(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_empty_block(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_empty_block_cancellable(ctx, None)
+}
+
+fn no_empty_block_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
     for (index, spanned) in tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(spanned.token, Token::LBrace) {
             continue;
         }
@@ -1830,7 +1981,13 @@ fn no_empty_block(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         }
         let previous = index.checked_sub(1).and_then(|prev| tokens.get(prev));
         let is_control_block = match previous.map(|token| &token.token) {
-            Some(Token::RParen) => !is_catch_block(tokens, index),
+            Some(Token::RParen) => {
+                let is_catch = is_catch_block_cancellable(tokens, index, cancellation);
+                if cancellation_requested(cancellation) {
+                    return Vec::new();
+                }
+                !is_catch
+            }
             Some(Token::Else | Token::Do) => true,
             _ => false,
         };
@@ -1857,13 +2014,22 @@ fn no_empty_block(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
-fn is_catch_block(tokens: &[SpannedToken], brace_index: usize) -> bool {
+fn is_catch_block_cancellable(
+    tokens: &[SpannedToken],
+    brace_index: usize,
+    cancellation: Option<&AtomicBool>,
+) -> bool {
     let mut cursor = match brace_index.checked_sub(1) {
         Some(cursor) => cursor,
         None => return false,
     };
     let mut depth = 0i32;
+    let mut visited = 0usize;
     loop {
+        visited += 1;
+        if visited % 256 == 0 && cancellation_requested(cancellation) {
+            return false;
+        }
         match tokens[cursor].token {
             Token::RParen => depth += 1,
             Token::LParen => {
@@ -1885,10 +2051,23 @@ fn is_catch_block(tokens: &[SpannedToken], brace_index: usize) -> bool {
 }
 
 fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    use_caught_error_cancellable(ctx, None)
+}
+
+fn use_caught_error_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
-    let reference_offsets = reference_offsets_by_name(ctx);
+    let Some(reference_offsets) = reference_offsets_by_name_with_cancellation(ctx, cancellation)
+    else {
+        return Vec::new();
+    };
     let mut diagnostics = Vec::new();
     for (index, spanned) in tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(spanned.token, Token::Catch) {
             continue;
         }
@@ -1904,28 +2083,40 @@ fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         if name.starts_with('_') {
             continue;
         }
-        let Some((open, close)) = brace_block_after(tokens, index) else {
+        let Some((open, close)) = brace_block_after_cancellable(tokens, index, cancellation) else {
             continue;
         };
         let body = tokens[open].range.end..tokens[close].range.start;
         let used = reference_exists_in_range(&reference_offsets, name, &body);
         if !used {
             let ignored_name = format!("_{name}");
-            let fix = ctx
-                .analysis
-                .symbols
-                .iter()
-                .find(|symbol| symbol.declaration == binding.range)
-                .filter(|binding_symbol| {
-                    !ctx.analysis.symbols.iter().any(|symbol| {
-                        symbol.name == ignored_name && symbol.scope == binding_symbol.scope
-                    })
-                })
-                .map(|_| LintFix {
-                    message: format!("Rename `{name}` to `{ignored_name}`"),
-                    range: binding.range.clone(),
-                    replacement: ignored_name,
-                });
+            let mut binding_scope = None;
+            for (symbol_index, symbol) in ctx.analysis.symbols.iter().enumerate() {
+                if symbol_index % 256 == 0 && cancellation_requested(cancellation) {
+                    return Vec::new();
+                }
+                if symbol.declaration == binding.range {
+                    binding_scope = Some(symbol.scope.clone());
+                    break;
+                }
+            }
+            let mut has_collision = false;
+            if let Some(scope) = &binding_scope {
+                for (symbol_index, symbol) in ctx.analysis.symbols.iter().enumerate() {
+                    if symbol_index % 256 == 0 && cancellation_requested(cancellation) {
+                        return Vec::new();
+                    }
+                    if symbol.name == ignored_name && &symbol.scope == scope {
+                        has_collision = true;
+                        break;
+                    }
+                }
+            }
+            let fix = binding_scope.filter(|_| !has_collision).map(|_| LintFix {
+                message: format!("Rename `{name}` to `{ignored_name}`"),
+                range: binding.range.clone(),
+                replacement: ignored_name,
+            });
             diagnostics.push(RuleDiagnostic {
                 range: binding.range.clone(),
                 message: format!("caught error `{name}` is never used"),
@@ -1941,12 +2132,24 @@ fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_duplicate_case(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_duplicate_case_cancellable(ctx, None)
+}
+
+fn no_duplicate_case_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
     for (index, spanned) in tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         match spanned.token {
             Token::Switch => {
-                if let Some((open, close)) = brace_block_after(tokens, index) {
+                if let Some((open, close)) =
+                    brace_block_after_cancellable(tokens, index, cancellation)
+                {
                     collect_duplicates(
                         ctx,
                         open,
@@ -1954,12 +2157,15 @@ fn no_duplicate_case(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                         Token::Case,
                         Token::Colon,
                         &mut diagnostics,
+                        cancellation,
                     );
                 }
             }
             Token::Match => {
-                if let Some((open, close)) = brace_block_after(tokens, index) {
-                    collect_match_duplicates(ctx, open, close, &mut diagnostics);
+                if let Some((open, close)) =
+                    brace_block_after_cancellable(tokens, index, cancellation)
+                {
+                    collect_match_duplicates(ctx, open, close, &mut diagnostics, cancellation);
                 }
             }
             _ => {}
@@ -1973,15 +2179,22 @@ fn collect_match_duplicates(
     open: usize,
     close: usize,
     diagnostics: &mut Vec<RuleDiagnostic>,
+    cancellation: Option<&AtomicBool>,
 ) {
     let tokens = ctx.tokens;
     let mut seen: HashSet<String> = HashSet::default();
     let mut index = open + 1;
     while index < close {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return;
+        }
         let start = index;
         let mut cursor = start;
         let mut depth = 1i32;
         while cursor < close {
+            if cursor % 256 == 0 && cancellation_requested(cancellation) {
+                return;
+            }
             match tokens[cursor].token {
                 Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
                 Token::RBrace | Token::RParen | Token::RBracket => depth -= 1,
@@ -2011,6 +2224,9 @@ fn collect_match_duplicates(
         ) {
             let mut body_depth = 0i32;
             while index < close {
+                if index % 256 == 0 && cancellation_requested(cancellation) {
+                    return;
+                }
                 match tokens[index].token {
                     Token::LBrace => body_depth += 1,
                     Token::RBrace => {
@@ -2026,6 +2242,9 @@ fn collect_match_duplicates(
             }
         } else {
             while index < close && !matches!(tokens[index].token, Token::Semicolon) {
+                if index % 256 == 0 && cancellation_requested(cancellation) {
+                    return;
+                }
                 index += 1;
             }
             index += usize::from(index < close);
@@ -2040,12 +2259,16 @@ fn collect_duplicates(
     marker: Token,
     terminator: Token,
     diagnostics: &mut Vec<RuleDiagnostic>,
+    cancellation: Option<&AtomicBool>,
 ) {
     let tokens = ctx.tokens;
     let mut seen: HashSet<String> = HashSet::default();
     let mut depth = 1i32;
     let mut index = open + 1;
     while index < close {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return;
+        }
         let token = &tokens[index].token;
         match token {
             Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
@@ -2055,6 +2278,9 @@ fn collect_duplicates(
                 let mut cursor = start;
                 let mut label_depth = depth;
                 while cursor < close {
+                    if cursor % 256 == 0 && cancellation_requested(cancellation) {
+                        return;
+                    }
                     match tokens[cursor].token {
                         Token::LBrace | Token::LParen | Token::LBracket => label_depth += 1,
                         Token::RBrace | Token::RParen | Token::RBracket => label_depth -= 1,
@@ -2090,9 +2316,19 @@ fn normalize(text: &str) -> String {
 }
 
 fn prefer_nullish_coalescing(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    prefer_nullish_coalescing_cancellable(ctx, None)
+}
+
+fn prefer_nullish_coalescing_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
     for index in 0..tokens.len() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         let Token::Ident(checked) = &tokens[index].token else {
             continue;
         };
@@ -2119,13 +2355,27 @@ fn prefer_nullish_coalescing(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             fix: None,
         });
     }
-    diagnostics
+    if cancellation_requested(cancellation) {
+        Vec::new()
+    } else {
+        diagnostics
+    }
 }
 
 fn no_unnecessary_allocation(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_unnecessary_allocation_cancellable(ctx, None)
+}
+
+fn no_unnecessary_allocation_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
     for index in 0..tokens.len() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if !matches!(tokens[index].token, Token::Dot) {
             continue;
         }
@@ -2150,12 +2400,26 @@ fn no_unnecessary_allocation(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             fix: None,
         });
     }
-    diagnostics
+    if cancellation_requested(cancellation) {
+        Vec::new()
+    } else {
+        diagnostics
+    }
 }
 
 fn no_unnecessary_await(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_unnecessary_await_cancellable(ctx, None)
+}
+
+fn no_unnecessary_await_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let mut awaits = Vec::new();
-    for item in &ctx.program.items {
+    for (item_index, item) in ctx.program.items.iter().enumerate() {
+        if item_index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         let Item::FnDecl {
             is_async: true,
             body,
@@ -2164,22 +2428,42 @@ fn no_unnecessary_await(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         else {
             continue;
         };
-        for statement in body {
+        for (statement_index, statement) in body.iter().enumerate() {
+            if statement_index % 256 == 0 && cancellation_requested(cancellation) {
+                return Vec::new();
+            }
             let StmtKind::Return(Some(value)) = statement.kind() else {
                 continue;
             };
             let ExprKind::Await(dependency) = value.kind() else {
                 continue;
             };
-            let Some(token) = ctx.tokens.iter().find(|token| {
-                matches!(token.token, Token::Await)
-                    && token.range.start >= value.span.start
-                    && token.range.end <= dependency.span.start
-            }) else {
+            let start = ctx
+                .tokens
+                .partition_point(|token| token.range.start < value.span.start);
+            let mut token = None;
+            for (offset, candidate) in ctx.tokens[start..].iter().enumerate() {
+                if offset % 256 == 0 && cancellation_requested(cancellation) {
+                    return Vec::new();
+                }
+                if candidate.range.start >= dependency.span.start {
+                    break;
+                }
+                if matches!(candidate.token, Token::Await)
+                    && candidate.range.end <= dependency.span.start
+                {
+                    token = Some(candidate);
+                    break;
+                }
+            }
+            let Some(token) = token else {
                 continue;
             };
             awaits.push(token.range.clone());
         }
+    }
+    if cancellation_requested(cancellation) {
+        return Vec::new();
     }
     awaits
         .into_iter()
@@ -2201,11 +2485,32 @@ fn no_unnecessary_await(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    no_string_concat_in_loop_cancellable(ctx, None)
+}
+
+fn no_string_concat_in_loop_cancellable(
+    ctx: &LintContext,
+    cancellation: Option<&AtomicBool>,
+) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
+    let mut string_bindings = HashSet::default();
+    for (index, symbol) in ctx.analysis.symbols.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
+        if matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter)
+            && symbol.semantic_type.as_ref() == Some(&Type::Str)
+        {
+            string_bindings.insert(symbol.name.clone());
+        }
+    }
     let mut loop_opens: HashSet<usize> = HashSet::default();
     for (index, spanned) in tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         if matches!(spanned.token, Token::For | Token::While | Token::Do) {
-            if let Some((open, _)) = brace_block_after(tokens, index) {
+            if let Some((open, _)) = brace_block_after_cancellable(tokens, index, cancellation) {
                 loop_opens.insert(open);
             }
         }
@@ -2214,6 +2519,9 @@ fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let mut diagnostics = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
     for (index, spanned) in tokens.iter().enumerate() {
+        if index % 256 == 0 && cancellation_requested(cancellation) {
+            return Vec::new();
+        }
         match spanned.token {
             Token::LBrace => stack.push(index),
             Token::RBrace => {
@@ -2229,7 +2537,7 @@ fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 let Token::Ident(name) = &target.token else {
                     continue;
                 };
-                if !is_string_binding(ctx, name) {
+                if !string_bindings.contains(name) {
                     continue;
                 }
                 diagnostics.push(RuleDiagnostic {
@@ -2245,22 +2553,25 @@ fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             _ => {}
         }
     }
-    diagnostics
+    if cancellation_requested(cancellation) {
+        Vec::new()
+    } else {
+        diagnostics
+    }
 }
 
-fn is_string_binding(ctx: &LintContext, name: &str) -> bool {
-    ctx.analysis.symbols.iter().any(|symbol| {
-        symbol.name == name
-            && matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter)
-            && symbol.semantic_type.as_ref() == Some(&Type::Str)
-    })
-}
-
-fn brace_block_after(tokens: &[SpannedToken], index: usize) -> Option<(usize, usize)> {
+fn brace_block_after_cancellable(
+    tokens: &[SpannedToken],
+    index: usize,
+    cancellation: Option<&AtomicBool>,
+) -> Option<(usize, usize)> {
     let mut cursor = index + 1;
     if matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::LParen)) {
         let mut depth = 0i32;
         while let Some(token) = tokens.get(cursor) {
+            if cursor % 256 == 0 && cancellation_requested(cancellation) {
+                return None;
+            }
             match token.token {
                 Token::LParen => depth += 1,
                 Token::RParen => {
@@ -2281,6 +2592,9 @@ fn brace_block_after(tokens: &[SpannedToken], index: usize) -> Option<(usize, us
     let open = cursor;
     let mut depth = 0i32;
     while let Some(token) = tokens.get(cursor) {
+        if cursor % 256 == 0 && cancellation_requested(cancellation) {
+            return None;
+        }
         match token.token {
             Token::LBrace => depth += 1,
             Token::RBrace => {
