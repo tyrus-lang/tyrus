@@ -106,6 +106,10 @@ impl super::Backend {
             Err(_) => None,
         };
         trace_lsp_stage("parsing", parsing_started);
+        trace_lsp_count(
+            "document_lexed_tokens",
+            parsed.as_ref().map_or(0, |(tokens, _)| tokens.len()),
+        );
         if !document_snapshot::analysis_snapshot_is_current(
             self,
             uri,

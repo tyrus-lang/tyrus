@@ -360,8 +360,15 @@ def main():
             print(f"{name}: first={first:.3f}ms p50={p50:.3f}ms p95={p95:.3f}ms n={len(samples)}")
             if name == "completion":
                 cold_completion_ms = first
-            if budgets is not None and p95 > budgets[name]:
-                raise RuntimeError(f"{name} p95 {p95:.3f}ms exceeded the {budgets[name]}ms budget")
+            budget_name = {
+                "definitionImported": "definition",
+                "referencesImported": "references",
+                "renameImported": "rename",
+            }.get(name, name)
+            if budgets is not None and p95 > budgets[budget_name]:
+                raise RuntimeError(
+                    f"{name} p95 {p95:.3f}ms exceeded the {budgets[budget_name]}ms budget"
+                )
         change_started = time.perf_counter()
         change_diagnostics_before = len(DIAGNOSTICS)
         send(process, {"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {

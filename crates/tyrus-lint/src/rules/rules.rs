@@ -44,7 +44,7 @@ pub fn run_cancellable(
         "use-caught-error" => return use_caught_error_cancellable(ctx, cancellation),
         _ => {}
     }
-    match rule {
+    let diagnostics = match rule {
         "api-no-verb-in-path" => api_no_verb_in_path(ctx),
         "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
         "controller-no-try-catch" => controller_no_try_catch(ctx),
@@ -77,6 +77,11 @@ pub fn run_cancellable(
         "route-no-business-logic" => route_no_business_logic(ctx),
         "service-no-reply" => service_no_reply(ctx),
         _ => Vec::new(),
+    };
+    if cancellation_requested(cancellation) {
+        Vec::new()
+    } else {
+        diagnostics
     }
 }
 
