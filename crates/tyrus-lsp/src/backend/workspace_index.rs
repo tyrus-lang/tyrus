@@ -17,9 +17,11 @@ impl Backend {
         let target_uri = Url::from_file_path(&target).ok()?;
         let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
         let key = (target_uri.clone(), imported.to_string());
-        let generation = self
-            .workspace_index_generation
-            .load(std::sync::atomic::Ordering::Acquire);
+        let root = self
+            .project_root_for(&target_uri)
+            .await
+            .or_else(|| target.parent().map(Path::to_path_buf))?;
+        let generation = self.workspace_index_generation_for(&root).await;
         if let Some((cached_generation, location)) =
             self.workspace_definitions_cache.read().await.get(&key)
             && *cached_generation == generation
@@ -30,11 +32,7 @@ impl Backend {
         let location = self
             .export_definition_at(target_uri, imported.to_string())
             .await;
-        if self
-            .workspace_index_generation
-            .load(std::sync::atomic::Ordering::Acquire)
-            != generation
-        {
+        if self.workspace_index_generation_for(&root).await != generation {
             return None;
         }
         let mut cache = self.workspace_definitions_cache.write().await;
@@ -203,9 +201,10 @@ impl Backend {
         rename: bool,
     ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
         let workspace_index_started = std::time::Instant::now();
-        let generation = self
-            .workspace_index_generation
-            .load(std::sync::atomic::Ordering::Acquire);
+        let Some(root) = self.project_root_for(defining_uri).await else {
+            return Vec::new();
+        };
+        let generation = self.workspace_index_generation_for(&root).await;
         let cache_key = (defining_uri.clone(), exported_name.to_string(), rename);
         if let Some(occurrences) = self
             .workspace_occurrences_cache
@@ -214,18 +213,11 @@ impl Backend {
             .get(&cache_key)
             .cloned()
         {
-            if self
-                .workspace_index_generation
-                .load(std::sync::atomic::Ordering::Acquire)
-                == generation
-            {
+            if self.workspace_index_generation_for(&root).await == generation {
                 trace_lsp_stage("workspace_occurrences_cache_hit", workspace_index_started);
                 return occurrences;
             }
         }
-        let Some(root) = self.project_root_for(defining_uri).await else {
-            return Vec::new();
-        };
         let paths = self.workspace_files(&root, generation).await;
         let documents = {
             let documents = self.documents.read().await;
@@ -274,11 +266,7 @@ impl Backend {
             });
         }
         while let Some(result) = pending.join_next().await {
-            if self
-                .workspace_index_generation
-                .load(std::sync::atomic::Ordering::Acquire)
-                != generation
-            {
+            if self.workspace_index_generation_for(&root).await != generation {
                 pending.abort_all();
                 return Vec::new();
             }
@@ -302,19 +290,11 @@ impl Backend {
             exported_name,
             rename,
         );
-        if self
-            .workspace_index_generation
-            .load(std::sync::atomic::Ordering::Acquire)
-            != generation
-        {
+        if self.workspace_index_generation_for(&root).await != generation {
             return Vec::new();
         }
         let mut cache = self.workspace_occurrences_cache.write().await;
-        if self
-            .workspace_index_generation
-            .load(std::sync::atomic::Ordering::Acquire)
-            != generation
-        {
+        if self.workspace_index_generation_for(&root).await != generation {
             return Vec::new();
         }
         let occurrence_weight = estimated_occurrences_weight(&occurrences);

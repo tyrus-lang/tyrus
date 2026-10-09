@@ -472,6 +472,8 @@ impl Backend {
             workspace_exports_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
             workspace_files_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
             workspace_index_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            workspace_root_generations: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_generation_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             workspace_index_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 WORKSPACE_INDEX_CONCURRENCY,
             )),
@@ -720,6 +722,44 @@ impl Backend {
         }
     }
 
+    pub(super) async fn invalidate_analysis_cache_for(&self, uris: &HashSet<Url>) {
+        let generation = self
+            .context_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        let mut cancellation = self.analysis_cancellation.write().await;
+        cancellation.retain(|uri, token| {
+            if uris.contains(uri) {
+                token.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        drop(cancellation);
+        let mut cancellation = self.diagnostic_cancellation.write().await;
+        cancellation.retain(|uri, token| {
+            if uris.contains(uri) {
+                token.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        drop(cancellation);
+        for (uri, document) in self.documents.write().await.iter_mut() {
+            if uris.contains(uri) {
+                document.analysis = None;
+            } else if let Some(analysis) = document.analysis.as_mut() {
+                analysis.context_generation = generation;
+            }
+        }
+        self.analysis_inflight
+            .write()
+            .await
+            .retain(|(uri, _, _, _), _| !uris.contains(uri));
+    }
+
     pub(super) async fn cancel_document_analysis(&self, uri: &Url) {
         if let Some(token) = self.analysis_cancellation.write().await.remove(uri) {
             token.cancel();
@@ -732,6 +772,7 @@ impl Backend {
     pub(super) async fn invalidate_workspace_index(&self) {
         self.workspace_index_generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.workspace_root_generations.write().await.clear();
         self.workspace_exports_cache.write().await.clear();
         self.workspace_definitions_cache.write().await.clear();
         self.workspace_files_cache.write().await.clear();
@@ -749,34 +790,31 @@ impl Backend {
         changed_root: &Path,
         inventory_changed: bool,
     ) {
-        let generation = self
-            .workspace_index_generation
+        let root_generation = self
+            .workspace_generation_counter
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
             + 1;
+        self.workspace_root_generations
+            .write()
+            .await
+            .insert(changed_root.to_path_buf(), root_generation);
         self.workspace_exports_cache
             .write()
             .await
-            .retain(|root, entry| {
-                if root == changed_root {
-                    false
-                } else {
-                    entry.generation = generation;
-                    true
-                }
-            });
-        self.workspace_definitions_cache.write().await.retain(
-            |(uri, _), (cached_generation, _)| {
+            .retain(|root, _| root != changed_root);
+        self.workspace_definitions_cache
+            .write()
+            .await
+            .retain(|(uri, _), _| {
                 if uri
                     .to_file_path()
                     .is_ok_and(|path| path.starts_with(changed_root))
                 {
                     false
                 } else {
-                    *cached_generation = generation;
                     true
                 }
-            },
-        );
+            });
         self.workspace_occurrences_cache
             .write()
             .await
@@ -784,14 +822,35 @@ impl Backend {
                 !uri.to_file_path()
                     .is_ok_and(|path| path.starts_with(changed_root))
             });
+        let generation = self.workspace_index_generation_for(changed_root).await;
         let mut files_cache = self.workspace_files_cache.write().await;
-        keep_workspace_files_cache_current(&mut files_cache, generation);
-        if inventory_changed {
-            files_cache.remove(changed_root);
-        }
+        update_workspace_files_cache_for_root(
+            &mut files_cache,
+            changed_root,
+            generation,
+            inventory_changed,
+        );
     }
 
-    pub(super) async fn workspace_files(&self, root: &Path, generation: u64) -> Vec<PathBuf> {
+    pub(super) async fn workspace_index_generation_for(&self, root: &Path) -> WorkspaceGeneration {
+        let global = self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let root = self
+            .workspace_root_generations
+            .read()
+            .await
+            .get(root)
+            .copied()
+            .unwrap_or_default();
+        WorkspaceGeneration { global, root }
+    }
+
+    pub(super) async fn workspace_files(
+        &self,
+        root: &Path,
+        generation: WorkspaceGeneration,
+    ) -> Vec<PathBuf> {
         let files_started = std::time::Instant::now();
         let cache_wait_started = std::time::Instant::now();
         let cache = self.workspace_files_cache.read().await;
@@ -841,12 +900,9 @@ impl Backend {
             })
             .await
             .unwrap_or_default();
+            let current_generation = self.workspace_index_generation_for(&root_path).await;
             let mut cache = self.workspace_files_cache.write().await;
-            if self
-                .workspace_index_generation
-                .load(std::sync::atomic::Ordering::Acquire)
-                == generation
-            {
+            if current_generation == generation {
                 if cache.len() >= MAX_CACHED_WORKSPACE_ROOTS && !cache.contains_key(&root_path) {
                     cache.clear();
                 }
@@ -954,15 +1010,49 @@ impl Backend {
 
     pub(super) async fn import_dependents(&self, changed: &[Url]) -> HashSet<Url> {
         let dependencies = self.import_dependencies.read().await;
-        changed
+        let mut pending = changed
             .iter()
             .filter_map(|uri| {
                 uri.to_file_path()
                     .ok()
                     .and_then(|path| normalized_file_uri(&path))
             })
-            .filter_map(|target| dependencies.get(&target))
-            .flat_map(|dependents| dependents.iter().cloned())
+            .collect::<std::collections::VecDeque<_>>();
+        let mut visited = HashSet::new();
+        let mut result = HashSet::new();
+        while let Some(target) = pending.pop_front() {
+            if !visited.insert(target.clone()) {
+                continue;
+            }
+            if let Some(dependents) = dependencies.get(&target) {
+                for dependent in dependents {
+                    if result.insert(dependent.clone()) {
+                        if let Ok(path) = dependent.to_file_path()
+                            && let Some(uri) = normalized_file_uri(&path)
+                        {
+                            pending.push_back(uri);
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    pub(super) async fn import_dependents_in_roots(
+        &self,
+        roots: &HashSet<PathBuf>,
+    ) -> HashSet<Url> {
+        let dependencies = self.import_dependencies.read().await;
+        dependencies
+            .iter()
+            .filter(|(target, _)| {
+                target
+                    .to_file_path()
+                    .ok()
+                    .is_some_and(|path| roots.iter().any(|root| path.starts_with(root)))
+            })
+            .flat_map(|(_, dependents)| dependents.iter().cloned())
             .collect()
     }
 
@@ -2380,11 +2470,15 @@ pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic)
                 .contains("declared but never assigned a value"))
 }
 
-fn keep_workspace_files_cache_current(
+fn update_workspace_files_cache_for_root(
     cache: &mut std::collections::HashMap<PathBuf, WorkspaceFilesCacheEntry>,
-    generation: u64,
+    changed_root: &Path,
+    generation: WorkspaceGeneration,
+    inventory_changed: bool,
 ) {
-    for entry in cache.values_mut() {
+    if inventory_changed {
+        cache.remove(changed_root);
+    } else if let Some(entry) = cache.get_mut(changed_root) {
         entry.generation = generation;
     }
 }
@@ -2425,9 +2519,10 @@ mod tests {
         MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT, WorkspaceFilesCacheEntry, acquire_cancellable_permit,
         automatic_data_call_signature, containing_workspace_root, estimated_occurrences_weight,
         insert_cached_analysis, insert_cached_workspace_analysis,
-        keep_workspace_files_cache_current, register_implicit_db_error_fields,
+        register_implicit_db_error_fields, update_workspace_files_cache_for_root,
         update_workspace_roots, workspace_export_is_visible,
     };
+    use crate::WorkspaceGeneration;
     use std::path::Path;
     use std::sync::Arc;
     use tower_lsp::lsp_types::Url;
@@ -2549,27 +2644,44 @@ mod tests {
             (
                 root.to_path_buf(),
                 WorkspaceFilesCacheEntry {
-                    generation: 4,
+                    generation: WorkspaceGeneration { global: 0, root: 4 },
                     files: vec![file.clone()],
                 },
             ),
             (
                 second_root.to_path_buf(),
                 WorkspaceFilesCacheEntry {
-                    generation: 4,
+                    generation: WorkspaceGeneration { global: 0, root: 4 },
                     files: vec![second_root.join("main.tyr")],
                 },
             ),
         ]);
 
-        keep_workspace_files_cache_current(&mut cache, 5);
+        update_workspace_files_cache_for_root(
+            &mut cache,
+            root,
+            WorkspaceGeneration { global: 0, root: 5 },
+            false,
+        );
 
         let entry = cache
             .get(root)
             .expect("content invalidation must retain the file inventory");
-        assert_eq!(entry.generation, 5);
+        assert_eq!(entry.generation, WorkspaceGeneration { global: 0, root: 5 });
         assert_eq!(entry.files, vec![file]);
-        assert_eq!(cache.get(second_root).unwrap().generation, 5);
+        assert_eq!(
+            cache.get(second_root).unwrap().generation,
+            WorkspaceGeneration { global: 0, root: 4 }
+        );
+
+        update_workspace_files_cache_for_root(
+            &mut cache,
+            root,
+            WorkspaceGeneration { global: 0, root: 6 },
+            true,
+        );
+        assert!(!cache.contains_key(root));
+        assert!(cache.contains_key(second_root));
     }
 
     #[test]

@@ -438,9 +438,7 @@ impl Backend {
         let Some(root) = workspace_root else {
             return (exports, Vec::new());
         };
-        let generation = self
-            .workspace_index_generation
-            .load(std::sync::atomic::Ordering::Acquire);
+        let generation = self.workspace_index_generation_for(&root).await;
         let exports_lock_wait_started = std::time::Instant::now();
         let exports_cache = self.workspace_exports_cache.read().await;
         trace_lsp_stage(
@@ -578,9 +576,7 @@ impl Backend {
             } else {
                 Vec::new()
             };
-            let returned_interfaces = if self
-                .workspace_index_generation
-                .load(std::sync::atomic::Ordering::Acquire)
+            let returned_interfaces = if self.workspace_index_generation_for(&root).await
                 == generation
             {
                 let mut cache = self.workspace_exports_cache.write().await;

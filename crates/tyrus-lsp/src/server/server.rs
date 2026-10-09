@@ -760,6 +760,17 @@ impl LanguageServer for Backend {
             }
         }
         let project_config_relevant = env_relevant;
+        let workspace_config_root = self.workspace_root.read().await.clone();
+        let global_context_changed = params.changes.iter().any(|change| {
+            change
+                .uri
+                .path()
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name == ".env" || name.starts_with(".env."))
+        }) || workspace_config_root
+            .as_ref()
+            .is_some_and(|root| project_config_roots.contains(root));
         let source_file_changed = changed_uris.iter().any(|uri| uri.path().ends_with(".tyr"));
         if env_relevant
             && params
@@ -805,8 +816,20 @@ impl LanguageServer for Backend {
                 .filter(|changed| document_uris.contains(changed))
                 .cloned(),
         );
-        if project_config_relevant {
+        if project_config_relevant && global_context_changed {
             affected_documents.extend(document_uris.iter().cloned());
+        }
+        if project_config_relevant && !global_context_changed {
+            affected_documents.extend(self.import_dependents_in_roots(&project_config_roots).await);
+            for document_uri in &document_uris {
+                if self
+                    .project_root_for(document_uri)
+                    .await
+                    .is_some_and(|root| project_config_roots.contains(&root))
+                {
+                    affected_documents.insert(document_uri.clone());
+                }
+            }
         }
         if lint_config_changed {
             for (uri, document) in self.documents.write().await.iter_mut() {
@@ -817,9 +840,15 @@ impl LanguageServer for Backend {
                 }
             }
         }
-        if project_config_relevant {
+        if project_config_relevant && global_context_changed {
             self.invalidate_analysis_cache().await;
-            self.workspace_analysis_cache.write().await.clear();
+        } else if project_config_relevant {
+            self.invalidate_analysis_cache_for(&affected_documents)
+                .await;
+            self.workspace_analysis_cache
+                .write()
+                .await
+                .retain(|uri, _| !affected_documents.contains(uri));
         } else if source_file_changed || schema_snapshot_changed {
             let mut invalidated_uris = affected_documents.clone();
             invalidated_uris.extend(changed_uris.iter().cloned());
@@ -842,7 +871,11 @@ impl LanguageServer for Backend {
                 .await
                 .retain(|uri, _| !changed_uris.contains(uri));
         }
-        if source_file_changed || lint_config_changed || schema_snapshot_changed {
+        if project_config_relevant
+            || source_file_changed
+            || lint_config_changed
+            || schema_snapshot_changed
+        {
             for uri in &affected_documents {
                 if let Some(document) = self.documents.write().await.get_mut(uri) {
                     document.published_diagnostics.clear();
@@ -852,8 +885,12 @@ impl LanguageServer for Backend {
                     .await;
             }
         }
-        if project_config_relevant {
+        if project_config_relevant && global_context_changed {
             self.invalidate_workspace_index().await;
+        } else if project_config_relevant {
+            for root in &project_config_roots {
+                self.invalidate_workspace_content_index(root, false).await;
+            }
         } else if source_file_changed {
             let mut changed_roots = std::collections::HashMap::new();
             for uri in &changed_uris {

@@ -169,15 +169,21 @@ struct IndexedExport {
 }
 
 struct WorkspaceExportCacheEntry {
-    generation: u64,
+    generation: WorkspaceGeneration,
     estimated_weight: usize,
     exports: Vec<IndexedExport>,
     interfaces: Vec<backend::ObjectInterfaceCandidate>,
 }
 
 struct WorkspaceFilesCacheEntry {
-    generation: u64,
+    generation: WorkspaceGeneration,
     files: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct WorkspaceGeneration {
+    global: u64,
+    root: u64,
 }
 
 #[derive(Clone)]
@@ -226,12 +232,15 @@ struct Backend {
     documents: Arc<RwLock<HashMap<Url, DocumentState>>>,
     workspace_analysis_cache: Arc<RwLock<HashMap<Url, (String, Arc<DocumentAnalysis>)>>>,
     import_dependencies: Arc<RwLock<HashMap<Url, HashSet<Url>>>>,
-    workspace_definitions_cache: Arc<RwLock<HashMap<(Url, String), (u64, Option<Location>)>>>,
+    workspace_definitions_cache:
+        Arc<RwLock<HashMap<(Url, String), (WorkspaceGeneration, Option<Location>)>>>,
     workspace_occurrences_cache:
         Arc<RwLock<HashMap<(Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>>>>,
     workspace_exports_cache: Arc<RwLock<HashMap<PathBuf, WorkspaceExportCacheEntry>>>,
     workspace_files_cache: Arc<RwLock<HashMap<PathBuf, WorkspaceFilesCacheEntry>>>,
     workspace_index_generation: Arc<AtomicU64>,
+    workspace_root_generations: Arc<RwLock<HashMap<PathBuf, u64>>>,
+    workspace_generation_counter: Arc<AtomicU64>,
     workspace_index_semaphore: Arc<tokio::sync::Semaphore>,
     workspace_scan_max_files: Arc<std::sync::atomic::AtomicUsize>,
     workspace_scan_max_depth: Arc<std::sync::atomic::AtomicUsize>,

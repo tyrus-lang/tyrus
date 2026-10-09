@@ -913,6 +913,65 @@ fn lint_config_changes_invalidate_only_documents_in_their_project() {
 }
 
 #[test]
+fn project_config_changes_invalidate_only_documents_in_their_project() {
+    let workspace = temp_workspace();
+    let mut documents = Vec::new();
+    for project in ["first", "second"] {
+        let project_root = workspace.path().join(project);
+        let source_directory = project_root.join("src");
+        fs::create_dir_all(&source_directory).expect("create project source directory");
+        fs::write(
+            project_root.join("tyrus.json"),
+            tyrus_core::project::project_config_json(project, None),
+        )
+        .expect("write project configuration");
+        let source_path = source_directory.join("main.tyr");
+        let source = "const main = (): void => { let value: i32 = 1; print(value); };\n";
+        fs::write(&source_path, source).expect("write source");
+        documents.push((project, project_root, source_path, source));
+    }
+
+    let mut lsp = LspProcess::start(workspace.path());
+    for (_, _, source_path, source) in &documents {
+        lsp.open(source_path, 1, source);
+    }
+    for (_, _, source_path, _) in &documents {
+        let uri = file_uri(source_path);
+        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "prefer-const");
+    }
+
+    let first_config = documents[0].1.join("tyrus.json");
+    fs::write(
+        &first_config,
+        tyrus_core::project::project_config_json("first-updated", None),
+    )
+    .expect("update the first project configuration");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": file_uri(&first_config), "type": 2}]}),
+    );
+
+    let first_uri = file_uri(&documents[0].2);
+    assert!(
+        lsp.wait_for_publication(&first_uri)
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let diagnostics = lsp.wait_for_publication(&first_uri);
+    assert!(
+        diagnostics
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "prefer-const"),
+        "{diagnostics}"
+    );
+    let second_uri = file_uri(&documents[1].2);
+    lsp.assert_no_publication_for(&second_uri, Duration::from_millis(250));
+}
+
+#[test]
 fn project_import_alias_changes_invalidate_cached_module_configuration() {
     let workspace = temp_workspace();
     let source_directory = workspace.path().join("src");
