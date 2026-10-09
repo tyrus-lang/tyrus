@@ -22,14 +22,13 @@ impl Backend {
             .await
             .or_else(|| target.parent().map(Path::to_path_buf))?;
         let generation = self.workspace_index_generation_for(&root).await;
-        if let Some((cached_generation, location)) =
-            self.workspace_definitions_cache.read().await.get(&key)
-            && *cached_generation == generation
+        if let Some(cached) = self.workspace_definitions_cache.read().await.get(&key)
+            && cached.generation == generation
         {
             trace_lsp_event("workspace_definition_cache_hit");
-            return location.clone();
+            return cached.location.clone();
         }
-        let location = self
+        let (location, dependencies) = self
             .export_definition_at(target_uri, imported.to_string())
             .await;
         if self.workspace_index_generation_for(&root).await != generation {
@@ -39,36 +38,66 @@ impl Backend {
         if cache.len() >= 512 {
             cache.clear();
         }
-        cache.insert(key, (generation, location.clone()));
+        cache.insert(
+            key,
+            WorkspaceDefinitionCacheEntry {
+                generation,
+                location: location.clone(),
+                dependencies,
+            },
+        );
         location
     }
 
-    async fn export_definition_at(&self, uri: Url, exported_name: String) -> Option<Location> {
+    async fn export_definition_at(
+        &self,
+        uri: Url,
+        exported_name: String,
+    ) -> (Option<Location>, HashSet<Url>) {
         let mut pending = std::collections::VecDeque::from([(uri, exported_name)]);
         let mut visited = HashSet::new();
+        let mut dependencies = HashSet::new();
         while let Some((uri, name)) = pending.pop_front() {
             if visited.len() >= 128 || !visited.insert((uri.clone(), name.clone())) {
                 continue;
             }
-            let source = self.source(&uri).await?;
+            dependencies.insert(uri.clone());
+            let Some(source) = self.source(&uri).await else {
+                continue;
+            };
             let analysis = self.workspace_analysis_for(&uri, &source).await;
-            let program = analysis.program.as_ref()?;
+            let Some(program) = analysis.program.as_ref() else {
+                continue;
+            };
             let mut wildcard_targets = Vec::new();
             for export in &program.exports {
                 match export {
                     tyrus_core::ast::ExportDecl::Named {
                         exported, local, ..
                     } if exported == &name => {
-                        let symbol = analysis
+                        let Some(symbol) = analysis
                             .symbols
                             .iter()
-                            .find(|candidate| candidate.name == *local)?;
+                            .find(|candidate| candidate.name == *local)
+                        else {
+                            continue;
+                        };
                         if symbol.kind == SymbolKind::Import {
-                            let import_source = symbol.import_source.as_deref()?;
-                            let path =
-                                resolve_import_path(&uri.to_file_path().ok()?, import_source)?;
+                            let Some(import_source) = symbol.import_source.as_deref() else {
+                                continue;
+                            };
+                            let Some(path) = uri
+                                .to_file_path()
+                                .ok()
+                                .and_then(|path| resolve_import_path(&path, import_source))
+                            else {
+                                continue;
+                            };
+                            let Ok(target_uri) = Url::from_file_path(path) else {
+                                continue;
+                            };
                             pending.push_front((
-                                Url::from_file_path(path).ok()?,
+                                target_uri,
                                 symbol
                                     .imported_name
                                     .as_deref()
@@ -76,10 +105,13 @@ impl Backend {
                                     .to_string(),
                             ));
                         } else {
-                            return Some(Location {
-                                uri: uri.clone(),
-                                range: byte_range_to_lsp(&source, symbol.declaration.clone()),
-                            });
+                            return (
+                                Some(Location {
+                                    uri: uri.clone(),
+                                    range: byte_range_to_lsp(&source, symbol.declaration.clone()),
+                                }),
+                                dependencies,
+                            );
                         }
                     }
                     tyrus_core::ast::ExportDecl::Re {
@@ -88,8 +120,14 @@ impl Backend {
                         source: import_source,
                         ..
                     } if exported == &name => {
-                        let path = resolve_import_path(&uri.to_file_path().ok()?, import_source)?;
-                        pending.push_front((Url::from_file_path(path).ok()?, imported.clone()));
+                        if let Some(target) = uri
+                            .to_file_path()
+                            .ok()
+                            .and_then(|path| resolve_import_path(&path, import_source))
+                            .and_then(|path| Url::from_file_path(path).ok())
+                        {
+                            pending.push_front((target, imported.clone()));
+                        }
                     }
                     tyrus_core::ast::ExportDecl::All {
                         source: import_source,
@@ -105,12 +143,17 @@ impl Backend {
                 .iter()
                 .find(|candidate| candidate.exported && candidate.name == name)
             {
-                return Some(Location {
-                    uri: uri.clone(),
-                    range: byte_range_to_lsp(&source, symbol.declaration.clone()),
-                });
+                return (
+                    Some(Location {
+                        uri: uri.clone(),
+                        range: byte_range_to_lsp(&source, symbol.declaration.clone()),
+                    }),
+                    dependencies,
+                );
             }
-            let path = uri.to_file_path().ok()?;
+            let Ok(path) = uri.to_file_path() else {
+                continue;
+            };
             for import_source in wildcard_targets.into_iter().rev() {
                 if let Some(target) = resolve_import_path(&path, import_source)
                     .and_then(|target| Url::from_file_path(target).ok())
@@ -119,7 +162,7 @@ impl Backend {
                 }
             }
         }
-        None
+        (None, dependencies)
     }
 
     pub(super) async fn project_root_for(&self, uri: &Url) -> Option<PathBuf> {

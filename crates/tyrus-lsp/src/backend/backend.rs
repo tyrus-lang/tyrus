@@ -20,6 +20,7 @@ pub(super) const MAX_CACHED_OCCURRENCES_WEIGHT: usize = 32 * 1024 * 1024;
 pub(super) const MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT: usize = 64 * 1024;
 pub(super) const MAX_CACHED_OCCURRENCES_ENTRIES: usize = 512;
 pub(super) const MAX_CACHED_WORKSPACE_ROOTS: usize = 8;
+const WORKSPACE_PROGRESS_MIN_FILES: usize = 256;
 pub(super) const MAX_CACHED_WORKSPACE_FILE_PATHS: usize = 100_000;
 pub(super) const MAX_CACHED_WORKSPACE_EXPORT_WEIGHT: usize = 64 * 1024 * 1024;
 pub(super) const MAX_CACHED_WORKSPACE_EXPORTS_WEIGHT: usize = 128 * 1024 * 1024;
@@ -790,14 +791,27 @@ impl Backend {
         changed_root: &Path,
         inventory_changed: bool,
     ) {
+        let mut root_generations = self.workspace_root_generations.write().await;
+        let reset_all = root_generations.len() >= MAX_CACHED_WORKSPACE_ROOTS
+            && !root_generations.contains_key(changed_root);
+        if reset_all {
+            root_generations.clear();
+            self.workspace_index_generation
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
         let root_generation = self
             .workspace_generation_counter
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
             + 1;
-        self.workspace_root_generations
-            .write()
-            .await
-            .insert(changed_root.to_path_buf(), root_generation);
+        root_generations.insert(changed_root.to_path_buf(), root_generation);
+        drop(root_generations);
+        if reset_all {
+            self.workspace_exports_cache.write().await.clear();
+            self.workspace_definitions_cache.write().await.clear();
+            self.workspace_occurrences_cache.write().await.clear();
+            self.workspace_files_cache.write().await.clear();
+            return;
+        }
         self.workspace_exports_cache
             .write()
             .await
@@ -805,15 +819,14 @@ impl Backend {
         self.workspace_definitions_cache
             .write()
             .await
-            .retain(|(uri, _), _| {
-                if uri
-                    .to_file_path()
+            .retain(|(uri, _), entry| {
+                !uri.to_file_path()
                     .is_ok_and(|path| path.starts_with(changed_root))
-                {
-                    false
-                } else {
-                    true
-                }
+                    && !entry.dependencies.iter().any(|dependency| {
+                        dependency
+                            .to_file_path()
+                            .is_ok_and(|path| path.starts_with(changed_root))
+                    })
             });
         self.workspace_occurrences_cache
             .write()
@@ -844,6 +857,40 @@ impl Backend {
             .copied()
             .unwrap_or_default();
         WorkspaceGeneration { global, root }
+    }
+
+    pub(super) async fn begin_workspace_index_progress(
+        &self,
+        token: Option<ProgressToken>,
+        file_count: usize,
+    ) -> Option<ProgressToken> {
+        let token = token.filter(|_| file_count >= WORKSPACE_PROGRESS_MIN_FILES)?;
+        self.client
+            .send_notification::<notification::Progress>(ProgressParams {
+                token: token.clone(),
+                value: ProgressParamsValue::WorkDone(WorkDoneProgress::Begin(
+                    WorkDoneProgressBegin {
+                        title: "Indexing Tyrus workspace".to_string(),
+                        cancellable: Some(false),
+                        message: Some(format!("Analyzing {file_count} files")),
+                        percentage: None,
+                    },
+                )),
+            })
+            .await;
+        Some(token)
+    }
+
+    pub(super) async fn end_workspace_index_progress(&self, token: Option<ProgressToken>) {
+        let Some(token) = token else { return };
+        self.client
+            .send_notification::<notification::Progress>(ProgressParams {
+                token,
+                value: ProgressParamsValue::WorkDone(WorkDoneProgress::End(WorkDoneProgressEnd {
+                    message: Some("Workspace index ready".to_string()),
+                })),
+            })
+            .await;
     }
 
     pub(super) async fn workspace_files(
@@ -982,29 +1029,23 @@ impl Backend {
         });
     }
 
-    pub(super) async fn update_import_dependencies(
+    pub(super) async fn replace_import_dependency_graph(
         &self,
-        importer: &Url,
-        analysis: &DocumentAnalysis,
+        updates: HashMap<Url, HashSet<Url>>,
     ) {
-        let Ok(importer_path) = importer.to_file_path() else {
-            return;
-        };
-        let targets = analysis
-            .symbols
-            .iter()
-            .filter(|symbol| symbol.kind == SymbolKind::Import)
-            .filter_map(|symbol| symbol.import_source.as_deref())
-            .filter_map(|source| resolve_import_path(&importer_path, source))
-            .filter_map(|path| normalized_file_uri(&path))
-            .collect::<HashSet<_>>();
-        self.remove_import_dependencies(importer).await;
         let mut dependencies = self.import_dependencies.write().await;
-        for target in targets {
-            dependencies
-                .entry(target)
-                .or_default()
-                .insert(importer.clone());
+        let importers = updates.keys().cloned().collect::<HashSet<_>>();
+        dependencies.retain(|_, dependents| {
+            dependents.retain(|importer| !importers.contains(importer));
+            !dependents.is_empty()
+        });
+        for (importer, targets) in updates {
+            for target in targets {
+                dependencies
+                    .entry(target)
+                    .or_default()
+                    .insert(importer.clone());
+            }
         }
     }
 
@@ -1129,6 +1170,11 @@ impl Backend {
                     running.remove(uri);
                 }
                 drop(running);
+                if cancellation.is_cancelled() {
+                    cancellation_on_drop.disarm();
+                    trace_lsp_event("analysis_cancelled_before_cache");
+                    return Arc::new(DocumentAnalysis::default());
+                }
                 trace_lsp_stage("semantic_analysis", analysis_started);
                 let analysis = Arc::new(analysis);
                 if self.document_matches(uri, source, version).await
@@ -1137,7 +1183,6 @@ impl Backend {
                         .load(std::sync::atomic::Ordering::Acquire)
                         == context_generation
                 {
-                    self.update_import_dependencies(uri, &analysis).await;
                     let mut cache = self.documents.write().await;
                     if self
                         .context_generation

@@ -70,6 +70,48 @@ pub(crate) fn trace_lsp_span(stage: &'static str) -> Option<LspTraceSpan> {
     })
 }
 
+struct TracedLspService<S> {
+    inner: S,
+}
+
+impl<S> tower::Service<tower_lsp::jsonrpc::Request> for TracedLspService<S>
+where
+    S: tower::Service<
+            tower_lsp::jsonrpc::Request,
+            Response = Option<tower_lsp::jsonrpc::Response>,
+            Error = tower_lsp::ExitedError,
+        > + Send
+        + 'static,
+    S::Future: Send + 'static,
+{
+    type Response = Option<tower_lsp::jsonrpc::Response>;
+    type Error = tower_lsp::ExitedError;
+    type Future = std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = std::result::Result<Self::Response, Self::Error>>
+                + Send
+                + 'static,
+        >,
+    >;
+
+    fn poll_ready(
+        &mut self,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::result::Result<(), Self::Error>> {
+        self.inner.poll_ready(context)
+    }
+
+    fn call(&mut self, request: tower_lsp::jsonrpc::Request) -> Self::Future {
+        let started = std::time::Instant::now();
+        let future = self.inner.call(request);
+        Box::pin(async move {
+            let result = future.await;
+            trace_lsp_stage("request_dispatch_and_response_conversion", started);
+            result
+        })
+    }
+}
+
 #[path = "backend/backend.rs"]
 mod backend;
 #[path = "completion/completion.rs"]
@@ -180,6 +222,12 @@ struct WorkspaceFilesCacheEntry {
     files: Vec<PathBuf>,
 }
 
+struct WorkspaceDefinitionCacheEntry {
+    generation: WorkspaceGeneration,
+    location: Option<Location>,
+    dependencies: HashSet<Url>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct WorkspaceGeneration {
     global: u64,
@@ -232,8 +280,7 @@ struct Backend {
     documents: Arc<RwLock<HashMap<Url, DocumentState>>>,
     workspace_analysis_cache: Arc<RwLock<HashMap<Url, (String, Arc<DocumentAnalysis>)>>>,
     import_dependencies: Arc<RwLock<HashMap<Url, HashSet<Url>>>>,
-    workspace_definitions_cache:
-        Arc<RwLock<HashMap<(Url, String), (WorkspaceGeneration, Option<Location>)>>>,
+    workspace_definitions_cache: Arc<RwLock<HashMap<(Url, String), WorkspaceDefinitionCacheEntry>>>,
     workspace_occurrences_cache:
         Arc<RwLock<HashMap<(Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>>>>,
     workspace_exports_cache: Arc<RwLock<HashMap<PathBuf, WorkspaceExportCacheEntry>>>,
@@ -358,6 +405,7 @@ pub fn run() {
         let stdin = tokio::io::stdin();
         let stdout = tokio::io::stdout();
         let (service, socket) = LspService::new(Backend::new);
+        let service = TracedLspService { inner: service };
         Server::new(stdin, stdout, socket).serve(service).await;
     });
 }

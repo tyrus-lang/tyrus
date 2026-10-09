@@ -109,11 +109,21 @@ impl LanguageServer for Backend {
                         "(".to_string(),
                         "\"".to_string(),
                     ]),
+                    work_done_progress_options: WorkDoneProgressOptions {
+                        work_done_progress: Some(true),
+                    },
                     ..CompletionOptions::default()
                 }),
                 inlay_hint_provider: Some(OneOf::Left(true)),
                 document_formatting_provider: format_enable.then_some(OneOf::Left(true)),
-                code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                code_action_provider: Some(CodeActionProviderCapability::Options(
+                    CodeActionOptions {
+                        work_done_progress_options: WorkDoneProgressOptions {
+                            work_done_progress: Some(true),
+                        },
+                        ..CodeActionOptions::default()
+                    },
+                )),
                 execute_command_provider: Some(ExecuteCommandOptions {
                     commands: vec!["tyrus.db.explainSql".to_string()],
                     work_done_progress_options: WorkDoneProgressOptions::default(),
@@ -852,7 +862,7 @@ impl LanguageServer for Backend {
         } else if source_file_changed || schema_snapshot_changed {
             let mut invalidated_uris = affected_documents.clone();
             invalidated_uris.extend(changed_uris.iter().cloned());
-            if schema_snapshot_changed {
+            if schema_snapshot_changed || source_file_changed {
                 for uri in &affected_documents {
                     self.cancel_document_analysis(uri).await;
                 }
@@ -1441,6 +1451,7 @@ impl LanguageServer for Backend {
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let _trace = trace_lsp_span("provider_completion");
+        let work_done_token = params.work_done_progress_params.work_done_token.clone();
         let uri = params.text_document_position.text_document.uri;
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
@@ -1661,7 +1672,11 @@ impl LanguageServer for Backend {
         let auto_import_items_started = std::time::Instant::now();
         let auto_import_prefix_text = auto_import_prefix.as_deref();
         let exports = self
-            .exported_symbols(current_path.as_deref(), auto_import_prefix_text)
+            .exported_symbols(
+                current_path.as_deref(),
+                auto_import_prefix_text,
+                work_done_token,
+            )
             .await;
         trace_lsp_count("completion_auto_import_candidates", exports.len());
         for export in exports {
@@ -1872,6 +1887,7 @@ impl LanguageServer for Backend {
 
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
         let _trace = trace_lsp_span("provider_code_lens");
+        let work_done_token = params.work_done_progress_params.work_done_token.clone();
         let uri = params.text_document.uri;
         if !is_tyrus_uri(&uri) {
             return Ok(Some(Vec::new()));
@@ -1895,7 +1911,8 @@ impl LanguageServer for Backend {
         };
         let exports = if quick_fixes_need_workspace_exports(&diagnostics) {
             let _trace = trace_lsp_span("quick_fix_workspace_exports");
-            self.exported_symbols(Some(&current_path), None).await
+            self.exported_symbols(Some(&current_path), None, work_done_token.clone())
+                .await
         } else {
             Vec::new()
         };
@@ -1934,6 +1951,7 @@ impl LanguageServer for Backend {
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let _trace = trace_lsp_span("provider_code_action");
+        let work_done_token = params.work_done_progress_params.work_done_token.clone();
         let uri = params.text_document.uri;
         if self.is_env_document(&uri).await {
             let Some(source) = self.source(&uri).await else {
@@ -1980,7 +1998,8 @@ impl LanguageServer for Backend {
         };
         let exports = if quick_fixes_need_workspace_exports(&diagnostics) {
             let _trace = trace_lsp_span("quick_fix_workspace_exports");
-            self.exported_symbols(Some(&current_path), None).await
+            self.exported_symbols(Some(&current_path), None, work_done_token)
+                .await
         } else {
             Vec::new()
         };

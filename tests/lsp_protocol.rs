@@ -413,6 +413,10 @@ fn custom_database_schema_watcher_reanalyzes_open_documents_on_change() {
     let trace = lsp.drain_trace().join("\n");
     assert!(trace.contains("stage=database_schema_cache"), "{trace}");
     assert!(trace.contains("event=analysis_computation"), "{trace}");
+    assert!(
+        trace.contains("stage=request_dispatch_and_response_conversion"),
+        "{trace}"
+    );
 
     lsp.drain_trace();
     fs::remove_file(&schema_path).expect("remove schema snapshot");
@@ -1206,6 +1210,43 @@ fn watched_module_changes_reanalyze_open_importers() {
             .iter()
             .any(|diagnostic| diagnostic["code"] == "E0583")
     );
+}
+
+#[test]
+fn watched_module_changes_reanalyze_transitive_importers() {
+    let workspace = temp_workspace();
+    let source_directory = workspace.path().join("src");
+    let source_path = source_directory.join("main.tyr");
+    let barrel_path = source_directory.join("barrel.tyr");
+    let target_path = source_directory.join("value.tyr");
+    let source = "import { answer } from \"./barrel\";\nconst main = (): void => {\n    print(answer);\n};\n";
+    fs::write(&source_path, source).expect("write importing source");
+    fs::write(&barrel_path, "export { answer } from \"./value\";\n")
+        .expect("write re-export module");
+    fs::write(&target_path, "export const answer: i32 = 1;\n").expect("write target module");
+
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    let source_uri = file_uri(&source_path);
+    let target_uri = file_uri(&target_path);
+    lsp.open(&source_path, 1, source);
+    lsp.wait_for_publications(&source_uri, 2);
+
+    fs::write(&target_path, "export const answer: string = \"updated\";\n")
+        .expect("update target module");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": target_uri, "type": 2}]}),
+    );
+    lsp.wait_for_publications(&source_uri, 1);
+
+    let hover = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": source_uri},
+            "position": {"line": 2, "character": 11},
+        }),
+    );
+    assert!(hover.to_string().contains("string"), "{hover}");
 }
 
 #[test]

@@ -141,6 +141,7 @@ impl super::Backend {
             }
         };
         let import_resolution_started = std::time::Instant::now();
+        let mut dependency_updates = HashMap::default();
         let (
             mut import_types,
             mut import_interfaces,
@@ -153,9 +154,20 @@ impl super::Backend {
             import_targets,
             reachable_interfaces,
         ) = self
-            .add_import_diagnostics(uri, source, db_backend.as_ref(), &mut analysis, 0)
+            .add_import_diagnostics(
+                uri,
+                source,
+                db_backend.as_ref(),
+                &mut analysis,
+                0,
+                &mut dependency_updates,
+                &cancellation,
+            )
             .await;
         trace_lsp_stage("import_resolution", import_resolution_started);
+        if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+            return (DocumentAnalysis::default(), HashMap::default());
+        }
         if !document_snapshot::analysis_snapshot_is_current(
             self,
             uri,
@@ -286,6 +298,19 @@ impl super::Backend {
         analysis.diagnostics.extend(import_diagnostics);
         self.add_object_interface_match_hints(uri, source, &mut analysis)
             .await;
+        if !cancellation.load(std::sync::atomic::Ordering::Acquire)
+            && document_snapshot::analysis_snapshot_is_current(
+                self,
+                uri,
+                source,
+                version,
+                context_generation,
+            )
+            .await
+        {
+            self.replace_import_dependency_graph(dependency_updates)
+                .await;
+        }
         (analysis, import_behaviors)
     }
 }

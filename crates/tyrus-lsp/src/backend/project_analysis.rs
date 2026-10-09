@@ -11,6 +11,8 @@ impl Backend {
         db_backend: Option<&tyrus_core::db::DatabaseBackend>,
         analysis: &mut DocumentAnalysis,
         import_depth: usize,
+        dependency_updates: &mut HashMap<Url, HashSet<Url>>,
+        cancellation: &std::sync::atomic::AtomicBool,
     ) -> (
         HashMap<String, Type>,
         HashMap<String, Vec<Field>>,
@@ -23,6 +25,7 @@ impl Backend {
         HashMap<String, String>,
         HashMap<String, Vec<Field>>,
     ) {
+        dependency_updates.entry(uri.clone()).or_default();
         let mut reachable_interfaces = HashMap::default();
         let mut import_types = HashMap::default();
         let mut import_interfaces = HashMap::default();
@@ -52,6 +55,9 @@ impl Backend {
             .iter()
             .filter(|symbol| symbol.kind == SymbolKind::Import)
         {
+            if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
             let Some(source) = import.import_source.as_deref() else {
                 continue;
             };
@@ -208,6 +214,10 @@ impl Backend {
             let Ok(target_uri) = Url::from_file_path(&target) else {
                 continue;
             };
+            dependency_updates
+                .entry(uri.clone())
+                .or_default()
+                .insert(target_uri.clone());
             let Some(target_source) = self.source(&target_uri).await else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
                     code: "E0583".to_string(),
@@ -259,6 +269,8 @@ impl Backend {
                     db_backend,
                     &mut dependency_analysis,
                     import_depth + 1,
+                    dependency_updates,
+                    cancellation,
                 ))
                 .await;
                 transitive_interfaces.extend(dependency_interfaces.clone());
@@ -414,8 +426,11 @@ impl Backend {
         &self,
         for_file: Option<&Path>,
         prefix: Option<&str>,
+        progress_token: Option<ProgressToken>,
     ) -> Vec<IndexedExport> {
-        self.exported_symbols_inner(for_file, prefix, false).await.0
+        self.exported_symbols_inner(for_file, prefix, false, progress_token)
+            .await
+            .0
     }
 
     async fn exported_symbols_inner(
@@ -423,6 +438,7 @@ impl Backend {
         for_file: Option<&Path>,
         prefix: Option<&str>,
         include_interfaces: bool,
+        progress_token: Option<ProgressToken>,
     ) -> (Vec<IndexedExport>, Vec<ObjectInterfaceCandidate>) {
         let index_started = std::time::Instant::now();
         let mut exports = Self::filter_indexed_exports(&native_exports(), prefix);
@@ -467,6 +483,9 @@ impl Backend {
             cached
         } else {
             let files = self.workspace_files(&root, generation).await;
+            let progress = self
+                .begin_workspace_index_progress(progress_token, files.len())
+                .await;
             let analysis_lock_wait_started = std::time::Instant::now();
             let analyses_cache = self.workspace_analysis_cache.read().await;
             trace_lsp_stage(
@@ -492,6 +511,7 @@ impl Backend {
                 .acquire_owned()
                 .await
             else {
+                self.end_workspace_index_progress(progress).await;
                 return (exports, Vec::new());
             };
             let documents = {
@@ -576,6 +596,7 @@ impl Backend {
             } else {
                 Vec::new()
             };
+            self.end_workspace_index_progress(progress).await;
             let returned_interfaces = if self.workspace_index_generation_for(&root).await
                 == generation
             {
@@ -684,7 +705,7 @@ impl Backend {
         let Some(path) = current_uri.to_file_path().ok() else {
             return Vec::new();
         };
-        self.exported_symbols_inner(Some(&path), None, true)
+        self.exported_symbols_inner(Some(&path), None, true, None)
             .await
             .1
             .into_iter()
