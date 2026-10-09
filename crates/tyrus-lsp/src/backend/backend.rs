@@ -16,7 +16,19 @@ mod document_snapshot;
 const MAX_CACHED_ANALYSES: usize = 256;
 const MAX_CACHED_ANALYSIS_WEIGHT: usize = 128 * 1024 * 1024;
 const MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT: usize = 64 * 1024 * 1024;
+const MAX_CACHED_OCCURRENCES_WEIGHT: usize = 32 * 1024 * 1024;
+const MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT: usize = 64 * 1024;
 const WORKSPACE_INDEX_CONCURRENCY: usize = 2;
+
+fn estimated_occurrences_weight(occurrences: &[(Url, Vec<std::ops::Range<usize>>)]) -> usize {
+    occurrences.iter().fold(0usize, |total, (uri, ranges)| {
+        total.saturating_add(uri.as_str().len()).saturating_add(
+            ranges
+                .len()
+                .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
+        )
+    })
+}
 
 pub(super) async fn acquire_cancellable_permit(
     semaphore: Arc<tokio::sync::Semaphore>,
@@ -410,6 +422,9 @@ impl Backend {
             analysis_cancellation: Arc::new(RwLock::new(std::collections::HashMap::new())),
             diagnostic_cancellation: Arc::new(RwLock::new(std::collections::HashMap::new())),
             pending_diagnostics: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            diagnostic_task_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                MAX_PENDING_DIAGNOSTIC_TASKS,
+            )),
             context_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             analysis_semaphore: Arc::new(tokio::sync::Semaphore::new(ANALYSIS_WORKER_LIMIT)),
             background_analysis_semaphore: Arc::new(tokio::sync::Semaphore::new(
@@ -2292,6 +2307,7 @@ impl Backend {
         document_uri: &Url,
         symbol: &Symbol,
         source: &str,
+        current_program: Option<&tyrus_core::ast::Program>,
     ) -> Option<String> {
         if symbol.kind == SymbolKind::Import {
             let module = symbol.import_source.as_deref()?;
@@ -2337,16 +2353,18 @@ impl Backend {
                     None,
                 )
             };
-        let behavior = if let Some(analysis) = target_analysis {
-            analysis.program.as_ref().and_then(|program| {
-                program.items.iter().find_map(|item| match item {
-                    tyrus_core::ast::Item::BehaviorInterfaceDecl {
-                        name: item_name, ..
-                    } if item_name == name => {
-                        tyrus_core::module_loader::behavior_interface_info(item, &program.items)
-                    }
-                    _ => None,
-                })
+        let behavior_program = target_analysis
+            .as_ref()
+            .and_then(|analysis| analysis.program.as_ref())
+            .or(current_program);
+        let behavior = if let Some(program) = behavior_program {
+            program.items.iter().find_map(|item| match item {
+                tyrus_core::ast::Item::BehaviorInterfaceDecl {
+                    name: item_name, ..
+                } if item_name == name => {
+                    tyrus_core::module_loader::behavior_interface_info(item, &program.items)
+                }
+                _ => None,
             })
         } else {
             Parser::from_source(&target_source)
@@ -2701,10 +2719,18 @@ impl Backend {
         {
             return Vec::new();
         }
+        let occurrence_weight = estimated_occurrences_weight(&occurrences);
+        let cached_weight = cache.values().fold(0usize, |total, value| {
+            total.saturating_add(estimated_occurrences_weight(value))
+        });
         if cache.len() >= 512 {
             cache.clear();
         }
-        cache.insert(cache_key, occurrences.clone());
+        if occurrence_weight <= MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT
+            && cached_weight.saturating_add(occurrence_weight) <= MAX_CACHED_OCCURRENCES_WEIGHT
+        {
+            cache.insert(cache_key, occurrences.clone());
+        }
         trace_lsp_stage("workspace_occurrences_index", workspace_index_started);
         occurrences
     }
@@ -2859,6 +2885,20 @@ impl Backend {
                 parameters: parameter_names(target),
                 detail: Some(target.ty.clone()),
             })
+    }
+
+    pub(super) async fn acquire_diagnostic_task_permit(
+        &self,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let started = std::time::Instant::now();
+        let permit = self
+            .diagnostic_task_semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .ok();
+        trace_lsp_stage("diagnostic_queue_wait", started);
+        permit
     }
 }
 
@@ -3340,9 +3380,10 @@ mod tests {
     use super::{
         ANALYSIS_WORKER_LIMIT, BACKGROUND_ANALYSIS_WORKER_LIMIT, Backend, CachedAnalysis,
         CancellationOnDrop, CancellationSignal, DocumentState, IndexedExport,
-        InitializationOptions, LineIndex, MAX_CACHED_ANALYSES,
-        MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT, WorkspaceFilesCacheEntry, acquire_cancellable_permit,
-        automatic_data_call_signature, insert_cached_analysis, insert_cached_workspace_analysis,
+        InitializationOptions, LineIndex, MAX_CACHED_ANALYSES, MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT,
+        MAX_CACHED_OCCURRENCES_WEIGHT, MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT,
+        WorkspaceFilesCacheEntry, acquire_cancellable_permit, automatic_data_call_signature,
+        estimated_occurrences_weight, insert_cached_analysis, insert_cached_workspace_analysis,
         keep_workspace_files_cache_current, register_implicit_db_error_fields,
         workspace_export_is_visible,
     };
@@ -3419,6 +3460,20 @@ mod tests {
             analysis.available_permits() - background.available_permits(),
             1
         );
+    }
+
+    #[test]
+    fn occurrence_cache_weight_estimate_counts_urls_and_ranges() {
+        let occurrences = vec![(
+            Url::parse("file:///workspace/main.tyr").unwrap(),
+            vec![0..4, 10..14],
+        )];
+        let weight = estimated_occurrences_weight(&occurrences);
+        assert_eq!(
+            weight,
+            "file:///workspace/main.tyr".len() + 2 * std::mem::size_of::<std::ops::Range<usize>>()
+        );
+        assert!(MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT <= MAX_CACHED_OCCURRENCES_WEIGHT);
     }
 
     #[tokio::test]

@@ -254,7 +254,7 @@ def main():
     process_spawn_ms = (time.perf_counter() - process_start_started) * 1000
     request_id = 0
 
-    def request(method, params):
+    def request_with_response(method, params):
         nonlocal request_id
         request_id += 1
         message = {"jsonrpc": "2.0", "id": request_id, "method": method}
@@ -262,8 +262,11 @@ def main():
             message["params"] = params
         send(process, message)
         started = time.perf_counter()
-        response_for(process, request_id)
-        return (time.perf_counter() - started) * 1000
+        response = response_for(process, request_id)
+        return (time.perf_counter() - started) * 1000, response
+
+    def request(method, params):
+        return request_with_response(method, params)[0]
 
     try:
         initialize_ms = request("initialize", {
@@ -311,10 +314,46 @@ def main():
             "semanticTokens": ("textDocument/semanticTokens/full", {"textDocument": document}),
             "formatting": ("textDocument/formatting", {"textDocument": document, "options": {"tabSize": 4, "insertSpaces": True}}),
         }
+        if imports:
+            imported_symbol_position = {"line": 0, "character": 10}
+            requests.update(
+                {
+                    "definitionImported": (
+                        "textDocument/definition",
+                        {"textDocument": document, "position": imported_symbol_position},
+                    ),
+                    "referencesImported": (
+                        "textDocument/references",
+                        {
+                            "textDocument": document,
+                            "position": imported_symbol_position,
+                            "context": {"includeDeclaration": True},
+                        },
+                    ),
+                    "renameImported": (
+                        "textDocument/rename",
+                        {
+                            "textDocument": document,
+                            "position": imported_symbol_position,
+                            "newName": "renamedValue",
+                        },
+                    ),
+                }
+            )
         cold_completion_ms = None
         budgets = latency_budgets(len(source.splitlines())) if args.enforce_budget else None
         for name, (method, params) in requests.items():
-            first = request(method, params)
+            first, first_response = request_with_response(method, params)
+            if name == "definitionImported":
+                if not isinstance(first_response, dict) or not first_response.get("uri", "").endswith("module0.tyr"):
+                    raise RuntimeError("imported Go to Definition did not resolve to module0.tyr")
+            elif name == "referencesImported":
+                if not isinstance(first_response, list) or len(first_response) < 2:
+                    raise RuntimeError("imported references did not include the module and import sites")
+            elif name == "renameImported":
+                changes = first_response.get("changes") if isinstance(first_response, dict) else None
+                if not isinstance(changes, dict) or len(changes) < 2:
+                    raise RuntimeError("imported rename did not edit both the module and import sites")
             samples = [request(method, params) for _ in range(args.iterations)]
             p50 = percentile(samples, 0.50)
             p95 = percentile(samples, 0.95)

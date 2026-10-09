@@ -20,18 +20,22 @@ use tyrus_core::{ast::*, parser::Parser};
 type Anchored = BTreeMap<usize, Vec<(bool, String)>>;
 
 pub fn format_source(source: &str, config: &Config) -> String {
-    let comments = comments::extract_comments(source);
-    let src_lines: Vec<&str> = source.lines().collect();
-    let anchored = anchor_comments(&src_lines, &comments);
-
     let mut parser = match Parser::from_source(source) {
         Ok(parser) => parser,
         Err(_) => return source.to_string(),
     };
-    let mut program = match parser.parse_program() {
+    let program = match parser.parse_program() {
         Ok(p) => p,
         Err(_) => return source.to_string(),
     };
+    format_source_with_program(source, config, &program)
+}
+
+pub fn format_source_with_program(source: &str, config: &Config, program: &Program) -> String {
+    let comments = comments::extract_comments(source);
+    let src_lines: Vec<&str> = source.lines().collect();
+    let anchored = anchor_comments(&src_lines, &comments);
+    let mut program = program.clone();
     if config.remove_unused_imports {
         remove_unused_imports(&mut program);
     }
@@ -1241,6 +1245,19 @@ mod utility_type_fmt_tests {
 
     fn fmt(source: &str) -> String {
         format_source(source, &Config::default())
+    }
+
+    #[test]
+    fn formatting_with_a_reused_program_matches_full_parsing() {
+        let source = "import { unused, used } from \"./values\";\n\
+                      const result:string=used; // keep this comment\n";
+        let mut parser = Parser::from_source(source).expect("source should lex");
+        let program = parser.parse_program().expect("source should parse");
+        let config = Config::default();
+        assert_eq!(
+            format_source_with_program(source, &config, &program),
+            format_source(source, &config)
+        );
     }
 
     #[test]

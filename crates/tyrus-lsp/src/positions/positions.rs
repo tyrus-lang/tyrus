@@ -425,6 +425,19 @@ pub(super) fn format_document_edits(
     config: &tyrus_fmt::config::Config,
 ) -> Option<Vec<TextEdit>> {
     let formatted = tyrus_fmt::format_source(source, config);
+    format_document_edits_from_output(source, formatted)
+}
+
+pub(super) fn format_document_edits_with_program(
+    source: &str,
+    config: &tyrus_fmt::config::Config,
+    program: &tyrus_core::ast::Program,
+) -> Option<Vec<TextEdit>> {
+    let formatted = tyrus_fmt::format_source_with_program(source, config, program);
+    format_document_edits_from_output(source, formatted)
+}
+
+fn format_document_edits_from_output(source: &str, formatted: String) -> Option<Vec<TextEdit>> {
     if formatted == source {
         return None;
     }

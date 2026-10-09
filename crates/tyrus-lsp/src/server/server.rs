@@ -298,13 +298,15 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&uri) {
             return Ok(None);
         }
-        let Some(source) = self
-            .documents
-            .read()
-            .await
-            .get(&uri)
-            .map(|document| document.text.clone())
-        else {
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let Some((source, analysis)) = self.documents.read().await.get(&uri).map(|document| {
+            let analysis = document
+                .cached_analysis(&document.text, Some(document.version), context_generation)
+                .map(|cached| Arc::clone(&cached.analysis));
+            (document.text.clone(), analysis)
+        }) else {
             return Ok(None);
         };
         let config_dir = self.workspace_root.read().await.clone().or_else(|| {
@@ -313,6 +315,7 @@ impl LanguageServer for Backend {
                 .and_then(|path| path.parent().map(Path::to_path_buf))
         });
         let source_for_format = source.clone();
+        let analysis_for_format = analysis.clone();
         let config_cache = Arc::clone(&self.format_config_cache);
         let formatting_queue_started = std::time::Instant::now();
         let Ok(permit) = Arc::clone(&self.formatting_semaphore).acquire_owned().await else {
@@ -361,7 +364,16 @@ impl LanguageServer for Backend {
             };
             trace_lsp_stage("formatting_config", config_started);
             let formatter_started = std::time::Instant::now();
-            let edits = format_document_edits(&source_for_format, &config);
+            let edits = if let Some(program) = analysis_for_format
+                .as_deref()
+                .and_then(|analysis| analysis.program.as_ref())
+            {
+                trace_lsp_event("formatting_program_reuse");
+                format_document_edits_with_program(&source_for_format, &config, program)
+            } else {
+                trace_lsp_event("formatting_parse_fallback");
+                format_document_edits(&source_for_format, &config)
+            };
             trace_lsp_stage("formatting_engine", formatter_started);
             trace_lsp_count(
                 "formatting_edit_bytes",
@@ -420,9 +432,13 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&document.uri) {
             return;
         }
+        let Some(queue_permit) = self.acquire_diagnostic_task_permit().await else {
+            return;
+        };
         let backend = self.clone();
         let task_uri = document.uri.clone();
         let task = tokio::spawn(async move {
+            let _queue_permit = queue_permit;
             if backend
                 .document_matches(&document.uri, &document.text, Some(document.version))
                 .await
@@ -433,6 +449,7 @@ impl LanguageServer for Backend {
             }
         });
         let mut pending = self.pending_diagnostics.write().await;
+        pending.retain(|_, handle| !handle.is_finished());
         if let Some(previous) = pending.insert(task_uri, task.abort_handle()) {
             previous.abort();
         }
@@ -518,11 +535,15 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&params.text_document.uri) {
             return;
         }
+        let Some(queue_permit) = self.acquire_diagnostic_task_permit().await else {
+            return;
+        };
         let backend = self.clone();
         let uri = params.text_document.uri;
         let task_uri = uri.clone();
         let version = params.text_document.version;
         let task = tokio::spawn(async move {
+            let _queue_permit = queue_permit;
             tokio::time::sleep(std::time::Duration::from_millis(
                 backend
                     .diagnostic_debounce_ms
@@ -533,10 +554,9 @@ impl LanguageServer for Backend {
                 backend.publish_analysis(uri, &source, Some(version)).await;
             }
         });
-        self.pending_diagnostics
-            .write()
-            .await
-            .insert(task_uri, task.abort_handle());
+        let mut pending = self.pending_diagnostics.write().await;
+        pending.retain(|_, handle| !handle.is_finished());
+        pending.insert(task_uri, task.abort_handle());
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
@@ -706,15 +726,23 @@ impl LanguageServer for Backend {
             if !affected_documents.contains(&uri) || !is_tyrus_uri(&uri) {
                 continue;
             }
+            if let Some(previous) = self.pending_diagnostics.write().await.remove(&uri) {
+                previous.abort();
+            }
+            let Some(queue_permit) = self.acquire_diagnostic_task_permit().await else {
+                continue;
+            };
             let backend = self.clone();
             let task_uri = uri.clone();
             let task = tokio::spawn(async move {
+                let _queue_permit = queue_permit;
                 let Some(source) = backend.source(&uri).await else {
                     return;
                 };
                 backend.publish_analysis(uri, &source, None).await;
             });
             let mut pending = self.pending_diagnostics.write().await;
+            pending.retain(|_, handle| !handle.is_finished());
             if let Some(previous) = pending.insert(task_uri, task.abort_handle()) {
                 previous.abort();
             }
@@ -870,7 +898,12 @@ impl LanguageServer for Backend {
         };
         let interface_hover_started = std::time::Instant::now();
         let interface_hover = self
-            .interface_markdown(&text_document.text_document.uri, symbol, &source)
+            .interface_markdown(
+                &text_document.text_document.uri,
+                symbol,
+                &source,
+                analysis.program.as_ref(),
+            )
             .await;
         trace_lsp_stage("hover_interface_documentation", interface_hover_started);
         if let Some(value) = interface_hover {

@@ -98,6 +98,7 @@ type AnalysisKey = (Url, Option<i32>, u64, String);
 type InflightAnalysis = Arc<tokio::sync::OnceCell<Arc<DocumentAnalysis>>>;
 const ANALYSIS_WORKER_LIMIT: usize = 4;
 const BACKGROUND_ANALYSIS_WORKER_LIMIT: usize = ANALYSIS_WORKER_LIMIT - 1;
+const MAX_PENDING_DIAGNOSTIC_TASKS: usize = 256;
 const MAX_CACHED_CALL_PARAMETERS: usize = 256;
 const MAX_SCHEMA_FILE_WATCHERS: usize = 128;
 static NEXT_SCHEMA_WATCHER_ID: AtomicU64 = AtomicU64::new(1);
@@ -236,6 +237,7 @@ struct Backend {
     analysis_cancellation: Arc<RwLock<HashMap<Url, Arc<CancellationSignal>>>>,
     diagnostic_cancellation: Arc<RwLock<HashMap<Url, Arc<CancellationSignal>>>>,
     pending_diagnostics: Arc<RwLock<HashMap<Url, tokio::task::AbortHandle>>>,
+    diagnostic_task_semaphore: Arc<tokio::sync::Semaphore>,
     context_generation: Arc<AtomicU64>,
     analysis_semaphore: Arc<tokio::sync::Semaphore>,
     background_analysis_semaphore: Arc<tokio::sync::Semaphore>,
