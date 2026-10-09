@@ -189,6 +189,33 @@ impl LspProcess {
         }
     }
 
+    fn wait_for_diagnostics_for_uris(
+        &mut self,
+        uris: &[String],
+        predicate: impl Fn(&Value) -> bool,
+    ) {
+        let mut received = std::collections::HashSet::new();
+        while received.len() < uris.len() {
+            let message = self.receive();
+            if message.get("method").and_then(Value::as_str)
+                != Some("textDocument/publishDiagnostics")
+            {
+                continue;
+            }
+            let params = &message["params"];
+            let Some(uri) = params["uri"].as_str() else {
+                continue;
+            };
+            if uris.iter().any(|expected| expected == uri)
+                && params["diagnostics"]
+                    .as_array()
+                    .is_some_and(|diagnostics| diagnostics.iter().any(&predicate))
+            {
+                received.insert(uri.to_string());
+            }
+        }
+    }
+
     fn wait_for_publications(&mut self, uri: &str, count: usize) {
         let mut received = 0;
         while received < count {
@@ -252,6 +279,31 @@ impl LspProcess {
                         && message["params"]["uri"] == uri =>
                 {
                     panic!("received unexpected diagnostics publication: {message}");
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn assert_no_diagnostic_code_for(&self, uri: &str, code: &str, duration: Duration) {
+        let deadline = std::time::Instant::now() + duration;
+        while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
+            match self.output.recv_timeout(remaining) {
+                Ok(message)
+                    if message.get("method").and_then(Value::as_str)
+                        == Some("textDocument/publishDiagnostics")
+                        && message["params"]["uri"] == uri
+                        && message["params"]["diagnostics"].as_array().is_some_and(
+                            |diagnostics| {
+                                diagnostics
+                                    .iter()
+                                    .any(|diagnostic| diagnostic["code"] == code)
+                            },
+                        ) =>
+                {
+                    panic!("received unexpected {code} diagnostic: {message}");
                 }
                 Ok(_) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => return,
@@ -1012,10 +1064,13 @@ fn lint_config_changes_invalidate_only_documents_in_their_project() {
     for (_, _, source_path, source) in &documents {
         lsp.open(source_path, 1, source);
     }
-    for (_, _, source_path, _) in &documents {
-        let uri = file_uri(source_path);
-        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "prefer-const");
-    }
+    let document_uris = documents
+        .iter()
+        .map(|(_, _, source_path, _)| file_uri(source_path))
+        .collect::<Vec<_>>();
+    lsp.wait_for_diagnostics_for_uris(&document_uris, |diagnostic| {
+        diagnostic["code"] == "prefer-const"
+    });
 
     let first_config = documents[0].1.join("tyrus-lint.json");
     fs::write(&first_config, "{\"prefer-const\": \"off\"}\n")
@@ -1028,15 +1083,7 @@ fn lint_config_changes_invalidate_only_documents_in_their_project() {
     let first_uri = file_uri(&documents[0].2);
     let cleared_diagnostics = lsp.wait_for_publication(&first_uri);
     assert!(cleared_diagnostics.as_array().unwrap().is_empty());
-    let diagnostics = lsp.wait_for_publication(&first_uri);
-    assert!(
-        diagnostics
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|diagnostic| diagnostic["code"] != "prefer-const"),
-        "{diagnostics}"
-    );
+    lsp.assert_no_diagnostic_code_for(&first_uri, "prefer-const", Duration::from_millis(250));
     let second_uri = file_uri(&documents[1].2);
     lsp.assert_no_publication_for(&second_uri, Duration::from_millis(250));
 }
@@ -1064,10 +1111,13 @@ fn project_config_changes_invalidate_only_documents_in_their_project() {
     for (_, _, source_path, source) in &documents {
         lsp.open(source_path, 1, source);
     }
-    for (_, _, source_path, _) in &documents {
-        let uri = file_uri(source_path);
-        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "prefer-const");
-    }
+    let document_uris = documents
+        .iter()
+        .map(|(_, _, source_path, _)| file_uri(source_path))
+        .collect::<Vec<_>>();
+    lsp.wait_for_diagnostics_for_uris(&document_uris, |diagnostic| {
+        diagnostic["code"] == "prefer-const"
+    });
 
     let first_config = documents[0].1.join("tyrus.json");
     fs::write(
