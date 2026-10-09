@@ -12,6 +12,9 @@ hero:
       text: Start Building
       link: /docs/getting-started
     - theme: alt
+      text: Web Playground
+      link: https://playground.tyruslang.org
+    - theme: alt
       text: Explore Modules
       link: /modules/
 features:
@@ -20,7 +23,7 @@ features:
   - title: Safety by default
     details: Ownership, borrowing, Non-Lexical Lifetimes, numeric bounds, validators, and exhaustiveness enforced before production.
   - title: Enterprise API tooling
-    details: Scaffolding, formatter, linter, LSP, VS Code support, sealed environments, and 20 native modules ship together.
+    details: Scaffolding, formatter, linter, LSP, REPL, web playground, sealed environments, and 20 native modules ship together.
 ---
 
 <section class="tyrus-home-section tyrus-home-split">
@@ -46,8 +49,8 @@ features:
 <div class="tyrus-home-glow-grid">
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12l2 2l4-4"/></g></svg></template>
-<template #title>Validator decorators</template>
-<template #description>@email, @minLength, @min, @regex, @unique, and more. Declarative schema validation on interfaces with zero runtime boilerplate.</template>
+<template #title>Validator decorations</template>
+<template #description>Built-in rules like @email, @minLength, and @min, plus custom rules declared with validator function. Declarative validation with zero boilerplate.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 2L3 14h9l-1 8l10-12h-9l1-8z"/></svg></template>
@@ -61,8 +64,8 @@ features:
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></svg></template>
-<template #title>New types and decimal</template>
-<template #description>Fixed-width integers u8..u128 and i8..i128, f32, f64, exact 128-bit decimal arithmetic, char, and first-class Result&lt;T, E&gt; types.</template>
+<template #title>Types</template>
+<template #description>Integers and floats u8..u128, i8..i128, f32..f128, decimal, boolean, string, char, and first-class Result&lt;T, E&gt; types.</template>
 </GlowCard>
 </div>
 </section>
@@ -158,28 +161,41 @@ features:
 </div>
 </section>
 
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
+<p class="tyrus-home-eyebrow">Interactive exploration</p>
+<h2>Try in the terminal. Run in the browser.</h2>
+<p>Explore Tyrus instantly without project setup. <code>tyrus repl</code> provides an interactive console with in-process LLVM JIT evaluation, multi-line editing, session save/restore, and <code>:type</code> inspection. Or open the <strong>Web Playground</strong> at <a href="https://playground.tyruslang.org" target="_blank" rel="noreferrer">playground.tyruslang.org</a> to write, compile to WebAssembly, and run code directly in your browser with shareable links.</p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/repl-session.md -->
+
+</div>
+</section>
+
 <section class="tyrus-home-section">
 <p class="tyrus-home-eyebrow">A language toolchain, not just a parser</p>
 <div class="tyrus-home-glow-grid">
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4 7l8-4l8 4v10l-8 4l-8-4zm8 14V11m8-4l-8 4l-8-4"/></svg></template>
-<template #title>Native .tyr binaries</template>
-<template #description>LLVM code generation produces standalone machine executables with instant startup and tiny memory footprints.</template>
+<template #title>Interactive REPL & CLI</template>
+<template #description>tyrus repl for in-process LLVM JIT evaluation, tyrus dev for live reload, and tyrus fmt for zero-config formatting.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01"/></svg></template>
-<template #title>Diagnostics designed for action</template>
-<template #description>Stable codes, accurate ranges, help text, runtime failure examples, and editor Quick Fixes.</template>
+<template #title>Diagnostics & tyrus explain</template>
+<template #description>Stable error codes with tyrus explain, accurate ranges, help messages, runtime failure examples, and editor Quick Fixes.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4"/></svg></template>
 <template #title>VS Code powered by LSP</template>
-<template #description>Completion, hover, signature help, inlay hints, semantic tokens, warnings, errors, and code actions.</template>
+<template #description>Completion, hover, signature help, inlay hints, semantic tokens, and code actions for VS Code, Neovim, Zed, and IntelliJ.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2M6.453 15h11.094M8.5 2h7"/></svg></template>
-<template #title>Integrated test runner</template>
-<template #description>describe, it, and expect from tyrus:test in *.test.tyr files, test your code without installing external frameworks.</template>
+<template #title>Web Playground & tests</template>
+<template #description>Run in the browser via WebAssembly at playground.tyruslang.org, and run local test suites with tyrus test for *.test.tyr files.</template>
 </GlowCard>
 </div>
 </section>

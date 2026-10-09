@@ -12,6 +12,9 @@ hero:
       text: Empezar
       link: /es/docs/getting-started
     - theme: alt
+      text: Web Playground
+      link: https://playground.tyruslang.org
+    - theme: alt
       text: Explorar Módulos
       link: /es/modules/
 features:
@@ -20,7 +23,7 @@ features:
   - title: Seguridad por default
     details: Ownership, borrowing, Non-Lexical Lifetimes, límites numéricos, validadores y exhaustividad antes de producción.
   - title: Tooling enterprise para APIs
-    details: Scaffolding, formatter, linter, LSP, soporte VS Code, entornos sellados y 20 módulos nativos juntos.
+    details: Scaffolding, formatter, linter, LSP, REPL, web playground, entornos sellados y 20 módulos nativos juntos.
 ---
 
 <section class="tyrus-home-section tyrus-home-split">
@@ -46,8 +49,8 @@ features:
 <div class="tyrus-home-glow-grid">
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12l2 2l4-4"/></g></svg></template>
-<template #title>Decorators de validación</template>
-<template #description>@email, @minLength, @min, @regex, @unique y más. Validación declarativa en interfaces sin boilerplate en tiempo de ejecución.</template>
+<template #title>Validator decorations</template>
+<template #description>Reglas integradas como @email, @minLength y @min, más validaciones personalizadas con validator function. Validación declarativa sin boilerplate en runtime.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 2L3 14h9l-1 8l10-12h-9l1-8z"/></svg></template>
@@ -61,8 +64,8 @@ features:
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></svg></template>
-<template #title>Nuevos tipos y decimal</template>
-<template #description>Enteros de ancho fijo u8..u128 e i8..i128, f32, f64, aritmética exacta de 128 bits con decimal, char y tipos Result&lt;T, E&gt; nativos.</template>
+<template #title>Tipos</template>
+<template #description>Enteros y floats u8..u128, i8..i128, f32..f128, decimal, boolean, string, char y tipos Result&lt;T, E&gt; nativos.</template>
 </GlowCard>
 </div>
 </section>
@@ -123,7 +126,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Kernels numéricos de alto rendimiento</p>
 <h2>Métodos algebraicos de punto flotante.</h2>
-<p>Los primitivos <code>f32</code> y <code>f64</code> proporcionan <code>algebraicAdd</code>, <code>algebraicSub</code>, <code>algebraicMul</code>, <code>algebraicDiv</code> y <code>algebraicRem</code>. Otorgan permiso explícito al compilador para reasociar cálculos de punto flotante para vectorización SIMD y aceleración matemática en hardware.</p>
+<p>Los primitivos <code>f32</code> e <code>f64</code> proporcionan <code>algebraicAdd</code>, <code>algebraicSub</code>, <code>algebraicMul</code>, <code>algebraicDiv</code> y <code>algebraicRem</code>. Otorgan permiso explícito al compilador para reasociar cálculos de punto flotante para vectorización SIMD y aceleración matemática en hardware.</p>
 </div>
 <div>
 
@@ -158,28 +161,41 @@ features:
 </div>
 </section>
 
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
+<p class="tyrus-home-eyebrow">Exploración interactiva</p>
+<h2>Pruébalo en la terminal. Ejecútalo en el navegador.</h2>
+<p>Explora Tyrus al instante sin configurar proyectos. <code>tyrus repl</code> proporciona una consola interactiva con evaluación JIT a través de LLVM en proceso, edición multilínea, persistencia de sesiones e inspección con <code>:type</code>. ¿Prefieres el navegador? Abre el <strong>Web Playground</strong> en <a href="https://playground.tyruslang.org" target="_blank" rel="noreferrer">playground.tyruslang.org</a> para escribir, compilar a WebAssembly y ejecutar código directamente en el navegador con enlaces compartibles.</p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/repl-session.md -->
+
+</div>
+</section>
+
 <section class="tyrus-home-section">
 <p class="tyrus-home-eyebrow">Una toolchain de lenguaje, no solo un parser</p>
 <div class="tyrus-home-glow-grid">
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4 7l8-4l8 4v10l-8 4l-8-4zm8 14V11m8-4l-8 4l-8-4"/></svg></template>
-<template #title>Binarios nativos en .tyr</template>
-<template #description>La generación de código LLVM produce ejecutables independientes con inicio instantáneo y uso mínimo de memoria.</template>
+<template #title>REPL interactivo y CLI</template>
+<template #description>tyrus repl para evaluación JIT a través de LLVM en proceso, tyrus dev para live reload y tyrus fmt para formateo sin configuración.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 1 1.73-3M12 9v4m0 4h.01"/></svg></template>
-<template #title>Diagnósticos hechos para acción</template>
-<template #description>Códigos estables, rangos precisos, help, ejemplos de falla de runtime y Quick Fixes en el editor.</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01"/></svg></template>
+<template #title>Diagnósticos y tyrus explain</template>
+<template #description>Códigos de error estables con tyrus explain, rangos precisos, mensajes de ayuda, ejemplos de fallo y Quick Fixes en el editor.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4"/></svg></template>
 <template #title>VS Code impulsado por LSP</template>
-<template #description>Completion, hover, signature help, inlay hints, semantic tokens, warnings, errores y code actions.</template>
+<template #description>Completion, hover, signature help, inlay hints, semantic tokens y code actions para VS Code, Neovim, Zed e IntelliJ.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2M6.453 15h11.094M8.5 2h7"/></svg></template>
-<template #title>Test runner integrado</template>
-<template #description>describe, it y expect de tyrus:test en archivos *.test.tyr, prueba tu código sin instalar frameworks externos.</template>
+<template #title>Web Playground y tests</template>
+<template #description>Ejecuta en el navegador mediante WebAssembly en playground.tyruslang.org y corre suites locales con tyrus test para archivos *.test.tyr.</template>
 </GlowCard>
 </div>
 </section>
