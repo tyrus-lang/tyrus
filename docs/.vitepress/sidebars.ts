@@ -35,6 +35,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     asyncAwait: 'Async and Await',
     visibility: 'Visibility',
     errors: 'Errors and Diagnostics',
+    keywords: 'Keywords',
     nativeModules: 'Native Modules',
     tooling: 'Tooling',
     documentation: 'Documentation',
@@ -227,6 +228,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     asyncAwait: 'Async e Await',
     visibility: 'Visibilidade',
     errors: 'Erros e diagnósticos',
+    keywords: 'Keywords',
     nativeModules: 'Módulos nativos',
     tooling: 'Ferramentas',
     documentation: 'Documentação',
@@ -419,6 +421,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     asyncAwait: 'Async y Await',
     visibility: 'Visibilidad',
     errors: 'Errores y diagnósticos',
+    keywords: 'Keywords',
     nativeModules: 'Módulos nativos',
     tooling: 'Herramientas',
     documentation: 'Documentación',
@@ -623,7 +626,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.regexp, link: withLocale('/language/regexp') },
         { text: t.asyncAwait, link: withLocale('/language/async-await') },
         { text: t.visibility, link: withLocale('/language/visibility') },
-        { text: t.errors, link: withLocale('/language/errors') }
+        { text: t.errors, link: withLocale('/language/errors') },
+        { text: t.keywords, link: withLocale('/language/keywords') }
       ]
     },
     {
