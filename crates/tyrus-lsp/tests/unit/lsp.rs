@@ -27,7 +27,7 @@ fn quick_fix_coverage_marks_only_diagnostics_with_safe_fix_paths() {
         "http-no-raw-status-code",
         "tyrus-lint"
     )));
-    assert!(!diagnostic_has_quick_fix_candidate(&diagnostic(
+    assert!(diagnostic_has_quick_fix_candidate(&diagnostic(
         "no-unused-vars",
         "tyrus-lint"
     )));

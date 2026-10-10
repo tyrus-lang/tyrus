@@ -1290,10 +1290,12 @@ mod tests {
         let source = r#"
 @model("users", { timestamps: false }) export interface User { name: string; }
 export const displayName = (user: User): string => user.name;
-export interface UserMethods at User { displayName; }
+export interface UserMethods at User {
+    displayName(user: User): string { return user.name; }
+}
 export type UserId = string;
 export enum UserState { Active = 0, Disabled = 1 }
-export function loadUser(): User throws Error { throw new Error("missing"); }
+export function loadUser(): User throws Error {}
 "#;
         let analysis = tyrus_core::analysis::analyze(source);
         let metadata_for = |name: &str| {

@@ -835,11 +835,11 @@ pub(super) fn reassigned_let_offers_no_prefer_const_quick_fix() {
 
 #[test]
 pub(super) fn lint_rule_without_fix_offers_no_quick_fix() {
-    let source = "const main = (): void => {\n    const unused: string = \"x\";\n};\n";
+    let source = "const main = (): void => {\n    if (true) {}\n};\n";
     let diagnostics = tyrus_lint::lint_source(source, &tyrus_lint::LintConfig::default());
     let lint = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "no-unused-vars")
+        .find(|diagnostic| diagnostic.code == "no-empty-block")
         .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
     let lsp = lint_diagnostic_to_lsp(source, lint);
     let fix_index = crate::server::index_lint_fixes(&diagnostics);
