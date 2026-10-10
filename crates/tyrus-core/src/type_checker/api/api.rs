@@ -4,6 +4,7 @@ impl TypeChecker {
     pub fn new() -> Self {
         let interfaces = crate::async_types::error_interfaces();
         Self {
+            cancellation: None,
             exhaustive_matches: HashSet::default(),
             confined_closures: crate::escape_analysis::ConfinedClosures::default(),
             item_span: None,
@@ -68,6 +69,19 @@ impl TypeChecker {
             awaited_promise_names: vec![HashMap::default()],
             mutex_guard_names: vec![HashSet::default()],
         }
+    }
+
+    pub fn set_cancellation(
+        &mut self,
+        cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        self.cancellation = Some(cancellation);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancellation
+            .as_ref()
+            .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
     }
 
     pub fn set_source_text(&mut self, source: &str) {
@@ -165,6 +179,14 @@ impl TypeChecker {
         program: &Program,
         imports: ImportedProgramSymbols<'_>,
     ) -> CheckResult {
+        macro_rules! return_if_cancelled {
+            () => {
+                if self.is_cancelled() {
+                    return CheckResult::default();
+                }
+            };
+        }
+        return_if_cancelled!();
         let ImportedProgramSymbols {
             types: import_types,
             interfaces: import_interfaces,
@@ -180,6 +202,7 @@ impl TypeChecker {
         self.user_validators.extend(import_validators.clone());
         self.db_models.extend(import_db_models.clone());
         for item in &program.items {
+            return_if_cancelled!();
             if let Item::FnDecl {
                 name,
                 is_validator: true,
@@ -283,12 +306,14 @@ impl TypeChecker {
             }
         }
         for item in &program.items {
+            return_if_cancelled!();
             if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
                 behavior_targets.insert(name.clone(), targets.clone());
                 self.interfaces.entry(name.clone()).or_default();
             }
         }
         for _ in 0..program.items.len() {
+            return_if_cancelled!();
             let mut changed = false;
             for (name, behavior) in import_behaviors {
                 let inherited = behavior
@@ -309,6 +334,7 @@ impl TypeChecker {
                 }
             }
             for item in &program.items {
+                return_if_cancelled!();
                 let Item::BehaviorInterfaceDecl { name, extends, .. } = item else {
                     continue;
                 };
@@ -334,6 +360,7 @@ impl TypeChecker {
         }
         self.behavior_targets.clone_from(&behavior_targets);
         for (name, behavior) in import_behaviors {
+            return_if_cancelled!();
             let targets = behavior_targets
                 .get(name)
                 .cloned()
@@ -354,6 +381,7 @@ impl TypeChecker {
             }
         }
         for item in &program.items {
+            return_if_cancelled!();
             let Item::BehaviorInterfaceDecl { name, methods, .. } = item else {
                 continue;
             };
@@ -390,6 +418,7 @@ impl TypeChecker {
         self.register_imports(program, import_types);
         self.register_function_symbols(program);
         for item in &program.items {
+            return_if_cancelled!();
             let Item::BehaviorInterfaceDecl { name, bindings, .. } = item else {
                 continue;
             };
@@ -437,11 +466,14 @@ impl TypeChecker {
             }
         }
         for item in &program.items {
+            return_if_cancelled!();
             self.item_span = Some(item.span());
             self.check_item(item);
         }
+        return_if_cancelled!();
         self.check_entry_point_inferred_return();
         self.report_unused_imports();
+        return_if_cancelled!();
         self.diagnostics
             .extend(crate::definite_assignment::check(program));
         let resolved_symbols = self

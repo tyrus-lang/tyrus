@@ -58,6 +58,7 @@ Open a `.tyr` file (e.g. `hello-tyrus/src/main.tyr`). Check:
 - **Find references**, `Alt+F7` on a symbol.
 - **Rename**, `Shift+F6` on a symbol.
 - **Signature help**, parameter names appear while filling in a function call.
+- **Quick Fix**, press `Alt+Enter` on a diagnostic and choose a deterministic compiler or linter action.
 
 If diagnostics and hover do not appear, open **View → Tool Windows → Language Server Protocol** to verify that `tyrus lsp` is running without errors.
 

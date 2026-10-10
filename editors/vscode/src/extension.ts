@@ -116,13 +116,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // provides typed diagnostics and `@` decorator completion for them.
       { scheme: "file", language: "tyrus-env" },
     ],
-    synchronize: {
-      // Watch tyrus sources plus env files and project config, so the server
-      // reloads the env schema and re-analyzes when any of them changes.
-      fileEvents: vscode.workspace.createFileSystemWatcher(
-        "**/{*.tyr,.env,.env.*,tyrus.json}",
-      ),
-    },
     // The server advertises document formatting (via tyrus-fmt) only when this
     // is enabled, so `tyrus.format.enable` keeps working through the LSP.
     // The same applies to Quick Fix code lenses behind
@@ -132,6 +125,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       codeLensQuickFixesEnable: configuration.get<boolean>(
         "codeLens.quickFixes.enable",
         true,
+      ),
+      workspaceMaxFiles: configuration.get<number>("workspace.maxFiles", 10_000),
+      workspaceMaxDepth: configuration.get<number>("workspace.maxDepth", 64),
+      workspaceExcludeDirectories: configuration.get<string[]>(
+        "workspace.excludeDirectories",
+        [],
       ),
     },
     outputChannelName: "tyrus Language Server",

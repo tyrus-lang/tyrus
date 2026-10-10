@@ -891,6 +891,9 @@ impl ModuleLoader<'_> {
                 crate::analysis::ParseForAnalysis::Parse(error, _) => {
                     render_parse_error(path, &source, &error)
                 }
+                crate::analysis::ParseForAnalysis::Cancelled => {
+                    format!("error: analysis cancelled for `{}`", path.display())
+                }
             })?;
         crate::db::apply_backend_model_defaults(&mut program, self.db_backend.as_ref());
         self.prepare_http_handler_contexts(path, &program)?;

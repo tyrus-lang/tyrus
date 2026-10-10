@@ -109,6 +109,29 @@
           "default": true,
           "scope": "resource",
           "description": "Enable/disable Quick Fix code lenses above lines with diagnostics. Takes effect after reloading the window."
+        },
+        "tyrus.workspace.maxFiles": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000,
+          "default": 10000,
+          "scope": "resource",
+          "description": "Maximum number of Tyr files indexed by workspace-wide language features."
+        },
+        "tyrus.workspace.maxDepth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 64,
+          "scope": "resource",
+          "description": "Maximum directory depth scanned for Tyr files."
+        },
+        "tyrus.workspace.excludeDirectories": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1, "maxLength": 128},
+          "default": [],
+          "scope": "resource",
+          "description": "Additional directory names to skip during workspace file discovery. Built-in exclusions always remain active."
         }
       }
     },

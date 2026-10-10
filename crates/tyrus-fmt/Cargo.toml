@@ -12,5 +12,13 @@ tyrus-core = { path = "../tyrus-core" }
 serde.workspace = true
 serde_json.workspace = true
 
+[features]
+benchmark-internals = []
+
+[[bench]]
+name = "formatter"
+harness = false
+required-features = ["benchmark-internals"]
+
 [lints]
 workspace = true

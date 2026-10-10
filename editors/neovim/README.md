@@ -56,6 +56,23 @@ vim.api.nvim_create_autocmd("FileType", {
 
 With the server attached you get the full feature set over LSP, including project-wide **rename** (`vim.lsp.buf.rename()`) and **references** (`vim.lsp.buf.references()`). Formatting uses `vim.lsp.buf.format()`.
 
+## Go to Definition and Quick Fix
+
+Neovim does not impose LSP keybindings. Add these buffer-local mappings to your `LspAttach` callback to navigate to a definition with `gd` and open Quick Fixes with `<leader>ca`:
+
+```lua
+vim.api.nvim_create_autocmd("LspAttach", {
+  callback = function(args)
+    local opts = { buffer = args.buf }
+    vim.keymap.set("n", "gd", vim.lsp.buf.definition, opts)
+    vim.keymap.set("n", "gr", vim.lsp.buf.references, opts)
+    vim.keymap.set("n", "<leader>ca", vim.lsp.buf.code_action, opts)
+  end,
+})
+```
+
+Use `gd` on an imported name to jump to its local module declaration. Use `<leader>ca` on a diagnostic to apply a deterministic compiler or linter fix.
+
 ## How to test
 
 1. Build the compiler and language server, and put `tyrus` on your `PATH`: run `./scripts/tyrus` from the repo root.

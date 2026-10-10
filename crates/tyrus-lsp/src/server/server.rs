@@ -4,24 +4,99 @@ use crate::backend::InitializationOptions;
 #[path = "archive_fixes/archive_fixes.rs"]
 mod archive_fixes;
 
+async fn quick_fixes_for_diagnostics_on_worker(
+    semaphore: Arc<tokio::sync::Semaphore>,
+    uri: &Url,
+    source: Arc<String>,
+    current_path: PathBuf,
+    exports: Vec<IndexedExport>,
+    lint_diagnostics: Vec<tyrus_lint::LintDiagnostic>,
+    diagnostics: Vec<Diagnostic>,
+    analysis: Option<Arc<tyrus_core::analysis::DocumentAnalysis>>,
+) -> Vec<CodeActionOrCommand> {
+    let queue_started = std::time::Instant::now();
+    let Ok(permit) = semaphore.acquire_owned().await else {
+        return Vec::new();
+    };
+    trace_lsp_stage("quick_fix_worker_queue", queue_started);
+    let uri = uri.clone();
+    let generation_started = std::time::Instant::now();
+    let actions = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        quick_fixes_for_diagnostics_with_analysis(
+            &uri,
+            source.as_str(),
+            &current_path,
+            &exports,
+            &lint_diagnostics,
+            &diagnostics,
+            analysis.as_deref(),
+        )
+    })
+    .await
+    .unwrap_or_default();
+    trace_lsp_stage("quick_fix_generation", generation_started);
+    actions
+}
+
 #[tower_lsp::async_trait]
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
-        let root = params
+        let _initialize_span = trace_lsp_span("initialize_request");
+        let workspace_roots_started = std::time::Instant::now();
+        let watched_files_dynamic_registration = params
+            .capabilities
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.did_change_watched_files.as_ref())
+            .and_then(|capabilities| capabilities.dynamic_registration)
+            .unwrap_or(false);
+        self.watched_files_dynamic_registration.store(
+            watched_files_dynamic_registration,
+            std::sync::atomic::Ordering::Release,
+        );
+        let mut roots = params
             .workspace_folders
             .as_ref()
-            .and_then(|folders| folders.first())
-            .and_then(|folder| folder.uri.to_file_path().ok())
-            .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
+            .into_iter()
+            .flatten()
+            .filter_map(|folder| folder.uri.to_file_path().ok())
+            .collect::<Vec<_>>();
+        if roots.is_empty()
+            && let Some(root) = params.root_uri.and_then(|uri| uri.to_file_path().ok())
+        {
+            roots.push(root);
+        }
+        let root = roots.first().cloned();
         *self.workspace_root.write().await = root;
+        *self.workspace_roots.write().await = roots;
+        self.invalidate_project_roots().await;
+        trace_lsp_stage("initialize_workspace_roots", workspace_roots_started);
 
+        let options_started = std::time::Instant::now();
         let options = InitializationOptions::parse(&params.initialization_options);
         let format_enable = options.format_enable;
+        self.diagnostic_debounce_ms.store(
+            options.diagnostic_debounce_ms,
+            std::sync::atomic::Ordering::Release,
+        );
+        self.workspace_scan_max_files.store(
+            options.workspace_max_files,
+            std::sync::atomic::Ordering::Release,
+        );
+        self.workspace_scan_max_depth.store(
+            options.workspace_max_depth,
+            std::sync::atomic::Ordering::Release,
+        );
+        *self.workspace_scan_excluded_directories.write().await =
+            options.workspace_exclude_directories;
+        trace_lsp_stage("initialize_options", options_started);
 
+        let capabilities_started = std::time::Instant::now();
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
-                    TextDocumentSyncKind::FULL,
+                    TextDocumentSyncKind::INCREMENTAL,
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
@@ -40,11 +115,21 @@ impl LanguageServer for Backend {
                         "(".to_string(),
                         "\"".to_string(),
                     ]),
+                    work_done_progress_options: WorkDoneProgressOptions {
+                        work_done_progress: Some(true),
+                    },
                     ..CompletionOptions::default()
                 }),
                 inlay_hint_provider: Some(OneOf::Left(true)),
                 document_formatting_provider: format_enable.then_some(OneOf::Left(true)),
-                code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                code_action_provider: Some(CodeActionProviderCapability::Options(
+                    CodeActionOptions {
+                        work_done_progress_options: WorkDoneProgressOptions {
+                            work_done_progress: Some(true),
+                        },
+                        ..CodeActionOptions::default()
+                    },
+                )),
                 execute_command_provider: Some(ExecuteCommandOptions {
                     commands: vec!["tyrus.db.explainSql".to_string()],
                     work_done_progress_options: WorkDoneProgressOptions::default(),
@@ -70,6 +155,13 @@ impl LanguageServer for Backend {
                         },
                     ),
                 ),
+                workspace: Some(WorkspaceServerCapabilities {
+                    workspace_folders: Some(WorkspaceFoldersServerCapabilities {
+                        supported: Some(true),
+                        change_notifications: Some(OneOf::Left(true)),
+                    }),
+                    ..WorkspaceServerCapabilities::default()
+                }),
                 ..ServerCapabilities::default()
             },
             server_info: Some(ServerInfo {
@@ -77,16 +169,177 @@ impl LanguageServer for Backend {
                 version: Some(env!("CARGO_PKG_VERSION").to_string()),
             }),
         })
+        .inspect(|_| trace_lsp_stage("initialize_capabilities", capabilities_started))
     }
 
     async fn initialized(&self, _: InitializedParams) {
+        let _initialized_span = trace_lsp_span("initialized_notification");
+        let watchers_started = std::time::Instant::now();
+        if self
+            .watched_files_dynamic_registration
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            let watchers = [
+                "**/*.tyr",
+                "**/tyrus.json",
+                "**/tyrus-lint.json",
+                "**/tyrus-fmt.json",
+                "**/.env",
+                "**/.env.*",
+            ]
+            .into_iter()
+            .map(|pattern| FileSystemWatcher {
+                glob_pattern: GlobPattern::String(pattern.to_string()),
+                kind: Some(WatchKind::Create | WatchKind::Change | WatchKind::Delete),
+            })
+            .collect();
+            let registration = Registration {
+                id: "tyrus.workspace-file-watcher".to_string(),
+                method: "workspace/didChangeWatchedFiles".to_string(),
+                register_options: serde_json::to_value(DidChangeWatchedFilesRegistrationOptions {
+                    watchers,
+                })
+                .ok(),
+            };
+            if let Err(error) = self.client.register_capability(vec![registration]).await {
+                self.client
+                    .log_message(
+                        MessageType::WARNING,
+                        format!("Could not register workspace file watchers: {error}"),
+                    )
+                    .await;
+            }
+        }
+        trace_lsp_stage("initialized_watch_registration", watchers_started);
+        let environment_started = std::time::Instant::now();
         self.reload_env().await;
+        trace_lsp_stage("initialized_environment_reload", environment_started);
         self.client
             .log_message(MessageType::INFO, "tyrus Language Server initialized")
             .await;
     }
 
+    async fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
+        let removed = params
+            .event
+            .removed
+            .iter()
+            .filter_map(|folder| folder.uri.to_file_path().ok())
+            .collect::<std::collections::HashSet<_>>();
+        let added = params
+            .event
+            .added
+            .into_iter()
+            .filter_map(|folder| folder.uri.to_file_path().ok())
+            .collect::<Vec<_>>();
+        let mut roots = self.workspace_roots.write().await;
+        backend::update_workspace_roots(&mut roots, &removed, added.clone());
+        let next_root = roots.first().cloned();
+        drop(roots);
+        *self.workspace_root.write().await = next_root;
+        self.invalidate_project_roots().await;
+        self.import_dependencies.write().await.clear();
+        if !removed.is_empty() {
+            self.detach_workspace_roots(&removed).await;
+            self.workspace_analysis_cache
+                .write()
+                .await
+                .retain(|uri, _| {
+                    uri.to_file_path()
+                        .ok()
+                        .is_none_or(|path| !removed.iter().any(|root| path.starts_with(root)))
+                });
+        }
+        if let Ok(mut cache) = self.format_config_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.lint_config_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.import_map_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.project_database_config_cache.write() {
+            cache.clear();
+        }
+        let roots = self.workspace_roots.read().await.clone();
+        let removed_schema_watchers = {
+            let mut watchers = self.schema_file_watchers.lock().await;
+            let removed = watchers
+                .iter()
+                .filter(|(root, _)| !roots.iter().any(|workspace| root.starts_with(workspace)))
+                .map(|(_, (_, registration_id))| registration_id.clone())
+                .collect::<Vec<_>>();
+            watchers.retain(|root, _| roots.iter().any(|workspace| root.starts_with(workspace)));
+            removed
+        };
+        for registration_id in removed_schema_watchers {
+            if let Err(error) = self
+                .client
+                .unregister_capability(vec![Unregistration {
+                    id: registration_id,
+                    method: "workspace/didChangeWatchedFiles".to_string(),
+                }])
+                .await
+            {
+                self.client
+                    .log_message(
+                        MessageType::WARNING,
+                        format!("Could not unregister database schema watcher: {error}"),
+                    )
+                    .await;
+            }
+        }
+        let changed_roots = removed.iter().chain(added.iter()).collect::<Vec<_>>();
+        let affected_roots = roots
+            .iter()
+            .filter(|root| {
+                changed_roots
+                    .iter()
+                    .any(|changed| root.starts_with(changed) || changed.starts_with(root))
+            })
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        for root in affected_roots {
+            self.invalidate_workspace_content_index(&root, true).await;
+        }
+        self.reload_env().await;
+        self.reanalyze_open_documents().await;
+    }
+
     async fn shutdown(&self) -> Result<()> {
+        self.invalidate_analysis_cache().await;
+        let pending_diagnostics = std::mem::take(&mut *self.pending_diagnostics.write().await);
+        for task in pending_diagnostics.into_values() {
+            task.abort();
+        }
+        self.documents.write().await.clear();
+        self.analysis_inflight.write().await.clear();
+        self.workspace_analysis_cache.write().await.clear();
+        self.import_dependencies.write().await.clear();
+        self.project_roots.write().await.clear();
+        self.workspace_exports_cache.write().await.clear();
+        self.workspace_definitions_cache.write().await.clear();
+        self.workspace_occurrences_cache.write().await.clear();
+        self.workspace_files_cache.write().await.clear();
+        self.workspace_root_generations.write().await.clear();
+        *self.workspace_root.write().await = None;
+        self.workspace_roots.write().await.clear();
+        self.env_state.write().await.take();
+        self.env_config.write().await.take();
+        self.schema_file_watchers.lock().await.clear();
+        if let Ok(mut cache) = self.format_config_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.lint_config_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.import_map_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.project_database_config_cache.write() {
+            cache.clear();
+        }
         Ok(())
     }
 
@@ -197,11 +450,20 @@ impl LanguageServer for Backend {
     }
 
     async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
+        let formatting_started = std::time::Instant::now();
         let uri = params.text_document.uri;
         if !is_tyrus_uri(&uri) {
             return Ok(None);
         }
-        let Some(source) = self.documents.read().await.get(&uri).cloned() else {
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let Some((source, analysis)) = self.documents.read().await.get(&uri).map(|document| {
+            let analysis = document
+                .cached_analysis(&document.text, Some(document.version), context_generation)
+                .map(|cached| Arc::clone(&cached.analysis));
+            (document.text.clone(), analysis)
+        }) else {
             return Ok(None);
         };
         let config_dir = self.workspace_root.read().await.clone().or_else(|| {
@@ -209,19 +471,130 @@ impl LanguageServer for Backend {
                 .ok()
                 .and_then(|path| path.parent().map(Path::to_path_buf))
         });
-        let config = match config_dir {
-            Some(dir) => tyrus_fmt::config::Config::load(&dir),
-            None => tyrus_fmt::config::Config::default(),
+        let source_for_format = source.clone();
+        let analysis_for_format = analysis.clone();
+        let config_cache = Arc::clone(&self.format_config_cache);
+        let formatting_queue_started = std::time::Instant::now();
+        let Ok(permit) = Arc::clone(&self.formatting_semaphore).acquire_owned().await else {
+            return Ok(None);
         };
-        Ok(format_document_edits(&source, &config))
+        trace_lsp_stage("formatting_worker_queue", formatting_queue_started);
+        let formatted = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let config_started = std::time::Instant::now();
+            let config = match config_dir {
+                Some(dir) => {
+                    let config_path = dir.join("tyrus-fmt.json");
+                    let metadata = std::fs::metadata(&config_path).ok();
+                    let modified = metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.modified().ok());
+                    let len = metadata.as_ref().map_or(0, std::fs::Metadata::len);
+                    if let Some(config) = config_cache
+                        .read()
+                        .ok()
+                        .as_ref()
+                        .and_then(|cache| cache.get(&config_path))
+                        .filter(|entry| entry.modified == modified && entry.len == len)
+                        .map(|entry| entry.config.clone())
+                    {
+                        config
+                    } else {
+                        let loaded = tyrus_fmt::config::Config::try_load(&dir);
+                        let (config, should_cache) = match loaded {
+                            Ok(Some(config)) => (config, true),
+                            Ok(None) => (tyrus_fmt::config::Config::default(), true),
+                            Err(_) => (tyrus_fmt::config::Config::default(), false),
+                        };
+                        let entry_weight = estimated_config_cache_entry_weight(&config_path, len);
+                        if should_cache
+                            && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT
+                            && let Ok(mut cache) = config_cache.write()
+                        {
+                            evict_config_cache_entries(
+                                &mut cache,
+                                &config_path,
+                                entry_weight,
+                                |path, entry| estimated_config_cache_entry_weight(path, entry.len),
+                            );
+                            cache.insert(
+                                config_path,
+                                FormatConfigCacheEntry {
+                                    modified,
+                                    len,
+                                    config: config.clone(),
+                                },
+                            );
+                        }
+                        config
+                    }
+                }
+                None => tyrus_fmt::config::Config::default(),
+            };
+            trace_lsp_stage("formatting_config", config_started);
+            let formatter_started = std::time::Instant::now();
+            let edits = if let Some(program) = analysis_for_format
+                .as_deref()
+                .and_then(|analysis| analysis.program.as_ref())
+            {
+                trace_lsp_event("formatting_program_reuse");
+                format_document_edits_with_program(&source_for_format, &config, program)
+            } else {
+                trace_lsp_event("formatting_parse_fallback");
+                format_document_edits(&source_for_format, &config)
+            };
+            trace_lsp_stage("formatting_engine", formatter_started);
+            trace_lsp_count(
+                "formatting_edit_bytes",
+                edits
+                    .as_ref()
+                    .into_iter()
+                    .flatten()
+                    .map(|edit| edit.new_text.len())
+                    .sum(),
+            );
+            edits
+        })
+        .await;
+        let Ok(formatted) = formatted else {
+            return Ok(None);
+        };
+        trace_lsp_stage("formatting", formatting_started);
+        let source_is_current = self
+            .documents
+            .read()
+            .await
+            .get(&uri)
+            .is_some_and(|current| current.text == source);
+        Ok(source_is_current.then_some(formatted).flatten())
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let document = params.text_document;
-        self.documents
+        self.cancel_document_analysis(&document.uri).await;
+        if let Some(task) = self.pending_diagnostics.write().await.remove(&document.uri) {
+            task.abort();
+        }
+        if let Some(root) = self.project_root_for(&document.uri).await {
+            self.invalidate_workspace_content_index(&root, false).await;
+        }
+        self.workspace_analysis_cache
             .write()
             .await
-            .insert(document.uri.clone(), document.text.clone());
+            .remove(&document.uri);
+        self.remove_import_dependencies(&document.uri).await;
+        self.documents.write().await.insert(
+            document.uri.clone(),
+            DocumentState {
+                text: document.text.clone(),
+                version: document.version,
+                analysis: None,
+                published_diagnostics: Vec::new(),
+            },
+        );
+        self.client
+            .publish_diagnostics(document.uri.clone(), Vec::new(), Some(document.version))
+            .await;
         if self.is_env_document(&document.uri).await {
             self.reload_env_from_buffer(&document.uri, &document.text)
                 .await;
@@ -230,40 +603,163 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&document.uri) {
             return;
         }
-        self.publish_analysis(document.uri, &document.text, Some(document.version))
-            .await;
+        let backend = self.clone();
+        let task_uri = document.uri.clone();
+        let task = tokio::spawn(async move {
+            let Some(queue_permit) = backend.acquire_diagnostic_task_permit().await else {
+                return;
+            };
+            let _queue_permit = queue_permit;
+            if backend
+                .document_matches(&document.uri, &document.text, Some(document.version))
+                .await
+            {
+                backend
+                    .publish_analysis(document.uri, &document.text, Some(document.version))
+                    .await;
+            }
+        });
+        let mut pending = self.pending_diagnostics.write().await;
+        pending.retain(|_, handle| !handle.is_finished());
+        if let Some(previous) = pending.insert(task_uri, task.abort_handle()) {
+            previous.abort();
+        }
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
-        let Some(change) = params.content_changes.into_iter().last() else {
+        let Some(document) = self
+            .documents
+            .read()
+            .await
+            .get(&params.text_document.uri)
+            .cloned()
+        else {
             return;
         };
-        self.documents
+        if !is_newer_document_version(Some(document.version), params.text_document.version) {
+            return;
+        }
+        let mut source = document.text;
+        if params.content_changes.is_empty() {
+            return;
+        }
+        for change in params.content_changes {
+            let Some(range) = change.range else {
+                source = change.text;
+                continue;
+            };
+            let Some(start) = position_to_byte_offset_checked(&source, range.start) else {
+                return;
+            };
+            let Some(end) = position_to_byte_offset_checked(&source, range.end) else {
+                return;
+            };
+            if start > end {
+                return;
+            }
+            if change
+                .range_length
+                .is_some_and(|length| source[start..end].encode_utf16().count() != length as usize)
+            {
+                return;
+            }
+            source.replace_range(start..end, &change.text);
+        }
+        self.cancel_document_analysis(&params.text_document.uri)
+            .await;
+        if let Some(previous) = self
+            .pending_diagnostics
             .write()
             .await
-            .insert(params.text_document.uri.clone(), change.text.clone());
+            .remove(&params.text_document.uri)
+        {
+            previous.abort();
+        }
+        if let Some(root) = self.project_root_for(&params.text_document.uri).await {
+            self.invalidate_workspace_content_index(&root, false).await;
+        }
+        self.workspace_analysis_cache
+            .write()
+            .await
+            .remove(&params.text_document.uri);
+        self.remove_import_dependencies(&params.text_document.uri)
+            .await;
+        self.documents.write().await.insert(
+            params.text_document.uri.clone(),
+            DocumentState {
+                text: source.clone(),
+                version: params.text_document.version,
+                analysis: None,
+                published_diagnostics: Vec::new(),
+            },
+        );
+        self.client
+            .publish_diagnostics(
+                params.text_document.uri.clone(),
+                Vec::new(),
+                Some(params.text_document.version),
+            )
+            .await;
         if self.is_env_document(&params.text_document.uri).await {
-            self.reload_env_from_buffer(&params.text_document.uri, &change.text)
+            self.reload_env_from_buffer(&params.text_document.uri, &source)
                 .await;
             return;
         }
         if !is_tyrus_uri(&params.text_document.uri) {
             return;
         }
-        self.publish_analysis(
-            params.text_document.uri,
-            &change.text,
-            Some(params.text_document.version),
-        )
-        .await;
+        let backend = self.clone();
+        let uri = params.text_document.uri;
+        let task_uri = uri.clone();
+        let version = params.text_document.version;
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                backend
+                    .diagnostic_debounce_ms
+                    .load(std::sync::atomic::Ordering::Acquire),
+            ))
+            .await;
+            if !backend.document_matches(&uri, &source, Some(version)).await {
+                return;
+            }
+            let Some(queue_permit) = backend.acquire_diagnostic_task_permit().await else {
+                return;
+            };
+            let _queue_permit = queue_permit;
+            if backend.document_matches(&uri, &source, Some(version)).await {
+                backend.publish_analysis(uri, &source, Some(version)).await;
+            }
+        });
+        let mut pending = self.pending_diagnostics.write().await;
+        pending.retain(|_, handle| !handle.is_finished());
+        pending.insert(task_uri, task.abort_handle());
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        self.documents
+        self.cancel_document_analysis(&params.text_document.uri)
+            .await;
+        if let Some(task) = self
+            .pending_diagnostics
+            .write()
+            .await
+            .remove(&params.text_document.uri)
+        {
+            task.abort();
+        }
+        if let Some(root) = self.project_root_for(&params.text_document.uri).await {
+            self.invalidate_workspace_content_index(&root, false).await;
+        }
+        self.workspace_analysis_cache
             .write()
             .await
             .remove(&params.text_document.uri);
-        self.published_diagnostics
+        self.remove_import_dependencies(&params.text_document.uri)
+            .await;
+        self.analysis_inflight
+            .write()
+            .await
+            .retain(|(uri, _, _, _), _| uri != &params.text_document.uri);
+        self.documents
             .write()
             .await
             .remove(&params.text_document.uri);
@@ -278,24 +774,276 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
-        let env_relevant = params.changes.iter().any(|change| {
-            change.uri.path().rsplit('/').next().is_some_and(|name| {
-                name == "tyrus.json" || name == ".env" || name.starts_with(".env.")
+        trace_lsp_event("watched_files_change_received");
+        let changed_uris = params
+            .changes
+            .iter()
+            .map(|change| change.uri.clone())
+            .collect::<Vec<_>>();
+        let changed_paths = changed_uris
+            .iter()
+            .filter_map(|uri| uri.to_file_path().ok())
+            .collect::<std::collections::HashSet<_>>();
+        let schema_roots = self
+            .schema_file_watchers
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, (schema_path, _))| changed_paths.contains(schema_path))
+            .map(|(root, _)| root.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let schema_snapshot_changed = !schema_roots.is_empty();
+        let mut affected_documents = self.import_dependents(&changed_uris).await;
+        trace_lsp_event("watched_files_import_dependents_resolved");
+        trace_lsp_count("watched_files_initial_dependents", affected_documents.len());
+        let formatter_config_paths = changed_paths
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name == "tyrus-fmt.json")
+            })
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        if !formatter_config_paths.is_empty()
+            && let Ok(mut cache) = self.format_config_cache.write()
+        {
+            cache.retain(|path, _| !formatter_config_paths.contains(path));
+        }
+        let lint_config_paths = changed_paths
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name == "tyrus-lint.json")
+            })
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        let lint_config_changed = !lint_config_paths.is_empty();
+        if lint_config_changed && let Ok(mut cache) = self.lint_config_cache.write() {
+            cache.retain(|path, _| !lint_config_paths.contains(path));
+        }
+        let project_config_roots = changed_paths
+            .iter()
+            .filter(|path| path.file_name().is_some_and(|name| name == "tyrus.json"))
+            .filter_map(|path| path.parent().map(Path::to_path_buf))
+            .collect::<std::collections::HashSet<_>>();
+        if !project_config_roots.is_empty() {
+            if let Ok(mut cache) = self.import_map_cache.write() {
+                cache.retain(|root, _| !project_config_roots.contains(root));
+            }
+            if let Ok(mut cache) = self.project_database_config_cache.write() {
+                cache.retain(|root, _| !project_config_roots.contains(root));
+            }
+        }
+        let workspace_config_root = self.workspace_root.read().await.clone();
+        let workspace_config_changed = workspace_config_root
+            .as_ref()
+            .is_some_and(|root| project_config_roots.contains(root));
+        let active_env_uri = if let Some(uri) = self
+            .env_state
+            .read()
+            .await
+            .as_ref()
+            .map(|state| state.env_uri.clone())
+        {
+            Some(uri)
+        } else {
+            self.env_config
+                .read()
+                .await
+                .as_ref()
+                .map(|config| config.uri.clone())
+        };
+        let env_file_changed = changed_uris.iter().any(|uri| {
+            if active_env_uri.as_ref() == Some(uri) {
+                return true;
+            }
+            let Ok(path) = uri.to_file_path() else {
+                return false;
+            };
+            workspace_config_root.as_ref().is_some_and(|root| {
+                path.parent() == Some(root.as_path())
+                    && path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name == ".env" || name.starts_with(".env."))
             })
         });
-        if env_relevant {
+        let project_config_relevant = !project_config_roots.is_empty() || env_file_changed;
+        let global_context_changed = workspace_config_changed || env_file_changed;
+        let source_file_changed = changed_uris.iter().any(|uri| uri.path().ends_with(".tyr"));
+        if !project_config_roots.is_empty() {
+            self.invalidate_project_roots().await;
+        }
+        if global_context_changed {
             self.reload_env().await;
         }
-        let documents = self.documents.read().await.clone();
-        for (uri, source) in documents {
-            if !is_tyrus_uri(&uri) {
+        trace_lsp_event("watched_files_project_context_updated");
+        let document_uris = self
+            .documents
+            .read()
+            .await
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        for document_uri in &document_uris {
+            let Some(root) = self.project_root_for(document_uri).await else {
+                continue;
+            };
+            if lint_config_paths.contains(&root.join("tyrus-lint.json")) {
+                affected_documents.insert(document_uri.clone());
+            }
+        }
+        if schema_snapshot_changed {
+            for document_uri in &document_uris {
+                if self
+                    .project_root_for(document_uri)
+                    .await
+                    .is_some_and(|root| schema_roots.contains(&root))
+                    && !affected_documents.contains(document_uri)
+                {
+                    affected_documents.insert(document_uri.clone());
+                }
+            }
+        }
+        trace_lsp_event("watched_files_affected_documents_resolved");
+        trace_lsp_count("watched_files_affected_documents", affected_documents.len());
+        affected_documents.extend(
+            changed_uris
+                .iter()
+                .filter(|changed| document_uris.contains(changed))
+                .cloned(),
+        );
+        if project_config_relevant && global_context_changed {
+            affected_documents.extend(document_uris.iter().cloned());
+        }
+        if project_config_relevant && !global_context_changed {
+            affected_documents.extend(self.import_dependents_in_roots(&project_config_roots).await);
+            for document_uri in &document_uris {
+                if self
+                    .project_root_for(document_uri)
+                    .await
+                    .is_some_and(|root| project_config_roots.contains(&root))
+                {
+                    affected_documents.insert(document_uri.clone());
+                }
+            }
+        }
+        if lint_config_changed {
+            for (uri, document) in self.documents.write().await.iter_mut() {
+                if affected_documents.contains(uri)
+                    && let Some(analysis) = document.analysis.as_mut()
+                {
+                    analysis.lint_diagnostics = None;
+                }
+            }
+        }
+        if project_config_relevant && global_context_changed {
+            self.invalidate_analysis_cache().await;
+        } else if project_config_relevant {
+            self.invalidate_analysis_cache_for(&affected_documents)
+                .await;
+            self.workspace_analysis_cache
+                .write()
+                .await
+                .retain(|uri, _| !affected_documents.contains(uri));
+        } else if source_file_changed || schema_snapshot_changed {
+            let mut invalidated_uris = affected_documents.clone();
+            invalidated_uris.extend(changed_uris.iter().cloned());
+            if schema_snapshot_changed || source_file_changed {
+                for uri in &affected_documents {
+                    self.cancel_document_analysis(uri).await;
+                }
+            }
+            for (uri, document) in self.documents.write().await.iter_mut() {
+                if invalidated_uris.contains(uri) {
+                    document.analysis = None;
+                }
+            }
+            self.analysis_inflight
+                .write()
+                .await
+                .retain(|(uri, _, _, _), _| !invalidated_uris.contains(uri));
+            self.workspace_analysis_cache
+                .write()
+                .await
+                .retain(|uri, _| !changed_uris.contains(uri));
+        }
+        trace_lsp_event("watched_files_analysis_invalidated");
+        if project_config_relevant
+            || source_file_changed
+            || lint_config_changed
+            || schema_snapshot_changed
+        {
+            for uri in &affected_documents {
+                if let Some(document) = self.documents.write().await.get_mut(uri) {
+                    document.published_diagnostics.clear();
+                }
+                self.client
+                    .publish_diagnostics(uri.clone(), Vec::new(), None)
+                    .await;
+            }
+        }
+        if project_config_relevant && global_context_changed {
+            self.invalidate_workspace_index().await;
+        } else if project_config_relevant {
+            for root in &project_config_roots {
+                self.invalidate_workspace_content_index(root, false).await;
+            }
+        } else if source_file_changed {
+            let mut changed_roots = std::collections::HashMap::new();
+            for uri in &changed_uris {
+                if uri.path().ends_with(".tyr")
+                    && let Some(root) = self.project_root_for(uri).await
+                {
+                    let inventory_changed = params.changes.iter().any(|change| {
+                        change.uri == *uri
+                            && matches!(
+                                change.typ,
+                                FileChangeType::CREATED | FileChangeType::DELETED
+                            )
+                    });
+                    changed_roots
+                        .entry(root)
+                        .and_modify(|changed| *changed |= inventory_changed)
+                        .or_insert(inventory_changed);
+                }
+            }
+            for (root, inventory_changed) in changed_roots {
+                self.invalidate_workspace_content_index(&root, inventory_changed)
+                    .await;
+            }
+        }
+        trace_lsp_event("watched_files_workspace_index_invalidated");
+        for uri in document_uris {
+            if !affected_documents.contains(&uri) || !is_tyrus_uri(&uri) {
                 continue;
             }
-            self.publish_analysis(uri, &source, None).await;
+            if let Some(previous) = self.pending_diagnostics.write().await.remove(&uri) {
+                previous.abort();
+            }
+            let backend = self.clone();
+            let task_uri = uri.clone();
+            let task = tokio::spawn(async move {
+                let Some(queue_permit) = backend.acquire_diagnostic_task_permit().await else {
+                    return;
+                };
+                let _queue_permit = queue_permit;
+                let Some(source) = backend.source(&uri).await else {
+                    return;
+                };
+                backend.publish_analysis(uri, &source, None).await;
+            });
+            let mut pending = self.pending_diagnostics.write().await;
+            pending.retain(|_, handle| !handle.is_finished());
+            if let Some(previous) = pending.insert(task_uri, task.abort_handle()) {
+                previous.abort();
+            }
         }
+        trace_lsp_event("watched_files_reanalysis_scheduled");
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        let _trace = trace_lsp_span("provider_hover");
         let text_document = params.text_document_position_params;
         let Some(source) = self.source(&text_document.text_document.uri).await else {
             return Ok(None);
@@ -316,8 +1064,17 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let analysis = self
-            .analyze_document(&text_document.text_document.uri, &source)
+            .analysis_for(&text_document.text_document.uri, &source)
             .await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if !self
+            .current_document_matches(&text_document.text_document.uri, &source)
+            .await
+        {
+            return Ok(None);
+        }
         if let Some((range, markdown)) = comptime_hover_at(&analysis, offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
@@ -336,13 +1093,7 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
-        if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
-            diagnostic.range.contains(&offset)
-                || diagnostic
-                    .related
-                    .iter()
-                    .any(|related| related.range.contains(&offset))
-        }) {
+        if let Some(diagnostic) = analysis.diagnostic_at(offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -356,6 +1107,16 @@ impl LanguageServer for Backend {
                 .db_schema_for_uri(&text_document.text_document.uri)
                 .await
             {
+                if context_generation
+                    != self
+                        .context_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    || !self
+                        .current_document_matches(&text_document.text_document.uri, &source)
+                        .await
+                {
+                    return Ok(None);
+                }
                 if let Some((range, markdown)) = sql_hover_at(&source, offset, &snapshot) {
                     return Ok(Some(Hover {
                         contents: HoverContents::Markup(MarkupContent {
@@ -376,7 +1137,7 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
-        if let Some((range, markdown)) = native_promise_hover_at(&source, offset) {
+        if let Some((range, markdown)) = native_promise_hover_at(&analysis, offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -403,8 +1164,11 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
-        if analysis.symbol_at(offset).is_none() {
-            if let Some((range, markdown)) = global_builtin_hover_at(&source, offset) {
+        let symbol_lookup_started = std::time::Instant::now();
+        let symbol = analysis.symbol_at(offset);
+        trace_lsp_stage("hover_symbol_lookup", symbol_lookup_started);
+        if symbol.is_none() {
+            if let Some((range, markdown)) = global_builtin_hover_at(&analysis, offset) {
                 return Ok(Some(Hover {
                     contents: HoverContents::Markup(MarkupContent {
                         kind: MarkupKind::Markdown,
@@ -423,7 +1187,7 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
-        let Some(symbol) = analysis.symbol_at(offset) else {
+        let Some(symbol) = symbol else {
             return Ok(analysis.type_at(offset).map(|expression| Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -432,10 +1196,27 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, expression.range.clone())),
             }));
         };
-        if let Some(value) = self
-            .interface_markdown(&text_document.text_document.uri, symbol, &source)
-            .await
+        let interface_hover_started = std::time::Instant::now();
+        let interface_hover = self
+            .interface_markdown(
+                &text_document.text_document.uri,
+                symbol,
+                &source,
+                analysis.program.as_ref(),
+            )
+            .await;
+        trace_lsp_stage("hover_interface_documentation", interface_hover_started);
+        if context_generation
+            != self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+            || !self
+                .current_document_matches(&text_document.text_document.uri, &source)
+                .await
         {
+            return Ok(None);
+        }
+        if let Some(value) = interface_hover {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,
@@ -466,32 +1247,61 @@ impl LanguageServer for Backend {
                     .import_source
                     .as_deref()
                     .and_then(|module| native_import_example(module, imported, &symbol.name));
-            } else if let Some(location) = self
-                .imported_definition(&text_document.text_document.uri, symbol)
-                .await
-            {
-                if let Some(target_source) = self.source(&location.uri).await {
-                    if let Some(target) = analyze(&target_source)
-                        .symbols
-                        .iter()
-                        .find(|candidate| candidate.name == imported)
-                    {
-                        detail = target.ty.clone();
-                        example = function_usage_example(&symbol.name, target);
-                        documentation = target.documentation.clone();
+            } else {
+                let imported_hover_started = std::time::Instant::now();
+                let location = self
+                    .imported_definition(&text_document.text_document.uri, symbol)
+                    .await;
+                if context_generation
+                    != self
+                        .context_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    || !self
+                        .current_document_matches(&text_document.text_document.uri, &source)
+                        .await
+                {
+                    return Ok(None);
+                }
+                if let Some(location) = location {
+                    if let Some(target_source) = self.source(&location.uri).await {
+                        if let Some(target) = self
+                            .workspace_analysis_for(&location.uri, &target_source)
+                            .await
+                            .symbols
+                            .iter()
+                            .find(|candidate| candidate.name == imported)
+                        {
+                            detail = target.ty.clone();
+                            example = function_usage_example(&symbol.name, target);
+                            documentation = target.documentation.clone();
+                        }
                     }
                 }
+                trace_lsp_stage("hover_imported_target", imported_hover_started);
             }
+        }
+        let hover_render_started = std::time::Instant::now();
+        let markdown = hover_markdown(
+            &symbol.name,
+            &detail,
+            example.as_deref(),
+            documentation.as_ref(),
+        );
+        trace_lsp_stage("hover_markdown_render", hover_render_started);
+        if context_generation
+            != self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+            || !self
+                .current_document_matches(&text_document.text_document.uri, &source)
+                .await
+        {
+            return Ok(None);
         }
         Ok(Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: hover_markdown(
-                    &symbol.name,
-                    &detail,
-                    example.as_deref(),
-                    documentation.as_ref(),
-                ),
+                value: markdown,
             }),
             range: Some(byte_range_to_lsp(&source, symbol.declaration.clone())),
         }))
@@ -501,6 +1311,7 @@ impl LanguageServer for Backend {
         &self,
         params: GotoDefinitionParams,
     ) -> Result<Option<GotoDefinitionResponse>> {
+        let _trace = trace_lsp_span("provider_definition");
         let text_document = params.text_document_position_params;
         let uri = text_document.text_document.uri;
         if !is_tyrus_uri(&uri) {
@@ -510,7 +1321,10 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
-        let analysis = analyze(&source);
+        let analysis = self.analysis_for(&uri, &source).await;
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
@@ -518,14 +1332,18 @@ impl LanguageServer for Backend {
             self.imported_definition(&uri, symbol).await
         } else {
             Some(Location {
-                uri,
+                uri: uri.clone(),
                 range: byte_range_to_lsp(&source, symbol.declaration.clone()),
             })
         };
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         Ok(location.map(GotoDefinitionResponse::Scalar))
     }
 
     async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        let _trace = trace_lsp_span("provider_references");
         let text_document = params.text_document_position;
         let uri = text_document.text_document.uri;
         if !is_tyrus_uri(&uri) {
@@ -535,10 +1353,14 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
-        let analysis = analyze(&source);
+        let analysis = self.analysis_for(&uri, &source).await;
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
+        let line_index = self.line_index_for(&uri, &source).await;
         if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
             let mut locations = Vec::new();
             for (file_uri, ranges) in self
@@ -548,12 +1370,16 @@ impl LanguageServer for Backend {
                 let Some(file_source) = self.source(&file_uri).await else {
                     continue;
                 };
+                let file_line_index = self.line_index_for(&file_uri, &file_source).await;
                 for range in ranges {
                     locations.push(Location {
                         uri: file_uri.clone(),
-                        range: byte_range_to_lsp(&file_source, range),
+                        range: byte_range_to_lsp_with_index(&file_source, range, &file_line_index),
                     });
                 }
+            }
+            if !self.current_document_matches(&uri, &source).await {
+                return Ok(None);
             }
             return Ok(Some(locations));
         }
@@ -564,14 +1390,19 @@ impl LanguageServer for Backend {
         let locations = ranges
             .map(|range| Location {
                 uri: uri.clone(),
-                range: byte_range_to_lsp(&source, range),
+                range: byte_range_to_lsp_with_index(&source, range, &line_index),
             })
             .collect();
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         Ok(Some(locations))
     }
 
     async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
+        let _trace = trace_lsp_span("provider_rename");
         let uri = params.text_document_position.text_document.uri;
+        let request_uri = uri.clone();
         if !is_tyrus_uri(&uri) {
             return Ok(None);
         }
@@ -585,10 +1416,14 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
-        let analysis = analyze(&source);
+        let analysis = self.analysis_for(&uri, &source).await;
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
+        let line_index = self.line_index_for(&uri, &source).await;
         let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> =
             std::collections::HashMap::new();
         if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
@@ -599,10 +1434,11 @@ impl LanguageServer for Backend {
                 let Some(file_source) = self.source(&file_uri).await else {
                     continue;
                 };
+                let file_line_index = self.line_index_for(&file_uri, &file_source).await;
                 let edits = ranges
                     .into_iter()
                     .map(|range| TextEdit {
-                        range: byte_range_to_lsp(&file_source, range),
+                        range: byte_range_to_lsp_with_index(&file_source, range, &file_line_index),
                         new_text: new_name.clone(),
                     })
                     .collect();
@@ -612,11 +1448,14 @@ impl LanguageServer for Backend {
             let edits = symbol_occurrence_ranges(&analysis, symbol)
                 .into_iter()
                 .map(|range| TextEdit {
-                    range: byte_range_to_lsp(&source, range),
+                    range: byte_range_to_lsp_with_index(&source, range, &line_index),
                     new_text: new_name.clone(),
                 })
                 .collect();
             changes.insert(uri, edits);
+        }
+        if !self.current_document_matches(&request_uri, &source).await {
+            return Ok(None);
         }
         Ok(Some(WorkspaceEdit {
             changes: Some(changes),
@@ -626,6 +1465,7 @@ impl LanguageServer for Backend {
     }
 
     async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        let _trace = trace_lsp_span("provider_signature_help");
         let text_document = params.text_document_position_params;
         let uri = text_document.text_document.uri;
         if !is_tyrus_uri(&uri) {
@@ -635,7 +1475,10 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
-        let analysis = self.analyze_document(&uri, &source).await;
+        let analysis = self.analysis_for(&uri, &source).await;
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         let Some(call) = analysis
             .call_sites
             .iter()
@@ -650,6 +1493,9 @@ impl LanguageServer for Backend {
         else {
             return Ok(None);
         };
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         let names = signature.parameters;
         let mut label = format!("{}(", call.callee);
         let mut parameters = Vec::with_capacity(names.len());
@@ -688,6 +1534,8 @@ impl LanguageServer for Backend {
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        let _trace = trace_lsp_span("provider_completion");
+        let work_done_token = params.work_done_progress_params.work_done_token.clone();
         let uri = params.text_document_position.text_document.uri;
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
@@ -699,11 +1547,16 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&uri) {
             return Ok(None);
         }
-        let mut analysis = analyze(&source);
-        let db_backend = self.db_backend_for_uri(&uri).await.ok();
-        let (_, _, import_behaviors, _, _, _, _, _, _, _) = self
-            .add_import_diagnostics(&uri, &source, db_backend.as_ref(), &mut analysis, 0)
-            .await;
+        let analysis = self.analysis_for(&uri, &source).await;
+        let import_behaviors_started = std::time::Instant::now();
+        let import_behaviors = self
+            .import_behaviors_for(&uri, &source)
+            .await
+            .unwrap_or_else(|| Arc::new(HashMap::default()));
+        trace_lsp_stage("completion_import_behaviors", import_behaviors_started);
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
         if let Some(items) = validator_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
@@ -753,6 +1606,7 @@ impl LanguageServer for Backend {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         let terminate_function_statement = completion_starts_statement(&source, offset);
+        let auto_import_prefix = completion_identifier_prefix(&source, offset);
         if let Some((type_name, existing)) = object_literal_context(&source, offset) {
             if let Some(symbol) = analysis.symbols.iter().find(|symbol| {
                 symbol.name == type_name
@@ -769,6 +1623,21 @@ impl LanguageServer for Backend {
             }
         }
         let mut items = Vec::new();
+        let local_items_started = std::time::Instant::now();
+        let trace_snippets = trace_lsp_enabled();
+        let mut snippet_duration = std::time::Duration::ZERO;
+        let mut snippet_count = 0usize;
+        macro_rules! measure_completion_snippet {
+            ($expression:expr) => {{
+                let started = trace_snippets.then(std::time::Instant::now);
+                let result = $expression;
+                if let Some(started) = started {
+                    snippet_duration += started.elapsed();
+                    snippet_count += 1;
+                }
+                result
+            }};
+        }
         for symbol in &analysis.symbols {
             let mut item = symbol_completion_item(symbol);
             if symbol.kind == SymbolKind::Import {
@@ -799,12 +1668,12 @@ impl LanguageServer for Backend {
                     .await
                 {
                     item.kind = Some(CompletionItemKind::FUNCTION);
-                    apply_function_snippet_with_terminator(
+                    measure_completion_snippet!(apply_function_snippet_with_terminator(
                         &mut item,
                         &symbol.name,
                         &parameters,
                         terminate_function_statement,
-                    );
+                    ));
                 }
             } else if symbol.kind == SymbolKind::Function {
                 let parameters = symbol
@@ -812,12 +1681,12 @@ impl LanguageServer for Backend {
                     .iter()
                     .map(|parameter| parameter_pattern_argument(&parameter.pattern))
                     .collect::<Vec<_>>();
-                apply_function_snippet_with_terminator(
+                measure_completion_snippet!(apply_function_snippet_with_terminator(
                     &mut item,
                     &symbol.name,
                     &parameters,
                     terminate_function_statement,
-                );
+                ));
             }
             if let Some(info) = self.interface_info(&uri, symbol, &source).await {
                 let markdown = interface_hover_markdown(
@@ -830,7 +1699,10 @@ impl LanguageServer for Backend {
                     kind: MarkupKind::Markdown,
                     value: markdown.clone(),
                 }));
-                let mut snippet = interface_object_snippet_item(&info.name, &info.fields);
+                let mut snippet = measure_completion_snippet!(interface_object_snippet_item(
+                    &info.name,
+                    &info.fields,
+                ));
                 snippet.documentation = Some(Documentation::MarkupContent(MarkupContent {
                     kind: MarkupKind::Markdown,
                     value: markdown,
@@ -840,15 +1712,39 @@ impl LanguageServer for Backend {
             items.push(item);
         }
 
-        items.extend(keyword_completion_items());
-        items.extend(type_completion_items(&source));
+        trace_lsp_count("completion_local_symbols", analysis.symbols.len());
+        trace_lsp_stage("completion_local_symbols", local_items_started);
+        let keyword_items_started = std::time::Instant::now();
+        let keyword_items_start_count = items.len();
+        let keyword_generation_started = std::time::Instant::now();
+        let keywords = keyword_completion_items();
+        trace_lsp_count("completion_keyword_items", keywords.len());
+        trace_lsp_stage("completion_keyword_generation", keyword_generation_started);
+        items.extend(keywords);
+        let type_generation_started = std::time::Instant::now();
+        let types = type_completion_items(&source, analysis.program.as_ref());
+        trace_lsp_count("completion_type_items", types.len());
+        trace_lsp_stage("completion_type_generation", type_generation_started);
+        items.extend(types);
         if !analysis
             .symbols
             .iter()
             .any(|symbol| symbol.name == "parseDecimal")
         {
-            items.extend(global_builtin_completion_items());
+            let builtins_generation_started = std::time::Instant::now();
+            let builtins = global_builtin_completion_items();
+            trace_lsp_count("completion_global_builtin_items", builtins.len());
+            trace_lsp_stage(
+                "completion_global_builtin_generation",
+                builtins_generation_started,
+            );
+            items.extend(builtins);
         }
+        trace_lsp_count(
+            "completion_keyword_builtin_items",
+            items.len() - keyword_items_start_count,
+        );
+        trace_lsp_stage("completion_keyword_builtin_items", keyword_items_started);
 
         let current_path = uri.to_file_path().ok();
         let declared = analysis
@@ -857,7 +1753,17 @@ impl LanguageServer for Backend {
             .map(|symbol| symbol.name.clone())
             .collect::<std::collections::HashSet<_>>();
         let imported = imported_names(&source);
-        for export in self.exported_symbols(current_path.as_deref()).await {
+        let auto_import_items_started = std::time::Instant::now();
+        let auto_import_prefix_text = auto_import_prefix.as_deref();
+        let exports = self
+            .exported_symbols(
+                current_path.as_deref(),
+                auto_import_prefix_text,
+                work_done_token,
+            )
+            .await;
+        trace_lsp_count("completion_auto_import_candidates", exports.len());
+        for export in exports {
             if declared.contains(export.name.as_str()) || export.uri == uri {
                 continue;
             }
@@ -886,19 +1792,28 @@ impl LanguageServer for Backend {
                 sort_text: Some(format!("1_{}", export.name)),
                 ..CompletionItem::default()
             };
-            apply_function_snippet_with_terminator(
+            measure_completion_snippet!(apply_function_snippet_with_terminator(
                 &mut item,
                 &export.name,
                 &export.parameters,
                 terminate_function_statement,
-            );
+            ));
             items.push(item);
         }
+        trace_lsp_stage("completion_auto_import_items", auto_import_items_started);
 
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
+
+        trace_lsp_count("completion_returned_items", items.len());
+        trace_lsp_duration("completion_snippet_generation", snippet_duration);
+        trace_lsp_count("completion_snippets", snippet_count);
         Ok(Some(CompletionResponse::Array(items)))
     }
 
     async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
+        let _trace = trace_lsp_span("provider_inlay_hint");
         let uri = params.text_document.uri;
         if !is_tyrus_uri(&uri) {
             return Ok(None);
@@ -906,29 +1821,62 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
-        let analysis = self.analyze_document(&uri, &source).await;
-        let visible_start = position_to_byte_offset(&source, params.range.start);
-        let visible_end = position_to_byte_offset(&source, params.range.end);
-        let mut hints = Vec::new();
+        let range_key = (
+            params.range.start.line,
+            params.range.start.character,
+            params.range.end.line,
+            params.range.end.character,
+        );
+        let version = self.document_version(&uri).await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if let Some(hints) = self
+            .documents
+            .read()
+            .await
+            .get(&uri)
+            .and_then(|document| document.cached_analysis(&source, version, context_generation))
+            .and_then(|cached| cached.inlay_hints.get(&range_key))
+            .cloned()
+        {
+            return Ok(Some(hints.as_ref().clone()));
+        }
+        let analysis = self.analysis_for(&uri, &source).await;
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
+        let line_index = self.line_index_for(&uri, &source).await;
+        let range_conversion_started = std::time::Instant::now();
+        let visible_start = line_index.position_to_byte_offset(&source, params.range.start);
+        let visible_end = line_index.position_to_byte_offset(&source, params.range.end);
+        trace_lsp_stage("inlay_range_position_conversion", range_conversion_started);
+        let call_sites_started = std::time::Instant::now();
+        let call_sites = call_sites_in_range(&analysis, visible_start, visible_end);
+        trace_lsp_stage("inlay_call_site_filter", call_sites_started);
+        trace_lsp_count("inlay_visible_call_sites", call_sites.len());
+        let mut pending_hints = Vec::new();
+        let mut parameter_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+        let parameter_generation_started = std::time::Instant::now();
+        let mut parameter_resolution = std::time::Duration::ZERO;
 
-        for call in &analysis.call_sites {
-            let Some(parameters) = self
-                .call_parameter_names(&uri, &analysis, &call.callee)
-                .await
-            else {
+        for call in call_sites {
+            let parameters = if let Some(parameters) = parameter_cache.get(&call.callee) {
+                parameters.clone()
+            } else {
+                let started = std::time::Instant::now();
+                let parameters = self
+                    .call_parameter_names(&uri, &analysis, &call.callee)
+                    .await;
+                parameter_resolution = parameter_resolution.saturating_add(started.elapsed());
+                parameter_cache.insert(call.callee.clone(), parameters.clone());
+                parameters
+            };
+            let Some(parameters) = parameters else {
                 continue;
             };
             let mut push_hint = |offset: usize, label: String| {
-                hints.push(InlayHint {
-                    position: byte_offset_to_position(&source, offset),
-                    label: InlayHintLabel::String(label),
-                    kind: Some(InlayHintKind::PARAMETER),
-                    text_edits: None,
-                    tooltip: None,
-                    padding_left: None,
-                    padding_right: Some(true),
-                    data: None,
-                });
+                pending_hints.push((offset, label, InlayHintKind::PARAMETER));
             };
             if let (Some(piped), Some(name), Some(first_arg)) = (
                 &call.piped_value,
@@ -955,77 +1903,157 @@ impl LanguageServer for Backend {
                 }
             }
         }
+        trace_lsp_stage(
+            "inlay_parameter_hint_generation",
+            parameter_generation_started,
+        );
+        trace_lsp_duration("inlay_signature_parameter_resolution", parameter_resolution);
+        trace_lsp_count("inlay_signature_cache_misses", parameter_cache.len());
 
+        let inferred_types_started = std::time::Instant::now();
         for (offset, ty) in inferred_type_hints(&source, &analysis) {
             if offset < visible_start || offset > visible_end {
                 continue;
             }
-            hints.push(inferred_type_inlay_hint(&source, offset, &ty));
+            pending_hints.push((offset, format!(": {ty}"), InlayHintKind::TYPE));
         }
+        trace_lsp_stage(
+            "inlay_inferred_type_hint_generation",
+            inferred_types_started,
+        );
 
+        let return_types_started = std::time::Instant::now();
         for (offset, ty) in fn_return_type_hints(&source, &analysis) {
             if offset < visible_start || offset > visible_end {
                 continue;
             }
-            hints.push(inferred_type_inlay_hint(&source, offset, &ty));
+            pending_hints.push((offset, format!(": {ty}"), InlayHintKind::TYPE));
+        }
+        trace_lsp_stage("inlay_return_type_hint_generation", return_types_started);
+        let position_conversion_started = std::time::Instant::now();
+        let hints = pending_hints
+            .into_iter()
+            .map(|(offset, label, kind)| InlayHint {
+                position: line_index.byte_offset_to_position(&source, offset),
+                label: InlayHintLabel::String(label),
+                kind: Some(kind),
+                text_edits: None,
+                tooltip: None,
+                padding_left: None,
+                padding_right: Some(true),
+                data: None,
+            })
+            .collect::<Vec<_>>();
+        trace_lsp_stage(
+            "inlay_hint_position_conversion",
+            position_conversion_started,
+        );
+        trace_lsp_count("inlay_hints_returned", hints.len());
+        if self.document_matches(&uri, &source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            let mut cache = self.documents.write().await;
+            if let Some(cached) = cache.get_mut(&uri).and_then(|document| {
+                document.cached_analysis_mut(&source, version, context_generation)
+            }) {
+                cache_inlay_hints(&mut cached.inlay_hints, range_key, hints.clone());
+            }
+            crate::backend::enforce_analysis_cache_limits(&mut cache);
+        }
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
         }
         Ok(Some(hints))
     }
 
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
+        let _trace = trace_lsp_span("provider_code_lens");
+        let work_done_token = params.work_done_progress_params.work_done_token.clone();
         let uri = params.text_document.uri;
         if !is_tyrus_uri(&uri) {
             return Ok(Some(Vec::new()));
         }
-        let diagnostics = self
-            .published_diagnostics
-            .read()
-            .await
+        let diagnostics_lock_wait_started = std::time::Instant::now();
+        let documents = self.documents.read().await;
+        trace_lsp_stage("diagnostics_cache_lock_wait", diagnostics_lock_wait_started);
+        let diagnostics_lock_hold_started = std::time::Instant::now();
+        let diagnostics = documents
             .get(&uri)
-            .cloned()
+            .map(|document| document.published_diagnostics.clone())
             .unwrap_or_default();
+        drop(documents);
+        trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
         if diagnostics.is_empty() {
             return Ok(Some(Vec::new()));
         }
         let Some(source) = self.source(&uri).await else {
             return Ok(Some(Vec::new()));
         };
+        let source = Arc::new(source);
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(Some(Vec::new()));
         };
-        let exports = self.exported_symbols(Some(&current_path)).await;
+        let exports = if quick_fixes_need_workspace_exports(&diagnostics) {
+            let _trace = trace_lsp_span("quick_fix_workspace_exports");
+            self.exported_symbols(Some(&current_path), None, work_done_token.clone())
+                .await
+        } else {
+            Vec::new()
+        };
         let lint_diagnostics = if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
         {
-            let analysis = self.analyze_document(&uri, &source).await;
-            let lint_config = self.lint_config_for(&uri).await;
-            tyrus_lint::lint_rules_source_with_analysis(&source, &analysis, &lint_config)
+            self.lint_diagnostics_for(&uri, source.as_str()).await
         } else {
             Vec::new()
         };
-        let actions = quick_fixes_for_diagnostics(
+        let analysis = if diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic_code_is(diagnostic, "E3308"))
+        {
+            Some(self.analysis_for(&uri, source.as_str()).await)
+        } else {
+            None
+        };
+        let actions = quick_fixes_for_diagnostics_on_worker(
+            Arc::clone(&self.quick_fix_semaphore),
             &uri,
-            &source,
-            &current_path,
-            &exports,
-            &lint_diagnostics,
-            &diagnostics,
-        );
+            Arc::clone(&source),
+            current_path,
+            exports,
+            lint_diagnostics,
+            diagnostics,
+            analysis,
+        )
+        .await;
+        if !self.current_document_matches(&uri, source.as_str()).await {
+            return Ok(Some(Vec::new()));
+        }
         Ok(Some(quick_fix_code_lenses(&actions)))
     }
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        let _trace = trace_lsp_span("provider_code_action");
+        let work_done_token = params.work_done_progress_params.work_done_token.clone();
         let uri = params.text_document.uri;
         if self.is_env_document(&uri).await {
             let Some(source) = self.source(&uri).await else {
                 return Ok(None);
             };
-            return Ok(Some(env_code_actions(
-                &uri,
-                &source,
-                &params.context.diagnostics,
-            )));
+            let diagnostics = params
+                .context
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| {
+                    diagnostic_range_intersects_request(diagnostic.range, params.range)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            return Ok(Some(env_code_actions(&uri, &source, &diagnostics)));
         }
         if !is_tyrus_uri(&uri) {
             return Ok(None);
@@ -1033,32 +2061,108 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
+        let source = Arc::new(source);
+        let diagnostics_lock_wait_started = std::time::Instant::now();
+        let documents = self.documents.read().await;
+        trace_lsp_stage("diagnostics_cache_lock_wait", diagnostics_lock_wait_started);
+        let diagnostics_lock_hold_started = std::time::Instant::now();
+        let published_diagnostics = documents
+            .get(&uri)
+            .map(|document| document.published_diagnostics.clone())
+            .unwrap_or_default();
+        drop(documents);
+        trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
+        let diagnostics = params
+            .context
+            .diagnostics
+            .into_iter()
+            .filter(|requested| {
+                diagnostic_range_intersects_request(requested.range, params.range)
+                    && published_diagnostics
+                        .iter()
+                        .any(|published| same_diagnostic_identity(requested, published))
+            })
+            .collect::<Vec<_>>();
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(None);
         };
-        let exports = self.exported_symbols(Some(&current_path)).await;
-        let lint_fixes = if params
-            .context
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
-        {
-            let analysis = self.analyze_document(&uri, &source).await;
-            let lint_config = self.lint_config_for(&uri).await;
-            tyrus_lint::lint_rules_source_with_analysis(&source, &analysis, &lint_config)
+        let exports = if quick_fixes_need_workspace_exports(&diagnostics) {
+            let _trace = trace_lsp_span("quick_fix_workspace_exports");
+            self.exported_symbols(Some(&current_path), None, work_done_token)
+                .await
         } else {
             Vec::new()
         };
-        let mut actions = quick_fixes_for_diagnostics(
+        let lint_fixes = if diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
+        {
+            self.lint_diagnostics_for(&uri, source.as_str()).await
+        } else {
+            Vec::new()
+        };
+        let analysis = if diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic_code_is(diagnostic, "E3308"))
+        {
+            Some(self.analysis_for(&uri, source.as_str()).await)
+        } else {
+            None
+        };
+        let mut actions = quick_fixes_for_diagnostics_on_worker(
+            Arc::clone(&self.quick_fix_semaphore),
             &uri,
-            &source,
-            &current_path,
-            &exports,
-            &lint_fixes,
-            &params.context.diagnostics,
-        );
-        if let Some(action) = sql_explain_code_action(&uri, &source, params.range) {
+            Arc::clone(&source),
+            current_path,
+            exports,
+            lint_fixes,
+            diagnostics.clone(),
+            analysis,
+        )
+        .await;
+        if let Some(action) = sql_explain_code_action(&uri, source.as_str(), params.range) {
             actions.push(action);
+        }
+        if trace_lsp_enabled() {
+            let mut quick_fix_coverage =
+                std::collections::BTreeMap::<String, (usize, usize, usize)>::new();
+            let mut eligible_diagnostics = HashMap::<String, String>::new();
+            for diagnostic in &diagnostics {
+                let code = diagnostic_code(diagnostic).unwrap_or_else(|| "unknown".to_string());
+                let counts = quick_fix_coverage.entry(code.clone()).or_default();
+                counts.0 += 1;
+                if diagnostic_has_quick_fix_candidate(diagnostic) {
+                    counts.1 += 1;
+                    eligible_diagnostics.insert(quick_fix_coverage_key(diagnostic), code);
+                }
+            }
+            let mut diagnostics_with_actions = std::collections::HashSet::new();
+            for action in &actions {
+                if let CodeActionOrCommand::CodeAction(action) = action
+                    && let Some(diagnostics) = &action.diagnostics
+                {
+                    for diagnostic in diagnostics {
+                        let key = quick_fix_coverage_key(diagnostic);
+                        if eligible_diagnostics.contains_key(&key) {
+                            diagnostics_with_actions.insert(key);
+                        }
+                    }
+                }
+            }
+            for key in diagnostics_with_actions {
+                if let Some(code) = eligible_diagnostics.get(&key) {
+                    quick_fix_coverage.entry(code.clone()).or_default().2 += 1;
+                }
+            }
+            for (code, (diagnostic_count, eligible_count, action_count)) in quick_fix_coverage {
+                trace_lsp_event(&format!(
+                    "quick_fix_coverage code={code} diagnostics={diagnostic_count} eligible={eligible_count} with_actions={action_count} empty_eligible={}",
+                    eligible_count.saturating_sub(action_count)
+                ));
+            }
+        }
+        if !self.current_document_matches(&uri, source.as_str()).await {
+            return Ok(None);
         }
         Ok(Some(actions))
     }
@@ -1067,6 +2171,7 @@ impl LanguageServer for Backend {
         &self,
         params: SemanticTokensParams,
     ) -> Result<Option<SemanticTokensResult>> {
+        let _trace = trace_lsp_span("provider_semantic_tokens");
         let uri = params.text_document.uri;
         if !is_tyrus_uri(&uri) {
             return Ok(None);
@@ -1074,7 +2179,19 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
-        let analysis = analyze(&source);
+        if let Some(tokens) = self.cached_semantic_tokens(&uri, &source).await {
+            if !self.current_document_matches(&uri, &source).await {
+                return Ok(None);
+            }
+            return Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
+                result_id: None,
+                data: tokens.as_ref().clone(),
+            })));
+        }
+        let analysis = self.analysis_for(&uri, &source).await;
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
         let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
         for range in analysis.parameter_refs(&source) {
             entries.push((range, SEMANTIC_TOKEN_PARAMETER));
@@ -1092,15 +2209,129 @@ impl LanguageServer for Backend {
         for range in comptime_keyword_ranges(&source) {
             entries.push((range, SEMANTIC_TOKEN_KEYWORD));
         }
+        let data = encode_semantic_tokens(&source, entries);
+        if !self.current_document_matches(&uri, &source).await {
+            return Ok(None);
+        }
+        self.store_semantic_tokens(&uri, &source, Arc::new(data.clone()))
+            .await;
         Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
             result_id: None,
-            data: encode_semantic_tokens(&source, entries),
+            data,
         })))
     }
 }
 
+pub(super) fn quick_fixes_need_workspace_exports(diagnostics: &[Diagnostic]) -> bool {
+    diagnostics.iter().any(|diagnostic| {
+        diagnostic_code_is(diagnostic, "E0425")
+            && diagnostic
+                .message
+                .starts_with("use of undeclared identifier `")
+    })
+}
+
+fn quick_fix_coverage_key(diagnostic: &Diagnostic) -> String {
+    format!(
+        "{}:{}:{}:{}:{}:{}:{}",
+        diagnostic.source.as_deref().unwrap_or_default(),
+        diagnostic_code(diagnostic).unwrap_or_default(),
+        diagnostic.range.start.line,
+        diagnostic.range.start.character,
+        diagnostic.range.end.line,
+        diagnostic.range.end.character,
+        diagnostic.message,
+    )
+}
+
+pub(super) fn diagnostic_has_quick_fix_candidate(diagnostic: &Diagnostic) -> bool {
+    let code = diagnostic_code(diagnostic).unwrap_or_default();
+    if diagnostic.source.as_deref() == Some("tyrus-lint") {
+        return tyrus_lint::RULES
+            .iter()
+            .any(|rule| rule.name == code && rule.fixable)
+            || code == "http-no-raw-status-code";
+    }
+    matches!(
+        code.as_str(),
+        "E0308"
+            | "E0310"
+            | "E0382"
+            | "E0412"
+            | "E0599"
+            | "E0706"
+            | "E0708"
+            | "E0795"
+            | "E2743"
+            | "E3000"
+            | "E3011"
+            | "E3031"
+            | "E3074"
+            | "E3075"
+            | "E3079"
+            | "E3298"
+            | "E3303"
+            | "E3308"
+            | "E3311"
+            | "E3312"
+    ) || is_validator_diagnostic(diagnostic)
+        || is_promise_modifier_diagnostic(diagnostic)
+        || code == tyrus_core::comptime::INVALID_TARGET
+        || code == tyrus_core::comptime::NON_CONSTANT
+        || (code == "E0425"
+            && diagnostic
+                .message
+                .starts_with("use of undeclared identifier `"))
+        || diagnostic_help_strings(diagnostic).iter().any(|help| {
+            diagnostic_change_annotation_to_borrow_help(help).is_some()
+                || diagnostic_change_callback_parameter_type_help(help).is_some()
+                || diagnostic_change_async_return_type_help(help).is_some()
+                || diagnostic_object_import_help(help).is_some()
+                || diagnostic_object_export_help(help).is_some()
+        })
+}
+
+pub(super) fn is_newer_document_version(current: Option<i32>, incoming: i32) -> bool {
+    current.is_none_or(|current| incoming > current)
+}
+
+pub(super) fn completion_identifier_prefix(source: &str, offset: usize) -> Option<&str> {
+    let before = source.get(..offset)?;
+    let end = before.trim_end().len();
+    let prefix = before.get(..end)?;
+    let start = prefix
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| character.is_alphanumeric() || *character == '_')
+        .last()
+        .map(|(index, _)| index)?;
+    let identifier = prefix.get(start..)?;
+    identifier
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_alphabetic() || character == '_')
+        .then_some(identifier)
+}
+
 pub(crate) fn parameter_inlay_label(parameter: &str) -> Option<&str> {
     (!parameter.starts_with(['[', '{'])).then_some(parameter)
+}
+
+pub(crate) fn call_sites_in_range(
+    analysis: &DocumentAnalysis,
+    visible_start: usize,
+    visible_end: usize,
+) -> &[tyrus_core::analysis::CallSite] {
+    if analysis.call_site_prefix_max_end.len() != analysis.call_sites.len() {
+        return &analysis.call_sites;
+    }
+    let first = analysis
+        .call_site_prefix_max_end
+        .partition_point(|maximum_end| *maximum_end < visible_start);
+    let end = analysis
+        .call_sites
+        .partition_point(|call| call.range.start <= visible_end);
+    &analysis.call_sites[first.min(end)..end]
 }
 
 fn automatic_data_hover_at(
@@ -1108,11 +2339,7 @@ fn automatic_data_hover_at(
     analysis: &DocumentAnalysis,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
-    let call = analysis
-        .call_sites
-        .iter()
-        .filter(|call| call.range.contains(&offset))
-        .min_by_key(|call| call.range.end - call.range.start)?;
+    let call = analysis.call_site_at(offset)?;
     let receiver = call.receiver.as_deref()?;
     let automatic = tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(&call.callee);
     let (automatic, type_name) = if let Some(automatic) = automatic {
@@ -1171,6 +2398,7 @@ fn automatic_data_hover_at(
         format!("```tyrus\n{signature}\n```\n\nAutomatic data method. {description}"),
     ))
 }
+#[cfg(test)]
 pub(super) fn quick_fixes_for_diagnostics(
     uri: &Url,
     source: &str,
@@ -1179,26 +2407,63 @@ pub(super) fn quick_fixes_for_diagnostics(
     lint_diagnostics: &[tyrus_lint::LintDiagnostic],
     diagnostics: &[Diagnostic],
 ) -> Vec<CodeActionOrCommand> {
+    quick_fixes_for_diagnostics_with_analysis(
+        uri,
+        source,
+        current_path,
+        exports,
+        lint_diagnostics,
+        diagnostics,
+        None,
+    )
+}
+
+fn quick_fixes_for_diagnostics_with_analysis(
+    uri: &Url,
+    source: &str,
+    current_path: &Path,
+    exports: &[IndexedExport],
+    lint_diagnostics: &[tyrus_lint::LintDiagnostic],
+    diagnostics: &[Diagnostic],
+    analysis: Option<&tyrus_core::analysis::DocumentAnalysis>,
+) -> Vec<CodeActionOrCommand> {
     let mut actions = Vec::new();
+    let lint_fix_index = index_lint_fixes(lint_diagnostics);
+    let fallback_analysis = (analysis.is_none()
+        && diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic_code_is(diagnostic, "E3308")))
+    .then(|| analyze(source));
+    let analysis = analysis.or(fallback_analysis.as_ref());
+    let needs_shared_tokens = diagnostics.iter().any(|diagnostic| {
+        diagnostic_code_is(diagnostic, "E3000")
+            || diagnostic_code_is(diagnostic, "E3011")
+            || diagnostic_code_is(diagnostic, "E3298")
+    });
+    let shared_tokens = needs_shared_tokens.then(|| {
+        let started = std::time::Instant::now();
+        let tokens = tyrus_lint::lex(source);
+        trace_lsp_stage("quick_fix_token_lex", started);
+        trace_lsp_count("quick_fix_tokens", tokens.len());
+        tokens
+    });
+    let shared_tokens = shared_tokens.as_deref().unwrap_or_default();
     for diagnostic in diagnostics {
-        if diagnostic_code_is(diagnostic, "result-ambiguous-return") {
-            push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
-            continue;
-        }
         if diagnostic_code_is(diagnostic, "E3074") {
-            push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
-            continue;
-        }
-        if diagnostic_code_is(diagnostic, "result-return-requires-ok") {
-            push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Ok");
+            let helps = diagnostic_help_strings(diagnostic);
+            let needs_ok = helps.iter().any(|help| help.contains("`Ok(...)`"));
+            let needs_err = helps.iter().any(|help| help.contains("`Err(...)`"));
+            if needs_ok && needs_err {
+                push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
+            } else if needs_ok {
+                push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Ok");
+            } else if needs_err {
+                push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Err");
+            }
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3075") {
             push_result_void_ok_code_action(&mut actions, uri, diagnostic);
-            continue;
-        }
-        if diagnostic_code_is(diagnostic, "result-return-requires-err") {
-            push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Err");
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3079") {
@@ -1218,19 +2483,44 @@ pub(super) fn quick_fixes_for_diagnostics(
             }
             continue;
         }
-        if let Some(fix) = matching_lint_fix(lint_diagnostics, source, diagnostic) {
-            push_lint_fix_code_action(&mut actions, uri, source, diagnostic, fix);
+        let lint_fix = matching_indexed_lint_fix(&lint_fix_index, source, diagnostic);
+        if let Some(fix) = lint_fix {
+            if diagnostic_code_is(diagnostic, "http-no-raw-status-code") {
+                push_http_status_code_fix(&mut actions, uri, source, diagnostic, fix);
+            } else {
+                push_lint_fix_code_action(&mut actions, uri, source, diagnostic, fix);
+            }
         }
         if diagnostic_code_is(diagnostic, "E3011") {
-            push_unhandled_throw_code_actions(&mut actions, uri, source, diagnostic);
+            push_unhandled_throw_code_actions_with_tokens(
+                &mut actions,
+                uri,
+                source,
+                shared_tokens,
+                diagnostic,
+            );
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3000") {
-            push_add_async_code_action(&mut actions, uri, source, diagnostic);
+            push_add_async_code_action_with_tokens(
+                &mut actions,
+                uri,
+                source,
+                shared_tokens,
+                diagnostic,
+            );
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3308") {
-            push_protected_import_code_action(&mut actions, source, current_path, diagnostic);
+            if let Some(analysis) = analysis {
+                push_protected_import_code_action(
+                    &mut actions,
+                    source,
+                    current_path,
+                    analysis,
+                    diagnostic,
+                );
+            }
             continue;
         }
         if is_promise_modifier_diagnostic(diagnostic) {
@@ -1238,7 +2528,13 @@ pub(super) fn quick_fixes_for_diagnostics(
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3298") {
-            push_function_type_throws_code_action(&mut actions, uri, source, diagnostic);
+            push_function_type_throws_code_action_with_tokens(
+                &mut actions,
+                uri,
+                source,
+                shared_tokens,
+                diagnostic,
+            );
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3311") {
@@ -1401,7 +2697,80 @@ pub(super) fn quick_fixes_for_diagnostics(
             }
         }
     }
+    deduplicate_equivalent_quick_fixes(&mut actions);
     actions
+}
+
+pub(super) fn deduplicate_equivalent_quick_fixes(actions: &mut Vec<CodeActionOrCommand>) {
+    let mut seen = std::collections::HashSet::new();
+    actions.retain(|entry| {
+        let CodeActionOrCommand::CodeAction(action) = entry else {
+            return true;
+        };
+        let Some(identity) = quick_fix_identity(action) else {
+            return true;
+        };
+        seen.insert(identity)
+    });
+}
+
+fn quick_fix_identity(action: &CodeAction) -> Option<String> {
+    if action.command.is_some() {
+        return None;
+    }
+    let edit = action.edit.as_ref()?;
+    if edit.document_changes.is_some() || edit.change_annotations.is_some() {
+        return None;
+    }
+    let mut changes = edit
+        .changes
+        .as_ref()?
+        .iter()
+        .map(|(uri, edits)| {
+            let mut edits = edits
+                .iter()
+                .map(|edit| {
+                    (
+                        edit.range.start.line,
+                        edit.range.start.character,
+                        edit.range.end.line,
+                        edit.range.end.character,
+                        edit.new_text.clone(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            edits.sort();
+            (uri.as_str().to_string(), edits)
+        })
+        .collect::<Vec<_>>();
+    changes.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut diagnostics = action
+        .diagnostics
+        .as_ref()?
+        .iter()
+        .map(|diagnostic| {
+            (
+                diagnostic_code(diagnostic),
+                diagnostic.source.clone(),
+                diagnostic.message.clone(),
+                diagnostic.range.start.line,
+                diagnostic.range.start.character,
+                diagnostic.range.end.line,
+                diagnostic.range.end.character,
+            )
+        })
+        .collect::<Vec<_>>();
+    diagnostics.sort();
+    Some(format!(
+        "{:?}",
+        (
+            &action.title,
+            action.kind.clone(),
+            action.is_preferred,
+            diagnostics,
+            changes
+        )
+    ))
 }
 
 fn sql_explain_code_action(
@@ -2059,19 +3428,28 @@ fn push_replace_diagnostic_range_code_action(
     }));
 }
 
-pub(super) fn matching_lint_fix<'a>(
-    lint: &'a [tyrus_lint::LintDiagnostic],
+pub(super) fn matching_indexed_lint_fix<'a>(
+    index: &std::collections::HashMap<(String, usize), &'a tyrus_lint::LintFix>,
     source: &str,
     diagnostic: &Diagnostic,
 ) -> Option<&'a tyrus_lint::LintFix> {
-    let code = match &diagnostic.code {
-        Some(NumberOrString::String(code)) => code.as_str(),
-        _ => return None,
-    };
+    let code = diagnostic_code(diagnostic)?;
     let offset = position_to_byte_offset(source, diagnostic.range.start);
-    lint.iter()
-        .find(|candidate| candidate.code == code && candidate.range.start == offset)
-        .and_then(|candidate| candidate.fix.as_ref())
+    index.get(&(code, offset)).copied()
+}
+
+pub(super) fn index_lint_fixes<'a>(
+    diagnostics: &'a [tyrus_lint::LintDiagnostic],
+) -> std::collections::HashMap<(String, usize), &'a tyrus_lint::LintFix> {
+    let mut index = std::collections::HashMap::new();
+    for diagnostic in diagnostics {
+        if let Some(fix) = diagnostic.fix.as_ref() {
+            index
+                .entry((diagnostic.code.clone(), diagnostic.range.start))
+                .or_insert(fix);
+        }
+    }
+    index
 }
 
 pub(super) fn push_lint_fix_code_action(
@@ -2093,6 +3471,96 @@ pub(super) fn push_lint_fix_code_action(
                     new_text: fix.replacement.clone(),
                 }],
             )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+fn push_http_status_code_fix(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    fix: &tyrus_lint::LintFix,
+) {
+    let Some(member) = fix.replacement.strip_prefix("HttpStatus.") else {
+        return;
+    };
+    let imports = crate::imports::scan_imports(source);
+    let status_import = imports.iter().find(|import| import.source == "tyrus:http");
+    let existing_local = status_import.and_then(|import| {
+        import
+            .specifiers
+            .iter()
+            .find(|(imported, _)| imported == "HttpStatus")
+            .map(|(_, local)| local.clone())
+    });
+    let (local_name, additional_edit) = if let Some(local_name) = existing_local {
+        (local_name, None)
+    } else if let Some(import) = status_import {
+        let Some(import_text) = source.get(import.range.clone()) else {
+            return;
+        };
+        let Some(relative_brace) = import_text.rfind('}') else {
+            return;
+        };
+        let brace_offset = import.range.start + relative_brace;
+        let before_brace = source
+            .get(import.range.start..brace_offset)
+            .unwrap_or_default();
+        let insertion = if before_brace.trim_end().ends_with('{') {
+            "HttpStatus"
+        } else if before_brace.trim_end().ends_with(',') {
+            " HttpStatus"
+        } else {
+            ", HttpStatus"
+        };
+        (
+            "HttpStatus".to_string(),
+            Some(TextEdit {
+                range: Range::new(
+                    byte_offset_to_position(source, brace_offset),
+                    byte_offset_to_position(source, brace_offset),
+                ),
+                new_text: insertion.to_string(),
+            }),
+        )
+    } else {
+        let insertion_offset = imports
+            .first()
+            .map(|import| import.range.start)
+            .or_else(|| {
+                tyrus_core::lexer::lex_spanned(source)
+                    .ok()
+                    .and_then(|tokens| tokens.first().map(|(_, range)| range.start))
+            })
+            .unwrap_or(0);
+        (
+            "HttpStatus".to_string(),
+            Some(TextEdit {
+                range: Range::new(
+                    byte_offset_to_position(source, insertion_offset),
+                    byte_offset_to_position(source, insertion_offset),
+                ),
+                new_text: "import { HttpStatus } from \"tyrus:http\";\n".to_string(),
+            }),
+        )
+    };
+    let mut edits = vec![TextEdit {
+        range: byte_range_to_lsp(source, fix.range.clone()),
+        new_text: format!("{local_name}.{member}"),
+    }];
+    if let Some(additional_edit) = additional_edit {
+        edits.push(additional_edit);
+    }
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Use `{local_name}.{member}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), edits)])),
             ..WorkspaceEdit::default()
         }),
         is_preferred: Some(true),
@@ -2339,10 +3807,22 @@ fn push_optional_presence_code_action(
     }));
 }
 
+#[cfg(test)]
 pub(super) fn push_unhandled_throw_code_actions(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
     source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let tokens = tyrus_lint::lex(source);
+    push_unhandled_throw_code_actions_with_tokens(actions, uri, source, &tokens, diagnostic);
+}
+
+fn push_unhandled_throw_code_actions_with_tokens(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    tokens: &[tyrus_lint::SpannedToken],
     diagnostic: &Diagnostic,
 ) {
     let effect = diagnostic
@@ -2383,7 +3863,6 @@ pub(super) fn push_unhandled_throw_code_actions(
         is_preferred: Some(true),
         ..CodeAction::default()
     }));
-    let tokens = tyrus_lint::lex(source);
     let Some(arrow) = tokens.iter().rev().find(|token| {
         token.range.end <= call_offset && matches!(token.token, tyrus_core::lexer::Token::Arrow)
     }) else {
@@ -2415,10 +3894,22 @@ pub(super) fn push_unhandled_throw_code_actions(
     }));
 }
 
+#[cfg(test)]
 pub(super) fn push_function_type_throws_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
     source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let tokens = tyrus_lint::lex(source);
+    push_function_type_throws_code_action_with_tokens(actions, uri, source, &tokens, diagnostic);
+}
+
+fn push_function_type_throws_code_action_with_tokens(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    tokens: &[tyrus_lint::SpannedToken],
     diagnostic: &Diagnostic,
 ) {
     use tyrus_core::lexer::Token;
@@ -2426,7 +3917,6 @@ pub(super) fn push_function_type_throws_code_action(
         return;
     };
     let offset = position_to_byte_offset(source, diagnostic.range.start);
-    let tokens = tyrus_lint::lex(source);
     let Some((start, end)) = function_type_annotation_tokens(&tokens, offset) else {
         return;
     };
@@ -2583,15 +4073,14 @@ fn function_parameters_open(tokens: &[tyrus_lint::SpannedToken], name: &str) -> 
 }
 
 pub(super) fn native_promise_hover_at(
-    source: &str,
+    analysis: &DocumentAnalysis,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
-    let tokens = tyrus_lint::lex(source);
-    let token = tokens.iter().find(|token| {
-        token.range.start <= offset
-            && offset <= token.range.end
-            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "Promise" | "Result" | "Error" | "AggregateError"))
-    })?;
+    let token = analysis.token_at_inclusive(offset)?;
+    if !matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "Promise" | "Result" | "Error" | "AggregateError"))
+    {
+        return None;
+    }
     let name = match &token.token {
         tyrus_core::lexer::Token::Ident(name) => name.as_str(),
         _ => unreachable!(),
@@ -2632,15 +4121,14 @@ pub(super) fn native_promise_hover_at(
 }
 
 pub(super) fn global_builtin_hover_at(
-    source: &str,
+    analysis: &DocumentAnalysis,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
-    let tokens = tyrus_lint::lex(source);
-    let token = tokens.iter().find(|token| {
-        token.range.start <= offset
-            && offset <= token.range.end
-            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "parseDecimal" | "isNaN"))
-    })?;
+    let token = analysis.token_at_inclusive(offset)?;
+    if !matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "parseDecimal" | "isNaN"))
+    {
+        return None;
+    }
     let tyrus_core::lexer::Token::Ident(name) = &token.token else {
         return None;
     };
@@ -2831,9 +4319,9 @@ pub(super) fn push_protected_import_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     source: &str,
     current_path: &Path,
+    analysis: &tyrus_core::analysis::DocumentAnalysis,
     diagnostic: &Diagnostic,
 ) {
-    let analysis = analyze(source);
     let Some(symbol) = analysis.symbols.iter().find(|symbol| {
         symbol.kind == SymbolKind::Import
             && byte_range_to_lsp(source, symbol.declaration.clone()) == diagnostic.range
@@ -2882,6 +4370,7 @@ pub(super) fn push_protected_import_code_action(
     }));
 }
 
+#[cfg(test)]
 pub(super) fn push_add_async_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -2889,6 +4378,16 @@ pub(super) fn push_add_async_code_action(
     diagnostic: &Diagnostic,
 ) {
     let tokens = tyrus_lint::lex(source);
+    push_add_async_code_action_with_tokens(actions, uri, source, &tokens, diagnostic);
+}
+
+fn push_add_async_code_action_with_tokens(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    tokens: &[tyrus_lint::SpannedToken],
+    diagnostic: &Diagnostic,
+) {
     let Some((await_index, _)) = tokens.iter().enumerate().find(|(_, token)| {
         matches!(token.token, tyrus_core::lexer::Token::Await)
             && byte_range_to_lsp(source, token.range.clone()) == diagnostic.range
@@ -3133,6 +4632,29 @@ fn diagnostic_code(diagnostic: &Diagnostic) -> Option<String> {
     match diagnostic.code.as_ref()? {
         NumberOrString::String(code) => Some(code.clone()),
         NumberOrString::Number(code) => Some(code.to_string()),
+    }
+}
+
+fn same_diagnostic_identity(left: &Diagnostic, right: &Diagnostic) -> bool {
+    left.range == right.range
+        && left.code == right.code
+        && left.source == right.source
+        && left.message == right.message
+}
+
+fn diagnostic_range_intersects_request(diagnostic: Range, requested: Range) -> bool {
+    let start = |position: Position| (position.line, position.character);
+    let diagnostic_start = start(diagnostic.start);
+    let diagnostic_end = start(diagnostic.end);
+    let requested_start = start(requested.start);
+    let requested_end = start(requested.end);
+
+    if requested_start == requested_end {
+        diagnostic_start <= requested_start && requested_start <= diagnostic_end
+    } else if diagnostic_start == diagnostic_end {
+        requested_start <= diagnostic_start && diagnostic_start <= requested_end
+    } else {
+        diagnostic_start < requested_end && requested_start < diagnostic_end
     }
 }
 
@@ -3446,9 +4968,20 @@ pub(super) fn export_interface_edit(source: &str, interface_name: &str) -> Optio
     })
 }
 
+#[cfg(test)]
 pub(crate) fn inferred_type_inlay_hint(source: &str, offset: usize, ty: &str) -> InlayHint {
+    inferred_type_inlay_hint_with_index(source, offset, ty, &LineIndex::new(source))
+}
+
+#[cfg(test)]
+fn inferred_type_inlay_hint_with_index(
+    source: &str,
+    offset: usize,
+    ty: &str,
+    line_index: &LineIndex,
+) -> InlayHint {
     InlayHint {
-        position: byte_offset_to_position(source, offset),
+        position: line_index.byte_offset_to_position(source, offset),
         label: InlayHintLabel::String(format!(": {ty}")),
         kind: Some(InlayHintKind::TYPE),
         text_edits: None,
@@ -3502,5 +5035,32 @@ mod automatic_data_hover_tests {
         let offset = source.find("fromJson").unwrap();
         let (_, markdown) = automatic_data_hover_at(source, &analyze(source), offset).unwrap();
         assert!(markdown.contains("User.fromJson(text: string): Result<User, JsonError>"));
+    }
+}
+
+#[cfg(test)]
+mod code_action_range_tests {
+    use super::diagnostic_range_intersects_request;
+    use tower_lsp::lsp_types::{Position, Range};
+
+    fn range(start: (u32, u32), end: (u32, u32)) -> Range {
+        Range::new(Position::new(start.0, start.1), Position::new(end.0, end.1))
+    }
+
+    #[test]
+    fn filters_diagnostics_outside_requested_range() {
+        let diagnostic = range((3, 2), (3, 5));
+        assert!(diagnostic_range_intersects_request(
+            diagnostic,
+            range((3, 0), (3, 3))
+        ));
+        assert!(!diagnostic_range_intersects_request(
+            diagnostic,
+            range((0, 0), (2, 9))
+        ));
+        assert!(diagnostic_range_intersects_request(
+            diagnostic,
+            range((3, 3), (3, 3))
+        ));
     }
 }

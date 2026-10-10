@@ -1,5 +1,5 @@
-use super::liveness::closure_capture_names;
 use super::BorrowChecker;
+use super::liveness::closure_capture_names;
 use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
 

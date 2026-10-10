@@ -374,7 +374,12 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
 
 #[derive(Default)]
 pub struct DbSchemaCache {
-    entries: HashMap<PathBuf, ([u8; 32], Arc<DbSchemaSnapshot>)>,
+    entries: HashMap<PathBuf, CachedDbSchema>,
+}
+
+struct CachedDbSchema {
+    fingerprint: [u8; 32],
+    snapshot: Arc<DbSchemaSnapshot>,
 }
 
 impl DbSchemaCache {
@@ -400,15 +405,23 @@ impl DbSchemaCache {
         let contents = fs::read(&canonical)
             .map_err(|_| "could not read database schema snapshot".to_string())?;
         let fingerprint = fingerprint(&contents);
-        if let Some((cached_fingerprint, snapshot)) = self.entries.get(&canonical) {
-            if *cached_fingerprint == fingerprint {
-                return Ok(Arc::clone(snapshot));
+        if let Some(cached) = self.entries.get(&canonical) {
+            if cached.fingerprint == fingerprint {
+                return Ok(Arc::clone(&cached.snapshot));
             }
         }
         let snapshot = DbSchemaSnapshot::load(&canonical)?;
         let snapshot = Arc::new(snapshot);
-        self.entries
-            .insert(canonical, (fingerprint, Arc::clone(&snapshot)));
+        if self.entries.len() >= 32 {
+            self.entries.clear();
+        }
+        self.entries.insert(
+            canonical,
+            CachedDbSchema {
+                fingerprint,
+                snapshot: Arc::clone(&snapshot),
+            },
+        );
         Ok(snapshot)
     }
 }
@@ -565,6 +578,22 @@ mod tests {
         let second_cached = cache.load(&path).unwrap();
         assert_eq!(first_cached.schema_version, 1);
         assert_eq!(second_cached.schema_version, 2);
+    }
+
+    #[test]
+    fn schema_cache_stays_bounded_across_snapshot_paths() {
+        let mut cache = DbSchemaCache::default();
+        for version in 0..33 {
+            let path = temp_file();
+            let snapshot = DbSchemaSnapshot::new(
+                format!("./app-{version}.db"),
+                version,
+                vec![table("users", "id")],
+            );
+            fs::write(&path, snapshot.to_pretty_json().unwrap()).unwrap();
+            cache.load(&path).unwrap();
+        }
+        assert!(cache.entries.len() <= 32);
     }
 
     #[test]

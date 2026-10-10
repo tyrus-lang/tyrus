@@ -15,6 +15,10 @@ This is a **scaffold**: it wires the language server and references the Tree-sit
 1. Build the `tyrus` compiler (`./scripts/tyrus`) and make sure `tyrus` is on your `PATH`.
 2. In Zed: `zed: install dev extension` and select this `editors/zed` directory.
 
+## Go to Definition and Quick Fix
+
+Place the cursor on a local or imported symbol and run **Go to Definition** from Zed's command palette. To repair a diagnostic, open its code actions from the editor and choose a deterministic Quick Fix. Both requests are handled by `tyrus lsp` and use the same declarations and diagnostic ranges as the other editor clients.
+
 ## How to test
 
 1. From the repo root run `./scripts/tyrus` (compiler + `tyrus` on `PATH`) and `./scripts/editors` (regenerates the grammar and highlights).

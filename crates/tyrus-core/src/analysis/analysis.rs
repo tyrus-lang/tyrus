@@ -122,28 +122,45 @@ pub struct CallSite {
 #[derive(Debug, Clone, Default)]
 pub struct DocumentAnalysis {
     pub symbols: Vec<Symbol>,
+    pub symbol_name_index: Vec<usize>,
+    pub import_symbol_index: Vec<usize>,
+    pub import_symbol_count: usize,
+    pub named_export_index: Vec<usize>,
+    pub wildcard_export_index: Vec<usize>,
     pub references: Vec<Reference>,
+    pub symbol_declaration_index: Vec<usize>,
+    pub reference_range_index: Vec<usize>,
+    pub references_by_definition: HashMap<(usize, usize), Vec<Range<usize>>>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
+    pub diagnostic_range_index: Vec<(usize, usize, usize)>,
+    pub diagnostic_range_prefix_max_end: Vec<usize>,
     pub node_spans: Vec<NodeSpan>,
     pub expression_types: Vec<ExpressionTypeInfo>,
+    pub expression_type_index: Vec<usize>,
+    pub expression_type_prefix_max_end: Vec<usize>,
     pub call_sites: Vec<CallSite>,
+    pub call_site_prefix_max_end: Vec<usize>,
     pub comptime_facts: crate::comptime::ComptimeFacts,
     pub ctfe: crate::ctfe::CtfeResult,
+    pub tokens: Vec<SpannedToken>,
+    pub program: Option<Program>,
 }
 
 impl DocumentAnalysis {
+    pub fn token_at_inclusive(&self, offset: usize) -> Option<&SpannedToken> {
+        let index = self
+            .tokens
+            .partition_point(|token| token.range.end < offset);
+        self.tokens
+            .get(index)
+            .filter(|token| token.range.start <= offset && offset <= token.range.end)
+    }
+
     pub fn symbol_at(&self, offset: usize) -> Option<&Symbol> {
-        if let Some(symbol) = self
-            .symbols
-            .iter()
-            .find(|symbol| symbol.declaration.contains(&offset))
-        {
+        if let Some(symbol) = self.symbol_at_indexed(offset) {
             return Some(symbol);
         }
-        let reference = self
-            .references
-            .iter()
-            .find(|reference| reference.range.contains(&offset))?;
+        let reference = self.reference_at(offset)?;
         reference.definition.as_ref().and_then(|definition| {
             self.symbols
                 .iter()
@@ -151,16 +168,214 @@ impl DocumentAnalysis {
         })
     }
 
+    fn symbol_at_indexed(&self, offset: usize) -> Option<&Symbol> {
+        if self.symbol_declaration_index.is_empty() {
+            return self
+                .symbols
+                .iter()
+                .find(|symbol| symbol.declaration.contains(&offset));
+        }
+        let end = self
+            .symbol_declaration_index
+            .partition_point(|index| self.symbols[*index].declaration.start <= offset);
+        self.symbol_declaration_index[..end]
+            .iter()
+            .rev()
+            .take_while(|index| self.symbols[**index].declaration.end > offset)
+            .find_map(|index| {
+                self.symbols[*index]
+                    .declaration
+                    .contains(&offset)
+                    .then(|| &self.symbols[*index])
+            })
+    }
+
+    fn reference_at(&self, offset: usize) -> Option<&Reference> {
+        if self.reference_range_index.is_empty() {
+            return self
+                .references
+                .iter()
+                .find(|reference| reference.range.contains(&offset));
+        }
+        let end = self
+            .reference_range_index
+            .partition_point(|index| self.references[*index].range.start <= offset);
+        self.reference_range_index[..end]
+            .iter()
+            .rev()
+            .take_while(|index| self.references[**index].range.end > offset)
+            .find_map(|index| {
+                self.references[*index]
+                    .range
+                    .contains(&offset)
+                    .then(|| &self.references[*index])
+            })
+    }
+
     pub fn symbol_named(&self, name: &str) -> Option<&Symbol> {
-        self.symbols.iter().find(|symbol| symbol.name == name)
+        if self.symbol_name_index.len() != self.symbols.len() {
+            return self.symbols.iter().find(|symbol| symbol.name == name);
+        }
+        let start = self
+            .symbol_name_index
+            .partition_point(|index| self.symbols[*index].name.as_str() < name);
+        self.symbol_name_index[start..]
+            .iter()
+            .take_while(|index| self.symbols[**index].name == name)
+            .min()
+            .map(|index| &self.symbols[*index])
+    }
+
+    pub fn exported_symbol_named(&self, name: &str) -> Option<&Symbol> {
+        if self.symbol_name_index.len() != self.symbols.len() {
+            return self
+                .symbols
+                .iter()
+                .find(|symbol| symbol.exported && symbol.name == name);
+        }
+        let start = self
+            .symbol_name_index
+            .partition_point(|index| self.symbols[*index].name.as_str() < name);
+        self.symbol_name_index[start..]
+            .iter()
+            .take_while(|index| self.symbols[**index].name == name)
+            .find_map(|index| self.symbols[*index].exported.then(|| &self.symbols[*index]))
+    }
+
+    pub fn imported_symbol_indexes_named(&self, name: &str) -> Option<&[usize]> {
+        if self.program.is_none() || self.import_symbol_index.len() != self.import_symbol_count {
+            return None;
+        }
+        let start = self.import_symbol_index.partition_point(|index| {
+            self.symbols[*index]
+                .imported_name
+                .as_deref()
+                .unwrap_or(&self.symbols[*index].name)
+                < name
+        });
+        let end = self.import_symbol_index.partition_point(|index| {
+            self.symbols[*index]
+                .imported_name
+                .as_deref()
+                .unwrap_or(&self.symbols[*index].name)
+                <= name
+        });
+        Some(&self.import_symbol_index[start..end])
+    }
+
+    pub fn named_export_indexes(&self, name: &str) -> &[usize] {
+        let start = self.named_export_index.partition_point(|index| {
+            self.program
+                .as_ref()
+                .and_then(|program| program.exports[*index].exported_name())
+                .is_some_and(|exported| exported < name)
+        });
+        let end = self.named_export_index.partition_point(|index| {
+            self.program
+                .as_ref()
+                .and_then(|program| program.exports[*index].exported_name())
+                .is_some_and(|exported| exported <= name)
+        });
+        &self.named_export_index[start..end]
+    }
+
+    pub fn wildcard_export_indexes(&self) -> &[usize] {
+        &self.wildcard_export_index
+    }
+
+    pub fn symbol_by_declaration(&self, range: &Range<usize>) -> Option<&Symbol> {
+        if self.symbol_declaration_index.is_empty() {
+            return self
+                .symbols
+                .iter()
+                .find(|symbol| symbol.declaration == *range);
+        }
+        let end = self
+            .symbol_declaration_index
+            .partition_point(|index| self.symbols[*index].declaration.start <= range.start);
+        self.symbol_declaration_index[..end]
+            .iter()
+            .rev()
+            .take_while(|index| self.symbols[**index].declaration.start == range.start)
+            .find_map(|index| {
+                (self.symbols[*index].declaration == *range).then(|| &self.symbols[*index])
+            })
+    }
+
+    pub fn diagnostic_at(&self, offset: usize) -> Option<&AnalysisDiagnostic> {
+        if self.diagnostic_range_index.is_empty() {
+            return self.diagnostics.iter().find(|diagnostic| {
+                diagnostic.range.contains(&offset)
+                    || diagnostic
+                        .related
+                        .iter()
+                        .any(|related| related.range.contains(&offset))
+            });
+        }
+        let first = self
+            .diagnostic_range_prefix_max_end
+            .partition_point(|maximum_end| *maximum_end <= offset);
+        let end = self
+            .diagnostic_range_index
+            .partition_point(|(start, _, _)| *start <= offset);
+        self.diagnostic_range_index[first.min(end)..end]
+            .iter()
+            .filter(|(_, range_end, _)| *range_end > offset)
+            .map(|(_, _, diagnostic_index)| diagnostic_index)
+            .min()
+            .map(|diagnostic_index| &self.diagnostics[*diagnostic_index])
     }
 
     pub fn type_at(&self, offset: usize) -> Option<&ExpressionTypeInfo> {
-        self.expression_types
+        if self.expression_type_index.len() != self.expression_types.len() {
+            return self
+                .expression_types
+                .iter()
+                .rev()
+                .filter(|expression| expression.range.contains(&offset))
+                .min_by_key(|expression| expression.range.end - expression.range.start);
+        }
+        let first = self
+            .expression_type_prefix_max_end
+            .partition_point(|maximum_end| *maximum_end <= offset);
+        let end = self
+            .expression_type_index
+            .partition_point(|index| self.expression_types[*index].range.start <= offset);
+        self.expression_type_index[first.min(end)..end]
             .iter()
-            .rev()
-            .filter(|expression| expression.range.contains(&offset))
-            .min_by_key(|expression| expression.range.end - expression.range.start)
+            .filter(|index| self.expression_types[**index].range.contains(&offset))
+            .min_by_key(|index| {
+                (
+                    self.expression_types[**index].range.end
+                        - self.expression_types[**index].range.start,
+                    std::cmp::Reverse(**index),
+                )
+            })
+            .map(|index| &self.expression_types[*index])
+    }
+
+    pub fn call_site_at(&self, offset: usize) -> Option<&CallSite> {
+        if self.call_site_prefix_max_end.len() != self.call_sites.len() {
+            return self
+                .call_sites
+                .iter()
+                .filter(|call| call.range.contains(&offset))
+                .min_by_key(|call| call.range.end - call.range.start);
+        }
+        let first = self
+            .call_site_prefix_max_end
+            .partition_point(|maximum_end| *maximum_end <= offset);
+        let end = self
+            .call_sites
+            .partition_point(|call| call.range.start <= offset);
+        self.call_sites[first.min(end)..end]
+            .iter()
+            .enumerate()
+            .filter(|(_, call)| call.range.contains(&offset))
+            .min_by_key(|(index, call)| {
+                (call.range.end - call.range.start, first.min(end) + *index)
+            })
+            .map(|(_, call)| call)
     }
 
     pub fn parameter_refs(&self, _source: &str) -> Vec<Range<usize>> {
@@ -185,8 +400,8 @@ impl DocumentAnalysis {
 
 #[derive(Debug, Clone)]
 pub struct SpannedToken {
-    token: Token,
-    range: Range<usize>,
+    pub token: Token,
+    pub range: Range<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -307,8 +522,43 @@ pub fn analyze_with_imports(
 }
 
 pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAnalysis {
+    analyze_with_context_controlled(source, context, None)
+        .expect("analysis without a cancellation signal cannot be cancelled")
+}
+
+pub fn analyze_with_context_cancellable(
+    source: &str,
+    context: AnalyzeContext,
+    cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<DocumentAnalysis, AnalysisCancelled> {
+    analyze_with_context_controlled(source, context, Some(cancellation))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnalysisCancelled;
+
+fn analyze_with_context_controlled(
+    source: &str,
+    context: AnalyzeContext,
+    cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<DocumentAnalysis, AnalysisCancelled> {
+    if cancellation
+        .as_ref()
+        .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err(AnalysisCancelled);
+    }
     let mut diagnostics = Vec::new();
-    let (parser_tokens, parser_ranges) = match crate::lexer::lex_spanned(source) {
+    let lexed = if let Some(signal) = &cancellation {
+        match crate::lexer::lex_spanned_cancellable(source, signal) {
+            Ok(tokens) => Ok(tokens),
+            Err(crate::lexer::LexControlError::Lex(error)) => Err(error),
+            Err(crate::lexer::LexControlError::Cancelled) => return Err(AnalysisCancelled),
+        }
+    } else {
+        crate::lexer::lex_spanned(source)
+    };
+    let (parser_tokens, parser_ranges) = match lexed {
         Ok(tokens) => tokens.into_iter().unzip(),
         Err(error) => {
             diagnostics.push(AnalysisDiagnostic {
@@ -332,11 +582,17 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     // plain error.
     const MISSING_TERMINATOR_RETRIES: usize = 16;
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
+    if let Some(signal) = &cancellation {
+        parser = parser.with_cancellation(std::sync::Arc::clone(signal));
+    }
     let mut recovered_terminators = 0;
     let mut program = loop {
         match parser.parse_program() {
             Ok(program) => break program,
             Err(error) => {
+                if parser.is_cancelled() {
+                    return Err(AnalysisCancelled);
+                }
                 let range = error
                     .span
                     .clone()
@@ -353,10 +609,10 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     help: error.help,
                 });
                 if !recoverable {
-                    return DocumentAnalysis {
+                    return Ok(DocumentAnalysis {
                         diagnostics,
                         ..DocumentAnalysis::default()
-                    };
+                    });
                 }
                 recovered_terminators += 1;
                 let at = parser.cursor();
@@ -370,9 +626,19 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 tokens.insert(at, Token::Semicolon);
                 ranges.insert(at, insert_at..insert_at);
                 parser = Parser::new_with_ranges(tokens, ranges);
+                if let Some(signal) = &cancellation {
+                    parser = parser.with_cancellation(std::sync::Arc::clone(signal));
+                }
             }
         }
     };
+
+    if cancellation
+        .as_ref()
+        .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err(AnalysisCancelled);
+    }
 
     if let Some(backend) = context.db_backend {
         crate::db::apply_backend_model_defaults(&mut program, Some(backend));
@@ -387,7 +653,22 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         .map(|(token, range)| SpannedToken { token, range })
         .collect::<Vec<_>>();
 
-    analyze_parsed_program(source, tokens, program, context, diagnostics, true)
+    let analysis = analyze_parsed_program(
+        source,
+        tokens,
+        program,
+        context,
+        diagnostics,
+        true,
+        cancellation.clone(),
+    );
+    if cancellation
+        .as_ref()
+        .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err(AnalysisCancelled);
+    }
+    Ok(analysis)
 }
 
 /// Lexes and parses `source` the way `analyze_with_context` does, for a caller
@@ -417,10 +698,91 @@ pub fn parse_for_analysis(source: &str) -> Result<(Vec<SpannedToken>, Program), 
     Ok((tokens, program))
 }
 
+pub fn parse_for_analysis_cancellable(
+    source: &str,
+    cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<(Vec<SpannedToken>, Program), ParseForAnalysis> {
+    parse_for_analysis_cancellable_with_metrics(source, cancellation).0
+}
+
+/// Timings and token count collected while lexing and parsing one document.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParseForAnalysisMetrics {
+    pub lexing: std::time::Duration,
+    pub parsing: std::time::Duration,
+    pub token_count: usize,
+}
+
+/// Lexes and parses a document while reporting the cost of each stage.
+pub fn parse_for_analysis_cancellable_with_metrics(
+    source: &str,
+    cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (
+    Result<(Vec<SpannedToken>, Program), ParseForAnalysis>,
+    ParseForAnalysisMetrics,
+) {
+    let mut metrics = ParseForAnalysisMetrics::default();
+    if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+        return (Err(ParseForAnalysis::Cancelled), metrics);
+    }
+    let lexing_started = std::time::Instant::now();
+    let spanned = match crate::lexer::lex_spanned_cancellable(source, &cancellation) {
+        Ok(spanned) => spanned,
+        Err(crate::lexer::LexControlError::Lex(error)) => {
+            metrics.lexing = lexing_started.elapsed();
+            return (Err(ParseForAnalysis::Lex(error)), metrics);
+        }
+        Err(crate::lexer::LexControlError::Cancelled) => {
+            metrics.lexing = lexing_started.elapsed();
+            return (Err(ParseForAnalysis::Cancelled), metrics);
+        }
+    };
+    metrics.lexing = lexing_started.elapsed();
+    metrics.token_count = spanned.len();
+    if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+        return (Err(ParseForAnalysis::Cancelled), metrics);
+    }
+    let (parser_tokens, parser_ranges) = spanned.into_iter().unzip();
+    let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges)
+        .with_cancellation(std::sync::Arc::clone(&cancellation));
+    let parsing_started = std::time::Instant::now();
+    let program = match parser.parse_program() {
+        Ok(program) => program,
+        Err(_) if parser.is_cancelled() => {
+            metrics.parsing = parsing_started.elapsed();
+            return (Err(ParseForAnalysis::Cancelled), metrics);
+        }
+        Err(error) => {
+            metrics.parsing = parsing_started.elapsed();
+            let range = error
+                .span
+                .clone()
+                .or_else(|| parser.position_range())
+                .unwrap_or(0..source.len().min(1));
+            return (
+                Err(ParseForAnalysis::Parse(Box::new(error), range)),
+                metrics,
+            );
+        }
+    };
+    metrics.parsing = parsing_started.elapsed();
+    if parser.is_cancelled() {
+        return (Err(ParseForAnalysis::Cancelled), metrics);
+    }
+    let (parser_tokens, parser_ranges) = parser.into_tokens();
+    let tokens = parser_tokens
+        .into_iter()
+        .zip(parser_ranges)
+        .map(|(token, range)| SpannedToken { token, range })
+        .collect::<Vec<_>>();
+    (Ok((tokens, program)), metrics)
+}
+
 /// What `parse_for_analysis` could not do.
 pub enum ParseForAnalysis {
     Lex(crate::lexer::LexError),
     Parse(Box<crate::parser::ParseError>, Range<usize>),
+    Cancelled,
 }
 
 /// The analysis itself, on a program that is already lexed and parsed.
@@ -456,6 +818,7 @@ fn analyze_parsed_with_db_model_schema_validation(
         context,
         Vec::new(),
         validate_db_models,
+        None,
     )
 }
 
@@ -467,7 +830,20 @@ fn analyze_parsed_program(
     context: AnalyzeContext,
     mut diagnostics: Vec<AnalysisDiagnostic>,
     validate_db_models: bool,
+    cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> DocumentAnalysis {
+    macro_rules! stop_if_cancelled {
+        () => {
+            if cancellation
+                .as_ref()
+                .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+            {
+                return DocumentAnalysis::default();
+            }
+        };
+    }
+    stop_if_cancelled!();
+    let lint_program = program.clone();
     let empty_types = HashMap::default();
     let empty_interfaces = HashMap::default();
     let empty_aliases = HashMap::default();
@@ -484,14 +860,25 @@ fn analyze_parsed_program(
     let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
 
     crate::module_loader::desugar_namespace_imports(&mut program);
+    stop_if_cancelled!();
     let resolve_diagnostics = crate::type_resolve::normalize_program_with_imports(
         &mut program,
         import_type_aliases,
         import_types,
     );
+    stop_if_cancelled!();
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::default();
-    let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
+    let (node_spans, mut call_sites) =
+        NodeSpanCollector::new(&tokens, source.len()).collect(&program);
+    call_sites.sort_by_key(|call| (call.range.start, call.range.end));
+    let mut call_site_prefix_max_end = Vec::with_capacity(call_sites.len());
+    let mut maximum_end = 0;
+    for call in &call_sites {
+        stop_if_cancelled!();
+        maximum_end = maximum_end.max(call.range.end);
+        call_site_prefix_max_end.push(maximum_end);
+    }
     let interface_fields = collect_interface_fields(&program);
     collect_program_prototypes(&program, &mut prototypes, &interface_fields);
     let exported = program
@@ -524,6 +911,7 @@ fn analyze_parsed_program(
         &mut declaration_tokens,
     );
     for symbol in &mut symbols {
+        stop_if_cancelled!();
         if let Some(ty) = import_types.get(&symbol.name) {
             symbol.ty = ty.to_string();
             symbol.semantic_type = Some(ty.clone());
@@ -531,6 +919,7 @@ fn analyze_parsed_program(
     }
 
     for (index, token) in tokens.iter().enumerate() {
+        stop_if_cancelled!();
         let Token::Ident(name) = &token.token else {
             continue;
         };
@@ -589,6 +978,7 @@ fn analyze_parsed_program(
 
     let mut references = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
+        stop_if_cancelled!();
         if let Token::TemplateLit(content) = &token.token {
             collect_template_references(content, token.range.start + 1, &mut references);
         }
@@ -611,6 +1001,7 @@ fn analyze_parsed_program(
 
     assign_symbol_scopes(&mut symbols, &tokens, source.len());
     for reference in &mut references {
+        stop_if_cancelled!();
         reference.definition = symbols
             .iter()
             .filter(|symbol| {
@@ -628,7 +1019,11 @@ fn analyze_parsed_program(
     // before any checker runs: the module loader applies the same rewrite to
     // the program it hands to code generation, so both see one program.
     crate::await_hoist::hoist_nested_awaits(&mut program);
+    stop_if_cancelled!();
     let mut checker = TypeChecker::new();
+    if let Some(signal) = cancellation.clone() {
+        checker.set_cancellation(signal);
+    }
     checker.set_source_text(source);
     checker.set_db_schema(context.db_schema.cloned(), context.db_schema_error);
     checker.set_db_backend(context.db_backend.cloned());
@@ -658,10 +1053,12 @@ fn analyze_parsed_program(
             reachable_interfaces,
         },
     );
+    stop_if_cancelled!();
     for symbol in symbols
         .iter_mut()
         .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))
     {
+        stop_if_cancelled!();
         let local_binding = check_result
             .resolved_bindings
             .iter()
@@ -688,6 +1085,7 @@ fn analyze_parsed_program(
         }
     }
     for binding in &check_result.onfail_bindings {
+        stop_if_cancelled!();
         let range = binding.span.to_range();
         symbols.push(Symbol {
             name: binding.name.clone(),
@@ -705,6 +1103,7 @@ fn analyze_parsed_program(
         });
     }
     for reference in &mut references {
+        stop_if_cancelled!();
         reference.definition = symbols
             .iter()
             .filter(|symbol| {
@@ -867,15 +1266,122 @@ fn analyze_parsed_program(
                 .is_some_and(|validators| validators.contains_key(&symbol.name));
     }
 
+    let mut symbol_declaration_index = (0..symbols.len()).collect::<Vec<_>>();
+    symbol_declaration_index.sort_by_key(|index| symbols[*index].declaration.start);
+    let mut symbol_name_index = (0..symbols.len()).collect::<Vec<_>>();
+    symbol_name_index.sort_by(|left, right| {
+        symbols[*left]
+            .name
+            .cmp(&symbols[*right].name)
+            .then_with(|| left.cmp(right))
+    });
+    let mut import_symbol_index = symbols
+        .iter()
+        .enumerate()
+        .filter_map(|(index, symbol)| (symbol.kind == SymbolKind::Import).then_some(index))
+        .collect::<Vec<_>>();
+    import_symbol_index.sort_by(|left, right| {
+        symbols[*left]
+            .imported_name
+            .as_deref()
+            .unwrap_or(&symbols[*left].name)
+            .cmp(
+                symbols[*right]
+                    .imported_name
+                    .as_deref()
+                    .unwrap_or(&symbols[*right].name),
+            )
+            .then_with(|| left.cmp(right))
+    });
+    let import_symbol_count = import_symbol_index.len();
+    let mut named_export_index = lint_program
+        .exports
+        .iter()
+        .enumerate()
+        .filter_map(|(index, export)| export.exported_name().map(|_| index))
+        .collect::<Vec<_>>();
+    named_export_index.sort_by(|left, right| {
+        lint_program.exports[*left]
+            .exported_name()
+            .cmp(&lint_program.exports[*right].exported_name())
+            .then_with(|| left.cmp(right))
+    });
+    let wildcard_export_index = lint_program
+        .exports
+        .iter()
+        .enumerate()
+        .filter_map(|(index, export)| {
+            matches!(export, crate::ast::ExportDecl::All { .. }).then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let mut diagnostic_range_index = diagnostics
+        .iter()
+        .enumerate()
+        .flat_map(|(diagnostic_index, diagnostic)| {
+            std::iter::once((
+                diagnostic.range.start,
+                diagnostic.range.end,
+                diagnostic_index,
+            ))
+            .chain(
+                diagnostic
+                    .related
+                    .iter()
+                    .map(move |related| (related.range.start, related.range.end, diagnostic_index)),
+            )
+        })
+        .collect::<Vec<_>>();
+    diagnostic_range_index.sort_by_key(|(start, _, diagnostic_index)| (*start, *diagnostic_index));
+    let mut diagnostic_range_prefix_max_end = Vec::with_capacity(diagnostic_range_index.len());
+    let mut maximum_diagnostic_end = 0;
+    for (_, range_end, _) in &diagnostic_range_index {
+        maximum_diagnostic_end = maximum_diagnostic_end.max(*range_end);
+        diagnostic_range_prefix_max_end.push(maximum_diagnostic_end);
+    }
+    let mut reference_range_index = (0..references.len()).collect::<Vec<_>>();
+    reference_range_index.sort_by_key(|index| references[*index].range.start);
+    let mut references_by_definition = HashMap::default();
+    for reference in &references {
+        if let Some(definition) = &reference.definition {
+            references_by_definition
+                .entry((definition.start, definition.end))
+                .or_insert_with(Vec::new)
+                .push(reference.range.clone());
+        }
+    }
+    let mut expression_type_index = (0..expression_types.len()).collect::<Vec<_>>();
+    expression_type_index.sort_by_key(|index| expression_types[*index].range.start);
+    let mut expression_type_prefix_max_end = Vec::with_capacity(expression_type_index.len());
+    let mut maximum_expression_end = 0;
+    for index in &expression_type_index {
+        maximum_expression_end = maximum_expression_end.max(expression_types[*index].range.end);
+        expression_type_prefix_max_end.push(maximum_expression_end);
+    }
+
     DocumentAnalysis {
         symbols,
+        symbol_name_index,
+        import_symbol_index,
+        import_symbol_count,
+        named_export_index,
+        wildcard_export_index,
         references,
+        symbol_declaration_index,
+        reference_range_index,
+        references_by_definition,
         diagnostics,
+        diagnostic_range_index,
+        diagnostic_range_prefix_max_end,
         node_spans,
         expression_types,
+        expression_type_index,
+        expression_type_prefix_max_end,
         call_sites,
+        call_site_prefix_max_end,
         comptime_facts,
         ctfe,
+        tokens,
+        program: Some(lint_program),
     }
 }
 
@@ -3469,6 +3975,46 @@ pub fn resolve_import_path(document: &Path, source: &str) -> Option<PathBuf> {
         path.set_extension("tyr");
     }
     Some(path)
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::{AnalysisCancelled, AnalyzeContext, ParseForAnalysis};
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    #[test]
+    fn cancellable_analysis_and_parser_stop_before_starting_when_cancelled() {
+        let cancellation = Arc::new(AtomicBool::new(true));
+        assert!(matches!(
+            super::parse_for_analysis_cancellable(
+                "const value: i32 = 1;",
+                Arc::clone(&cancellation),
+            ),
+            Err(ParseForAnalysis::Cancelled)
+        ));
+        assert!(matches!(
+            super::analyze_with_context_cancellable(
+                "const value: i32 = 1;",
+                AnalyzeContext::default(),
+                cancellation,
+            ),
+            Err(AnalysisCancelled)
+        ));
+    }
+
+    #[test]
+    fn cancellable_parser_reports_separate_lexing_and_parsing_metrics() {
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let (parsed, metrics) = super::parse_for_analysis_cancellable_with_metrics(
+            "const value: i32 = 1;",
+            cancellation,
+        );
+        let (tokens, _) = match parsed {
+            Ok(parsed) => parsed,
+            Err(_) => panic!("source should parse"),
+        };
+        assert_eq!(metrics.token_count, tokens.len());
+    }
 }
 
 #[cfg(test)]

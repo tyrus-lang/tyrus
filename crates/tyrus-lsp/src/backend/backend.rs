@@ -5,12 +5,850 @@ use tyrus_core::collections::HashMap;
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
 
-fn imported_db_model_metadata(
+#[path = "analyze_document.rs"]
+mod analyze_document;
+#[path = "imported_symbols.rs"]
+mod imported_symbols;
+use imported_symbols::imported_symbols_from_program;
+#[path = "document_snapshot.rs"]
+mod document_snapshot;
+
+#[path = "backend_helpers.rs"]
+mod backend_helpers;
+pub(super) use backend_helpers::*;
+#[cfg(test)]
+#[path = "backend_tests.rs"]
+mod tests;
+
+const MAX_CACHED_ANALYSES: usize = 256;
+const MAX_CACHED_ANALYSIS_WEIGHT: usize = 128 * 1024 * 1024;
+const MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT: usize = 64 * 1024 * 1024;
+pub(super) const MAX_CACHED_OCCURRENCES_WEIGHT: usize = 32 * 1024 * 1024;
+pub(super) const MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT: usize = 64 * 1024;
+pub(super) const MAX_CACHED_OCCURRENCES_ENTRIES: usize = 512;
+pub(super) const MAX_CACHED_WORKSPACE_ROOTS: usize = 8;
+pub(super) const MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT: usize = 8 * 1024 * 1024;
+pub(super) const MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES: usize = 512;
+pub(super) const MAX_CACHED_PROJECT_ROOTS: usize = 512;
+const WORKSPACE_PROGRESS_MIN_FILES: usize = 256;
+pub(super) const MAX_CACHED_WORKSPACE_FILE_PATHS: usize = 100_000;
+pub(super) const MAX_CACHED_WORKSPACE_EXPORT_WEIGHT: usize = 64 * 1024 * 1024;
+pub(super) const MAX_CACHED_WORKSPACE_EXPORTS_WEIGHT: usize = 128 * 1024 * 1024;
+pub(super) const WORKSPACE_INDEX_CONCURRENCY: usize = 2;
+
+pub(super) fn evict_workspace_root_cache_entries<T>(
+    cache: &mut std::collections::HashMap<PathBuf, T>,
+    replacement_root: &Path,
+) {
+    while cache.len() >= MAX_CACHED_WORKSPACE_ROOTS && !cache.contains_key(replacement_root) {
+        let Some(victim) = cache
+            .keys()
+            .filter(|root| root.as_path() != replacement_root)
+            .min()
+            .cloned()
+        else {
+            break;
+        };
+        cache.remove(&victim);
+    }
+}
+
+pub(super) fn estimated_occurrences_weight(
+    occurrences: &[(Url, Vec<std::ops::Range<usize>>)],
+) -> usize {
+    occurrences.iter().fold(0usize, |total, (uri, ranges)| {
+        total
+            .saturating_add(std::mem::size_of::<(Url, Vec<std::ops::Range<usize>>)>())
+            .saturating_add(uri.as_str().len())
+            .saturating_add(
+                ranges
+                    .len()
+                    .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
+            )
+    })
+}
+
+pub(super) fn estimated_occurrence_cache_entry_weight(
+    key: &(Url, String, bool),
+    occurrences: &[(Url, Vec<std::ops::Range<usize>>)],
+) -> usize {
+    std::mem::size_of::<((Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>)>()
+        .saturating_add(key.0.as_str().len())
+        .saturating_add(key.1.len())
+        .saturating_add(estimated_occurrences_weight(occurrences))
+}
+
+pub(super) fn evict_workspace_occurrence_cache_entries<S: std::hash::BuildHasher>(
+    cache: &mut std::collections::HashMap<
+        (Url, String, bool),
+        Vec<(Url, Vec<std::ops::Range<usize>>)>,
+        S,
+    >,
+    replacement_key: &(Url, String, bool),
+    replacement_weight: usize,
+) -> usize {
+    let existing_weight = cache.get(replacement_key).map_or(0, |occurrences| {
+        estimated_occurrence_cache_entry_weight(replacement_key, occurrences)
+    });
+    let mut cached_weight = cache.iter().fold(0usize, |total, (key, occurrences)| {
+        total.saturating_add(estimated_occurrence_cache_entry_weight(key, occurrences))
+    });
+    cached_weight = cached_weight.saturating_sub(existing_weight);
+    let mut projected_count = cache.len() + usize::from(!cache.contains_key(replacement_key));
+    let mut evicted = 0;
+    while projected_count > MAX_CACHED_OCCURRENCES_ENTRIES
+        || cached_weight.saturating_add(replacement_weight) > MAX_CACHED_OCCURRENCES_WEIGHT
+    {
+        let Some(victim_key) = cache
+            .keys()
+            .filter(|key| *key != replacement_key)
+            .min_by(|left, right| {
+                left.0
+                    .as_str()
+                    .cmp(right.0.as_str())
+                    .then_with(|| left.1.cmp(&right.1))
+                    .then_with(|| left.2.cmp(&right.2))
+            })
+            .cloned()
+        else {
+            break;
+        };
+        if let Some(occurrences) = cache.remove(&victim_key) {
+            cached_weight = cached_weight.saturating_sub(estimated_occurrence_cache_entry_weight(
+                &victim_key,
+                &occurrences,
+            ));
+            projected_count = projected_count.saturating_sub(1);
+            evicted += 1;
+        }
+    }
+    evicted
+}
+
+pub(super) fn estimated_workspace_definition_weight(
+    key: &(Url, String),
+    location: Option<&Location>,
+    dependencies: &std::collections::HashSet<Url>,
+) -> usize {
+    std::mem::size_of::<WorkspaceDefinitionCacheEntry>()
+        .saturating_add(key.0.as_str().len())
+        .saturating_add(key.1.len())
+        .saturating_add(location.map_or(0, |location| location.uri.as_str().len()))
+        .saturating_add(
+            dependencies
+                .iter()
+                .map(|uri| uri.as_str().len())
+                .sum::<usize>(),
+        )
+        .saturating_add(
+            dependencies
+                .len()
+                .saturating_mul(std::mem::size_of::<Url>()),
+        )
+}
+
+pub(super) fn evict_workspace_definition_cache_entries<S: std::hash::BuildHasher>(
+    cache: &mut std::collections::HashMap<(Url, String), WorkspaceDefinitionCacheEntry, S>,
+    replacement_key: &(Url, String),
+    replacement_weight: usize,
+) -> usize {
+    let existing_weight = cache.get(replacement_key).map_or(0, |entry| {
+        estimated_workspace_definition_weight(
+            replacement_key,
+            entry.location.as_ref(),
+            &entry.dependencies,
+        )
+    });
+    let mut cached_weight = cache.iter().fold(0usize, |total, (key, entry)| {
+        total.saturating_add(estimated_workspace_definition_weight(
+            key,
+            entry.location.as_ref(),
+            &entry.dependencies,
+        ))
+    });
+    cached_weight = cached_weight.saturating_sub(existing_weight);
+    let mut projected_count = cache.len() + usize::from(!cache.contains_key(replacement_key));
+    let mut evicted = 0;
+    while projected_count > MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES
+        || cached_weight.saturating_add(replacement_weight)
+            > MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT
+    {
+        let Some(victim_key) = cache
+            .keys()
+            .filter(|key| *key != replacement_key)
+            .min_by(|left, right| {
+                left.0
+                    .as_str()
+                    .cmp(right.0.as_str())
+                    .then_with(|| left.1.cmp(&right.1))
+            })
+            .cloned()
+        else {
+            break;
+        };
+        if let Some(entry) = cache.remove(&victim_key) {
+            cached_weight = cached_weight.saturating_sub(estimated_workspace_definition_weight(
+                &victim_key,
+                entry.location.as_ref(),
+                &entry.dependencies,
+            ));
+            projected_count = projected_count.saturating_sub(1);
+            evicted += 1;
+        }
+    }
+    evicted
+}
+
+pub(super) fn evict_project_root_cache_entries<S: std::hash::BuildHasher>(
+    cache: &mut std::collections::HashMap<Url, (u64, PathBuf), S>,
+    replacement_uri: &Url,
+) {
+    while cache.len() >= MAX_CACHED_PROJECT_ROOTS && !cache.contains_key(replacement_uri) {
+        let Some(victim) = cache
+            .keys()
+            .filter(|uri| *uri != replacement_uri)
+            .min_by(|left, right| left.as_str().cmp(right.as_str()))
+            .cloned()
+        else {
+            break;
+        };
+        cache.remove(&victim);
+    }
+}
+
+fn workspace_occurrence_cache_depends_on_root(
+    defining_uri: &Url,
+    occurrences: &[(Url, Vec<std::ops::Range<usize>>)],
+    root: &Path,
+) -> bool {
+    defining_uri
+        .to_file_path()
+        .is_ok_and(|path| path.starts_with(root))
+        || occurrences
+            .iter()
+            .any(|(uri, _)| uri.to_file_path().is_ok_and(|path| path.starts_with(root)))
+}
+
+pub(super) fn read_workspace_source(
+    path: &Path,
+    uri: &Url,
+    open_documents: &HashMap<Url, String>,
+) -> Option<String> {
+    if let Some(source) = open_documents.get(uri) {
+        return Some(source.clone());
+    }
+    let started = std::time::Instant::now();
+    let source = fs::read_to_string(path).ok();
+    trace_lsp_stage("workspace_source_filesystem_read", started);
+    source
+}
+
+pub(super) fn estimated_workspace_export_weight(
+    exports: &[IndexedExport],
+    interfaces: &[ObjectInterfaceCandidate],
+    resolved_imports: &std::collections::HashMap<(Url, String), Url>,
+    module_fingerprints: &std::collections::HashMap<Url, WorkspaceModuleFingerprint>,
+) -> usize {
+    let export_weight = exports.iter().fold(0usize, |total, export| {
+        total
+            .saturating_add(std::mem::size_of::<IndexedExport>())
+            .saturating_add(export.name.len())
+            .saturating_add(export.ty.len())
+            .saturating_add(export.uri.as_str().len())
+            .saturating_add(
+                export
+                    .definition
+                    .as_ref()
+                    .map_or(0, |location| location.uri.as_str().len()),
+            )
+            .saturating_add(export.parameters.iter().map(String::len).sum::<usize>())
+            .saturating_add(estimated_indexed_export_metadata_weight(
+                export.metadata.as_ref(),
+            ))
+    });
+    interfaces
+        .iter()
+        .fold(export_weight, |total, interface| {
+            total
+                .saturating_add(std::mem::size_of::<ObjectInterfaceCandidate>())
+                .saturating_add(interface.name.len())
+                .saturating_add(interface.uri.as_str().len())
+                .saturating_add(
+                    interface
+                        .fields
+                        .iter()
+                        .map(|field| std::mem::size_of::<Field>() + format!("{field:?}").len())
+                        .sum::<usize>(),
+                )
+        })
+        .saturating_add(exports.len().saturating_mul(std::mem::size_of::<usize>()))
+        .saturating_add(resolved_imports.iter().fold(
+            0usize,
+            |total, ((importer, source), target)| {
+                total
+                    .saturating_add(std::mem::size_of::<((Url, String), Url)>())
+                    .saturating_add(importer.as_str().len())
+                    .saturating_add(source.len())
+                    .saturating_add(target.as_str().len())
+            },
+        ))
+        .saturating_add(
+            module_fingerprints
+                .iter()
+                .fold(0usize, |total, (uri, fingerprint)| {
+                    total
+                        .saturating_add(std::mem::size_of::<(Url, WorkspaceModuleFingerprint)>())
+                        .saturating_add(uri.as_str().len())
+                        .saturating_add(fingerprint.canonical_path.to_string_lossy().len())
+                }),
+        )
+}
+
+fn debug_value_weight<T: std::fmt::Debug>(value: &T) -> usize {
+    format!("{value:?}").len()
+}
+
+fn estimated_indexed_parameter_weight(parameter: &IndexedParameter) -> usize {
+    std::mem::size_of::<IndexedParameter>()
+        .saturating_add(debug_value_weight(&parameter.pattern))
+        .saturating_add(debug_value_weight(&parameter.ty))
+        .saturating_add(parameter.optional as usize)
+        .saturating_add(parameter.rest as usize)
+        .saturating_add(
+            parameter
+                .validators
+                .iter()
+                .map(debug_value_weight)
+                .sum::<usize>(),
+        )
+}
+
+fn estimated_behavior_method_weight(method: &IndexedBehaviorMethod) -> usize {
+    std::mem::size_of::<IndexedBehaviorMethod>()
+        .saturating_add(method.name.len())
+        .saturating_add(
+            method
+                .type_params
+                .iter()
+                .map(debug_value_weight)
+                .sum::<usize>(),
+        )
+        .saturating_add(
+            method
+                .parameters
+                .iter()
+                .map(estimated_indexed_parameter_weight)
+                .sum::<usize>(),
+        )
+        .saturating_add(debug_value_weight(&method.return_type))
+        .saturating_add(method.throws.iter().map(debug_value_weight).sum::<usize>())
+}
+
+fn estimated_indexed_export_metadata_weight(metadata: &IndexedExportMetadata) -> usize {
+    match metadata {
+        IndexedExportMetadata::Function {
+            is_validator,
+            type_params,
+            parameters,
+            return_type,
+            throws,
+        } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(*is_validator as usize)
+            .saturating_add(type_params.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(
+                parameters
+                    .iter()
+                    .map(estimated_indexed_parameter_weight)
+                    .sum::<usize>(),
+            )
+            .saturating_add(debug_value_weight(return_type))
+            .saturating_add(throws.iter().map(debug_value_weight).sum::<usize>()),
+        IndexedExportMetadata::Interface {
+            type_params,
+            extends,
+            fields,
+            db_model,
+        } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(type_params.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(extends.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(fields.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(db_model.as_ref().map_or(0, debug_value_weight)),
+        IndexedExportMetadata::Behavior {
+            type_params,
+            targets,
+            extends,
+            methods,
+            bindings,
+        } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(type_params.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(targets.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(extends.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(
+                methods
+                    .iter()
+                    .map(estimated_behavior_method_weight)
+                    .sum::<usize>(),
+            )
+            .saturating_add(bindings.iter().map(String::len).sum::<usize>()),
+        IndexedExportMetadata::TypeAlias {
+            type_params,
+            ty,
+            merged_fields,
+        } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(type_params.iter().map(debug_value_weight).sum::<usize>())
+            .saturating_add(debug_value_weight(ty))
+            .saturating_add(merged_fields.iter().map(debug_value_weight).sum::<usize>()),
+        IndexedExportMetadata::Enum { repr, members } => {
+            std::mem::size_of::<IndexedExportMetadata>()
+                .saturating_add(debug_value_weight(repr))
+                .saturating_add(members.iter().map(debug_value_weight).sum::<usize>())
+        }
+        IndexedExportMetadata::Value { ty } => std::mem::size_of::<IndexedExportMetadata>()
+            .saturating_add(ty.as_ref().map_or(0, debug_value_weight)),
+    }
+}
+
+pub(super) fn workspace_content_fingerprint(source: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(super) fn update_workspace_roots(
+    roots: &mut Vec<PathBuf>,
+    removed: &std::collections::HashSet<PathBuf>,
+    added: impl IntoIterator<Item = PathBuf>,
+) {
+    roots.retain(|root| !removed.contains(root));
+    for root in added {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+}
+
+pub(super) fn containing_workspace_root(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    roots
+        .iter()
+        .filter(|root| path.starts_with(root))
+        .max_by_key(|root| root.components().count())
+        .cloned()
+}
+
+pub(super) async fn acquire_cancellable_permit(
+    semaphore: Arc<tokio::sync::Semaphore>,
+    cancellation: Arc<CancellationSignal>,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    if cancellation.is_cancelled() {
+        return None;
+    }
+    let permit = tokio::select! {
+        biased;
+        _ = cancellation.notify.notified() => return None,
+        permit = semaphore.acquire_owned() => permit.ok()?,
+    };
+    (!cancellation.is_cancelled()).then_some(permit)
+}
+
+fn normalized_file_uri(path: &Path) -> Option<Url> {
+    let normalized = path.canonicalize().unwrap_or_else(|_| {
+        path.parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .zip(path.file_name())
+            .map(|(parent, name)| parent.join(name))
+            .unwrap_or_else(|| path.to_path_buf())
+    });
+    Url::from_file_path(normalized).ok()
+}
+
+fn estimated_document_analysis_weight(analysis: &DocumentAnalysis, source_len: usize) -> usize {
+    let symbol_weight = analysis.symbols.iter().fold(
+        analysis
+            .symbols
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::Symbol>()),
+        |total, symbol| {
+            total
+                .saturating_add(symbol.name.len())
+                .saturating_add(symbol.ty.len())
+                .saturating_add(symbol.import_source.as_ref().map_or(0, String::len))
+                .saturating_add(symbol.imported_name.as_ref().map_or(0, String::len))
+                .saturating_add(
+                    symbol
+                        .parameters
+                        .len()
+                        .saturating_mul(std::mem::size_of::<tyrus_core::ast::Param>()),
+                )
+        },
+    );
+    let reference_weight = analysis.references.iter().fold(
+        analysis
+            .references
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::Reference>()),
+        |total, reference| total.saturating_add(reference.name.len()),
+    );
+    let diagnostic_weight = analysis.diagnostics.iter().fold(
+        analysis
+            .diagnostics
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::AnalysisDiagnostic>()),
+        |total, diagnostic| {
+            total
+                .saturating_add(diagnostic.code.len())
+                .saturating_add(diagnostic.message.len())
+                .saturating_add(
+                    diagnostic
+                        .help
+                        .iter()
+                        .fold(0usize, |weight, help| weight.saturating_add(help.len())),
+                )
+                .saturating_add(diagnostic.related.iter().fold(0usize, |weight, related| {
+                    weight
+                        .saturating_add(std::mem::size_of::<
+                            tyrus_core::analysis::AnalysisRelatedInformation,
+                        >())
+                        .saturating_add(related.message.len())
+                }))
+        },
+    );
+    let expression_weight = analysis.expression_types.iter().fold(
+        analysis
+            .expression_types
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::ExpressionTypeInfo>()),
+        |total, expression| total.saturating_add(expression.ty.len()),
+    );
+    let call_site_weight = analysis.call_sites.iter().fold(
+        analysis
+            .call_sites
+            .len()
+            .saturating_mul(std::mem::size_of::<tyrus_core::analysis::CallSite>()),
+        |total, call| {
+            total
+                .saturating_add(call.callee.len())
+                .saturating_add(call.receiver.as_ref().map_or(0, String::len))
+                .saturating_add(
+                    call.arguments
+                        .len()
+                        .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
+                )
+        },
+    );
+    let reference_index_weight = analysis
+        .references_by_definition
+        .len()
+        .saturating_mul(std::mem::size_of::<(
+            (usize, usize),
+            Vec<std::ops::Range<usize>>,
+        )>())
+        .saturating_add(analysis.references_by_definition.values().fold(
+            0usize,
+            |total, ranges| {
+                total.saturating_add(
+                    ranges
+                        .len()
+                        .saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
+                )
+            },
+        ));
+    let indexed_storage_weight = analysis
+        .symbol_declaration_index
+        .len()
+        .saturating_mul(std::mem::size_of::<usize>())
+        .saturating_add(
+            analysis
+                .symbol_name_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .import_symbol_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .named_export_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .wildcard_export_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .reference_range_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .diagnostic_range_index
+                .len()
+                .saturating_mul(std::mem::size_of::<(usize, usize, usize)>()),
+        )
+        .saturating_add(
+            analysis
+                .diagnostic_range_prefix_max_end
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .expression_type_index
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .expression_type_prefix_max_end
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            analysis
+                .call_site_prefix_max_end
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        );
+    source_len
+        .saturating_mul(8)
+        .saturating_add(std::mem::size_of::<DocumentAnalysis>())
+        .saturating_add(symbol_weight)
+        .saturating_add(reference_weight)
+        .saturating_add(diagnostic_weight)
+        .saturating_add(expression_weight)
+        .saturating_add(call_site_weight)
+        .saturating_add(reference_index_weight)
+        .saturating_add(indexed_storage_weight)
+        .saturating_add(
+            analysis
+                .node_spans
+                .len()
+                .saturating_mul(std::mem::size_of::<tyrus_core::analysis::NodeSpan>()),
+        )
+        .saturating_add(
+            analysis
+                .tokens
+                .len()
+                .saturating_mul(std::mem::size_of::<tyrus_core::analysis::SpannedToken>()),
+        )
+        .saturating_add(
+            analysis
+                .program
+                .as_ref()
+                .map_or(0, |_| std::mem::size_of::<tyrus_core::ast::Program>()),
+        )
+        .max(1024)
+}
+
+fn estimated_analysis_weight(analysis: &CachedAnalysis, source_len: usize) -> usize {
+    let inlay_weight = analysis.inlay_hints.values().fold(0usize, |total, hints| {
+        hints.iter().fold(total, |total, hint| {
+            let label_weight = match &hint.label {
+                InlayHintLabel::String(label) => label.len(),
+                InlayHintLabel::LabelParts(parts) => {
+                    parts.iter().map(|part| part.value.len()).sum()
+                }
+            };
+            total
+                .saturating_add(std::mem::size_of::<InlayHint>())
+                .saturating_add(label_weight)
+        })
+    });
+    let semantic_weight = analysis.semantic_tokens.as_ref().map_or(0, |tokens| {
+        tokens
+            .len()
+            .saturating_mul(std::mem::size_of::<SemanticToken>())
+    });
+    let call_parameter_weight =
+        analysis
+            .call_parameters
+            .iter()
+            .fold(0usize, |total, (callee, parameters)| {
+                let parameter_weight = parameters
+                    .as_ref()
+                    .map_or(0, |parameters| parameters.iter().map(String::len).sum());
+                total
+                    .saturating_add(std::mem::size_of::<(String, Option<Vec<String>>)>())
+                    .saturating_add(callee.len())
+                    .saturating_add(parameter_weight)
+            });
+    let import_behavior_weight = analysis.import_behaviors.iter().fold(
+        analysis
+            .import_behaviors
+            .len()
+            .saturating_mul(std::mem::size_of::<(
+                String,
+                tyrus_core::ast::BehaviorInterfaceInfo,
+            )>()),
+        |total, (name, behavior)| {
+            let method_weight = |methods: &[tyrus_core::ast::BehaviorMethod]| {
+                methods.iter().fold(0usize, |weight, method| {
+                    weight
+                        .saturating_add(std::mem::size_of::<tyrus_core::ast::BehaviorMethod>())
+                        .saturating_add(method.name.len())
+                        .saturating_add(
+                            method
+                                .params
+                                .len()
+                                .saturating_mul(std::mem::size_of::<tyrus_core::ast::Param>()),
+                        )
+                        .saturating_add(
+                            method
+                                .type_params
+                                .len()
+                                .saturating_mul(std::mem::size_of::<tyrus_core::ast::TypeParam>()),
+                        )
+                        .saturating_add(
+                            method
+                                .throws
+                                .len()
+                                .saturating_mul(std::mem::size_of::<tyrus_core::ast::Type>()),
+                        )
+                        .saturating_add(
+                            method
+                                .body
+                                .len()
+                                .saturating_mul(std::mem::size_of::<tyrus_core::ast::Stmt>()),
+                        )
+                })
+            };
+            total
+                .saturating_add(name.len())
+                .saturating_add(
+                    behavior
+                        .targets
+                        .len()
+                        .saturating_mul(std::mem::size_of::<tyrus_core::ast::Type>()),
+                )
+                .saturating_add(
+                    behavior
+                        .extends
+                        .len()
+                        .saturating_mul(std::mem::size_of::<tyrus_core::ast::Type>()),
+                )
+                .saturating_add(behavior.bindings.iter().map(String::len).sum::<usize>())
+                .saturating_add(method_weight(&behavior.methods))
+                .saturating_add(method_weight(&behavior.binding_methods))
+        },
+    );
+    let lint_diagnostic_weight = analysis.lint_diagnostics.as_ref().map_or(0, |diagnostics| {
+        diagnostics.iter().fold(
+            diagnostics
+                .len()
+                .saturating_mul(std::mem::size_of::<tyrus_lint::LintDiagnostic>()),
+            |total, diagnostic| {
+                total
+                    .saturating_add(diagnostic.code.len())
+                    .saturating_add(diagnostic.message.len())
+                    .saturating_add(diagnostic.help.as_ref().map_or(0, String::len))
+                    .saturating_add(diagnostic.note.as_ref().map_or(0, String::len))
+                    .saturating_add(diagnostic.fix.as_ref().map_or(0, |fix| {
+                        std::mem::size_of::<tyrus_lint::LintFix>()
+                            .saturating_add(fix.message.len())
+                            .saturating_add(fix.replacement.len())
+                    }))
+            },
+        )
+    });
+    estimated_document_analysis_weight(&analysis.analysis, source_len)
+        .saturating_add(std::mem::size_of::<CachedAnalysis>())
+        .saturating_add(import_behavior_weight)
+        .saturating_add(lint_diagnostic_weight)
+        .saturating_add(inlay_weight)
+        .saturating_add(semantic_weight)
+        .saturating_add(call_parameter_weight)
+        .max(1024)
+}
+
+pub(crate) fn enforce_analysis_cache_limits(
+    documents: &mut std::collections::HashMap<Url, DocumentState>,
+) {
+    loop {
+        let cached_count = documents
+            .values()
+            .filter(|document| document.analysis.is_some())
+            .count();
+        let weight = documents.values().fold(0usize, |total, document| {
+            total.saturating_add(document.analysis.as_ref().map_or(0, |analysis| {
+                estimated_analysis_weight(analysis, document.text.len())
+            }))
+        });
+        if cached_count <= MAX_CACHED_ANALYSES && weight <= MAX_CACHED_ANALYSIS_WEIGHT {
+            return;
+        }
+        let Some(document) = documents
+            .values_mut()
+            .find(|document| document.analysis.is_some())
+        else {
+            return;
+        };
+        document.analysis = None;
+    }
+}
+
+fn insert_cached_analysis(
+    documents: &mut std::collections::HashMap<Url, DocumentState>,
+    uri: Url,
     source: &str,
+    version: Option<i32>,
+    analysis: CachedAnalysis,
+) {
+    let Some(document) = documents.get_mut(&uri) else {
+        return;
+    };
+    if document.text != source || Some(document.version) != version {
+        return;
+    }
+    if estimated_analysis_weight(&analysis, source.len()) > MAX_CACHED_ANALYSIS_WEIGHT {
+        return;
+    }
+    document.analysis = Some(analysis);
+    enforce_analysis_cache_limits(documents);
+}
+
+pub(super) fn insert_cached_workspace_analysis(
+    cache: &mut std::collections::HashMap<Url, (String, Arc<DocumentAnalysis>)>,
+    uri: Url,
+    source: &str,
+    analysis: Arc<DocumentAnalysis>,
+) {
+    let entry_weight = estimated_document_analysis_weight(&analysis, source.len());
+    if entry_weight > MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT {
+        return;
+    }
+    cache.remove(&uri);
+    let mut weight = cache.values().fold(0usize, |total, (source, analysis)| {
+        total.saturating_add(estimated_document_analysis_weight(analysis, source.len()))
+    });
+    while cache.len() >= MAX_CACHED_ANALYSES
+        || weight.saturating_add(entry_weight) > MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT
+    {
+        let Some(victim) = cache.keys().next().cloned() else {
+            break;
+        };
+        if let Some((source, analysis)) = cache.remove(&victim) {
+            weight =
+                weight.saturating_sub(estimated_document_analysis_weight(&analysis, source.len()));
+        }
+    }
+    cache.insert(uri, (source.to_string(), analysis));
+}
+
+pub(super) fn imported_db_model_metadata(
+    program: &tyrus_core::ast::Program,
     name: &str,
     backend: Option<&tyrus_core::db::DatabaseBackend>,
 ) -> Option<tyrus_core::ast::DbModelMetadata> {
-    let mut program = Parser::from_source(source).ok()?.parse_program().ok()?;
+    let mut program = program.clone();
     tyrus_core::db::apply_backend_model_defaults(&mut program, backend);
     program.items.into_iter().find_map(|item| match item {
         tyrus_core::ast::Item::InterfaceDecl {
@@ -22,7 +860,7 @@ fn imported_db_model_metadata(
     })
 }
 
-fn register_implicit_db_error_fields(
+pub(super) fn register_implicit_db_error_fields(
     imported_db_models: &HashMap<String, tyrus_core::ast::DbModelMetadata>,
     import_interfaces: &mut HashMap<String, Vec<Field>>,
 ) {
@@ -121,11 +959,10 @@ pub(super) fn attach_import_alias_related_information(
         });
 }
 
-fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
-    let program = tyrus_core::parser::Parser::from_source(source)
-        .ok()?
-        .parse_program()
-        .ok()?;
+pub(super) fn function_throws_from_program(
+    program: &tyrus_core::ast::Program,
+    name: &str,
+) -> Option<Vec<Type>> {
     let tyrus_core::ast::Item::FnDecl { params, throws, .. } = program.items.iter().find(|item| matches!(item, tyrus_core::ast::Item::FnDecl { name: item_name, .. } if item_name == name))? else {
         return None;
     };
@@ -148,6 +985,10 @@ pub(super) fn is_entry_point_uri(uri: &Url) -> bool {
 pub(super) struct InitializationOptions {
     pub(super) format_enable: bool,
     pub(super) code_lens_quick_fixes_enable: bool,
+    pub(super) diagnostic_debounce_ms: u64,
+    pub(super) workspace_max_files: usize,
+    pub(super) workspace_max_depth: usize,
+    pub(super) workspace_exclude_directories: HashSet<String>,
 }
 
 impl InitializationOptions {
@@ -159,9 +1000,47 @@ impl InitializationOptions {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true)
         };
+        let bounded_limit = |key: &str, default: usize, maximum: usize| {
+            options
+                .as_ref()
+                .and_then(|options| options.get(key))
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(default)
+                .clamp(1, maximum)
+        };
+        let mut workspace_exclude_directories = IGNORED_WORKSPACE_DIRECTORIES
+            .iter()
+            .map(|directory| (*directory).to_string())
+            .collect::<HashSet<_>>();
+        if let Some(directories) = options
+            .as_ref()
+            .and_then(|options| options.get("workspaceExcludeDirectories"))
+            .and_then(serde_json::Value::as_array)
+        {
+            workspace_exclude_directories.extend(directories.iter().filter_map(|directory| {
+                let directory = directory.as_str()?.trim();
+                (!directory.is_empty()
+                    && directory.len() <= 128
+                    && directory != "."
+                    && directory != ".."
+                    && !directory.contains('/')
+                    && !directory.contains('\\'))
+                .then(|| directory.to_string())
+            }));
+        }
         Self {
             format_enable: flag("formatEnable"),
             code_lens_quick_fixes_enable: flag("codeLensQuickFixesEnable"),
+            diagnostic_debounce_ms: options
+                .as_ref()
+                .and_then(|options| options.get("diagnosticDebounceMs"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(120)
+                .min(1_000),
+            workspace_max_files: bounded_limit("workspaceMaxFiles", MAX_WORKSPACE_FILES, 100_000),
+            workspace_max_depth: bounded_limit("workspaceMaxDepth", MAX_WORKSPACE_SCAN_DEPTH, 256),
+            workspace_exclude_directories,
         }
     }
 }
@@ -173,6 +1052,7 @@ pub(super) struct InterfaceInfo {
     pub documentation: Option<DocComment>,
 }
 
+#[derive(Clone)]
 pub(super) struct ObjectInterfaceCandidate {
     pub(super) name: String,
     pub(super) fields: Vec<Field>,
@@ -190,31 +1070,100 @@ impl Backend {
         Self {
             client,
             documents: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_analysis_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            import_dependencies: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_definitions_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_occurrences_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_exports_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_files_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_index_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            workspace_root_generations: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_generation_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            workspace_index_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                WORKSPACE_INDEX_CONCURRENCY,
+            )),
+            workspace_scan_max_files: Arc::new(std::sync::atomic::AtomicUsize::new(
+                MAX_WORKSPACE_FILES,
+            )),
+            workspace_scan_max_depth: Arc::new(std::sync::atomic::AtomicUsize::new(
+                MAX_WORKSPACE_SCAN_DEPTH,
+            )),
+            workspace_scan_excluded_directories: Arc::new(RwLock::new(
+                IGNORED_WORKSPACE_DIRECTORIES
+                    .iter()
+                    .map(|directory| (*directory).to_string())
+                    .collect(),
+            )),
+            analysis_inflight: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            analysis_cancellation: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            diagnostic_cancellation: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            pending_diagnostics: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            diagnostic_task_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                MAX_PENDING_DIAGNOSTIC_TASKS,
+            )),
+            context_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            analysis_semaphore: Arc::new(tokio::sync::Semaphore::new(ANALYSIS_WORKER_LIMIT)),
+            background_analysis_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                BACKGROUND_ANALYSIS_WORKER_LIMIT,
+            )),
+            diagnostic_debounce_ms: Arc::new(std::sync::atomic::AtomicU64::new(120)),
+            formatting_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
+            quick_fix_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
+            format_config_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
+            lint_config_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
+            import_map_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
+            project_database_config_cache: Arc::new(std::sync::RwLock::new(
+                std::collections::HashMap::new(),
+            )),
+            schema_file_watchers: Arc::new(tokio::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
+            db_schema_cache: Arc::new(std::sync::Mutex::new(
+                tyrus_core::db::DbSchemaCache::default(),
+            )),
+            db_schema_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
+            project_io_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             workspace_root: Arc::new(RwLock::new(None)),
+            workspace_roots: Arc::new(RwLock::new(Vec::new())),
+            workspace_roots_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            project_roots: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            watched_files_dynamic_registration: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             env_state: Arc::new(RwLock::new(None)),
             env_config: Arc::new(RwLock::new(None)),
-            published_diagnostics: Arc::new(RwLock::new(std::collections::HashMap::new())),
         }
     }
 
     pub(super) async fn env_schema(&self) -> Option<tyrus_core::env::EnvSchema> {
-        self.env_state
-            .read()
-            .await
-            .as_ref()
-            .map(|state| state.schema.clone())
+        let wait_started = std::time::Instant::now();
+        let state = self.env_state.read().await;
+        trace_lsp_stage("env_state_lock_wait", wait_started);
+        let hold_started = std::time::Instant::now();
+        let schema = state.as_ref().map(|state| state.schema.clone());
+        drop(state);
+        trace_lsp_stage("env_state_lock_hold", hold_started);
+        schema
     }
 
     pub(super) async fn is_env_document(&self, uri: &Url) -> bool {
-        self.env_config
-            .read()
-            .await
-            .as_ref()
-            .is_some_and(|config| &config.uri == uri)
+        let wait_started = std::time::Instant::now();
+        let config = self.env_config.read().await;
+        trace_lsp_stage("env_config_lock_wait", wait_started);
+        let hold_started = std::time::Instant::now();
+        let is_env = config.as_ref().is_some_and(|config| &config.uri == uri);
+        drop(config);
+        trace_lsp_stage("env_config_lock_hold", hold_started);
+        is_env
     }
 
     pub(super) async fn reload_env_from_buffer(&self, uri: &Url, source: &str) {
-        let Some(config) = self.env_config.read().await.clone() else {
+        let config_wait_started = std::time::Instant::now();
+        let config_guard = self.env_config.read().await;
+        trace_lsp_stage("env_config_lock_wait", config_wait_started);
+        let config_hold_started = std::time::Instant::now();
+        let config = config_guard.clone();
+        drop(config_guard);
+        trace_lsp_stage("env_config_lock_hold", config_hold_started);
+        let Some(config) = config else {
             return;
         };
         let (vars, mut diagnostics) = tyrus_core::env::parse_env_source(source);
@@ -240,10 +1189,16 @@ impl Backend {
             .iter()
             .map(|diagnostic| diagnostic_to_lsp(uri, source, diagnostic))
             .collect::<Vec<_>>();
-        *self.env_state.write().await = Some(EnvState {
+        let state_wait_started = std::time::Instant::now();
+        let mut state = self.env_state.write().await;
+        trace_lsp_stage("env_state_lock_wait", state_wait_started);
+        let state_hold_started = std::time::Instant::now();
+        *state = Some(EnvState {
             schema,
             env_uri: uri.clone(),
         });
+        drop(state);
+        trace_lsp_stage("env_state_lock_hold", state_hold_started);
         self.client
             .publish_diagnostics(uri.clone(), lsp_diagnostics, None)
             .await;
@@ -251,22 +1206,67 @@ impl Backend {
     }
 
     pub(super) async fn reanalyze_open_documents(&self) {
-        let documents = self.documents.read().await.clone();
-        for (uri, source) in documents {
-            if !is_tyrus_uri(&uri) {
+        self.invalidate_analysis_cache().await;
+        let mut document_uris = self
+            .documents
+            .read()
+            .await
+            .iter()
+            .filter(|(uri, _)| is_tyrus_uri(uri))
+            .map(|(uri, _)| uri.clone())
+            .collect::<Vec<_>>()
+            .into_iter();
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..BACKGROUND_ANALYSIS_WORKER_LIMIT {
+            let Some((uri, source, version)) =
+                self.next_open_document_snapshot(&mut document_uris).await
+            else {
+                break;
+            };
+            let backend = self.clone();
+            tasks.spawn(async move {
+                backend.publish_analysis(uri, &source, Some(version)).await;
+            });
+        }
+        while tasks.join_next().await.is_some() {
+            let Some((uri, source, version)) =
+                self.next_open_document_snapshot(&mut document_uris).await
+            else {
                 continue;
-            }
-            self.publish_analysis(uri, &source, None).await;
+            };
+            let backend = self.clone();
+            tasks.spawn(async move {
+                backend.publish_analysis(uri, &source, Some(version)).await;
+            });
         }
     }
 
+    async fn next_open_document_snapshot(
+        &self,
+        document_uris: &mut impl Iterator<Item = Url>,
+    ) -> Option<(Url, String, i32)> {
+        for uri in document_uris {
+            let snapshot = {
+                let documents = self.documents.read().await;
+                documents
+                    .get(&uri)
+                    .map(|document| (document.text.clone(), document.version))
+            };
+            if let Some((source, version)) = snapshot {
+                return Some((uri, source, version));
+            }
+        }
+        None
+    }
+
     pub(super) async fn reload_env(&self) {
-        let previous_uri = self
-            .env_state
-            .read()
-            .await
-            .as_ref()
-            .map(|state| state.env_uri.clone());
+        let state_wait_started = std::time::Instant::now();
+        let state = self.env_state.read().await;
+        trace_lsp_stage("env_state_lock_wait", state_wait_started);
+        let state_hold_started = std::time::Instant::now();
+        let previous_uri = state.as_ref().map(|state| state.env_uri.clone());
+        drop(state);
+        trace_lsp_stage("env_state_lock_hold", state_hold_started);
         let root = self.workspace_root.read().await.clone();
 
         let mut next: Option<EnvState> = None;
@@ -321,8 +1321,20 @@ impl Backend {
         }
 
         let next_uri = next.as_ref().map(|state| state.env_uri.clone());
-        *self.env_state.write().await = next;
-        *self.env_config.write().await = env_config;
+        let state_wait_started = std::time::Instant::now();
+        let mut state = self.env_state.write().await;
+        trace_lsp_stage("env_state_lock_wait", state_wait_started);
+        let state_hold_started = std::time::Instant::now();
+        *state = next;
+        drop(state);
+        trace_lsp_stage("env_state_lock_hold", state_hold_started);
+        let config_wait_started = std::time::Instant::now();
+        let mut config = self.env_config.write().await;
+        trace_lsp_stage("env_config_lock_wait", config_wait_started);
+        let config_hold_started = std::time::Instant::now();
+        *config = env_config;
+        drop(config);
+        trace_lsp_stage("env_config_lock_hold", config_hold_started);
         if let Some(previous) = previous_uri.filter(|previous| Some(previous) != next_uri.as_ref())
         {
             self.client
@@ -342,25 +1354,829 @@ impl Backend {
     }
 
     pub(super) async fn source(&self, uri: &Url) -> Option<String> {
-        if let Some(source) = self.documents.read().await.get(uri) {
-            return Some(source.clone());
+        if let Some(document) = self.documents.read().await.get(uri) {
+            return Some(document.text.clone());
         }
-        fs::read_to_string(uri.to_file_path().ok()?).ok()
+        let path = uri.to_file_path().ok()?;
+        let started = std::time::Instant::now();
+        let source = fs::read_to_string(path).ok();
+        trace_lsp_stage("document_source_filesystem_read", started);
+        source
+    }
+
+    pub(super) async fn invalidate_analysis_cache(&self) {
+        self.context_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let mut cancellation = self.analysis_cancellation.write().await;
+        for token in cancellation.values() {
+            token.cancel();
+        }
+        cancellation.clear();
+        drop(cancellation);
+        let mut cancellation = self.diagnostic_cancellation.write().await;
+        for token in cancellation.values() {
+            token.cancel();
+        }
+        cancellation.clear();
+        drop(cancellation);
+        for document in self.documents.write().await.values_mut() {
+            document.analysis = None;
+        }
+    }
+
+    pub(super) async fn invalidate_analysis_cache_for(&self, uris: &HashSet<Url>) {
+        let generation = self
+            .context_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        let mut cancellation = self.analysis_cancellation.write().await;
+        cancellation.retain(|uri, token| {
+            if uris.contains(uri) {
+                token.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        drop(cancellation);
+        let mut cancellation = self.diagnostic_cancellation.write().await;
+        cancellation.retain(|uri, token| {
+            if uris.contains(uri) {
+                token.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        drop(cancellation);
+        for (uri, document) in self.documents.write().await.iter_mut() {
+            if uris.contains(uri) {
+                document.analysis = None;
+            } else if let Some(analysis) = document.analysis.as_mut() {
+                analysis.context_generation = generation;
+            }
+        }
+        self.analysis_inflight
+            .write()
+            .await
+            .retain(|(uri, _, _, _), _| !uris.contains(uri));
+    }
+
+    pub(super) async fn cancel_document_analysis(&self, uri: &Url) {
+        if let Some(token) = self.analysis_cancellation.write().await.remove(uri) {
+            token.cancel();
+        }
+        if let Some(token) = self.diagnostic_cancellation.write().await.remove(uri) {
+            token.cancel();
+        }
+    }
+
+    pub(super) async fn invalidate_workspace_index(&self) {
+        self.workspace_index_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.workspace_root_generations.write().await.clear();
+        self.workspace_exports_cache.write().await.clear();
+        self.workspace_definitions_cache.write().await.clear();
+        self.workspace_files_cache.write().await.clear();
+        self.workspace_occurrences_cache.write().await.clear();
+    }
+
+    pub(super) async fn invalidate_project_roots(&self) {
+        self.workspace_roots_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.project_roots.write().await.clear();
+    }
+
+    pub(super) async fn detach_workspace_roots(&self, removed_roots: &HashSet<PathBuf>) {
+        let contains_path = |path: &Path| removed_roots.iter().any(|root| path.starts_with(root));
+        let mut evicted = 0usize;
+        let mut generations = self.workspace_root_generations.write().await;
+        let previous = generations.len();
+        generations.retain(|root, _| !contains_path(root));
+        evicted += previous - generations.len();
+        drop(generations);
+        let mut exports = self.workspace_exports_cache.write().await;
+        let previous = exports.len();
+        exports.retain(|root, _| !contains_path(root));
+        evicted += previous - exports.len();
+        drop(exports);
+        let mut files = self.workspace_files_cache.write().await;
+        let previous = files.len();
+        files.retain(|root, _| !contains_path(root));
+        evicted += previous - files.len();
+        drop(files);
+        let mut definitions = self.workspace_definitions_cache.write().await;
+        let previous = definitions.len();
+        definitions.retain(|(uri, _), entry| {
+            !uri.to_file_path().is_ok_and(|path| contains_path(&path))
+                && !entry.dependencies.iter().any(|dependency| {
+                    dependency
+                        .to_file_path()
+                        .is_ok_and(|path| contains_path(&path))
+                })
+        });
+        evicted += previous - definitions.len();
+        drop(definitions);
+        let mut occurrences = self.workspace_occurrences_cache.write().await;
+        let previous = occurrences.len();
+        occurrences.retain(|(uri, _, _), occurrences| {
+            !removed_roots
+                .iter()
+                .any(|root| workspace_occurrence_cache_depends_on_root(uri, occurrences, root))
+        });
+        evicted += previous - occurrences.len();
+        trace_lsp_count("workspace_detached_cache_entries", evicted);
+    }
+
+    pub(super) async fn invalidate_workspace_content_index(
+        &self,
+        changed_root: &Path,
+        inventory_changed: bool,
+    ) {
+        let evicted_root = {
+            let mut root_generations = self.workspace_root_generations.write().await;
+            let evicted_root = if root_generations.len() >= MAX_CACHED_WORKSPACE_ROOTS
+                && !root_generations.contains_key(changed_root)
+            {
+                let victim = root_generations.keys().min().cloned();
+                if let Some(victim) = &victim {
+                    root_generations.remove(victim);
+                }
+                victim
+            } else {
+                None
+            };
+            let root_generation = self
+                .workspace_generation_counter
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                + 1;
+            root_generations.insert(changed_root.to_path_buf(), root_generation);
+            evicted_root
+        };
+        if let Some(evicted_root) = evicted_root {
+            self.workspace_exports_cache
+                .write()
+                .await
+                .retain(|root, _| root != &evicted_root);
+            self.workspace_files_cache
+                .write()
+                .await
+                .retain(|root, _| root != &evicted_root);
+            self.workspace_definitions_cache
+                .write()
+                .await
+                .retain(|(uri, _), entry| {
+                    !uri.to_file_path()
+                        .is_ok_and(|path| path.starts_with(&evicted_root))
+                        && !entry.dependencies.iter().any(|dependency| {
+                            dependency
+                                .to_file_path()
+                                .is_ok_and(|path| path.starts_with(&evicted_root))
+                        })
+                });
+            self.workspace_occurrences_cache
+                .write()
+                .await
+                .retain(|(uri, _, _), occurrences| {
+                    !workspace_occurrence_cache_depends_on_root(uri, occurrences, &evicted_root)
+                });
+        }
+        self.workspace_exports_cache
+            .write()
+            .await
+            .retain(|root, _| root != changed_root);
+        self.workspace_definitions_cache
+            .write()
+            .await
+            .retain(|(uri, _), entry| {
+                !uri.to_file_path()
+                    .is_ok_and(|path| path.starts_with(changed_root))
+                    && !entry.dependencies.iter().any(|dependency| {
+                        dependency
+                            .to_file_path()
+                            .is_ok_and(|path| path.starts_with(changed_root))
+                    })
+            });
+        self.workspace_occurrences_cache
+            .write()
+            .await
+            .retain(|(uri, _, _), occurrences| {
+                !workspace_occurrence_cache_depends_on_root(uri, occurrences, changed_root)
+            });
+        let generation = self.workspace_index_generation_for(changed_root).await;
+        let mut files_cache = self.workspace_files_cache.write().await;
+        update_workspace_files_cache_for_root(
+            &mut files_cache,
+            changed_root,
+            generation,
+            inventory_changed,
+        );
+    }
+
+    pub(super) async fn workspace_index_generation_for(&self, root: &Path) -> WorkspaceGeneration {
+        let global = self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let root = self
+            .workspace_root_generations
+            .read()
+            .await
+            .get(root)
+            .copied()
+            .unwrap_or_default();
+        WorkspaceGeneration { global, root }
+    }
+
+    pub(super) async fn begin_workspace_index_progress(
+        &self,
+        token: Option<ProgressToken>,
+        file_count: usize,
+    ) -> Option<ProgressToken> {
+        let token = token.filter(|_| file_count >= WORKSPACE_PROGRESS_MIN_FILES)?;
+        self.client
+            .send_notification::<notification::Progress>(ProgressParams {
+                token: token.clone(),
+                value: ProgressParamsValue::WorkDone(WorkDoneProgress::Begin(
+                    WorkDoneProgressBegin {
+                        title: "Indexing Tyrus workspace".to_string(),
+                        cancellable: Some(false),
+                        message: Some(format!("Analyzing {file_count} files")),
+                        percentage: None,
+                    },
+                )),
+            })
+            .await;
+        Some(token)
+    }
+
+    pub(super) async fn end_workspace_index_progress(&self, token: Option<ProgressToken>) {
+        let Some(token) = token else { return };
+        self.client
+            .send_notification::<notification::Progress>(ProgressParams {
+                token,
+                value: ProgressParamsValue::WorkDone(WorkDoneProgress::End(WorkDoneProgressEnd {
+                    message: Some("Workspace index ready".to_string()),
+                })),
+            })
+            .await;
+    }
+
+    pub(super) async fn workspace_files(
+        &self,
+        root: &Path,
+        generation: WorkspaceGeneration,
+    ) -> Vec<PathBuf> {
+        let files_started = std::time::Instant::now();
+        let cache_wait_started = std::time::Instant::now();
+        let cache = self.workspace_files_cache.read().await;
+        trace_lsp_stage("workspace_files_cache_lock_wait", cache_wait_started);
+        let cache_hold_started = std::time::Instant::now();
+        let cached = cache
+            .get(root)
+            .filter(|entry| entry.generation == generation)
+            .map(|entry| entry.files.clone());
+        drop(cache);
+        trace_lsp_stage("workspace_files_cache_lock_hold", cache_hold_started);
+        let (mut files, mut truncated) = if let Some(files) = cached {
+            trace_lsp_event("workspace_files_cache_hit");
+            (files, false)
+        } else {
+            let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
+                .acquire_owned()
+                .await
+            else {
+                return Vec::new();
+            };
+            let root_path = root.to_path_buf();
+            let scan_root = root_path.clone();
+            let max_files = self
+                .workspace_scan_max_files
+                .load(std::sync::atomic::Ordering::Acquire);
+            let max_depth = self
+                .workspace_scan_max_depth
+                .load(std::sync::atomic::Ordering::Acquire);
+            let excluded_directories = self
+                .workspace_scan_excluded_directories
+                .read()
+                .await
+                .clone();
+            let (files, truncated) = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let mut files = Vec::new();
+                let truncated = collect_tyrus_files_with_options(
+                    &scan_root,
+                    &mut files,
+                    max_files,
+                    max_depth,
+                    &excluded_directories,
+                    0,
+                );
+                (files, truncated)
+            })
+            .await
+            .unwrap_or_default();
+            let current_generation = self.workspace_index_generation_for(&root_path).await;
+            let mut cache = self.workspace_files_cache.write().await;
+            if current_generation == generation {
+                evict_workspace_root_cache_entries(&mut cache, &root_path);
+                let cached_paths = cache
+                    .iter()
+                    .filter(|(cached_root, _)| *cached_root != &root_path)
+                    .fold(0usize, |total, (_, entry)| {
+                        total.saturating_add(entry.files.len())
+                    });
+                if cached_paths.saturating_add(files.len()) <= MAX_CACHED_WORKSPACE_FILE_PATHS {
+                    cache.insert(
+                        root_path.clone(),
+                        WorkspaceFilesCacheEntry {
+                            generation,
+                            files: files.clone(),
+                        },
+                    );
+                }
+            }
+            trace_lsp_stage("workspace_files_build", files_started);
+            (files, truncated)
+        };
+        let open_paths = self
+            .documents
+            .read()
+            .await
+            .keys()
+            .filter_map(|uri| uri.to_file_path().ok())
+            .collect::<Vec<_>>();
+        let mut open_paths = open_paths;
+        open_paths.sort();
+        let mut seen_paths = files.iter().cloned().collect::<HashSet<_>>();
+        let max_files = self
+            .workspace_scan_max_files
+            .load(std::sync::atomic::Ordering::Acquire);
+        for path in open_paths {
+            if !seen_paths.insert(path.clone()) {
+                continue;
+            }
+            if files.len() >= max_files {
+                truncated = true;
+                break;
+            }
+            files.push(path);
+        }
+        if truncated {
+            self.client
+                .log_message(
+                    MessageType::WARNING,
+                    format!(
+                        "Workspace indexing reached its limit of {} Tyr files or depth {}; some workspace-wide results may omit files.",
+                        self.workspace_scan_max_files.load(std::sync::atomic::Ordering::Acquire),
+                        self.workspace_scan_max_depth.load(std::sync::atomic::Ordering::Acquire)
+                    ),
+                )
+                .await;
+        }
+        files
+    }
+
+    pub(super) async fn document_version(&self, uri: &Url) -> Option<i32> {
+        let lock_started = std::time::Instant::now();
+        let documents = self.documents.read().await;
+        trace_lsp_stage("document_version_lock_wait", lock_started);
+        let lock_hold_started = std::time::Instant::now();
+        let version = documents.get(uri).map(|document| document.version);
+        drop(documents);
+        trace_lsp_stage("document_version_lock_hold", lock_hold_started);
+        version
+    }
+
+    pub(super) async fn remove_import_dependencies(&self, importer: &Url) {
+        let mut dependencies = self.import_dependencies.write().await;
+        dependencies.retain(|_, dependents| {
+            dependents.remove(importer);
+            !dependents.is_empty()
+        });
+    }
+
+    pub(super) async fn replace_import_dependency_graph(
+        &self,
+        updates: HashMap<Url, HashSet<Url>>,
+    ) {
+        let mut dependencies = self.import_dependencies.write().await;
+        let importers = updates.keys().cloned().collect::<HashSet<_>>();
+        dependencies.retain(|_, dependents| {
+            dependents.retain(|importer| !importers.contains(importer));
+            !dependents.is_empty()
+        });
+        for (importer, targets) in updates {
+            for target in targets {
+                dependencies
+                    .entry(target)
+                    .or_default()
+                    .insert(importer.clone());
+            }
+        }
+    }
+
+    pub(super) async fn import_dependents(&self, changed: &[Url]) -> HashSet<Url> {
+        let dependencies = self.import_dependencies.read().await;
+        let mut pending = changed
+            .iter()
+            .filter_map(|uri| {
+                uri.to_file_path()
+                    .ok()
+                    .and_then(|path| normalized_file_uri(&path))
+            })
+            .collect::<std::collections::VecDeque<_>>();
+        let mut visited = HashSet::new();
+        let mut result = HashSet::new();
+        while let Some(target) = pending.pop_front() {
+            if !visited.insert(target.clone()) {
+                continue;
+            }
+            if let Some(dependents) = dependencies.get(&target) {
+                for dependent in dependents {
+                    if result.insert(dependent.clone()) {
+                        if let Ok(path) = dependent.to_file_path()
+                            && let Some(uri) = normalized_file_uri(&path)
+                        {
+                            pending.push_back(uri);
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    pub(super) async fn import_dependents_in_roots(
+        &self,
+        roots: &HashSet<PathBuf>,
+    ) -> HashSet<Url> {
+        let dependencies = self.import_dependencies.read().await;
+        dependencies
+            .iter()
+            .filter(|(target, _)| {
+                target
+                    .to_file_path()
+                    .ok()
+                    .is_some_and(|path| roots.iter().any(|root| path.starts_with(root)))
+            })
+            .flat_map(|(_, dependents)| dependents.iter().cloned())
+            .collect()
+    }
+
+    pub(super) async fn analysis_for(&self, uri: &Url, source: &str) -> Arc<DocumentAnalysis> {
+        for attempt in 0..3 {
+            let analysis = self.analysis_for_snapshot(uri, source).await;
+            if !analysis_is_cancelled(&analysis) {
+                return analysis;
+            }
+            let version = self.document_version(uri).await;
+            let document_is_current = self.document_matches(uri, source, version).await;
+            if !analysis_retry_allowed(&analysis, document_is_current, attempt) {
+                return analysis;
+            }
+            trace_lsp_event("analysis_retry_after_invalidation");
+        }
+        Arc::new(DocumentAnalysis::default())
+    }
+
+    async fn analysis_for_snapshot(&self, uri: &Url, source: &str) -> Arc<DocumentAnalysis> {
+        let analysis_started = std::time::Instant::now();
+        let version = self.document_version(uri).await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let analysis_cache_lock_started = std::time::Instant::now();
+        let documents = self.documents.read().await;
+        trace_lsp_stage("analysis_cache_lock_wait", analysis_cache_lock_started);
+        let analysis_cache_lock_hold_started = std::time::Instant::now();
+        let cached = documents
+            .get(uri)
+            .and_then(|document| document.cached_analysis(source, version, context_generation))
+            .cloned();
+        drop(documents);
+        trace_lsp_stage("analysis_cache_lock_hold", analysis_cache_lock_hold_started);
+        if let Some(cached) = cached
+            && self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            trace_lsp_stage("analysis_cache_hit", analysis_started);
+            return Arc::clone(&cached.analysis);
+        }
+        let key = (uri.clone(), version, context_generation, source.to_string());
+        let inflight_lock_started = std::time::Instant::now();
+        let (inflight, registered) = {
+            let mut tasks = self.analysis_inflight.write().await;
+            tasks.retain(|_, cell| cell.get().is_none());
+            if let Some(cell) = tasks.get(&key) {
+                (Arc::clone(cell), true)
+            } else {
+                let cell = Arc::new(tokio::sync::OnceCell::new());
+                let registered = tasks.len() < 256;
+                if registered {
+                    tasks.insert(key.clone(), Arc::clone(&cell));
+                }
+                (cell, registered)
+            }
+        };
+        trace_lsp_stage("analysis_inflight_lock_wait", inflight_lock_started);
+        let analysis = inflight
+            .get_or_init(|| async {
+                trace_lsp_event("analysis_computation");
+                let cancellation = Arc::new(CancellationSignal::new());
+                let mut cancellation_on_drop = CancellationOnDrop::new(Arc::clone(&cancellation));
+                if let Some(previous) = self
+                    .analysis_cancellation
+                    .write()
+                    .await
+                    .insert(uri.clone(), Arc::clone(&cancellation))
+                {
+                    previous.cancel();
+                }
+                let (analysis, import_behaviors) = self
+                    .analyze_document(
+                        uri,
+                        source,
+                        version,
+                        context_generation,
+                        Arc::clone(&cancellation),
+                    )
+                    .await;
+                let mut running = self.analysis_cancellation.write().await;
+                if running
+                    .get(uri)
+                    .is_some_and(|current| Arc::ptr_eq(current, &cancellation))
+                {
+                    running.remove(uri);
+                }
+                drop(running);
+                if cancellation.is_cancelled() {
+                    cancellation_on_drop.disarm();
+                    trace_lsp_event("analysis_cancelled_before_cache");
+                    return Arc::new(DocumentAnalysis::default());
+                }
+                trace_lsp_stage("semantic_analysis", analysis_started);
+                let analysis = Arc::new(analysis);
+                if self.document_matches(uri, source, version).await
+                    && self
+                        .context_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        == context_generation
+                {
+                    let mut cache = self.documents.write().await;
+                    if self
+                        .context_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        == context_generation
+                    {
+                        insert_cached_analysis(
+                            &mut cache,
+                            uri.clone(),
+                            source,
+                            version,
+                            CachedAnalysis {
+                                context_generation,
+                                analysis: Arc::clone(&analysis),
+                                line_index: Arc::new(LineIndex::new(source)),
+                                import_behaviors: Arc::new(import_behaviors),
+                                lint_diagnostics: None,
+                                semantic_tokens: None,
+                                call_parameters: std::collections::HashMap::new(),
+                                inlay_hints: std::collections::HashMap::new(),
+                            },
+                        );
+                    }
+                }
+                cancellation_on_drop.disarm();
+                analysis
+            })
+            .await
+            .clone();
+        if registered {
+            let mut tasks = self.analysis_inflight.write().await;
+            if tasks
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &inflight))
+            {
+                tasks.remove(&key);
+            }
+        }
+        analysis
+    }
+
+    pub(super) async fn line_index_for(&self, uri: &Url, source: &str) -> Arc<LineIndex> {
+        let version = self.document_version(uri).await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let cached = self
+            .documents
+            .read()
+            .await
+            .get(uri)
+            .and_then(|document| document.cached_analysis(source, version, context_generation))
+            .map(|cached| Arc::clone(&cached.line_index));
+        if let Some(cached) = cached
+            && self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            return cached;
+        }
+        Arc::new(LineIndex::new(source))
+    }
+
+    pub(super) async fn import_behaviors_for(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Option<Arc<HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>>> {
+        let version = self.document_version(uri).await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let behaviors = self
+            .documents
+            .read()
+            .await
+            .get(uri)
+            .and_then(|document| document.cached_analysis(source, version, context_generation))
+            .map(|cached| Arc::clone(&cached.import_behaviors));
+        if self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            behaviors
+        } else {
+            None
+        }
+    }
+
+    pub(super) async fn cached_lint_diagnostics(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Option<Arc<Vec<tyrus_lint::LintDiagnostic>>> {
+        let version = self.document_version(uri).await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let cached = self
+            .documents
+            .read()
+            .await
+            .get(uri)
+            .and_then(|document| document.cached_analysis(source, version, context_generation))
+            .and_then(|cached| cached.lint_diagnostics.as_ref().map(Arc::clone));
+        if self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            cached
+        } else {
+            None
+        }
+    }
+
+    pub(super) async fn cached_semantic_tokens(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Option<Arc<Vec<SemanticToken>>> {
+        let version = self.document_version(uri).await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let tokens = self
+            .documents
+            .read()
+            .await
+            .get(uri)
+            .and_then(|document| document.cached_analysis(source, version, context_generation))
+            .and_then(|cached| cached.semantic_tokens.as_ref().map(Arc::clone));
+        if self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            tokens
+        } else {
+            None
+        }
+    }
+
+    pub(super) async fn store_semantic_tokens(
+        &self,
+        uri: &Url,
+        source: &str,
+        tokens: Arc<Vec<SemanticToken>>,
+    ) {
+        let version = self.document_version(uri).await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if !self.document_matches(uri, source, version).await {
+            return;
+        }
+        let mut cache = self.documents.write().await;
+        if self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            == context_generation
+            && let Some(cached) = cache.get_mut(uri).and_then(|document| {
+                document.cached_analysis_mut(source, version, context_generation)
+            })
+        {
+            cached.semantic_tokens = Some(tokens);
+        }
+    }
+
+    pub(super) async fn lint_diagnostics_for(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Vec<tyrus_lint::LintDiagnostic> {
+        if let Some(cached) = self.cached_lint_diagnostics(uri, source).await {
+            trace_lsp_event("lint_cache_hit");
+            return cached.as_ref().clone();
+        }
+        trace_lsp_event("lint_computation");
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let analysis = self.analysis_for(uri, source).await;
+        let config = self.lint_config_for(uri).await;
+        let diagnostics = Arc::new(tyrus_lint::lint_rules_source_with_analysis(
+            source, &analysis, &config,
+        ));
+        let version = self.document_version(uri).await;
+        if self.document_matches(uri, source, version).await {
+            let mut cache = self.documents.write().await;
+            if self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+                && let Some(cached) = cache.get_mut(uri).and_then(|document| {
+                    document.cached_analysis_mut(source, version, context_generation)
+                })
+            {
+                cached.lint_diagnostics = Some(Arc::clone(&diagnostics));
+            }
+        }
+        diagnostics.as_ref().clone()
+    }
+
+    pub(super) async fn document_matches(
+        &self,
+        uri: &Url,
+        source: &str,
+        version: Option<i32>,
+    ) -> bool {
+        document_snapshot::document_matches(self, uri, source, version).await
+    }
+
+    pub(super) async fn current_document_matches(&self, uri: &Url, source: &str) -> bool {
+        let version = self.document_version(uri).await;
+        self.document_matches(uri, source, version).await
     }
 
     pub(super) async fn db_schema_for_uri(
         &self,
         uri: &Url,
     ) -> std::result::Result<Arc<tyrus_core::db::DbSchemaSnapshot>, String> {
+        let schema_started = std::time::Instant::now();
         let root = self
             .project_root_for(uri)
             .await
             .ok_or_else(|| "project root is unavailable".to_string())?;
-        let project = tyrus_core::project::load_project(&root)?;
-        let config = project
-            .database
+        let config = self
+            .project_database_config_for_root(&root)
+            .await?
             .ok_or_else(|| "configure `database` in tyrus.json".to_string())?;
-        tyrus_core::db::DbSchemaCache::default().load_configured(&root, &config)
+        let Ok(permit) = Arc::clone(&self.db_schema_semaphore).acquire_owned().await else {
+            return Err("database schema worker is unavailable".to_string());
+        };
+        let cache = Arc::clone(&self.db_schema_cache);
+        let result = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            cache
+                .lock()
+                .map_err(|_| "database schema cache is unavailable".to_string())?
+                .load_configured(&root, &config)
+        })
+        .await
+        .map_err(|_| "database schema worker failed".to_string())?;
+        trace_lsp_stage("database_schema_cache", schema_started);
+        result
     }
 
     pub(super) async fn db_backend_for_uri(
@@ -371,149 +2187,299 @@ impl Backend {
             .project_root_for(uri)
             .await
             .ok_or_else(|| "project root is unavailable".to_string())?;
-        let project = tyrus_core::project::load_project(&root)?;
-        project
-            .database
+        self.project_database_config_for_root(&root)
+            .await?
             .map(|config| config.backend)
             .ok_or_else(|| "configure `database` in tyrus.json".to_string())
     }
 
-    pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
-        let env_schema = self.env_schema().await;
-        let entry_point = is_entry_point_uri(uri);
-        let db_backend = self.db_backend_for_uri(uri).await.ok();
-        let (db_schema, db_schema_error) = match self.db_schema_for_uri(uri).await {
-            Ok(snapshot) => (Some(snapshot), None),
-            Err(error) => (None, Some(error)),
-        };
-        let mut analysis = analyze_with_context(
-            source,
-            AnalyzeContext {
-                entry_point,
-                env_schema: env_schema.as_ref(),
-                db_schema: db_schema.as_deref(),
-                db_schema_error: db_schema_error.as_deref(),
-                db_backend: db_backend.as_ref(),
-                ..AnalyzeContext::default()
-            },
-        );
-        let (
-            mut import_types,
-            mut import_interfaces,
-            import_behaviors,
-            import_type_aliases,
-            import_enums,
-            import_throws,
-            import_db_models,
-            import_validators,
-            import_targets,
-            reachable_interfaces,
-        ) = self
-            .add_import_diagnostics(uri, source, db_backend.as_ref(), &mut analysis, 0)
-            .await;
-        register_implicit_db_error_fields(&import_db_models, &mut import_interfaces);
-        let mut reachable_interfaces = reachable_interfaces;
-        let has_automatic_model_timestamps = tyrus_core::parser::Parser::from_source(source)
+    async fn project_database_config_for_root(
+        &self,
+        root: &Path,
+    ) -> std::result::Result<Option<tyrus_core::db::DatabaseConfig>, String> {
+        let config_started = std::time::Instant::now();
+        let config_path = root.join("tyrus.json");
+        let metadata = tokio::fs::metadata(&config_path).await.ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|metadata| metadata.modified().ok());
+        let len = metadata.as_ref().map_or(0, std::fs::Metadata::len);
+        let cached_config = self
+            .project_database_config_cache
+            .read()
             .ok()
-            .and_then(|mut parser| parser.parse_program().ok())
-            .is_some_and(|program| {
-                program.items.iter().any(|item| {
-                    matches!(
-                        item,
-                        tyrus_core::ast::Item::InterfaceDecl {
-                            db_model: Some(model),
-                            ..
-                        } if model.timestamps
-                    )
-                })
-            });
-        if has_automatic_model_timestamps {
-            import_types
-                .entry("Instant".to_string())
-                .or_insert_with(|| tyrus_core::ast::Type::Named("Instant".to_string()));
-            import_interfaces
-                .entry("Instant".to_string())
-                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
+            .as_ref()
+            .and_then(|cache| cache.get(root))
+            .filter(|entry| entry.modified == modified && entry.len == len)
+            .map(|entry| entry.config.clone());
+        if let Some(config) = cached_config {
+            trace_lsp_stage("project_database_config_cache", config_started);
+            self.configure_schema_file_watcher(root, config.as_ref().ok().and_then(Option::as_ref))
+                .await;
+            return config;
         }
-        if import_db_models.values().any(|model| model.timestamps) {
-            reachable_interfaces
-                .entry("Instant".to_string())
-                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
-        }
-        let contextual_program = uri.to_file_path().ok().and_then(|path| {
-            let (tokens, mut program) = tyrus_core::analysis::parse_for_analysis(source).ok()?;
-            let Some(interfaces) =
-                tyrus_core::module_loader::contextualize_http_controller(&path, &mut program)
-                    .ok()?
-            else {
-                return None;
-            };
-            for (name, fields) in interfaces {
-                import_types
-                    .entry(name.clone())
-                    .or_insert_with(|| tyrus_core::ast::Type::Named(name.clone()));
-                import_interfaces.entry(name).or_insert(fields);
-            }
-            if let Some((ty, fields, _)) =
-                tyrus_core::module_loader::native_export_info("tyrus:http", "HttpReply")
-            {
-                import_types.entry("HttpReply".to_string()).or_insert(ty);
-                if let Some(fields) = fields {
-                    import_interfaces
-                        .entry("HttpReply".to_string())
-                        .or_insert(fields);
+        let config_load_started = std::time::Instant::now();
+        let Ok(permit) = Arc::clone(&self.project_io_semaphore).acquire_owned().await else {
+            return Err("project configuration worker is unavailable".to_string());
+        };
+        let root = root.to_path_buf();
+        let root_for_load = root.clone();
+        let root_for_cache = root.clone();
+        let config_cache = Arc::clone(&self.project_database_config_cache);
+        let config = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let config =
+                tyrus_core::project::load_project(&root_for_load).map(|project| project.database);
+            let entry_weight = estimated_config_cache_entry_weight(&root_for_cache, len);
+            if config.is_ok() && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT {
+                if let Ok(mut cache) = config_cache.write() {
+                    evict_config_cache_entries(
+                        &mut cache,
+                        &root_for_cache,
+                        entry_weight,
+                        |path, entry| estimated_config_cache_entry_weight(path, entry.len),
+                    );
+                    cache.insert(
+                        root_for_cache,
+                        ProjectDatabaseConfigCacheEntry {
+                            modified,
+                            len,
+                            config: config.clone(),
+                        },
+                    );
                 }
             }
-            Some((tokens, program))
+            config
+        })
+        .await
+        .map_err(|_| "project configuration worker failed".to_string())?;
+        trace_lsp_event(if config.is_ok() {
+            "project_database_config_valid"
+        } else {
+            "project_database_config_invalid"
         });
-        if !import_types.is_empty()
-            || !import_interfaces.is_empty()
-            || !import_behaviors.is_empty()
-            || !import_type_aliases.is_empty()
-            || !import_enums.is_empty()
-            || !import_throws.is_empty()
-            || !import_db_models.is_empty()
-            || !import_validators.is_empty()
-            || !import_targets.is_empty()
-            || contextual_program.is_some()
-        {
-            let import_diagnostics = analysis
-                .diagnostics
-                .iter()
-                .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
-                .cloned()
-                .collect::<Vec<_>>();
-            let context = AnalyzeContext {
-                import_types: Some(&import_types),
-                import_targets: Some(&import_targets),
-                entry_point,
-                import_interfaces: Some(&import_interfaces),
-                import_behaviors: Some(&import_behaviors),
-                import_type_aliases: Some(&import_type_aliases),
-                import_enums: Some(&import_enums),
-                import_throws: Some(&import_throws),
-                import_db_models: Some(&import_db_models),
-                import_validators: Some(&import_validators),
-                reachable_interfaces: Some(&reachable_interfaces),
-                env_schema: env_schema.as_ref(),
-                db_schema: db_schema.as_deref(),
-                db_schema_error: db_schema_error.as_deref(),
-                db_backend: db_backend.as_ref(),
-            };
-            analysis = if let Some((tokens, program)) = contextual_program {
-                tyrus_core::analysis::analyze_parsed(source, tokens, program, context)
-            } else {
-                analyze_with_context(source, context)
-            };
-            analysis.diagnostics.extend(import_diagnostics);
-        }
-        self.add_object_interface_match_hints(uri, source, &mut analysis)
+        trace_lsp_stage("project_database_config_load", config_load_started);
+        trace_lsp_stage("project_database_config_cache", config_started);
+        self.configure_schema_file_watcher(&root, config.as_ref().ok().and_then(Option::as_ref))
             .await;
-        analysis
+        config
+    }
+
+    async fn configure_schema_file_watcher(
+        &self,
+        root: &Path,
+        config: Option<&tyrus_core::db::DatabaseConfig>,
+    ) {
+        if !self
+            .watched_files_dynamic_registration
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+        let root = root.to_path_buf();
+        let Some(root_uri) = Url::from_directory_path(&root).ok() else {
+            trace_lsp_event("database_schema_watcher_invalid_root");
+            return;
+        };
+        let next_schema = config.map(|config| config.schema.clone());
+        trace_lsp_event(if next_schema.is_some() {
+            "database_schema_watcher_configured"
+        } else {
+            "database_schema_watcher_unconfigured"
+        });
+        let next_path = next_schema.as_ref().map(|schema| root.join(schema));
+        let (previous, next) = {
+            let mut watchers = self.schema_file_watchers.lock().await;
+            let current = watchers.get(&root).cloned();
+            if current.as_ref().map(|(path, _)| path) == next_path.as_ref() {
+                trace_lsp_event("database_schema_watcher_unchanged");
+                return;
+            }
+            let mut previous = watchers.remove(&root).into_iter().collect::<Vec<_>>();
+            let next = next_schema.zip(next_path).map(|(schema, path)| {
+                if watchers.len() >= MAX_SCHEMA_FILE_WATCHERS
+                    && let Some(evicted_root) = watchers.keys().next().cloned()
+                    && let Some(evicted) = watchers.remove(&evicted_root)
+                {
+                    previous.push(evicted);
+                }
+                let registration_id = format!(
+                    "tyrus.database-schema.{}",
+                    NEXT_SCHEMA_WATCHER_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                );
+                watchers.insert(root.clone(), (path, registration_id.clone()));
+                (schema, registration_id)
+            });
+            (previous, next)
+        };
+        let client = self.client.clone();
+        let watchers = Arc::clone(&self.schema_file_watchers);
+        tokio::spawn(async move {
+            for (_, registration_id) in previous {
+                let _ = client
+                    .unregister_capability(vec![Unregistration {
+                        id: registration_id,
+                        method: "workspace/didChangeWatchedFiles".to_string(),
+                    }])
+                    .await;
+            }
+            let Some((schema, registration_id)) = next else {
+                return;
+            };
+            let registration = Registration {
+                id: registration_id.clone(),
+                method: "workspace/didChangeWatchedFiles".to_string(),
+                register_options: serde_json::to_value(DidChangeWatchedFilesRegistrationOptions {
+                    watchers: vec![FileSystemWatcher {
+                        glob_pattern: GlobPattern::Relative(RelativePattern {
+                            base_uri: OneOf::Right(root_uri),
+                            pattern: schema.replace('\\', "/"),
+                        }),
+                        kind: Some(WatchKind::Create | WatchKind::Change | WatchKind::Delete),
+                    }],
+                })
+                .ok(),
+            };
+            if let Err(error) = client.register_capability(vec![registration]).await {
+                trace_lsp_event("database_schema_watcher_registration_failed");
+                let mut watchers = watchers.lock().await;
+                if watchers
+                    .get(&root)
+                    .is_some_and(|(_, current_id)| current_id == &registration_id)
+                {
+                    watchers.remove(&root);
+                }
+                drop(watchers);
+                client
+                    .log_message(
+                        MessageType::WARNING,
+                        format!("Could not register database schema watcher: {error}"),
+                    )
+                    .await;
+            } else {
+                trace_lsp_event("database_schema_watcher_registered");
+                let is_current = watchers
+                    .lock()
+                    .await
+                    .get(&root)
+                    .is_some_and(|(_, current_id)| current_id == &registration_id);
+                if !is_current {
+                    let _ = client
+                        .unregister_capability(vec![Unregistration {
+                            id: registration_id,
+                            method: "workspace/didChangeWatchedFiles".to_string(),
+                        }])
+                        .await;
+                }
+            }
+        });
+    }
+
+    pub(super) async fn import_map_for_root(
+        &self,
+        root: &Path,
+    ) -> std::result::Result<tyrus_core::project::ImportMap, String> {
+        let import_map_started = std::time::Instant::now();
+        let config_path = root.join("tyrus.json");
+        let metadata = tokio::fs::metadata(&config_path).await.ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|metadata| metadata.modified().ok());
+        let len = metadata.as_ref().map_or(0, std::fs::Metadata::len);
+        if let Some(import_map) = self
+            .import_map_cache
+            .read()
+            .ok()
+            .as_ref()
+            .and_then(|cache| cache.get(root))
+            .filter(|entry| entry.modified == modified && entry.len == len)
+            .map(|entry| entry.import_map.clone())
+        {
+            trace_lsp_stage("import_map_cache", import_map_started);
+            return import_map;
+        }
+        let import_map_load_started = std::time::Instant::now();
+        let Ok(permit) = Arc::clone(&self.project_io_semaphore).acquire_owned().await else {
+            return Err("project import map worker is unavailable".to_string());
+        };
+        let root = root.to_path_buf();
+        let import_map_cache = Arc::clone(&self.import_map_cache);
+        let import_map = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let import_map = tyrus_core::project::ImportMap::load(&root);
+            let entry_weight = estimated_config_cache_entry_weight(&root, len);
+            if import_map.is_ok() && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT {
+                if let Ok(mut cache) = import_map_cache.write() {
+                    evict_config_cache_entries(&mut cache, &root, entry_weight, |path, entry| {
+                        estimated_config_cache_entry_weight(path, entry.len)
+                    });
+                    cache.insert(
+                        root,
+                        ImportMapCacheEntry {
+                            modified,
+                            len,
+                            import_map: import_map.clone(),
+                        },
+                    );
+                }
+            }
+            import_map
+        })
+        .await
+        .map_err(|_| "project import map worker failed".to_string())?;
+        trace_lsp_stage("import_map_load", import_map_load_started);
+        trace_lsp_stage("import_map_cache", import_map_started);
+        import_map
     }
 
     pub(super) async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
-        let analysis = self.analyze_document(&uri, source).await;
+        let publication_started = std::time::Instant::now();
+        let current_version = self.document_version(&uri).await;
+        if version.is_some_and(|version| Some(version) != current_version)
+            || !self.document_matches(&uri, source, current_version).await
+        {
+            return;
+        }
+        let cancellation = Arc::new(CancellationSignal::new());
+        if let Some(previous) = self
+            .diagnostic_cancellation
+            .write()
+            .await
+            .insert(uri.clone(), Arc::clone(&cancellation))
+        {
+            previous.cancel();
+        }
+        let background_queue_started = std::time::Instant::now();
+        let Some(_background_permit) = acquire_cancellable_permit(
+            Arc::clone(&self.background_analysis_semaphore),
+            Arc::clone(&cancellation),
+        )
+        .await
+        else {
+            return;
+        };
+        trace_lsp_stage("background_analysis_queue", background_queue_started);
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let analysis = self.analysis_for(&uri, source).await;
+        let current_version = self.document_version(&uri).await;
+        if version.is_some_and(|version| Some(version) != current_version)
+            || !self.document_matches(&uri, source, current_version).await
+            || self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != context_generation
+            || cancellation.is_cancelled()
+        {
+            return;
+        }
+        let import_behaviors = self
+            .import_behaviors_for(&uri, source)
+            .await
+            .map(|behaviors| behaviors.as_ref().clone())
+            .unwrap_or_default();
+        let diagnostic_conversion_started = std::time::Instant::now();
         let mut diagnostics = analysis
             .diagnostics
             .iter()
@@ -529,33 +2495,192 @@ impl Backend {
                 lsp_diagnostic
             })
             .collect::<Vec<_>>();
+        trace_lsp_stage(
+            "analysis_diagnostics_conversion",
+            diagnostic_conversion_started,
+        );
         let lint_config = self.lint_config_for(&uri).await;
+        let lint_source = source.to_string();
+        let lint_analysis = Arc::clone(&analysis);
+        let lint_started = std::time::Instant::now();
+        let lint_worker_queue_started = std::time::Instant::now();
+        if cancellation.is_cancelled()
+            || self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != context_generation
+        {
+            return;
+        }
+        let Some(permit) = acquire_cancellable_permit(
+            Arc::clone(&self.analysis_semaphore),
+            Arc::clone(&cancellation),
+        )
+        .await
+        else {
+            return;
+        };
+        trace_lsp_stage("lint_worker_queue", lint_worker_queue_started);
+        let lint_cancellation = Arc::clone(&cancellation.cancelled);
+        let lint_diagnostics = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            tyrus_lint::lint_rules_source_with_analysis_cancellable(
+                &lint_source,
+                &lint_analysis,
+                &lint_config,
+                lint_cancellation,
+            )
+        })
+        .await
+        .unwrap_or(None);
+        let Some(lint_diagnostics) = lint_diagnostics else {
+            return;
+        };
+        let lint_diagnostics = Arc::new(lint_diagnostics);
+        trace_lsp_stage("lint", lint_started);
+        let lint_conversion_started = std::time::Instant::now();
         diagnostics.extend(
-            tyrus_lint::lint_rules_source_with_analysis(source, &analysis, &lint_config)
+            lint_diagnostics
                 .iter()
                 .map(|diagnostic| lint_diagnostic_to_lsp(source, diagnostic)),
         );
-        self.published_diagnostics
-            .write()
-            .await
-            .insert(uri.clone(), diagnostics.clone());
+        trace_lsp_stage("lint_diagnostics_conversion", lint_conversion_started);
+        let current_version = self.document_version(&uri).await;
+        if version.is_some_and(|version| Some(version) != current_version)
+            || !self.document_matches(&uri, source, current_version).await
+            || self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != context_generation
+            || cancellation.is_cancelled()
+        {
+            return;
+        }
+        let line_index = self.line_index_for(&uri, source).await;
+        let published_diagnostics = diagnostics.clone();
+        let diagnostics_lock_wait_started = std::time::Instant::now();
+        let mut cache = self.documents.write().await;
+        trace_lsp_stage("diagnostics_cache_lock_wait", diagnostics_lock_wait_started);
+        let diagnostics_lock_hold_started = std::time::Instant::now();
+        if self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            != context_generation
+            || cancellation.is_cancelled()
+        {
+            drop(cache);
+            trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
+            return;
+        }
+        if !cache.get(&uri).is_some_and(|document| {
+            document.text == source && Some(document.version) == current_version
+        }) {
+            drop(cache);
+            trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
+            return;
+        }
+        insert_cached_analysis(
+            &mut cache,
+            uri.clone(),
+            source,
+            current_version,
+            CachedAnalysis {
+                context_generation,
+                analysis,
+                line_index,
+                import_behaviors: Arc::new(import_behaviors),
+                lint_diagnostics: Some(lint_diagnostics),
+                semantic_tokens: None,
+                call_parameters: std::collections::HashMap::new(),
+                inlay_hints: std::collections::HashMap::new(),
+            },
+        );
+        if let Some(document) = cache.get_mut(&uri)
+            && document.text == source
+            && Some(document.version) == current_version
+        {
+            document.published_diagnostics = published_diagnostics;
+        }
+        drop(cache);
+        trace_lsp_stage("diagnostics_cache_lock_hold", diagnostics_lock_hold_started);
+        if cancellation.is_cancelled()
+            || self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != context_generation
+        {
+            return;
+        }
         self.client
             .publish_diagnostics(uri, diagnostics, version)
             .await;
+        trace_lsp_stage("diagnostics_publication", publication_started);
     }
 
     pub(super) async fn lint_config_for(&self, uri: &Url) -> tyrus_lint::LintConfig {
-        let directory = self.workspace_root.read().await.clone().or_else(|| {
-            uri.to_file_path()
-                .ok()
-                .and_then(|path| path.parent().map(Path::to_path_buf))
-        });
+        let workspace_root = self.workspace_root.read().await.clone();
+        let directory = self
+            .project_root_for(uri)
+            .await
+            .or(workspace_root)
+            .or_else(|| {
+                uri.to_file_path()
+                    .ok()
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+            });
         let Some(directory) = directory else {
             return tyrus_lint::LintConfig::default();
         };
-        match tyrus_lint::LintConfig::load(&directory) {
-            Ok(config) => config,
-            Err(error) => {
+        let config_path = directory.join("tyrus-lint.json");
+        let metadata = tokio::fs::metadata(&config_path).await.ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|metadata| metadata.modified().ok());
+        let len = metadata.as_ref().map_or(0, std::fs::Metadata::len);
+        if let Some(config) = self
+            .lint_config_cache
+            .read()
+            .ok()
+            .as_ref()
+            .and_then(|cache| cache.get(&config_path))
+            .filter(|entry| entry.modified == modified && entry.len == len)
+            .map(|entry| entry.config.clone())
+        {
+            return config;
+        }
+        let Ok(permit) = Arc::clone(&self.project_io_semaphore).acquire_owned().await else {
+            return tyrus_lint::LintConfig::default();
+        };
+        let directory = directory.to_path_buf();
+        let cache = Arc::clone(&self.lint_config_cache);
+        let cache_path = config_path.clone();
+        let loaded = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let loaded = tyrus_lint::LintConfig::load(&directory);
+            if let Ok(config) = &loaded
+                && let Ok(mut cache) = cache.write()
+                && estimated_config_cache_entry_weight(&cache_path, len)
+                    <= MAX_CACHED_CONFIG_ENTRY_WEIGHT
+            {
+                let entry_weight = estimated_config_cache_entry_weight(&cache_path, len);
+                evict_config_cache_entries(&mut cache, &cache_path, entry_weight, |path, entry| {
+                    estimated_config_cache_entry_weight(path, entry.len)
+                });
+                cache.insert(
+                    cache_path,
+                    LintConfigCacheEntry {
+                        modified,
+                        len,
+                        config: (*config).clone(),
+                    },
+                );
+            }
+            loaded
+        })
+        .await;
+        match loaded {
+            Ok(Ok(config)) => config,
+            Ok(Err(error)) => {
                 self.client
                     .log_message(
                         MessageType::WARNING,
@@ -564,814 +2689,16 @@ impl Backend {
                     .await;
                 tyrus_lint::LintConfig::default()
             }
-        }
-    }
-
-    pub(super) async fn add_import_diagnostics(
-        &self,
-        uri: &Url,
-        source_text: &str,
-        db_backend: Option<&tyrus_core::db::DatabaseBackend>,
-        analysis: &mut DocumentAnalysis,
-        import_depth: usize,
-    ) -> (
-        HashMap<String, Type>,
-        HashMap<String, Vec<Field>>,
-        HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
-        HashMap<String, Type>,
-        HashMap<String, tyrus_core::ast::ResolvedEnum>,
-        HashMap<String, Vec<Type>>,
-        HashMap<String, tyrus_core::ast::DbModelMetadata>,
-        HashMap<String, Type>,
-        HashMap<String, String>,
-        HashMap<String, Vec<Field>>,
-    ) {
-        let mut reachable_interfaces = HashMap::default();
-        let mut import_types = HashMap::default();
-        let mut import_interfaces = HashMap::default();
-        let mut import_behaviors = HashMap::default();
-        let mut import_type_aliases = HashMap::default();
-        let mut import_enums = HashMap::default();
-        let mut import_throws = HashMap::default();
-        let mut import_db_models = HashMap::default();
-        let mut import_validators = HashMap::default();
-        let mut import_targets = HashMap::default();
-        let Ok(document_path) = uri.to_file_path() else {
-            return (
-                import_types,
-                import_interfaces,
-                import_behaviors,
-                import_type_aliases,
-                import_enums,
-                import_throws,
-                import_db_models,
-                import_validators,
-                import_targets,
-                reachable_interfaces,
-            );
-        };
-        for import in analysis
-            .symbols
-            .iter()
-            .filter(|symbol| symbol.kind == SymbolKind::Import)
-        {
-            let Some(source) = import.import_source.as_deref() else {
-                continue;
-            };
-            let import_range = import_source_range(source_text, &import.declaration, source)
-                .unwrap_or_else(|| import.declaration.clone());
-            let imported = import.imported_name.as_deref().unwrap_or(&import.name);
-            if source.starts_with("tyrus:") {
-                if source == tyrus_core::test::MODULE
-                    && !tyrus_core::test::is_test_file(&document_path)
-                {
-                    let name = document_path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("this file");
-                    let stem = document_path
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .unwrap_or("example");
-                    analysis.diagnostics.push(AnalysisDiagnostic {
-                        code: "E0434".to_string(),
-                        range: import_range.clone(),
-                        severity: DiagnosticSeverity::Error,
-                        message: format!(
-                            "`{source}` can only be imported by a test file, and `{name}` is not one"
-                        ),
-                        related: Vec::new(),
-                        help: vec![format!(
-                            "rename it to `{stem}.test.tyr`, or move the import into a `*.test.tyr` file such as `__tests__/{stem}.test.tyr`"
-                        )],
-                    });
-                    continue;
-                }
-                if let Some(ty) = native_import_type(source, imported) {
-                    if let Some(target) =
-                        tyrus_core::module_loader::native_export_target(source, imported)
-                    {
-                        import_targets.insert(import.name.clone(), target);
-                    }
-                    let ty = if tyrus_core::module_loader::native_export_enum(source, imported)
-                        .is_some()
-                    {
-                        Type::Named(import.name.clone())
-                    } else {
-                        ty
-                    };
-                    import_types.insert(import.name.clone(), ty);
-                    if source == "tyrus:db" && imported == "db" {
-                        for member in ["query"] {
-                            let binding = tyrus_core::module_loader::namespace_member_binding(
-                                &import.name,
-                                member,
-                            );
-                            if let Some(member_ty) = native_import_type(source, member) {
-                                import_types.insert(binding.clone(), member_ty);
-                            }
-                            if let Some(target) =
-                                tyrus_core::module_loader::native_export_target(source, member)
-                            {
-                                import_targets.insert(binding, target);
-                            }
-                        }
-                        if let Some((_, Some(fields), _)) =
-                            tyrus_core::module_loader::native_export_info(source, "DbError")
-                        {
-                            import_interfaces.insert("DbError".to_string(), fields);
-                        }
-                    }
-                    if let Some((_, interface_fields, type_alias)) =
-                        tyrus_core::module_loader::native_export_info(source, imported)
-                    {
-                        if let Some(fields) = interface_fields {
-                            import_interfaces.insert(import.name.clone(), fields.clone());
-                            import_interfaces
-                                .entry(imported.to_string())
-                                .or_insert(fields);
-                            if import.name != imported {
-                                import_type_aliases
-                                    .insert(import.name.clone(), Type::Named(imported.to_string()));
-                            }
-                        }
-                        if let Some(alias) = type_alias {
-                            import_type_aliases.insert(import.name.clone(), alias);
-                        }
-                    }
-                    if let Some(behavior) =
-                        tyrus_core::module_loader::native_export_behavior(source, imported)
-                    {
-                        import_behaviors.insert(import.name.clone(), behavior);
-                    }
-                    if let Some(enum_info) =
-                        tyrus_core::module_loader::native_export_enum(source, imported)
-                    {
-                        import_enums.insert(import.name.clone(), enum_info);
-                    }
-                    if let Some((_, Some(fields), _)) =
-                        tyrus_core::module_loader::native_export_info(source, imported)
-                    {
-                        import_interfaces.insert(import.name.clone(), fields);
-                    }
-                } else {
-                    analysis.diagnostics.push(AnalysisDiagnostic {
-                        code: "E0432".to_string(),
-                        range: import_range.clone(),
-                        severity: DiagnosticSeverity::Error,
-                        message: format!("module `{source}` does not export `{imported}`"),
-                        related: Vec::new(),
-                        help: Vec::new(),
-                    });
-                }
-                continue;
-            }
-            let alias_resolution = if source.starts_with('#') {
-                tyrus_core::project::resolve_import_path(&document_path, source)
-            } else {
-                Ok(resolve_import_path(&document_path, source))
-            };
-            let target = match alias_resolution {
-                Ok(Some(target)) => target,
-                Ok(None) => {
-                    analysis.diagnostics.push(AnalysisDiagnostic {
-                        code: "E0432".to_string(),
-                        range: import_range.clone(),
-                        severity: DiagnosticSeverity::Error,
-                        message: format!("unsupported module `{source}`"),
-                        related: Vec::new(),
-                        help: vec![
-                            "use a relative module path such as `./module`, an import alias declared in tyrus.json, or a supported `tyrus:` module"
-                                .to_string(),
-                        ],
-                    });
-                    continue;
-                }
-                Err(message) => {
-                    analysis.diagnostics.push(AnalysisDiagnostic {
-                        code: "E0432".to_string(),
-                        range: import_range.clone(),
-                        severity: DiagnosticSeverity::Error,
-                        message,
-                        related: Vec::new(),
-                        help: vec![
-                            "declare the alias in tyrus.json or use a relative module path such as `./module`"
-                                .to_string(),
-                        ],
-                    });
-                    continue;
-                }
-            };
-            let Ok(target_uri) = Url::from_file_path(&target) else {
-                continue;
-            };
-            let Some(target_source) = self.source(&target_uri).await else {
-                analysis.diagnostics.push(AnalysisDiagnostic {
-                    code: "E0583".to_string(),
-                    range: import_range.clone(),
-                    severity: DiagnosticSeverity::Error,
-                    message: format!("cannot resolve module `{source}`"),
-                    related: Vec::new(),
-                    help: Vec::new(),
-                });
-                continue;
-            };
-            if let Some(violation) = tyrus_core::module_loader::protected_import_violation(
-                &document_path,
-                &target,
-                imported,
-            ) {
-                analysis.diagnostics.push(AnalysisDiagnostic {
-                    code: "E3308".to_string(),
-                    range: import.declaration.clone(),
-                    severity: DiagnosticSeverity::Error,
-                    message: violation.message(imported, source),
-                    related: Vec::new(),
-                    help: violation.help(imported),
-                });
-                continue;
-            }
-            let mut transitive_interfaces = HashMap::default();
-            let target_analysis = if import_depth < 32 {
-                let mut dependency_analysis = analyze(&target_source);
-                let (
-                    dependency_types,
-                    dependency_interfaces,
-                    dependency_behaviors,
-                    dependency_type_aliases,
-                    dependency_enums,
-                    dependency_throws,
-                    dependency_db_models,
-                    dependency_validators,
-                    dependency_targets,
-                    dependency_reachable_interfaces,
-                ) = Box::pin(self.add_import_diagnostics(
-                    &target_uri,
-                    &target_source,
-                    db_backend,
-                    &mut dependency_analysis,
-                    import_depth + 1,
-                ))
-                .await;
-                transitive_interfaces.extend(dependency_interfaces.clone());
-                transitive_interfaces.extend(dependency_reachable_interfaces.clone());
-                tyrus_core::analysis::analyze_with_context(
-                    &target_source,
-                    tyrus_core::analysis::AnalyzeContext {
-                        import_types: Some(&dependency_types),
-                        import_targets: Some(&dependency_targets),
-                        entry_point: false,
-                        import_interfaces: Some(&dependency_interfaces),
-                        import_behaviors: Some(&dependency_behaviors),
-                        import_type_aliases: Some(&dependency_type_aliases),
-                        import_enums: Some(&dependency_enums),
-                        import_throws: Some(&dependency_throws),
-                        import_db_models: Some(&dependency_db_models),
-                        import_validators: Some(&dependency_validators),
-                        reachable_interfaces: Some(&dependency_reachable_interfaces),
-                        env_schema: None,
-                        db_schema: None,
-                        db_schema_error: None,
-                        db_backend,
-                    },
-                )
-            } else {
-                tyrus_core::analysis::analyze_with_context(
-                    &target_source,
-                    tyrus_core::analysis::AnalyzeContext {
-                        db_backend,
-                        ..tyrus_core::analysis::AnalyzeContext::default()
-                    },
-                )
-            };
-            if let Some(target) = target_analysis
-                .symbols
-                .iter()
-                .find(|symbol| symbol.exported && symbol.name == imported)
-            {
-                if target.kind == SymbolKind::Interface {
-                    if let Some(Type::Object(fields)) = &target.semantic_type {
-                        import_interfaces.insert(import.name.clone(), fields.clone());
-                        import_types.insert(import.name.clone(), Type::Named(imported.to_string()));
-                        tyrus_core::analysis::collect_reachable_interfaces(
-                            std::slice::from_ref(fields),
-                            &|name| {
-                                transitive_interfaces
-                                    .get(name)
-                                    .cloned()
-                                    .or_else(|| exported_interface_fields(&target_analysis, name))
-                            },
-                            &mut reachable_interfaces,
-                        );
-                    }
-                } else if target.kind == SymbolKind::TypeAlias {
-                    if let Some(ty) = &target.semantic_type {
-                        import_type_aliases.insert(import.name.clone(), ty.clone());
-                        import_types.insert(import.name.clone(), Type::Named(imported.to_string()));
-                    }
-                } else if let Some(ty) = &target.semantic_type {
-                    import_types.insert(import.name.clone(), ty.clone());
-                }
-                if target.kind == SymbolKind::Interface {
-                    if let Some(model) =
-                        imported_db_model_metadata(&target_source, imported, db_backend)
-                    {
-                        import_db_models.insert(import.name.clone(), model);
-                    }
-                    if let Some(program) = Parser::from_source(&target_source)
-                        .ok()
-                        .and_then(|mut parser| parser.parse_program().ok())
-                    {
-                        if let Some(item) = program.items.iter().find(|item| {
-                            matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == imported)
-                        })
-                        {
-                            if let Some(behavior) =
-                                tyrus_core::module_loader::behavior_interface_info(
-                                    item,
-                                    &program.items,
-                                )
-                            {
-                                import_types.insert(
-                                    import.name.clone(),
-                                    Type::Named(imported.to_string()),
-                                );
-                                import_behaviors.insert(import.name.clone(), behavior);
-                            }
-                        }
-                    }
-                }
-                if let Some(ty) = target.semantic_type.as_ref() {
-                    let is_validator = Parser::from_source(&target_source)
-                        .ok()
-                        .and_then(|mut parser| parser.parse_program().ok())
-                        .is_some_and(|program| {
-                            program.items.iter().any(|item| matches!(
-                                item,
-                                Item::FnDecl { name, is_validator: true, .. } if name == imported
-                            ))
-                        });
-                    if is_validator {
-                        import_validators.insert(import.name.clone(), ty.clone());
-                    }
-                }
-                if let Some(effects) = function_throws_from_source(&target_source, imported) {
-                    if !effects.is_empty() {
-                        import_throws.insert(import.name.clone(), effects);
-                    }
-                }
-            } else {
-                analysis.diagnostics.push(AnalysisDiagnostic {
-                    code: "E0432".to_string(),
-                    range: import.declaration.clone(),
-                    severity: DiagnosticSeverity::Error,
-                    message: format!("module `{source}` does not export `{imported}`"),
-                    related: Vec::new(),
-                    help: Vec::new(),
-                });
+            Err(error) => {
+                self.client
+                    .log_message(
+                        MessageType::WARNING,
+                        format!("Could not load lint configuration: {error}; using default lint configuration"),
+                    )
+                    .await;
+                tyrus_lint::LintConfig::default()
             }
         }
-        if import_db_models.values().any(|model| model.timestamps) {
-            reachable_interfaces
-                .entry("Instant".to_string())
-                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
-        }
-        (
-            import_types,
-            import_interfaces,
-            import_behaviors,
-            import_type_aliases,
-            import_enums,
-            import_throws,
-            import_db_models,
-            import_validators,
-            import_targets,
-            reachable_interfaces,
-        )
-    }
-
-    pub(super) async fn exported_symbols(&self, for_file: Option<&Path>) -> Vec<IndexedExport> {
-        let mut exports = native_exports();
-        let Some(root) = self.workspace_root.read().await.clone() else {
-            return exports;
-        };
-        let documents = self.documents.read().await.clone();
-        let mut files = Vec::new();
-        collect_tyrus_files(&root, &mut files);
-        for uri in documents.keys() {
-            if let Ok(path) = uri.to_file_path() {
-                if !files.contains(&path) {
-                    files.push(path);
-                }
-            }
-        }
-
-        for path in files {
-            let Ok(uri) = Url::from_file_path(&path) else {
-                continue;
-            };
-            let source = documents
-                .get(&uri)
-                .cloned()
-                .or_else(|| fs::read_to_string(&path).ok());
-            let Some(source) = source else { continue };
-            // A `protect` export is not importable from outside its folder, so it
-            // must not reach auto-import completion for a file that cannot use it.
-            let out_of_scope = match for_file {
-                Some(for_file)
-                    if !tyrus_core::module_loader::protect_scope_allows(for_file, &path) =>
-                {
-                    tyrus_core::module_loader::protected_export_names(&source)
-                }
-                _ => Vec::new(),
-            };
-            for symbol in analyze(&source)
-                .symbols
-                .into_iter()
-                .filter(|symbol| symbol.exported)
-                .filter(|symbol| !out_of_scope.contains(&symbol.name))
-            {
-                exports.push(IndexedExport {
-                    name: symbol.name,
-                    ty: symbol.ty,
-                    parameters: symbol
-                        .parameters
-                        .into_iter()
-                        .map(|parameter| {
-                            parameter
-                                .pattern
-                                .binding_names()
-                                .first()
-                                .copied()
-                                .unwrap_or("param")
-                                .to_string()
-                        })
-                        .collect(),
-                    kind: symbol.kind,
-                    uri: uri.clone(),
-                });
-            }
-        }
-        exports
-    }
-
-    async fn add_object_interface_match_hints(
-        &self,
-        uri: &Url,
-        source: &str,
-        analysis: &mut DocumentAnalysis,
-    ) {
-        let Ok(current_path) = uri.to_file_path() else {
-            return;
-        };
-        let matches_by_fields = self.object_interface_candidates(uri).await;
-        for diagnostic in &mut analysis.diagnostics {
-            if diagnostic.code != "E0310"
-                || !diagnostic
-                    .message
-                    .contains("requires an explicit interface annotation")
-            {
-                continue;
-            }
-            let Some(actual_fields) = anonymous_object_binding_fields(source, diagnostic) else {
-                continue;
-            };
-            let matches = matches_by_fields
-                .iter()
-                .filter(|candidate| exact_interface_match(&candidate.fields, &actual_fields))
-                .collect::<Vec<_>>();
-            if matches.is_empty() {
-                continue;
-            }
-            let help = object_interface_help(&matches, &current_path);
-            let Some(help) = help else { continue };
-            if !diagnostic.help.contains(&help) {
-                diagnostic.help.push(help);
-            }
-        }
-    }
-
-    async fn object_interface_candidates(
-        &self,
-        current_uri: &Url,
-    ) -> Vec<ObjectInterfaceCandidate> {
-        let mut candidates = Vec::new();
-        let Some(root) = self.workspace_root.read().await.clone() else {
-            return candidates;
-        };
-        let documents = self.documents.read().await.clone();
-        let mut files = Vec::new();
-        collect_tyrus_files(&root, &mut files);
-        for uri in documents.keys() {
-            if let Ok(path) = uri.to_file_path() {
-                if !files.contains(&path) {
-                    files.push(path);
-                }
-            }
-        }
-        for path in files {
-            let Ok(uri) = Url::from_file_path(&path) else {
-                continue;
-            };
-            if &uri == current_uri {
-                continue;
-            }
-            let source = documents
-                .get(&uri)
-                .cloned()
-                .or_else(|| fs::read_to_string(&path).ok());
-            let Some(source) = source else { continue };
-            let analysis = analyze(&source);
-            for symbol in analysis
-                .symbols
-                .into_iter()
-                .filter(|symbol| symbol.kind == SymbolKind::Interface)
-            {
-                let Some(Type::Object(fields)) = symbol.semantic_type else {
-                    continue;
-                };
-                candidates.push(ObjectInterfaceCandidate {
-                    name: symbol.name,
-                    fields,
-                    exported: symbol.exported,
-                    uri: uri.clone(),
-                });
-            }
-        }
-        candidates
-    }
-
-    pub(super) async fn interface_info(
-        &self,
-        document_uri: &Url,
-        symbol: &Symbol,
-        source: &str,
-    ) -> Option<InterfaceInfo> {
-        if symbol.kind == SymbolKind::Interface {
-            if let Some(Type::Object(fields)) = &symbol.semantic_type {
-                let line = byte_range_to_lsp(source, symbol.declaration.clone())
-                    .start
-                    .line
-                    + 1;
-                return Some(InterfaceInfo {
-                    name: symbol.name.clone(),
-                    fields: fields.clone(),
-                    link: format!("{document_uri}#L{line}"),
-                    documentation: symbol.documentation.clone(),
-                });
-            }
-        }
-        if symbol.kind == SymbolKind::Import {
-            let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-            let location = self.imported_definition(document_uri, symbol).await?;
-            let target_source = self.source(&location.uri).await?;
-            let analysis = analyze(&target_source);
-            let target = analysis
-                .symbols
-                .iter()
-                .find(|candidate| candidate.name == imported)?;
-            if target.kind == SymbolKind::Interface {
-                if let Some(Type::Object(fields)) = &target.semantic_type {
-                    return Some(InterfaceInfo {
-                        name: imported.to_string(),
-                        fields: fields.clone(),
-                        link: format!("{}#L{}", location.uri, location.range.start.line + 1),
-                        documentation: target.documentation.clone(),
-                    });
-                }
-            }
-        }
-        None
-    }
-
-    pub(super) async fn object_type_fields(
-        &self,
-        document_uri: &Url,
-        symbol: &Symbol,
-    ) -> Option<Vec<Field>> {
-        let object_fields = |symbol: &Symbol| match (&symbol.kind, &symbol.semantic_type) {
-            (SymbolKind::Interface | SymbolKind::TypeAlias, Some(Type::Object(fields))) => {
-                Some(fields.clone())
-            }
-            _ => None,
-        };
-        if let Some(fields) = object_fields(symbol) {
-            return Some(fields);
-        }
-        if symbol.kind == SymbolKind::Import {
-            let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-            let location = self.imported_definition(document_uri, symbol).await?;
-            let target_source = self.source(&location.uri).await?;
-            let analysis = analyze(&target_source);
-            let target = analysis
-                .symbols
-                .iter()
-                .find(|candidate| candidate.name == imported)?;
-            return object_fields(target);
-        }
-        None
-    }
-
-    pub(super) async fn interface_markdown(
-        &self,
-        document_uri: &Url,
-        symbol: &Symbol,
-        source: &str,
-    ) -> Option<String> {
-        if symbol.kind == SymbolKind::Import {
-            let module = symbol.import_source.as_deref()?;
-            if module.starts_with("tyrus:") {
-                let name = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-                if tyrus_core::module_loader::native_export_enum(module, name).is_some() {
-                    return None;
-                }
-                let (ty, fields, alias) =
-                    tyrus_core::module_loader::native_export_info(module, name)?;
-                if let Some(fields) = fields {
-                    return Some(interface_hover_markdown(name, &fields, None, None));
-                }
-                if let Some(alias) = alias {
-                    return Some(format!("```tyrus\ntype {name} = {alias}\n```"));
-                }
-                if matches!(ty, Type::Named(_)) {
-                    return Some(format!("```tyrus\ntype {name}\n```"));
-                }
-                return None;
-            }
-        }
-        let (name, target_source, link, documentation) = if symbol.kind == SymbolKind::Import {
-            let location = self.imported_definition(document_uri, symbol).await?;
-            let target_source = self.source(&location.uri).await?;
-            (
-                symbol.imported_name.as_deref().unwrap_or(&symbol.name),
-                target_source,
-                format!("{}#L{}", location.uri, location.range.start.line + 1),
-                None,
-            )
-        } else {
-            (
-                symbol.name.as_str(),
-                source.to_string(),
-                String::new(),
-                symbol.documentation.clone(),
-            )
-        };
-        if let Some(behavior) = Parser::from_source(&target_source)
-            .ok()
-            .and_then(|mut parser| parser.parse_program().ok())
-            .and_then(|program| {
-                program.items.iter().find_map(|item| match item {
-                    tyrus_core::ast::Item::BehaviorInterfaceDecl {
-                        name: item_name, ..
-                    } if item_name == name => {
-                        tyrus_core::module_loader::behavior_interface_info(item, &program.items)
-                    }
-                    _ => None,
-                })
-            })
-        {
-            return Some(Self::behavior_interface_hover_markdown(
-                name,
-                &behavior.methods,
-                &behavior.binding_methods,
-                documentation.as_ref(),
-                (!link.is_empty()).then_some(link.as_str()),
-            ));
-        }
-        let info = self.interface_info(document_uri, symbol, source).await?;
-        Some(interface_hover_markdown(
-            &info.name,
-            &info.fields,
-            info.documentation.as_ref(),
-            Some(&info.link),
-        ))
-    }
-
-    fn behavior_interface_hover_markdown(
-        name: &str,
-        methods: &[tyrus_core::ast::BehaviorMethod],
-        binding_methods: &[tyrus_core::ast::BehaviorMethod],
-        documentation: Option<&DocComment>,
-        definition_link: Option<&str>,
-    ) -> String {
-        let mut sections = Vec::new();
-        if let Some(doc) = documentation {
-            let markdown = doc.to_markdown();
-            if !markdown.is_empty() {
-                sections.push(markdown);
-            }
-        }
-        let mut body = format!("interface {name} {{");
-        for method in methods.iter().chain(binding_methods) {
-            let params = method
-                .params
-                .iter()
-                .map(|param| {
-                    let name = match &param.pattern {
-                        tyrus_core::ast::ParamPattern::Name(name) => name.as_str(),
-                        _ => "value",
-                    };
-                    format!("{name}: {}", param.ty)
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            body.push_str(&format!(
-                "\n    {}({}): {};",
-                method.name, params, method.ret_type
-            ));
-        }
-        body.push_str("\n}");
-        sections.push(format!("```tyrus\n{body}\n```"));
-        if let Some(link) = definition_link {
-            sections.push(format!("[Go to definition]({link})"));
-        }
-        sections.join("\n\n")
-    }
-
-    pub(super) async fn imported_definition(
-        &self,
-        document_uri: &Url,
-        symbol: &Symbol,
-    ) -> Option<Location> {
-        let source = symbol.import_source.as_deref()?;
-        if source.starts_with("tyrus:") {
-            return None;
-        }
-        let document = document_uri.to_file_path().ok()?;
-        let target = resolve_import_path(&document, source)?;
-        let target_uri = Url::from_file_path(&target).ok()?;
-        let target_source = self.source(&target_uri).await?;
-        let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-        let analysis = analyze(&target_source);
-        let target_symbol = analysis
-            .symbols
-            .iter()
-            .find(|candidate| candidate.exported && candidate.name == imported)?;
-        Some(Location {
-            uri: target_uri,
-            range: byte_range_to_lsp(&target_source, target_symbol.declaration.clone()),
-        })
-    }
-
-    pub(super) async fn project_root_for(&self, uri: &Url) -> Option<PathBuf> {
-        if let Ok(path) = uri.to_file_path() {
-            if let Some(root) = nearest_project_root(&path) {
-                return Some(root);
-            }
-            if let Some(workspace) = self.workspace_root.read().await.clone() {
-                return Some(workspace);
-            }
-            return path.parent().map(Path::to_path_buf);
-        }
-        self.workspace_root.read().await.clone()
-    }
-
-    pub(super) async fn resolve_symbol_target(
-        &self,
-        uri: &Url,
-        symbol: &Symbol,
-    ) -> Option<(Url, String)> {
-        if symbol.kind == SymbolKind::Import {
-            let source = symbol.import_source.as_deref()?;
-            if source.starts_with("tyrus:") {
-                return None;
-            }
-            let document = uri.to_file_path().ok()?;
-            let target = resolve_import_path(&document, source)?;
-            let target_uri = Url::from_file_path(target).ok()?;
-            let exported = symbol
-                .imported_name
-                .clone()
-                .unwrap_or_else(|| symbol.name.clone());
-            return Some((target_uri, exported));
-        }
-        if symbol.exported {
-            return Some((uri.clone(), symbol.name.clone()));
-        }
-        None
-    }
-
-    pub(super) async fn cross_file_occurrences(
-        &self,
-        defining_uri: &Url,
-        exported_name: &str,
-        rename: bool,
-    ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
-        let Some(root) = self.project_root_for(defining_uri).await else {
-            return Vec::new();
-        };
-        let mut paths = Vec::new();
-        collect_tyrus_files(&root, &mut paths);
-        let mut files = Vec::new();
-        for path in paths {
-            let Ok(file_uri) = Url::from_file_path(&path) else {
-                continue;
-            };
-            if let Some(source) = self.source(&file_uri).await {
-                files.push((file_uri, source));
-            }
-        }
-        cross_file_occurrences_in(&files, defining_uri, exported_name, rename)
     }
 
     pub(super) async fn call_parameter_names(
@@ -1380,9 +2707,34 @@ impl Backend {
         analysis: &DocumentAnalysis,
         callee: &str,
     ) -> Option<Vec<String>> {
-        self.call_signature(document_uri, analysis, callee)
+        if let Some(parameters) = self
+            .documents
+            .read()
             .await
-            .map(|signature| signature.parameters)
+            .get(document_uri)
+            .and_then(|document| document.analysis.as_ref())
+            .filter(|cached| std::ptr::eq(cached.analysis.as_ref(), analysis))
+            .and_then(|cached| cached.call_parameters.get(callee))
+        {
+            return parameters.clone();
+        }
+        let parameters = self
+            .call_signature(document_uri, analysis, callee)
+            .await
+            .map(|signature| signature.parameters);
+        let mut documents = self.documents.write().await;
+        if let Some(cached) = documents
+            .get_mut(document_uri)
+            .and_then(|document| document.analysis.as_mut())
+            .filter(|cached| std::ptr::eq(cached.analysis.as_ref(), analysis))
+        {
+            cache_call_parameters(
+                &mut cached.call_parameters,
+                callee.to_string(),
+                parameters.clone(),
+            );
+        }
+        parameters
     }
 
     pub(super) async fn call_signature(
@@ -1455,7 +2807,8 @@ impl Backend {
         }
         let location = self.imported_definition(document_uri, symbol).await?;
         let target_source = self.source(&location.uri).await?;
-        analyze(&target_source)
+        self.workspace_analysis_for(&location.uri, &target_source)
+            .await
             .symbol_named(imported)
             .filter(|target| target.kind == SymbolKind::Function)
             .map(|target| CallSignature {
@@ -1463,514 +2816,18 @@ impl Backend {
                 detail: Some(target.ty.clone()),
             })
     }
-}
 
-pub(super) fn global_builtin_call_signature(callee: &str) -> Option<CallSignature> {
-    match callee {
-        "parseDecimal" => Some(CallSignature {
-            parameters: vec!["text".to_string()],
-            detail: Some("(text: string) => decimal?".to_string()),
-        }),
-        "isNaN" => Some(CallSignature {
-            parameters: vec!["value".to_string()],
-            detail: Some("(value: f32 | f64 | f128) => boolean".to_string()),
-        }),
-        _ => None,
-    }
-}
-
-pub(super) fn native_crypto_call_signature(
-    analysis: &DocumentAnalysis,
-    callee: &str,
-) -> Option<CallSignature> {
-    let (receiver, rest) = callee.split_once('.')?;
-    let method = rest.rsplit_once('.').map_or(rest, |(_, method)| method);
-    let symbol = analysis.symbol_named(receiver).filter(|symbol| {
-        symbol.kind == SymbolKind::Import
-            && matches!(
-                symbol.import_source.as_deref(),
-                Some("tyrus:crypto" | "tyrus:encoding")
-            )
-    })?;
-    let module = symbol.import_source.as_deref()?;
-    let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-    let namespace = if module == "tyrus:crypto" && callee.contains(".aes.") {
-        "cipher.aes"
-    } else {
-        imported
-    };
-    let fields = if module == "tyrus:crypto" && namespace == "cipher.aes" {
-        Some(tyrus_core::crypto::cipher_aes_namespace_fields())
-    } else {
-        tyrus_core::module_loader::native_export_info(module, imported)
-            .and_then(|(_, fields, _)| fields)
-    }?;
-    let names = if module == "tyrus:encoding" {
-        match namespace {
-            "hex" => match method {
-                "encode" => vec!["bytes"],
-                "decode" => vec!["text"],
-                _ => return None,
-            },
-            "base64" | "base64Url" | "base32" => match method {
-                "encode" => vec!["bytes"],
-                "decode" => vec!["text"],
-                _ => return None,
-            },
-            "radix" => match method {
-                "format" => vec!["value", "base"],
-                "parseI64" | "parseU64" => vec!["text", "base"],
-                _ => return None,
-            },
-            _ => match method {
-                "encode" | "encodeLE" | "encodeBE" => vec!["text"],
-                "decode" | "decodeLossy" | "decodeLE" | "decodeLELossy" | "decodeBE"
-                | "decodeBELossy" => vec!["bytes"],
-                _ => return None,
-            },
-        }
-    } else {
-        tyrus_core::crypto::crypto_method_parameter_names(namespace, method)?.to_vec()
-    };
-    let field = fields.into_iter().find(|field| field.name == method)?;
-    Some(CallSignature {
-        parameters: names.into_iter().map(str::to_string).collect(),
-        detail: Some(field.ty.to_string()),
-    })
-}
-
-fn receiver_semantic_type(analysis: &DocumentAnalysis, receiver: &str) -> Option<Type> {
-    analysis
-        .symbols
-        .iter()
-        .find(|symbol| symbol.name == receiver)
-        .and_then(|symbol| symbol.semantic_type.clone())
-}
-
-pub(super) fn tasks_instance_call_signature(
-    receiver: &Type,
-    method: &str,
-) -> Option<CallSignature> {
-    if !is_tasks_native_type(receiver) {
-        return None;
-    }
-    let detail = crate::completion::member_completion_items_for_type(receiver)?
-        .into_iter()
-        .find(|item| item.label == method)?
-        .detail?;
-    Some(CallSignature {
-        parameters: signature_parameter_names(&detail),
-        detail: Some(detail),
-    })
-}
-
-pub(super) fn automatic_data_call_signature(
-    receiver: &Type,
-    method: &str,
-) -> Option<CallSignature> {
-    let Type::Named(name) = receiver else {
-        return None;
-    };
-    let (parameters, detail) = match method {
-        "copy" => (Vec::new(), format!("() => {name}")),
-        "toString" => (Vec::new(), "() => string".to_string()),
-        "toJson" => (
-            vec!["options?: { pretty: boolean }".to_string()],
-            "(options?: { pretty: boolean }) => string".to_string(),
-        ),
-        "equals" => (
-            vec!["other".to_string()],
-            format!("(other: {name}) => boolean"),
-        ),
-        _ => return None,
-    };
-    Some(CallSignature {
-        parameters,
-        detail: Some(detail),
-    })
-}
-
-fn automatic_data_static_call_signature(
-    analysis: &DocumentAnalysis,
-    receiver: &str,
-    method: &str,
-) -> Option<CallSignature> {
-    if method != "fromJson"
-        || !analysis.symbols.iter().any(|symbol| {
-            symbol.name == receiver
-                && symbol.kind == SymbolKind::Interface
-                && matches!(symbol.semantic_type, Some(Type::Object(_)))
-        })
-    {
-        return None;
-    }
-    Some(CallSignature {
-        parameters: vec!["text".to_string()],
-        detail: Some(format!("(text: string) => Result<{receiver}, JsonError>")),
-    })
-}
-
-fn is_tasks_native_type(ty: &Type) -> bool {
-    match ty {
-        Type::Apply { name, args } if args.len() == 1 => matches!(
-            name.as_str(),
-            "JoinHandle" | "Sender" | "Receiver" | "Mutex" | "RwLock"
-        ),
-        Type::Named(name) => name == "Semaphore",
-        _ => false,
-    }
-}
-
-pub(super) fn signature_parameter_names(detail: &str) -> Vec<String> {
-    let Some(open) = detail.find('(') else {
-        return Vec::new();
-    };
-    let Some(close) = detail[open..].find(')').map(|offset| open + offset) else {
-        return Vec::new();
-    };
-    detail[open + 1..close]
-        .split(',')
-        .filter_map(|parameter| {
-            let name = parameter
-                .split(':')
-                .next()
-                .map(str::trim)
-                .unwrap_or_default()
-                .trim_end_matches('?');
-            (!name.is_empty()).then(|| name.to_string())
-        })
-        .collect()
-}
-
-pub(super) fn native_promise_call_signature(callee: &str) -> Option<CallSignature> {
-    let (parameters, detail) = match callee {
-        "Promise.resolve" => (vec!["value"], "(value: T) => Promise<T>"),
-        "Promise.reject" => (vec!["reason"], "(reason: Error) => Promise<unknown>"),
-        "Promise.all" => (vec!["values"], "(values: Promise<T>[]) => Promise<T[]>"),
-        "Promise.allSettled" => (
-            vec!["values"],
-            "(values: Promise<T>[]) => Promise<PromiseSettledResult<T>[]>",
-        ),
-        "Promise.any" | "Promise.race" => (vec!["values"], "(values: Promise<T>[]) => Promise<T>"),
-        "Promise.withResolvers" => (Vec::new(), "() => PromiseWithResolvers<T>"),
-        "then" => (
-            vec!["onFulfilled"],
-            "(onFulfilled: (value: T) => U | Promise<U>) => Promise<U>",
-        ),
-        "catch" => (
-            vec!["onRejected"],
-            "(onRejected: (reason: Error) => T | Promise<T>) => Promise<T>",
-        ),
-        "finally" => (
-            vec!["onFinally"],
-            "(onFinally: () => void | Promise<void>) => Promise<T>",
-        ),
-        _ => return None,
-    };
-    Some(CallSignature {
-        parameters: parameters.into_iter().map(str::to_string).collect(),
-        detail: Some(detail.to_string()),
-    })
-}
-
-fn parameter_names(symbol: &Symbol) -> Vec<String> {
-    symbol
-        .parameters
-        .iter()
-        .map(|parameter| crate::completion::parameter_pattern_argument(&parameter.pattern))
-        .collect()
-}
-
-pub(super) fn anonymous_object_binding_fields(
-    source: &str,
-    diagnostic: &AnalysisDiagnostic,
-) -> Option<Vec<Field>> {
-    let name = source.get(diagnostic.range.clone())?;
-    let tokens = tyrus_core::lexer::lex(source).ok()?;
-    let program = Parser::new(tokens).parse_program().ok()?;
-    find_object_binding_fields_in_items(&program.items, name)
-}
-
-fn find_object_binding_fields_in_items(items: &[Item], name: &str) -> Option<Vec<Field>> {
-    for item in items {
-        match item {
-            Item::Stmt(statement) => {
-                if let Some(fields) = find_object_binding_fields_in_stmt(statement, name) {
-                    return Some(fields);
-                }
-            }
-            Item::FnDecl { body, .. } => {
-                if let Some(fields) = find_object_binding_fields_in_stmts(body, name) {
-                    return Some(fields);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn find_object_binding_fields_in_stmts(statements: &[Stmt], name: &str) -> Option<Vec<Field>> {
-    for statement in statements {
-        if let Some(fields) = find_object_binding_fields_in_stmt(statement, name) {
-            return Some(fields);
-        }
-    }
-    None
-}
-
-fn find_object_binding_fields_in_stmt(statement: &Stmt, name: &str) -> Option<Vec<Field>> {
-    match statement.kind() {
-        StmtKind::VarDecl {
-            name: binding,
-            ty,
-            value:
-                Some(Expr {
-                    kind: ExprKind::ObjectLit(fields),
-                    ..
-                }),
-            ..
-        } if binding == name && matches!(ty, Type::Infer) => infer_object_literal_fields(fields),
-        StmtKind::While { body, .. }
-        | StmtKind::DoWhile { body, .. }
-        | StmtKind::ForOf { body, .. }
-        | StmtKind::ForIn { body, .. }
-        | StmtKind::For { body, .. } => find_object_binding_fields_in_stmts(body, name),
-        StmtKind::TryCatch {
-            try_body,
-            catch_body,
-            finally_body,
-            ..
-        } => find_object_binding_fields_in_stmts(try_body, name)
-            .or_else(|| find_object_binding_fields_in_stmts(catch_body, name))
-            .or_else(|| {
-                finally_body
-                    .as_deref()
-                    .and_then(|body| find_object_binding_fields_in_stmts(body, name))
-            }),
-        StmtKind::Switch { cases, default, .. } => cases
-            .iter()
-            .find_map(|case| find_object_binding_fields_in_stmts(&case.body, name))
-            .or_else(|| {
-                default
-                    .as_deref()
-                    .and_then(|body| find_object_binding_fields_in_stmts(body, name))
-            }),
-        StmtKind::Match { arms, default, .. } => arms
-            .iter()
-            .find_map(|arm| find_object_binding_fields_in_stmts(&arm.body, name))
-            .or_else(|| {
-                default
-                    .as_deref()
-                    .and_then(|body| find_object_binding_fields_in_stmts(body, name))
-            }),
-        _ => None,
-    }
-}
-
-fn infer_object_literal_fields(fields: &[(String, Expr)]) -> Option<Vec<Field>> {
-    fields
-        .iter()
-        .map(|(name, value)| {
-            infer_literal_type(value).map(|ty| Field {
-                name: name.clone(),
-                ty,
-                readonly: false,
-                optional: false,
-                decorators: Vec::new(),
-                span: Span::DUMMY,
-            })
-        })
-        .collect()
-}
-
-fn infer_literal_type(expr: &Expr) -> Option<Type> {
-    match expr.kind() {
-        ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => Some(Type::Str),
-        ExprKind::RegexLit { .. } => Some(Type::Regex),
-        ExprKind::BoolLit(_) => Some(Type::Bool),
-        ExprKind::IntLit(value) => {
-            if *value < i128::from(i32::MIN) || *value > i128::from(i32::MAX) {
-                Some(Type::I64)
-            } else {
-                Some(Type::I32)
-            }
-        }
-        ExprKind::FloatLit(_) => Some(Type::F64),
-        ExprKind::ArrayLit(values) => {
-            let mut inferred = values
-                .iter()
-                .filter_map(|value| match value {
-                    Expr {
-                        kind: ExprKind::Spread(_),
-                        ..
-                    } => None,
-                    other => infer_literal_type(other),
-                })
-                .collect::<Vec<_>>();
-            if inferred.is_empty() {
-                return None;
-            }
-            let first = inferred.remove(0);
-            inferred
-                .iter()
-                .all(|ty| ty == &first)
-                .then(|| Type::Array(Box::new(first)))
-        }
-        _ => None,
-    }
-}
-
-pub(super) fn exact_interface_match(expected_fields: &[Field], actual_fields: &[Field]) -> bool {
-    expected_fields.len() == actual_fields.len()
-        && expected_fields.iter().all(|expected| {
-            !expected.optional
-                && !expected.readonly
-                && actual_fields
-                    .iter()
-                    .find(|actual| actual.name == expected.name)
-                    .is_some_and(|actual| {
-                        !actual.optional && !actual.readonly && actual.ty == expected.ty
-                    })
-        })
-        && actual_fields.iter().all(|actual| {
-            expected_fields
-                .iter()
-                .any(|expected| expected.name == actual.name)
-        })
-}
-
-pub(super) fn object_interface_help(
-    matches: &[&ObjectInterfaceCandidate],
-    current_path: &Path,
-) -> Option<String> {
-    let exported = matches
-        .iter()
-        .copied()
-        .filter(|candidate| candidate.exported)
-        .collect::<Vec<_>>();
-    if exported.len() == 1 {
-        let candidate = exported[0];
-        let module = import_source_for_export(Some(current_path), &candidate.uri)?;
-        return Some(format!(
-            "import `{{ {} }}` from `{}` or annotate the binding as `: {}`",
-            candidate.name, module, candidate.name
-        ));
-    }
-    if exported.len() > 1 {
-        return Some(format!(
-            "multiple exported interfaces match this object; add an explicit annotation such as `: {}`",
-            exported[0].name
-        ));
-    }
-    if matches.len() == 1 {
-        let candidate = matches[0];
-        return Some(format!(
-            "interface `{}` in `{}` matches this object but is not exported; add `export` before the interface or annotate with a local interface",
-            candidate.name,
-            candidate.uri.path()
-        ));
-    }
-    (!matches.is_empty()).then(|| {
-        "multiple private interfaces match this object; export the intended interface and add an explicit annotation"
-            .to_string()
-    })
-}
-
-pub(super) fn env_file_missing_diagnostic(root: &Path, message: &str) -> Option<Diagnostic> {
-    let config_path = root.join("tyrus.json");
-    let source = fs::read_to_string(&config_path).ok()?;
-    let key = source.find("\"envFile\"")?;
-    let colon = source[key..].find(':')? + key;
-    let value_start = source[colon + 1..].find('"')? + colon + 2;
-    let value_end = source[value_start..].find('"')? + value_start;
-    Some(Diagnostic {
-        range: byte_range_to_lsp(&source, value_start..value_end),
-        severity: Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR),
-        source: Some("tyrus".to_string()),
-        code: Some(NumberOrString::String("E3083".to_string())),
-        message: message.to_string(),
-        related_information: None,
-        data: Some(serde_json::json!({
-            "help": ["create the env file or update `security.envFile` in tyrus.json"],
-        })),
-        ..Diagnostic::default()
-    })
-}
-
-pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic) -> bool {
-    diagnostic.code == tyrus_core::definite_assignment::USE_BEFORE_ASSIGN
-        || (diagnostic.code == tyrus_core::definite_assignment::NEVER_ASSIGNED
-            && diagnostic
-                .message
-                .contains("declared but never assigned a value"))
-}
-
-fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<Vec<Field>> {
-    analysis
-        .symbols
-        .iter()
-        .find(|symbol| symbol.kind == SymbolKind::Interface && symbol.name == name)
-        .and_then(|symbol| match &symbol.semantic_type {
-            Some(Type::Object(fields)) => Some(fields.clone()),
-            _ => None,
-        })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{automatic_data_call_signature, register_implicit_db_error_fields};
-    use tyrus_core::ast::{DbModelMetadata, Type};
-    use tyrus_core::collections::HashMap;
-
-    #[test]
-    fn imported_orm_models_make_inferred_db_error_fields_available() {
-        let model = DbModelMetadata {
-            table: "users".to_string(),
-            span: tyrus_core::span::Span::new(0, 0),
-            timestamps: true,
-            snake_case: false,
-            fields: Vec::new(),
-            relations: Vec::new(),
-        };
-        let mut imported_models = HashMap::default();
-        imported_models.insert("User".to_string(), model);
-        let mut interfaces = HashMap::default();
-
-        register_implicit_db_error_fields(&imported_models, &mut interfaces);
-
-        let fields = interfaces
-            .get("DbError")
-            .expect("ORM imports should expose inferred DbError fields");
-        assert!(fields.iter().any(|field| field.name == "code"));
-        assert!(fields.iter().any(|field| field.name == "message"));
-    }
-
-    #[test]
-    fn files_without_orm_imports_do_not_receive_implicit_db_error_fields() {
-        let mut interfaces = HashMap::default();
-
-        register_implicit_db_error_fields(&HashMap::default(), &mut interfaces);
-
-        assert!(!interfaces.contains_key("DbError"));
-    }
-
-    #[test]
-    fn automatic_data_signatures_use_the_concrete_receiver_type() {
-        let receiver = Type::Named("User".to_string());
-        assert_eq!(
-            automatic_data_call_signature(&receiver, "copy").and_then(|signature| signature.detail),
-            Some("() => User".to_string())
-        );
-        assert_eq!(
-            automatic_data_call_signature(&receiver, "equals")
-                .and_then(|signature| signature.detail),
-            Some("(other: User) => boolean".to_string())
-        );
-        assert_eq!(
-            automatic_data_call_signature(&receiver, "toJson")
-                .and_then(|signature| signature.detail),
-            Some("(options?: { pretty: boolean }) => string".to_string())
-        );
+    pub(super) async fn acquire_diagnostic_task_permit(
+        &self,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let started = std::time::Instant::now();
+        let permit = self
+            .diagnostic_task_semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .ok();
+        trace_lsp_stage("diagnostic_queue_wait", started);
+        permit
     }
 }

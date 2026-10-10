@@ -306,7 +306,7 @@
             "1": { "name": "variable.other.object.tyr" },
             "2": { "name": "entity.name.function.tyr" },
             "3": { "name": "entity.name.type.generic.tyr" },
-            "4": { "name": "entity.name.type.tyr" },
+            "4": { "name": "entity.name.type.generic.tyr" },
             "5": { "name": "entity.name.type.generic.tyr" },
             "6": { "name": "punctuation.section.arguments.begin.tyr" }
           },

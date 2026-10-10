@@ -5662,6 +5662,7 @@ dependencies = [
  "pin-project-lite",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -5968,6 +5969,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tokio",
+ "tower 0.4.13",
  "tower-lsp",
  "tyrus-core",
  "tyrus-fmt",

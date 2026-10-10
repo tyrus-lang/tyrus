@@ -130,15 +130,19 @@ impl Default for Config {
 
 impl Config {
     pub fn load(dir: &Path) -> Self {
+        Self::try_load(dir).ok().flatten().unwrap_or_default()
+    }
+
+    pub fn try_load(dir: &Path) -> Result<Option<Self>, String> {
         let config_path = dir.join("tyrus-fmt.json");
-        if !config_path.exists() {
-            return Self::default();
-        }
         let content = match fs::read_to_string(&config_path) {
-            Ok(c) => c,
-            Err(_) => return Self::default(),
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("could not read tyrus-fmt.json: {error}")),
         };
-        serde_json::from_str(&content).unwrap_or_default()
+        serde_json::from_str(&content)
+            .map(Some)
+            .map_err(|error| format!("invalid tyrus-fmt.json: {error}"))
     }
 
     pub fn indent_string(&self) -> String {
@@ -174,6 +178,20 @@ pub fn merge_config_json(existing: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_directory() -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "tyrus-fmt-config-{}-{}",
+            std::process::id(),
+            NEXT_TEMP_DIRECTORY.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
 
     const DEFAULT_JSON: &str = r#"{
     "array_expand": "simple",
@@ -199,6 +217,15 @@ mod tests {
     #[test]
     fn default_config_json_matches_expected() {
         assert_eq!(default_config_json(), DEFAULT_JSON);
+    }
+
+    #[test]
+    fn try_load_distinguishes_missing_and_invalid_configuration() {
+        let directory = temp_directory();
+        assert!(Config::try_load(&directory).unwrap().is_none());
+        fs::write(directory.join("tyrus-fmt.json"), "{").unwrap();
+        assert!(Config::try_load(&directory).is_err());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

@@ -448,7 +448,7 @@ async function main(): Promise<void> {
     }
     try {
         const after: usize = openDescriptors();
-        console.log("grew", after - before);
+        console.log("grew", after as i64 - before as i64);
     } catch (error: FsError) {
         console.error(error.code);
     }

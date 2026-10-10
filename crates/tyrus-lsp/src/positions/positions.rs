@@ -124,7 +124,7 @@ pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> 
 }
 
 pub(super) fn imported_specifier_range(
-    source: &str,
+    analysis: &DocumentAnalysis,
     imported: &str,
     local: &str,
     declaration: &std::ops::Range<usize>,
@@ -133,19 +133,23 @@ pub(super) fn imported_specifier_range(
     if imported == local {
         return Some(declaration.clone());
     }
-    let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
-    for index in 0..tokens.len().saturating_sub(2) {
-        let (first, range) = &tokens[index];
-        let (middle, _) = &tokens[index + 1];
-        let (last, _) = &tokens[index + 2];
-        if matches!(first, Token::Ident(name) if name == imported)
-            && matches!(middle, Token::As)
-            && matches!(last, Token::Ident(name) if name == local)
-        {
-            return Some(range.clone());
-        }
-    }
-    None
+    let start = analysis
+        .tokens
+        .partition_point(|token| token.range.end < declaration.start);
+    let local_index = analysis.tokens[start..]
+        .iter()
+        .take_while(|token| token.range.start < declaration.end)
+        .position(|token| {
+            token.range.start <= declaration.start
+                && declaration.end <= token.range.end
+                && matches!(&token.token, Token::Ident(name) if name == local)
+        })?
+        .saturating_add(start);
+    let imported_index = local_index.checked_sub(2)?;
+    let as_index = local_index.checked_sub(1)?;
+    (matches!(&analysis.tokens.get(as_index)?.token, Token::As)
+        && matches!(&analysis.tokens.get(imported_index)?.token, Token::Ident(name) if name == imported))
+        .then(|| analysis.tokens[imported_index].range.clone())
 }
 
 pub(super) fn signature_active_parameter(
@@ -166,9 +170,16 @@ pub(super) fn symbol_occurrence_ranges(
     symbol: &Symbol,
 ) -> Vec<std::ops::Range<usize>> {
     let mut ranges = vec![symbol.declaration.clone()];
-    for reference in &analysis.references {
-        if reference.definition.as_ref() == Some(&symbol.declaration) {
-            ranges.push(reference.range.clone());
+    if let Some(references) = analysis
+        .references_by_definition
+        .get(&(symbol.declaration.start, symbol.declaration.end))
+    {
+        ranges.extend(references.iter().cloned());
+    } else {
+        for reference in &analysis.references {
+            if reference.definition.as_ref() == Some(&symbol.declaration) {
+                ranges.push(reference.range.clone());
+            }
         }
     }
     ranges.sort_by_key(|range| range.start);
@@ -176,54 +187,107 @@ pub(super) fn symbol_occurrence_ranges(
     ranges
 }
 
+#[cfg(test)]
 pub(super) fn cross_file_occurrences_in(
     files: &[(Url, String)],
     defining_uri: &Url,
     exported_name: &str,
     rename: bool,
 ) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+    let analyses = files
+        .iter()
+        .map(|(uri, source)| (uri.clone(), Arc::new(analyze(source))))
+        .collect();
+    cross_file_occurrences_with_analyses(files, &analyses, defining_uri, exported_name, rename)
+}
+
+#[cfg(test)]
+pub(super) fn cross_file_occurrences_with_analyses(
+    files: &[(Url, String)],
+    analyses: &tyrus_core::collections::HashMap<Url, Arc<DocumentAnalysis>>,
+    defining_uri: &Url,
+    exported_name: &str,
+    rename: bool,
+) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
+    cross_file_occurrences_with_resolved_aliases(
+        files,
+        analyses,
+        defining_uri,
+        exported_name,
+        rename,
+        &tyrus_core::collections::HashMap::default(),
+        &tyrus_core::collections::HashMap::default(),
+    )
+}
+
+pub(super) fn cross_file_occurrences_with_resolved_aliases(
+    files: &[(Url, String)],
+    analyses: &tyrus_core::collections::HashMap<Url, Arc<DocumentAnalysis>>,
+    defining_uri: &Url,
+    exported_name: &str,
+    rename: bool,
+    resolved_aliases: &tyrus_core::collections::HashMap<String, Url>,
+    resolved_import_targets: &tyrus_core::collections::HashMap<(Url, String), Url>,
+) -> Vec<(Url, Vec<std::ops::Range<usize>>)> {
     let mut result = Vec::new();
-    for (file_uri, source) in files {
-        let analysis = analyze(source);
+    for (file_uri, _) in files {
+        let Some(analysis) = analyses.get(file_uri) else {
+            continue;
+        };
         let mut ranges = Vec::new();
         if file_uri == defining_uri {
-            if let Some(symbol) = analysis
-                .symbols
-                .iter()
-                .find(|symbol| symbol.exported && symbol.name == exported_name)
-            {
-                ranges.extend(symbol_occurrence_ranges(&analysis, symbol));
+            if let Some(symbol) = analysis.exported_symbol_named(exported_name) {
+                ranges.extend(symbol_occurrence_ranges(analysis, symbol));
             }
         } else {
-            for symbol in analysis
-                .symbols
-                .iter()
-                .filter(|symbol| symbol.kind == SymbolKind::Import)
-            {
+            let Ok(document) = file_uri.to_file_path() else {
+                continue;
+            };
+            let mut process_import = |symbol: &Symbol| {
                 let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
                 if imported != exported_name {
-                    continue;
+                    return;
                 }
                 let Some(import_source) = symbol.import_source.as_deref() else {
-                    continue;
+                    return;
                 };
-                let Ok(document) = file_uri.to_file_path() else {
-                    continue;
-                };
-                let resolves_here = resolve_import_path(&document, import_source)
-                    .and_then(|path| Url::from_file_path(path).ok())
-                    .is_some_and(|target| target == *defining_uri);
+                let cached_target =
+                    resolved_import_targets.get(&(file_uri.clone(), import_source.to_string()));
+                let resolves_here = cached_target.is_some_and(|target| target == defining_uri)
+                    || (cached_target.is_none()
+                        && if import_source.starts_with('#') {
+                            resolved_aliases
+                                .get(import_source)
+                                .is_some_and(|target| target == defining_uri)
+                        } else {
+                            resolve_import_path(&document, import_source)
+                                .and_then(|path| Url::from_file_path(path).ok())
+                                .is_some_and(|target| target == *defining_uri)
+                        });
                 if !resolves_here {
-                    continue;
+                    return;
                 }
                 let aliased = symbol.name.as_str() != imported;
                 if let Some(specifier) =
-                    imported_specifier_range(source, imported, &symbol.name, &symbol.declaration)
+                    imported_specifier_range(analysis, imported, &symbol.name, &symbol.declaration)
                 {
                     ranges.push(specifier);
                 }
                 if !rename || !aliased {
-                    ranges.extend(symbol_occurrence_ranges(&analysis, symbol));
+                    ranges.extend(symbol_occurrence_ranges(analysis, symbol));
+                }
+            };
+            if let Some(import_indexes) = analysis.imported_symbol_indexes_named(exported_name) {
+                for index in import_indexes {
+                    process_import(&analysis.symbols[*index]);
+                }
+            } else {
+                for symbol in analysis
+                    .symbols
+                    .iter()
+                    .filter(|symbol| symbol.kind == SymbolKind::Import)
+                {
+                    process_import(symbol);
                 }
             }
         }
@@ -401,45 +465,120 @@ pub(super) fn format_document_edits(
     config: &tyrus_fmt::config::Config,
 ) -> Option<Vec<TextEdit>> {
     let formatted = tyrus_fmt::format_source(source, config);
+    format_document_edits_from_output(source, formatted)
+}
+
+pub(super) fn format_document_edits_with_program(
+    source: &str,
+    config: &tyrus_fmt::config::Config,
+    program: &tyrus_core::ast::Program,
+) -> Option<Vec<TextEdit>> {
+    let formatted = tyrus_fmt::format_source_with_program(source, config, program);
+    format_document_edits_from_output(source, formatted)
+}
+
+fn format_document_edits_from_output(source: &str, formatted: String) -> Option<Vec<TextEdit>> {
     if formatted == source {
         return None;
     }
+    let mut prefix = source
+        .bytes()
+        .zip(formatted.bytes())
+        .take_while(|(left, right)| left == right)
+        .count();
+    while prefix > 0 && (!source.is_char_boundary(prefix) || !formatted.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+    let max_suffix = source.len().min(formatted.len()).saturating_sub(prefix);
+    let mut suffix = source
+        .bytes()
+        .rev()
+        .zip(formatted.bytes().rev())
+        .take(max_suffix)
+        .take_while(|(left, right)| left == right)
+        .count();
+    while suffix > 0
+        && (!source.is_char_boundary(source.len() - suffix)
+            || !formatted.is_char_boundary(formatted.len() - suffix))
+    {
+        suffix -= 1;
+    }
     Some(vec![TextEdit {
-        range: byte_range_to_lsp(source, 0..source.len()),
-        new_text: formatted,
+        range: byte_range_to_lsp(source, prefix..source.len() - suffix),
+        new_text: formatted[prefix..formatted.len() - suffix].to_string(),
     }])
 }
 
-pub(super) fn byte_offset_to_position(source: &str, offset: usize) -> Position {
-    let mut line = 0;
-    let mut character = 0;
-    for ch in source[..offset.min(source.len())].chars() {
-        if ch == '\n' {
-            line += 1;
-            character = 0;
-        } else {
-            character += ch.len_utf16() as u32;
-        }
+#[derive(Clone)]
+pub(super) struct LineIndex {
+    starts: Vec<usize>,
+}
+
+impl LineIndex {
+    pub(super) fn new(source: &str) -> Self {
+        let mut starts = vec![0];
+        starts.extend(source.match_indices('\n').map(|(offset, _)| offset + 1));
+        Self { starts }
     }
-    Position::new(line, character)
+
+    pub(super) fn byte_offset_to_position(&self, source: &str, offset: usize) -> Position {
+        let mut offset = offset.min(source.len());
+        while !source.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let line_index = self
+            .starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1);
+        let line_start = self.starts[line_index];
+        let character = source[line_start..offset]
+            .chars()
+            .filter(|character| *character != '\n')
+            .map(char::len_utf16)
+            .sum::<usize>() as u32;
+        Position::new(line_index as u32, character)
+    }
+
+    pub(super) fn position_to_byte_offset(&self, source: &str, position: Position) -> usize {
+        let Some(line_start) = self.starts.get(position.line as usize).copied() else {
+            return source.len();
+        };
+        let line_end = self
+            .starts
+            .get(position.line as usize + 1)
+            .map_or(source.len(), |next_start| next_start.saturating_sub(1));
+        let mut utf16_column = 0;
+        for (relative_offset, character) in source[line_start..line_end].char_indices() {
+            if utf16_column >= position.character {
+                return line_start + relative_offset;
+            }
+            utf16_column += character.len_utf16() as u32;
+        }
+        line_end
+    }
+}
+
+pub(super) fn byte_range_to_lsp_with_index(
+    source: &str,
+    range: std::ops::Range<usize>,
+    index: &LineIndex,
+) -> Range {
+    Range::new(
+        index.byte_offset_to_position(source, range.start),
+        index.byte_offset_to_position(source, range.end),
+    )
+}
+
+pub(super) fn byte_offset_to_position(source: &str, offset: usize) -> Position {
+    LineIndex::new(source).byte_offset_to_position(source, offset)
 }
 
 pub(super) fn position_to_byte_offset(source: &str, position: Position) -> usize {
-    let mut line = 0;
-    let mut utf16_column = 0;
-    for (offset, ch) in source.char_indices() {
-        if line == position.line && utf16_column >= position.character {
-            return offset;
-        }
-        if ch == '\n' {
-            if line == position.line {
-                return offset;
-            }
-            line += 1;
-            utf16_column = 0;
-        } else if line == position.line {
-            utf16_column += ch.len_utf16() as u32;
-        }
-    }
-    source.len()
+    LineIndex::new(source).position_to_byte_offset(source, position)
+}
+
+pub(super) fn position_to_byte_offset_checked(source: &str, position: Position) -> Option<usize> {
+    let index = LineIndex::new(source);
+    let offset = index.position_to_byte_offset(source, position);
+    (index.byte_offset_to_position(source, offset) == position).then_some(offset)
 }

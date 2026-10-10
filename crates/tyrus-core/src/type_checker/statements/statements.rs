@@ -10,6 +10,9 @@ mod flow_exits;
 mod loops;
 impl TypeChecker {
     pub(super) fn check_stmt(&mut self, statement: &Stmt) {
+        if self.is_cancelled() {
+            return;
+        }
         self.span_stack.push(statement.span);
         self.check_stmt_kind(statement);
         self.span_stack.pop();
@@ -81,6 +84,9 @@ impl TypeChecker {
     pub(super) fn check_block(&mut self, statements: &[Stmt]) {
         self.push_scope();
         for statement in statements {
+            if self.is_cancelled() {
+                break;
+            }
             self.check_stmt(statement);
         }
         self.pop_scope();

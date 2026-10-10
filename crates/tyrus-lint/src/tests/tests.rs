@@ -1,5 +1,7 @@
 use crate::config::{Category, RULES, Severity};
-use crate::{LintConfig, lint_paths, lint_source};
+use crate::{
+    LintConfig, lint_paths, lint_rules_source, lint_rules_source_with_analysis, lint_source,
+};
 
 #[test]
 fn default_config_includes_all_rules() {
@@ -245,6 +247,40 @@ fn no_unused_imports_recognizes_a_type_only_used_through_inference() {
 }
 
 #[test]
+fn no_unused_imports_offers_safe_fixes_for_named_import_lists() {
+    for source in [
+        "import { unused, used } from \"./module\";\nconst main = (): void => { print(used); };\n",
+        "import { used, unused } from \"./module\";\nconst main = (): void => { print(used); };\n",
+    ] {
+        let diagnostic = lint_source(source, &LintConfig::default())
+            .into_iter()
+            .find(|diagnostic| diagnostic.code == "no-unused-imports")
+            .expect("unused import diagnostic");
+        let fix = diagnostic.fix.expect("deterministic import removal fix");
+        let mut fixed = source.to_string();
+        fixed.replace_range(fix.range, &fix.replacement);
+        assert!(
+            fixed.contains("import { used } from \"./module\";"),
+            "{fixed}"
+        );
+    }
+}
+
+#[test]
+fn no_unused_imports_skips_fixes_when_import_comments_or_mixed_specifiers_are_present() {
+    for source in [
+        "import { unused /* keep this comment */, used } from \"./module\";\nconst main = (): void => { print(used); };\n",
+        "import defaultValue, { unused } from \"./module\";\nconst main = (): void => { print(defaultValue); };\n",
+    ] {
+        let diagnostic = lint_source(source, &LintConfig::default())
+            .into_iter()
+            .find(|diagnostic| diagnostic.code == "no-unused-imports")
+            .expect("unused import diagnostic");
+        assert!(diagnostic.fix.is_none(), "{diagnostic:#?}");
+    }
+}
+
+#[test]
 fn template_interpolation_counts_as_a_variable_reference() {
     let source = r#"
 const describe = (): string => {
@@ -273,6 +309,102 @@ const increment = (): i32 => {
         codes(&diagnostics, "prefer-const").is_empty(),
         "field assignment mutates the root binding: {diagnostics:#?}"
     );
+}
+
+#[test]
+fn cached_analysis_tokens_preserve_lint_results_without_relexing() {
+    let source = "let value: i32 = 1;\nconsole.log(value);\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    assert!(!analysis.tokens.is_empty());
+    assert!(analysis.program.is_some());
+    let config = LintConfig::default();
+    let cached = lint_rules_source_with_analysis(source, &analysis, &config);
+    let reference = lint_rules_source(source, &config);
+    let signature = |diagnostics: &[crate::LintDiagnostic]| {
+        diagnostics
+            .iter()
+            .map(|diagnostic| {
+                (
+                    diagnostic.code.clone(),
+                    diagnostic.range.clone(),
+                    diagnostic.message.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(signature(&cached), signature(&reference));
+}
+
+#[test]
+fn cancellable_lint_stops_without_publishing_partial_rule_results() {
+    let source = "let value: i32 = 1;\nconsole.log(value);\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    let cancellation = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    assert!(
+        crate::lint_rules_source_with_analysis_cancellable(
+            source,
+            &analysis,
+            &LintConfig::default(),
+            cancellation,
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn cancellable_lint_dispatch_stops_before_running_cancelled_rules() {
+    let source = "import { value } from \"./value\";\nlet item = null;\nprint(value!);\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    let program = analysis.program.as_ref().expect("program exists");
+    let config = LintConfig::default();
+    let context = crate::LintContext {
+        source,
+        file: None,
+        program,
+        tokens: &analysis.tokens,
+        analysis: &analysis,
+        config: &config,
+    };
+    let cancellation = std::sync::atomic::AtomicBool::new(true);
+
+    for rule in [
+        "api-no-verb-in-path",
+        "api-prefer-resource-nouns",
+        "controller-no-try-catch",
+        "db-explicit-select-columns",
+        "db-no-extra-select-columns",
+        "http-no-raw-status-code",
+        "export-protect-no-effect",
+        "no-layer-skip",
+        "no-unused-vars",
+        "no-unused-imports",
+        "no-unused-functions",
+        "no-upward-imports",
+        "no-null-literal",
+        "no-duplicate-imports",
+        "no-force-unwrap",
+        "no-unreachable-code",
+        "no-duplicate-case",
+        "no-shadow",
+        "prefer-const",
+        "prefer-nullish-coalescing",
+        "no-unnecessary-allocation",
+        "no-unnecessary-await",
+        "no-string-concat-in-loop",
+        "no-uninitialized-variable",
+        "repository-no-http-error",
+        "route-no-business-logic",
+        "service-no-reply",
+        "no-unsafe-finally",
+        "no-empty-catch",
+        "no-empty-block",
+        "use-caught-error",
+    ] {
+        assert!(
+            crate::rules::run_cancellable(rule, &context, Some(&cancellation)).is_empty(),
+            "cancelled rule {rule} must not return partial diagnostics"
+        );
+    }
 }
 
 #[test]
@@ -736,6 +868,31 @@ const main = (): void => {
         .collect();
     assert!(!unused.is_empty(), "expected no-unused-vars diagnostic");
     assert!(unused[0].message.contains("unused"));
+    let fix = unused[0]
+        .fix
+        .as_ref()
+        .expect("simple unused variable has a safe rename fix");
+    assert_eq!(&source[fix.range.clone()], "unused");
+    assert_eq!(fix.replacement, "_unused");
+}
+
+#[test]
+fn no_unused_vars_omits_rename_fix_for_conflicting_or_destructured_bindings() {
+    let source = r#"
+interface User { id: i32; }
+function main(user: User): void {
+    const unused: string = "x";
+    const _unused: string = "already bound";
+    const { id } = user;
+}
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let unused = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "no-unused-vars")
+        .collect::<Vec<_>>();
+    assert_eq!(unused.len(), 2);
+    assert!(unused.iter().all(|diagnostic| diagnostic.fix.is_none()));
 }
 
 #[test]
@@ -973,7 +1130,32 @@ const main = (): void => {
 };
 "#;
     let diagnostics = lint_source(source, &LintConfig::default());
-    assert_eq!(codes(&diagnostics, "use-caught-error").len(), 1);
+    let caught_errors = codes(&diagnostics, "use-caught-error");
+    assert_eq!(caught_errors.len(), 1);
+    let fix = caught_errors[0]
+        .fix
+        .as_ref()
+        .expect("unused catch binding has a deterministic fix");
+    assert_eq!(&source[fix.range.clone()], "error");
+    assert_eq!(fix.replacement, "_error");
+}
+
+#[test]
+fn use_caught_error_omits_rename_fix_when_the_target_name_conflicts() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        const _error: string = "already bound";
+        console.log("failed");
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let caught_errors = codes(&diagnostics, "use-caught-error");
+    assert_eq!(caught_errors.len(), 1);
+    assert!(caught_errors[0].fix.is_none());
 }
 
 #[test]

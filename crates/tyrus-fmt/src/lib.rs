@@ -1,5 +1,7 @@
 use tyrus_core::ast::ExprKind;
 use tyrus_core::ast::StmtKind;
+#[cfg(feature = "benchmark-internals")]
+pub mod benchmark;
 #[path = "comments/comments.rs"]
 pub mod comments;
 #[path = "config/config.rs"]
@@ -7,7 +9,7 @@ pub mod config;
 #[path = "printer/printer.rs"]
 pub mod printer;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::path::Path;
 
@@ -18,48 +20,22 @@ use tyrus_core::{ast::*, parser::Parser};
 type Anchored = BTreeMap<usize, Vec<(bool, String)>>;
 
 pub fn format_source(source: &str, config: &Config) -> String {
-    let comments = comments::extract_comments(source);
-    let src_lines: Vec<&str> = source.lines().collect();
-
-    let mut anchored: Anchored = BTreeMap::new();
-    for comment in &comments {
-        let line = comment.line;
-        let trimmed_src = src_lines[line].trim();
-        let is_trailing = !trimmed_src.starts_with("//")
-            && !trimmed_src.starts_with("/*")
-            && !trimmed_src.starts_with("/**");
-
-        let anchor_line = if is_trailing {
-            line
-        } else {
-            src_lines[line..]
-                .iter()
-                .enumerate()
-                .find_map(|(offset, l)| {
-                    let t = l.trim();
-                    if !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*") {
-                        Some(line + offset)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(line)
-        };
-
-        anchored
-            .entry(anchor_line)
-            .or_default()
-            .push((is_trailing, comment.text.trim_end().to_string()));
-    }
-
     let mut parser = match Parser::from_source(source) {
         Ok(parser) => parser,
         Err(_) => return source.to_string(),
     };
-    let mut program = match parser.parse_program() {
+    let program = match parser.parse_program() {
         Ok(p) => p,
         Err(_) => return source.to_string(),
     };
+    format_source_with_program(source, config, &program)
+}
+
+pub fn format_source_with_program(source: &str, config: &Config, program: &Program) -> String {
+    let comments = comments::extract_comments(source);
+    let src_lines: Vec<&str> = source.lines().collect();
+    let anchored = anchor_comments(&src_lines, &comments);
+    let mut program = program.clone();
     if config.remove_unused_imports {
         remove_unused_imports(&mut program);
     }
@@ -71,6 +47,12 @@ pub fn format_source(source: &str, config: &Config) -> String {
     p.print_program(&program);
     let formatted = p.into_string();
 
+    let needs_source_line_mapping =
+        !comments.is_empty() || src_lines.iter().any(|line| line.trim().is_empty());
+    if !needs_source_line_mapping {
+        return preserve_blank_lines_only(&formatted, &src_lines, &vec![None; src_lines.len()]);
+    }
+
     let line_map = build_line_map(source, &formatted);
 
     if !comments.is_empty() {
@@ -78,6 +60,37 @@ pub fn format_source(source: &str, config: &Config) -> String {
     } else {
         preserve_blank_lines_only(&formatted, &src_lines, &line_map)
     }
+}
+
+fn anchor_comments(src_lines: &[&str], comments: &[comments::Comment]) -> Anchored {
+    let mut next_code_line = vec![None; src_lines.len() + 1];
+    for line in (0..src_lines.len()).rev() {
+        let trimmed = src_lines[line].trim();
+        next_code_line[line] =
+            if !trimmed.is_empty() && !trimmed.starts_with("//") && !trimmed.starts_with("/*") {
+                Some(line)
+            } else {
+                next_code_line[line + 1]
+            };
+    }
+    let mut anchored: Anchored = BTreeMap::new();
+    for comment in comments {
+        let line = comment.line;
+        let trimmed_src = src_lines[line].trim();
+        let is_trailing = !trimmed_src.starts_with("//")
+            && !trimmed_src.starts_with("/*")
+            && !trimmed_src.starts_with("/**");
+        let anchor_line = if is_trailing {
+            line
+        } else {
+            next_code_line[line].unwrap_or(line)
+        };
+        anchored
+            .entry(anchor_line)
+            .or_default()
+            .push((is_trailing, comment.text.trim_end().to_string()));
+    }
+    anchored
 }
 
 fn remove_unused_imports(program: &mut Program) {
@@ -719,7 +732,14 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
     let fmt_lines: Vec<&str> = formatted.lines().collect();
 
     fn normalize(s: &str) -> String {
-        s.split_whitespace().collect::<Vec<_>>().join(" ")
+        let mut normalized = String::with_capacity(s.len());
+        for part in s.split_whitespace() {
+            if !normalized.is_empty() {
+                normalized.push(' ');
+            }
+            normalized.push_str(part);
+        }
+        normalized
     }
 
     let orig_code: Vec<(usize, String)> = orig_lines
@@ -753,14 +773,59 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
 
     let mut orig_to_fmt = vec![None; orig_lines.len()];
     let mut used_fmt: Vec<bool> = vec![false; fmt_lines.len()];
-
-    for (orig_idx, orig_norm) in &orig_code {
-        for (fmt_idx, fmt_norm) in &fmt_code {
-            if !used_fmt[*fmt_idx] && orig_norm == fmt_norm {
-                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
-                used_fmt[*fmt_idx] = true;
+    let mut fmt_by_normalized: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (fmt_idx, fmt_norm) in &fmt_code {
+        fmt_by_normalized
+            .entry(fmt_norm.clone())
+            .or_default()
+            .push_back(*fmt_idx);
+    }
+    let mut fmt_by_prefix: HashMap<(&str, &str), VecDeque<usize>> = HashMap::new();
+    let mut fmt_by_start: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (fmt_idx, fmt_norm) in &fmt_code {
+        let mut words = fmt_norm.split_whitespace();
+        if let Some(first) = words.next() {
+            fmt_by_prefix
+                .entry((first, words.next().unwrap_or_default()))
+                .or_default()
+                .push_back(*fmt_idx);
+        }
+        if fmt_norm.chars().count() >= 5 {
+            fmt_by_start
+                .entry(fmt_norm.as_str())
+                .or_default()
+                .push_back(*fmt_idx);
+        }
+    }
+    let mut fmt_by_pipeline: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (fmt_idx, fmt_norm) in &fmt_code {
+        if fmt_norm.starts_with("|>") {
+            continue;
+        }
+        let mut combined = fmt_norm.clone();
+        let mut next = *fmt_idx + 1;
+        while next < fmt_lines.len() {
+            let trimmed = fmt_lines[next].trim();
+            if !trimmed.starts_with("|>") {
                 break;
             }
+            combined.push(' ');
+            combined.push_str(&normalize(trimmed));
+            next += 1;
+        }
+        fmt_by_pipeline
+            .entry(combined)
+            .or_default()
+            .push_back(*fmt_idx);
+    }
+
+    for (orig_idx, orig_norm) in &orig_code {
+        if let Some(fmt_idx) = fmt_by_normalized
+            .get_mut(orig_norm)
+            .and_then(VecDeque::pop_front)
+        {
+            orig_to_fmt[*orig_idx] = Some(fmt_idx);
+            used_fmt[fmt_idx] = true;
         }
     }
 
@@ -768,26 +833,16 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         if orig_to_fmt[*orig_idx].is_some() || !orig_norm.contains("|>") {
             continue;
         }
-        for (fmt_idx, fmt_norm) in &fmt_code {
-            if used_fmt[*fmt_idx] {
+        let Some(candidates) = fmt_by_pipeline.get_mut(orig_norm) else {
+            continue;
+        };
+        while let Some(fmt_idx) = candidates.pop_front() {
+            if used_fmt[fmt_idx] {
                 continue;
             }
-            let mut combined = fmt_norm.clone();
-            let mut next = *fmt_idx + 1;
-            while next < fmt_lines.len() {
-                let trimmed = fmt_lines[next].trim();
-                if !trimmed.starts_with("|>") {
-                    break;
-                }
-                combined.push(' ');
-                combined.push_str(&normalize(trimmed));
-                next += 1;
-            }
-            if combined == *orig_norm {
-                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
-                used_fmt[*fmt_idx] = true;
-                break;
-            }
+            orig_to_fmt[*orig_idx] = Some(fmt_idx);
+            used_fmt[fmt_idx] = true;
+            break;
         }
     }
 
@@ -811,13 +866,35 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         if !has_pipe_segment {
             continue;
         }
-        for (fmt_idx, fmt_norm) in &fmt_code {
-            if used_fmt[*fmt_idx] {
+        let Some(candidates) = fmt_by_normalized.get_mut(&combined) else {
+            continue;
+        };
+        while let Some(fmt_idx) = candidates.pop_front() {
+            if used_fmt[fmt_idx] {
                 continue;
             }
-            if combined == *fmt_norm {
-                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
-                used_fmt[*fmt_idx] = true;
+            orig_to_fmt[*orig_idx] = Some(fmt_idx);
+            used_fmt[fmt_idx] = true;
+            break;
+        }
+    }
+
+    for (orig_idx, orig_norm) in &orig_code {
+        if orig_to_fmt[*orig_idx].is_some() {
+            continue;
+        }
+        let mut words = orig_norm.split_whitespace();
+        let Some(first) = words.next() else {
+            continue;
+        };
+        let prefix = (first, words.next().unwrap_or_default());
+        if let Some(candidates) = fmt_by_prefix.get_mut(&prefix) {
+            while let Some(fmt_idx) = candidates.pop_front() {
+                if used_fmt[fmt_idx] {
+                    continue;
+                }
+                orig_to_fmt[*orig_idx] = Some(fmt_idx);
+                used_fmt[fmt_idx] = true;
                 break;
             }
         }
@@ -827,36 +904,31 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         if orig_to_fmt[*orig_idx].is_some() {
             continue;
         }
-        let orig_prefix: Vec<&str> = orig_norm.split_whitespace().take(2).collect();
-        if orig_prefix.is_empty() {
-            continue;
-        }
-        for (fmt_idx, fmt_norm) in &fmt_code {
-            if used_fmt[*fmt_idx] {
+        let mut best: Option<(usize, &str)> = None;
+        for (start, character) in orig_norm.char_indices() {
+            let end = start + character.len_utf8();
+            if end < 5 {
                 continue;
             }
-            let fmt_prefix: Vec<&str> = fmt_norm.split_whitespace().take(2).collect();
-            if orig_prefix == fmt_prefix {
-                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
-                used_fmt[*fmt_idx] = true;
-                break;
-            }
-        }
-    }
-
-    for (orig_idx, orig_norm) in &orig_code {
-        if orig_to_fmt[*orig_idx].is_some() {
-            continue;
-        }
-        for (fmt_idx, fmt_norm) in &fmt_code {
-            if used_fmt[*fmt_idx] {
+            let prefix = &orig_norm[..end];
+            let Some(candidates) = fmt_by_start.get_mut(prefix) else {
                 continue;
+            };
+            while candidates.front().is_some_and(|fmt_idx| used_fmt[*fmt_idx]) {
+                candidates.pop_front();
             }
-            if fmt_norm.len() >= 5 && orig_norm.starts_with(fmt_norm.as_str()) {
-                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
-                used_fmt[*fmt_idx] = true;
-                break;
+            if let Some(fmt_idx) = candidates.front().copied()
+                && best.is_none_or(|(best_idx, _)| fmt_idx < best_idx)
+            {
+                best = Some((fmt_idx, prefix));
             }
+        }
+        if let Some((fmt_idx, prefix)) = best {
+            if let Some(candidates) = fmt_by_start.get_mut(prefix) {
+                candidates.pop_front();
+            }
+            orig_to_fmt[*orig_idx] = Some(fmt_idx);
+            used_fmt[fmt_idx] = true;
         }
     }
 
@@ -1173,6 +1245,48 @@ mod utility_type_fmt_tests {
 
     fn fmt(source: &str) -> String {
         format_source(source, &Config::default())
+    }
+
+    #[test]
+    fn formatting_with_a_reused_program_matches_full_parsing() {
+        let source = "import { unused, used } from \"./values\";\n\
+                      const result:string=used; // keep this comment\n";
+        let mut parser = Parser::from_source(source).expect("source should lex");
+        let program = parser.parse_program().expect("source should parse");
+        let config = Config::default();
+        assert_eq!(
+            format_source_with_program(source, &config, &program),
+            format_source(source, &config)
+        );
+    }
+
+    #[test]
+    fn line_map_pairs_duplicate_lines_in_source_order() {
+        assert_eq!(
+            build_line_map(
+                "const value = 1;\nconst value = 1;",
+                "const value = 1;\nconst value = 1;"
+            ),
+            vec![Some(0), Some(1)]
+        );
+    }
+
+    #[test]
+    fn line_map_matches_pipeline_chains_in_either_layout() {
+        assert_eq!(
+            build_line_map(
+                "const result = value |> first |> second;",
+                "const result = value\n|> first\n|> second;"
+            ),
+            vec![Some(0)]
+        );
+        assert_eq!(
+            build_line_map(
+                "const result = value\n|> first\n|> second;",
+                "const result = value |> first |> second;"
+            ),
+            vec![Some(0), None, None]
+        );
     }
 
     #[test]
