@@ -228,6 +228,24 @@ pub fn http_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
+    match name {
+        "ArchiveError" => Some(archive_error_fields()),
+        "CompressError" => Some(compress_error_fields()),
+        "DbError" => Some(db_error_fields()),
+        "EncodingError" => Some(encoding_error_fields()),
+        "FsError" => Some(fs_error_fields()),
+        "HttpError" => Some(http_error_fields()),
+        "MemoryError" => Some(memory_error_fields()),
+        "NetError" => Some(net_error_fields()),
+        "OsError" => Some(os_error_fields()),
+        "ProcessError" => Some(process_error_fields()),
+        "StreamError" => Some(stream_error_fields()),
+        "TemporalError" => Some(temporal_error_fields()),
+        _ => None,
+    }
+}
+
 pub fn stream_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),

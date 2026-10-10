@@ -1367,11 +1367,6 @@ impl TypeChecker {
         error: Type,
     ) -> ValueType {
         self.check_onfail_handler(name, onfail, error.clone());
-        if matches!(&error, Type::Named(name) if name == "HttpError") {
-            self.interfaces
-                .entry("HttpError".to_string())
-                .or_insert_with(crate::builtin_interfaces::http_error_fields);
-        }
         if self.onfail_handler_always_exits(onfail) {
             return ValueType::Known(success);
         }
@@ -1455,6 +1450,11 @@ impl TypeChecker {
     }
 
     fn check_onfail_handler(&mut self, name: &str, onfail: &OnFail, error: Type) {
+        if let Type::Named(error_name) = &error {
+            if let Some(fields) = crate::builtin_interfaces::native_error_fields(error_name) {
+                self.interfaces.entry(error_name.clone()).or_insert(fields);
+            }
+        }
         self.onfail_bindings.push(InferredOnFailBinding {
             name: name.to_string(),
             ty: error.clone(),

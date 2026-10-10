@@ -1008,6 +1008,35 @@ fn resolves_native_http_router_import() {
 }
 
 #[test]
+fn infers_http_error_fields_inside_listen_onfail_without_import() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-onfail-error-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            const app: HttpRouter = createRouter();
+            const run = (): void => {
+                const server = app.listen(3000) onfail {
+                    printError(server.code);
+                    printError(server.message);
+                    return;
+                };
+            };
+        "#,
+    )
+    .unwrap();
+
+    load_program(&root.join("main.tyr"), None)
+        .expect("inferred HttpError fields should be available inside onfail");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn imported_http_handler_rejects_error_body_without_required_code() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-http-error-handler-context-test-{}",
