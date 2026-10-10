@@ -1421,7 +1421,7 @@ fn out_of_order_changes_do_not_replace_the_latest_document_snapshot() {
 fn rapid_changes_publish_only_the_latest_diagnostic_snapshot() {
     let workspace = temp_workspace();
     let source_path = workspace.path().join("src/main.tyr");
-    let initial = "const initialValue: i32 = 0;\n";
+    let initial = "const initialValue: i32 = 0;\nprint(initialValue);\n";
     fs::write(&source_path, initial).expect("write source");
 
     let mut lsp = LspProcess::start(workspace.path());
@@ -1445,14 +1445,21 @@ fn rapid_changes_publish_only_the_latest_diagnostic_snapshot() {
         );
     }
 
-    loop {
+    let mut latest_publications = Vec::new();
+    while latest_publications.len() < 2 {
         let message = lsp.receive();
-        if message["method"] == "textDocument/publishDiagnostics"
-            && message["params"]["uri"] == uri
-            && message["params"]["version"] == 24
+        if message["method"] == "textDocument/publishDiagnostics" && message["params"]["uri"] == uri
         {
-            assert_eq!(message["params"]["diagnostics"], json!([]));
-            break;
+            let version = message["params"]["version"]
+                .as_i64()
+                .expect("diagnostic publication includes a document version");
+            let diagnostics = message["params"]["diagnostics"].clone();
+            if version == 24 {
+                assert_eq!(diagnostics, json!([]));
+                latest_publications.push(diagnostics);
+            } else if !latest_publications.is_empty() {
+                panic!("received stale diagnostic version {version} after version 24");
+            }
         }
     }
 
