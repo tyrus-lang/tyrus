@@ -12,6 +12,7 @@ struct LspProcess {
     input: ChildStdin,
     output: Receiver<Value>,
     trace: Option<Receiver<String>>,
+    trace_buffer: Vec<String>,
     progress: Vec<Value>,
     deferred: Vec<Value>,
     next_id: u64,
@@ -78,6 +79,7 @@ impl LspProcess {
             input,
             output,
             trace,
+            trace_buffer: Vec::new(),
             progress: Vec::new(),
             deferred: Vec::new(),
             next_id: 1,
@@ -105,11 +107,31 @@ impl LspProcess {
         server
     }
 
-    fn drain_trace(&self) -> Vec<String> {
-        self.trace
-            .as_ref()
-            .map(|trace| trace.try_iter().collect())
-            .unwrap_or_default()
+    fn drain_trace(&mut self) -> Vec<String> {
+        let mut events = std::mem::take(&mut self.trace_buffer);
+        if let Some(trace) = self.trace.as_ref() {
+            events.extend(trace.try_iter());
+        }
+        events
+    }
+
+    fn wait_for_trace_event(&mut self, expected: &str) -> Vec<String> {
+        let Some(trace) = self.trace.as_ref() else {
+            panic!("trace output is not enabled");
+        };
+        while !self
+            .trace_buffer
+            .iter()
+            .any(|event| event.contains(expected))
+        {
+            match trace.recv_timeout(Duration::from_secs(5)) {
+                Ok(event) => self.trace_buffer.push(event),
+                Err(error) => {
+                    panic!("timed out waiting for trace event `{expected}`: {error}")
+                }
+            }
+        }
+        self.drain_trace()
     }
 
     fn notify(&mut self, method: &str, params: Value) {
@@ -1704,7 +1726,7 @@ fn code_action_protocol_returns_the_published_lint_edit() {
     lsp.open(&source_path, 1, source);
     let diagnostics =
         lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "prefer-const");
-    lsp.drain_trace();
+    let _ = lsp.wait_for_trace_event("stage=diagnostics_publication");
     let diagnostic = diagnostics
         .as_array()
         .unwrap()
@@ -1720,7 +1742,9 @@ fn code_action_protocol_returns_the_published_lint_edit() {
             "context": {"diagnostics": [diagnostic]},
         }),
     );
-    let trace = lsp.drain_trace().join("\n");
+    let trace = lsp
+        .wait_for_trace_event("quick_fix_coverage code=prefer-const")
+        .join("\n");
     assert!(
         trace.contains(
             "quick_fix_coverage code=prefer-const diagnostics=1 eligible=1 with_actions=1"
