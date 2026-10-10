@@ -1430,7 +1430,7 @@ fn rapid_changes_publish_only_the_latest_diagnostic_snapshot() {
 
     for version in 2..=24 {
         let text = if version == 24 {
-            "const latestValue: i32 = 42;\n"
+            "const latestValue: i32 = 42;\nprint(latestValue);\n"
         } else if version % 2 == 0 {
             "const staleValue: i32 = \"wrong type\";\n"
         } else {
