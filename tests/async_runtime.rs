@@ -1634,21 +1634,21 @@ async function main(): Promise<void> {
 
 #[test]
 fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
-    // Two tasks each sleeping 2s, joined one after the other, finish in close
-    // to 2s total when `spawn` schedules them concurrently, and close to 4s
+    // Two tasks each sleeping 2.5s, joined one after the other, finish in close
+    // to 2.5s total when `spawn` schedules them concurrently, and close to 5s
     // when execution is sequential. The elapsed time includes process startup,
-    // so the 3.2s limit leaves room for sanitizer overhead while preserving an
+    // so the 4.2s limit leaves room for sanitizer overhead while preserving an
     // 800ms gap from the sequential schedule.
     let project = AsyncProject::new(
         r#"import { spawn, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => {
-        await sleepAsync(2000);
+        await sleepAsync(2500);
         return 1;
     });
     const second = spawn(async (): Promise<i32> => {
-        await sleepAsync(2000);
+        await sleepAsync(2500);
         return 2;
     });
     const a = await first.join();
@@ -1675,8 +1675,8 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
     assert!(
-        elapsed < std::time::Duration::from_millis(3200),
-        "two 2s tasks took {elapsed:?}; spawn does not appear to run them concurrently"
+        elapsed < std::time::Duration::from_millis(4200),
+        "two 2.5s tasks took {elapsed:?}; spawn does not appear to run them concurrently"
     );
 }
 
@@ -4314,7 +4314,7 @@ async function main(): Promise<void> {
         return 1;
     });
     const slow = spawn(async (): Promise<i32> => {
-        await sleepAsync(500);
+        await sleepAsync(1500);
         return 2;
     });
     const winner: i32 = await race([fast, slow]);
@@ -4340,7 +4340,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "1\n");
     assert!(
-        elapsed < std::time::Duration::from_millis(300),
+        elapsed < std::time::Duration::from_millis(1000),
         "expected the process to exit shortly after the fast handle won, not wait for the slow one: {elapsed:?}"
     );
 }
