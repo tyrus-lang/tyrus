@@ -154,7 +154,7 @@ module.exports = grammar({
         optional(seq('as', field('alias', choice($.identifier, 'default')))),
       ),
 
-    decorated_declaration: $ => seq(repeat1($.decorator), $.declaration),
+    decorated_declaration: $ => seq(repeat1($.decorator), optional('export'), $.declaration),
 
     declaration: $ =>
       choice(
@@ -423,7 +423,7 @@ module.exports = grammar({
 
     block: $ => seq('{', repeat($._statement), '}'),
 
-    expression_statement: $ => seq($._expression, optional(';')),
+    expression_statement: $ => seq($._expression, optional($.onfail_clause), optional(';')),
 
     // ── Types ───────────────────────────────────────────────────────────────
     type_parameters: $ => seq('<', commaSep($.type_parameter), '>'),
@@ -810,6 +810,11 @@ module.exports = grammar({
     string: _ =>
       token(
         choice(
+          seq(
+            '"""',
+            repeat(choice(/[^"\\]/, /\\./, seq('"', /[^"\\]/), seq('""', /[^"\\]/))),
+            '"""',
+          ),
           seq('"', repeat(choice(/[^"\\]/, /\\./)), '"'),
           seq("'", repeat(choice(/[^'\\]/, /\\./)), "'"),
         ),
