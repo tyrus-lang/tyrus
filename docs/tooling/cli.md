@@ -97,6 +97,11 @@ Create seed programs manually as `.tyr` files under `db/seeds/`. Seed history is
 | `tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]` | Formats source files. |
 | `tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]` | Reports lint diagnostics. |
 | `tyrus lsp` | Starts the Language Server over stdio. |
+| `tyrus mcp install` | Downloads Tyrus documentation and automatically configures detected MCP clients. |
+| `tyrus mcp update` | Refreshes the MCP documentation cache and managed client entries. |
+| `tyrus mcp status` | Shows MCP cache and client configuration status. |
+| `tyrus mcp uninstall` | Removes unchanged Tyrus MCP entries and the local documentation cache. |
+| `tyrus mcp serve` | Starts the MCP stdio server; configured clients run this command. |
 | `tyrus repl` | Starts the interactive REPL console. |
 
 ## Test suites

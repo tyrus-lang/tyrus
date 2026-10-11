@@ -85,7 +85,7 @@ unicode-segmentation = "1"
 percent-encoding = "2"
 httpdate = "1"
 sha2 = "0.11"
-tokio = { version = "1", features = ["fs", "io-std", "macros", "rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "process", "rt-multi-thread", "sync"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "any", "postgres", "mysql", "tls-rustls-aws-lc-rs"] }
 mongodb = { version = "3.9.1", default-features = false, features = ["dns-resolver", "rustls-tls-aws-lc", "compat-3-0-0"] }
 axum = { version = "0.8.9", features = ["ws"] }
@@ -122,6 +122,8 @@ getrandom = "0.4"
 aes-gcm = "0.11"
 futures-util = "0.3"
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "stream"] }
+rmcp = { version = "=3.5.1", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
+schemars = "1"
 rustls = "0.23"
 # Local HTTPS for development: the certificate authority and the `localhost`
 # certificate `"development": { "https": true }` serves with. The same crypto
@@ -151,6 +153,8 @@ mongodb.workspace = true
 tokio.workspace = true
 age.workspace = true
 directories.workspace = true
+jiff.workspace = true
+reqwest.workspace = true
 figlet-rs.workspace = true
 inquire.workspace = true
 crossterm = "0.29"
@@ -161,9 +165,13 @@ libc.workspace = true
 reedline = "0.50"
 nu-ansi-term = "0.50"
 serde_json.workspace = true
+serde.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
 sha2.workspace = true
 tempfile = "3"
 zeroize.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 rexpect = "0.7"

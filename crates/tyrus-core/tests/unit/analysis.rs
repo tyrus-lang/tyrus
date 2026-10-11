@@ -2,6 +2,27 @@ use super::*;
 use crate::span::Span;
 
 #[test]
+fn standalone_analysis_matches_compiler_diagnostics_without_project_context() {
+    let source = "const answer: string = 42;\n";
+    let compiler = analyze(source);
+    let standalone = analyze_standalone_source(source);
+    let diagnostics = |analysis: &DocumentAnalysis| {
+        analysis
+            .diagnostics
+            .iter()
+            .map(|diagnostic| {
+                (
+                    diagnostic.code.clone(),
+                    diagnostic.message.clone(),
+                    diagnostic.range.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(diagnostics(&standalone), diagnostics(&compiler));
+}
+
+#[test]
 fn onfail_binding_uses_the_error_type_only_inside_its_handler() {
     let source = "function load(ok: boolean): Result<i32, string> { if (ok) { return Ok(1); } return Err(\"failed\"); }\nfunction render(): Result<void, string> { const result = load(false) onfail { console.error(result); }; console.log(result); return Ok(); }\n";
     let analysis = analyze(source);

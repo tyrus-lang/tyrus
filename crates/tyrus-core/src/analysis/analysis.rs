@@ -493,6 +493,90 @@ pub fn analyze(source: &str) -> DocumentAnalysis {
     analyze_with_context(source, AnalyzeContext::default())
 }
 
+/// Analyzes a standalone source document with declarations for its imported native exports.
+/// Project-relative imports are intentionally not resolved by this entry point.
+pub fn analyze_standalone_source(source: &str) -> DocumentAnalysis {
+    analyze_standalone_source_cancellable(
+        source,
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    )
+    .expect("analysis without a cancellation signal cannot be cancelled")
+}
+
+pub fn analyze_standalone_source_cancellable(
+    source: &str,
+    cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<DocumentAnalysis, AnalysisCancelled> {
+    let (_, program) =
+        match parse_for_analysis_cancellable(source, std::sync::Arc::clone(&cancellation)) {
+            Ok(parsed) => parsed,
+            Err(ParseForAnalysis::Cancelled) => return Err(AnalysisCancelled),
+            Err(_) => {
+                return analyze_with_context_cancellable(
+                    source,
+                    AnalyzeContext::default(),
+                    cancellation,
+                );
+            }
+        };
+    let mut import_types = HashMap::default();
+    let mut import_interfaces = HashMap::default();
+    let mut import_behaviors = HashMap::default();
+    let mut import_type_aliases = HashMap::default();
+    let mut import_enums = HashMap::default();
+    let mut import_throws = HashMap::default();
+    let mut import_db_models = HashMap::default();
+    for import in &program.imports {
+        if !import.source.starts_with("tyrus:") {
+            continue;
+        }
+        for specifier in &import.specifiers {
+            if specifier.kind == crate::ast::ImportKind::Namespace {
+                continue;
+            }
+            let Some(info) = crate::module_loader::native_export_analysis_info(
+                &import.source,
+                &specifier.imported,
+            ) else {
+                continue;
+            };
+            import_types.insert(specifier.local.clone(), info.ty);
+            if let Some(fields) = info.interface_fields {
+                import_interfaces.insert(specifier.local.clone(), fields);
+            }
+            if let Some(behavior) = info.behavior_info {
+                import_behaviors.insert(specifier.local.clone(), behavior);
+            }
+            if let Some(alias) = info.type_alias_ty {
+                import_type_aliases.insert(specifier.local.clone(), alias);
+            }
+            if let Some(enum_info) = info.enum_info {
+                import_enums.insert(specifier.local.clone(), enum_info);
+            }
+            if !info.throws.is_empty() {
+                import_throws.insert(specifier.local.clone(), info.throws);
+            }
+            if let Some(db_model) = info.db_model {
+                import_db_models.insert(specifier.local.clone(), db_model);
+            }
+        }
+    }
+    analyze_with_context_cancellable(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_interfaces: Some(&import_interfaces),
+            import_behaviors: Some(&import_behaviors),
+            import_type_aliases: Some(&import_type_aliases),
+            import_enums: Some(&import_enums),
+            import_throws: Some(&import_throws),
+            import_db_models: Some(&import_db_models),
+            ..AnalyzeContext::default()
+        },
+        cancellation,
+    )
+}
+
 pub fn analyze_with_imports(
     source: &str,
     import_types: &HashMap<String, Type>,

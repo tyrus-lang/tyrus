@@ -10,6 +10,8 @@ use tyrus_core::{diagnostics, env as tyrus_env, module_loader, project};
 #[path = "compile/compile.rs"]
 mod compile;
 mod db;
+#[path = "mcp/mcp.rs"]
+mod mcp;
 #[path = "repl/repl.rs"]
 mod repl;
 #[path = "repl_transform/repl_transform.rs"]
@@ -38,6 +40,11 @@ Usage:
   tyrus db migrate apply          Apply pending SQLite migrations atomically
   tyrus db seed status [name]     Show applied and pending Tyrus seeds
   tyrus db apply <name.tyr>       Run one Tyrus seed from db/seeds/
+  tyrus mcp install               Configure MCP clients and download Tyrus documentation
+  tyrus mcp update                Refresh MCP documentation and client configuration
+  tyrus mcp status                Show MCP cache and configured clients
+  tyrus mcp uninstall             Remove Tyrus MCP configuration and cache
+  tyrus mcp serve                 Run the MCP server over stdio (started by clients)
   tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
                [--pgo-generate | --pgo-use]
                             Compile the project in the current directory
@@ -143,6 +150,7 @@ fn main() {
             let dir = env::current_dir().unwrap();
             db::run(&dir, &args[2..]);
         }
+        Some("mcp") => mcp::run(&args[2..]),
         Some("info") => {
             let dir = env::current_dir().unwrap();
             cmd_info(&dir);

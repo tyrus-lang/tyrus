@@ -635,9 +635,15 @@ tyrus fmt [--check] # format source files (use --check to verify without writing
 tyrus explain <error-code>
                    # explain a public compiler diagnostic, such as E0308
 tyrus lsp           # start the Language Server over stdio (used by editors)
+tyrus mcp install   # download Tyrus docs and automatically configure detected MCP clients
+tyrus mcp update    # refresh the MCP documentation cache and managed client entries
+tyrus mcp status    # show MCP cache and client configuration status
+tyrus mcp uninstall # remove unchanged Tyrus MCP entries and the local documentation cache
 tyrus --version     # print compiler version
 tyrus --help        # print usage
 ```
+
+After `tyrus mcp install`, restart detected clients and ask your AI assistant about Tyrus. The client starts `tyrus mcp serve` in the background; see the [MCP setup guide](docs/tooling/mcp.md) for supported clients, tools, and manual configuration.
 
 ### Database schema commands
 

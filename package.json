@@ -7,7 +7,7 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "docs:dev": "vitepress dev docs --host",
-    "docs:build": "vitepress build docs",
+    "docs:build": "vitepress build docs && node docs/scripts/postbuild.js",
     "docs:build:versions": "node scripts/build-docs.mjs",
     "docs:preview": "vitepress preview docs",
     "docs:check": "node docs/scripts/sync-check.js",

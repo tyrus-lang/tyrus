@@ -18,8 +18,9 @@ use tyrus_core::collections::HashMap;
 use logos::Logos;
 
 use tyrus_core::analysis::{
-    AnalysisDiagnostic, AnalyzeContext, AstNodeKind, DiagnosticSeverity, SymbolKind, analyze,
-    analyze_with_context, analyze_with_imports, collect_reachable_interfaces, render_diagnostic,
+    AnalysisDiagnostic, AnalyzeContext, AstNodeKind, DiagnosticSeverity, DocumentAnalysis,
+    SymbolKind, analyze, analyze_standalone_source, analyze_with_context, analyze_with_imports,
+    collect_reachable_interfaces, render_diagnostic,
 };
 use tyrus_core::ast::*;
 use tyrus_core::borrow_checker::BorrowChecker;

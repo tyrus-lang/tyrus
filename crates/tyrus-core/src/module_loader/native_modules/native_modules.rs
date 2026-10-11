@@ -851,6 +851,31 @@ pub fn native_export_info(
     })
 }
 
+#[derive(Debug, Clone)]
+pub struct NativeImportAnalysisInfo {
+    pub ty: Type,
+    pub interface_fields: Option<Vec<Field>>,
+    pub behavior_info: Option<BehaviorInterfaceInfo>,
+    pub type_alias_ty: Option<Type>,
+    pub enum_info: Option<ResolvedEnum>,
+    pub throws: Vec<Type>,
+    pub db_model: Option<crate::ast::DbModelMetadata>,
+}
+
+pub fn native_export_analysis_info(source: &str, name: &str) -> Option<NativeImportAnalysisInfo> {
+    native_builtins(source).and_then(|builtins| {
+        builtins.get(name).map(|info| NativeImportAnalysisInfo {
+            ty: info.ty.clone(),
+            interface_fields: info.interface_fields.clone(),
+            behavior_info: info.behavior_info.clone(),
+            type_alias_ty: info.type_alias_ty.clone(),
+            enum_info: info.enum_info.clone(),
+            throws: info.throws.clone(),
+            db_model: info.db_model.clone(),
+        })
+    })
+}
+
 pub fn native_export_target(source: &str, name: &str) -> Option<String> {
     native_builtins(source).and_then(|builtins| builtins.get(name).map(|info| info.target.clone()))
 }

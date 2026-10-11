@@ -18,8 +18,8 @@ mod native_modules;
 use http_handler_context::HandlerContext;
 pub(crate) use native_modules::*;
 pub use native_modules::{
-    native_export_behavior, native_export_enum, native_export_info, native_export_names,
-    native_export_target, native_interface_module, native_module_exporting,
+    native_export_analysis_info, native_export_behavior, native_export_enum, native_export_info,
+    native_export_names, native_export_target, native_interface_module, native_module_exporting,
     native_target_return_type,
 };
 
