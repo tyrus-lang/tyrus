@@ -2,6 +2,7 @@ use super::abi::{CpuUsage, MemoryUsage, ProcessErrorTaken, TyrusArray, TyrusStri
 use super::strings::alloc_string;
 use crate::stream::{self, TyrusReadableStream, TyrusWritableStream};
 use std::ffi::CStr;
+use std::mem::ManuallyDrop;
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -20,6 +21,31 @@ pub struct TyrusChildProcess {
     kill_requests: mpsc::UnboundedSender<ProcessKillRequest>,
     exit: watch::Receiver<Option<Result<i32, ()>>>,
 }
+
+#[repr(C)]
+struct ProcessErrorFfi {
+    code: TyrusString,
+    message: TyrusString,
+}
+
+#[repr(C)]
+union ProcessExecPayload {
+    child: ManuallyDrop<*const TyrusChildProcess>,
+    error: ManuallyDrop<ProcessErrorFfi>,
+    _words: [u64; 4],
+}
+
+#[repr(C)]
+pub struct ProcessExecResultFfi {
+    tag: u8,
+    payload: ProcessExecPayload,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ProcessErrorFfi>() == 32);
+    assert!(std::mem::size_of::<ProcessExecResultFfi>() == 40);
+    assert!(std::mem::offset_of!(ProcessExecResultFfi, payload) == 8);
+};
 
 struct ProcessKillRequest {
     response: oneshot::Sender<Result<(), ()>>,
@@ -299,6 +325,50 @@ pub unsafe extern "C" fn tyrus_process_exec(
         kill_requests,
         exit,
     }))
+}
+
+/// Writes `Result<ChildProcess, ProcessError>` into compiler-owned storage.
+/// Recoverable spawn failures are values, so this API never rejects or throws.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_process_exec_result(
+    command: TyrusString,
+    args: *const TyrusStringArray,
+    out: *mut ProcessExecResultFfi,
+) {
+    if out.is_null() {
+        return;
+    }
+    let child = unsafe { tyrus_process_exec(command, args) };
+    let result = if !child.is_null() {
+        ProcessExecResultFfi {
+            tag: 0,
+            payload: ProcessExecPayload {
+                child: ManuallyDrop::new(child),
+            },
+        }
+    } else {
+        let mut error = ProcessErrorTaken {
+            code: TyrusString::null(),
+            message: TyrusString::null(),
+        };
+        unsafe { tyrus_process_take_error(&mut error) };
+        if error.code.is_null() {
+            error.code = TyrusString::literal("ERR_PROCESS_UNKNOWN");
+        }
+        if error.message.is_null() {
+            error.message = TyrusString::literal("process execution failed");
+        }
+        ProcessExecResultFfi {
+            tag: 1,
+            payload: ProcessExecPayload {
+                error: ManuallyDrop::new(ProcessErrorFfi {
+                    code: error.code,
+                    message: error.message,
+                }),
+            },
+        }
+    };
+    unsafe { std::ptr::write(out, result) };
 }
 
 #[unsafe(no_mangle)]
@@ -731,6 +801,51 @@ mod tests {
         unsafe { tyrus_process_take_error(&mut error) };
         assert_eq!(unsafe { error.code.as_str() }, "ERR_PROCESS_SPAWN_FAILED");
         assert_eq!(unsafe { error.message.as_str() }, "failed to start process");
+    }
+
+    #[test]
+    fn exec_result_returns_a_typed_error_for_an_unknown_command() {
+        let command = unsafe { TyrusString::lend("tyrus-command-that-does-not-exist") }
+            .expect("static command is valid");
+        let mut result = std::mem::MaybeUninit::<ProcessExecResultFfi>::uninit();
+        unsafe {
+            tyrus_process_exec_result(
+                command,
+                &TyrusStringArray {
+                    data: std::ptr::null(),
+                    length: 0,
+                    capacity: 0,
+                },
+                result.as_mut_ptr(),
+            );
+        }
+        let result = unsafe { result.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe { ManuallyDrop::into_inner(result.payload.error) };
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_PROCESS_SPAWN_FAILED");
+        assert_eq!(unsafe { error.message.as_str() }, "failed to start process");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_result_returns_a_child_in_the_ok_variant() {
+        let command = unsafe { TyrusString::lend("sh") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("-c") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("exit 0") }.expect("static argument is valid"),
+        ];
+        let args = TyrusStringArray {
+            data: arguments.as_ptr(),
+            length: arguments.len(),
+            capacity: arguments.len(),
+        };
+        let mut result = std::mem::MaybeUninit::<ProcessExecResultFfi>::uninit();
+        unsafe { tyrus_process_exec_result(command, &args, result.as_mut_ptr()) };
+        let result = unsafe { result.assume_init() };
+        assert_eq!(result.tag, 0);
+        let child = unsafe { ManuallyDrop::into_inner(result.payload.child) };
+        assert!(!child.is_null());
+        unsafe { tyrus_child_process_free(child) };
     }
 
     #[cfg(unix)]

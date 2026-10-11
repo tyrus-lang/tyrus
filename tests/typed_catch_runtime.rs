@@ -1057,10 +1057,9 @@ const main = (): void => {
 }
 
 #[test]
-fn every_native_module_error_is_an_error_that_is_can_name() {
-    // One synchronous failure per module, each caught by `catch (error)`: the
-    // tag tells `is` which module error arrived, and the code keeps the
-    // module's prefix.
+fn every_native_module_error_has_a_typed_recoverable_contract() {
+    // Each module failure preserves its error type and stable module code,
+    // whether the API exposes it through `throws` or a `Result` value.
     let project = CatchProject::new(
         r#"import { AlgorithmError, bellmanFord } from "tyrus:algorithm";
 import { EncodingError, utf8 } from "tyrus:encoding";
@@ -1098,10 +1097,9 @@ function checkAlgorithm(): void {
 }
 
 function checkProcess(): void {
-    try {
-        exec("tyrus-program-that-does-not-exist");
-    } catch (error) {
-        console.log("process", error is ProcessError, error.code.startsWith("ERR_PROCESS_"));
+    match exec("tyrus-program-that-does-not-exist") {
+        Ok(_child) => console.log("process", false, false),
+        Err(error) => console.log("process", error is ProcessError, error.code.startsWith("ERR_PROCESS_")),
     }
 }
 

@@ -39,6 +39,15 @@ pub unsafe extern "C" fn tyrus_process_exec(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_process_exec_result(
+    _command: TyrusString,
+    _args: *const TyrusStringArray,
+    _out: *mut c_void,
+) {
+    unsafe { process_unavailable() }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_take_error(out: *mut ProcessErrorTaken) {
     if !out.is_null() {
         unsafe {

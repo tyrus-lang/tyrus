@@ -17,7 +17,7 @@ description: Start external programs and transport their standard streams progre
 
 | Item | Signature | Purpose |
 | --- | --- | --- |
-| [`exec`](./exec.md) | `(command: string, args?: string[]) => ChildProcess throws ProcessError` | Starts a program without a shell. |
+| [`exec`](./exec.md) | `(command: string, args?: string[]) => Result<ChildProcess, ProcessError>` | Starts a program without a shell. |
 | [`ChildProcess`](./child-process.md) | `pid`, `stdin`, `stdout`, `stderr`, `wait()`, `kill()` | Controls a child and its standard streams. |
 | [`ProcessError`](./errors.md) | `code: string, message: string` | Describes a recoverable process failure. |
 
@@ -35,7 +35,7 @@ Each descriptor uses a 256 KiB bounded buffer and produces chunks of at most 64 
 
 ## Errors
 
-`ProcessError` has stable `code` and readable `message` fields. It reports recoverable start-time failures such as an invalid command, unavailable pipe, or failed process creation. Output on `stderr`, partial output, and a non-zero exit code are not `ProcessError` values.
+`ProcessError` has stable `code` and readable `message` fields. `exec` returns it in `Err` for recoverable start-time failures such as an invalid command, unavailable pipe, or failed process creation. Output on `stderr`, partial output, and a non-zero exit code are not `ProcessError` values.
 
 ::: warning Playground availability
 `tyrus:process` requires operating-system process access and is not available in sandboxed builds.

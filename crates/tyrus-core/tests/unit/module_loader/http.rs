@@ -288,13 +288,13 @@ fn resolves_public_process_imports_and_child_streams() {
         r#"
             import { ChildProcess, exec, ProcessError } from "tyrus:process";
             import { ReadableStream, WritableStream } from "tyrus:stream";
-            async function run(): Promise<i32> throws ProcessError {
-                const child: ChildProcess = exec("tool", ["--version"]);
+            async function run(): Promise<Result<i32, ProcessError>> {
+                const child: ChildProcess = exec("tool", ["--version"])?;
                 const stdin: WritableStream<u8[]> = child.stdin;
                 const stdout: ReadableStream<u8[]> = child.stdout;
                 const stderr: ReadableStream<u8[]> = child.stderr;
                 await stdin.close();
-                return await child.wait();
+                return Ok(await child.wait());
             }
         "#,
     )

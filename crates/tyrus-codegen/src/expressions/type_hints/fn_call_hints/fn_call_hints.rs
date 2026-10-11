@@ -294,7 +294,10 @@ impl Codegen<'_> {
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseDecimal" => Some(Type::Optional(Box::new(Type::Decimal))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
-                        "__tyrus_process_exec" => Some(Type::Named("ChildProcess".to_string())),
+                        "__tyrus_process_exec" => Some(Type::Result {
+                            success: Box::new(Type::Named("ChildProcess".to_string())),
+                            error: Box::new(Type::Named("ProcessError".to_string())),
+                        }),
                         "__tyrus_fs_readFileSync" => Some(Type::Str),
                         "__tyrus_fs_readdir" => {
                             Some(Type::Array(Box::new(Type::Named("DirEntry".to_string()))))

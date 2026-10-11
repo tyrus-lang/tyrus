@@ -1,8 +1,10 @@
 ```tyrus
-async function run(): Promise<i32> throws ProcessError {
-    const child: ChildProcess = exec("tool", ["--version"]);
+import { ChildProcess, ProcessError, exec } from "tyrus:process";
+
+async function run(): Promise<Result<i32, ProcessError>> {
+    const child: ChildProcess = exec("tool", ["--version"])?;
     await child.stdin.close();
-    return await child.wait();
+    return Ok(await child.wait());
 }
 ```
 

@@ -9147,20 +9147,20 @@ fn emits_stream_adapters_and_methods_through_import_aliases() {
 }
 
 #[test]
-fn emits_child_process_streams_and_lifecycle_through_the_native_abi() {
+fn emits_child_process_result_and_lifecycle_through_the_native_abi() {
     let ir = compile_module_to_ir(
         r#"
         import { ChildProcess, exec, ProcessError } from "tyrus:process";
         import { ReadableStream, WritableStream } from "tyrus:stream";
 
-        async function run(): Promise<i32> throws ProcessError {
-            const child: ChildProcess = exec("tool", ["--version"]);
+        async function run(): Promise<Result<i32, ProcessError>> {
+            const child: ChildProcess = exec("tool", ["--version"])?;
             const input: WritableStream<u8[]> = child.stdin;
             const output: ReadableStream<u8[]> = child.stdout;
             const errors: ReadableStream<u8[]> = child.stderr;
             await input.close();
             const code: i32 = await child.wait();
-            return code;
+            return Ok(code);
         }
 
         function main(): void {}
@@ -9168,8 +9168,7 @@ fn emits_child_process_streams_and_lifecycle_through_the_native_abi() {
         "process_exec_streams",
     );
     for symbol in [
-        "tyrus_process_exec",
-        "tyrus_process_take_error",
+        "tyrus_process_exec_result",
         "tyrus_child_process_stdin",
         "tyrus_child_process_stdout",
         "tyrus_child_process_stderr",
@@ -9178,7 +9177,7 @@ fn emits_child_process_streams_and_lifecycle_through_the_native_abi() {
         assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
     }
     assert!(
-        ir.contains("declare ptr @tyrus_process_exec({ ptr, i64 }, ptr)"),
+        ir.contains("declare void @tyrus_process_exec_result({ ptr, i64 }, ptr, ptr)"),
         "process arguments must cross the native ABI by pointer:\n{ir}"
     );
 }

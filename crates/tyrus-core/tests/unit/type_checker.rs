@@ -2876,18 +2876,22 @@ function birthday(): void {
 }
 
 #[test]
-fn exec_accepts_a_call_without_its_optional_argument_list() {
+fn process_exec_accepts_a_call_without_its_optional_argument_list_as_result() {
     let source = r#"
+        import { ChildProcess, ProcessError, exec } from "tyrus:process";
         const main = (): void => {
-            const child: ChildProcess = __tyrus_process_exec("cat");
-            console.log(child.pid);
+            const result: Result<ChildProcess, ProcessError> = exec("cat");
+            match result {
+                Ok(child) => console.log(child.pid),
+                Err(error) => console.error(error.code),
+            }
         };
     "#;
-    let arity: Vec<_> = diagnostics(source)
-        .into_iter()
-        .filter(|diagnostic| diagnostic.code == "E0061")
-        .collect();
-    assert!(arity.is_empty(), "unexpected arity diagnostic: {arity:#?}");
+    let errors = diagnostics(source);
+    assert!(
+        errors.is_empty(),
+        "unexpected process result diagnostic: {errors:#?}"
+    );
 }
 
 #[test]

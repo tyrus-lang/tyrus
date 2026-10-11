@@ -7,7 +7,7 @@ description: Inicia un programa externo sin invocar un shell.
 
 `exec` inicia un programa externo y conecta sus descriptores estándar a streams de bytes limitados.
 
-<SignatureBlock>exec(command: string, args?: string[]): ChildProcess throws ProcessError</SignatureBlock>
+<SignatureBlock>exec(command: string, args?: string[]): Result&lt;ChildProcess, ProcessError&gt;</SignatureBlock>
 
 ## Parámetros
 
@@ -20,4 +20,4 @@ description: Inicia un programa externo sin invocar un shell.
 
 <!-- @include: ../../../.fragments/modules/process/exec.md -->
 
-Cada argumento se pasa directamente al programa. `exec` no interpreta comillas, redirecciones ni pipelines de shell. Un fallo al iniciar lanza `ProcessError`.
+Cada argumento se pasa directamente al programa. `exec` no interpreta comillas, redirecciones ni pipelines de shell. Un fallo al iniciar devuelve `Err(ProcessError)`.

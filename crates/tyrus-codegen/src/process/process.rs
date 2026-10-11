@@ -1,5 +1,4 @@
 use crate::Codegen;
-use crate::statements::ThrownValue;
 use inkwell::values::BasicValueEnum;
 use tyrus_core::ast::{Expr, ExprKind, Type};
 
@@ -195,29 +194,32 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(arguments_slot, arguments)
             .map_err(|error| error.to_string())?;
-        let exec = self.declare_libc_fn(
-            "tyrus_process_exec",
-            &[self.string_abi_type(), pointer.into()],
-            Some(pointer.into()),
-        );
-        let child = self
+        let result_type = Type::Result {
+            success: Box::new(Type::Named("ChildProcess".to_string())),
+            error: Box::new(Type::Named("ProcessError".to_string())),
+        };
+        let result_llvm_type = self.llvm_type(&result_type);
+        let result_slot = self
             .builder
+            .build_alloca(result_llvm_type, "process.exec.result")
+            .map_err(|error| error.to_string())?;
+        let exec = self.declare_libc_fn(
+            "tyrus_process_exec_result",
+            &[self.string_abi_type(), pointer.into(), pointer.into()],
+            None,
+        );
+        self.builder
             .build_call(
                 exec,
-                &[command.into(), arguments_slot.into()],
-                "process.exec",
+                &[command.into(), arguments_slot.into(), result_slot.into()],
+                "",
             )
-            .map_err(|error| error.to_string())?
-            .try_as_basic_value()
-            .basic()
-            .ok_or_else(|| "internal: process exec did not return a child handle".to_string())?;
-        self.guard_process_runtime_error()?;
-        let child_type = Type::Named("ChildProcess".to_string());
-        self.record_owned_native_result(child, child_type);
-        Ok(child)
-    }
-
-    fn guard_process_runtime_error(&mut self) -> Result<(), String> {
-        self.guard_module_runtime_error("process", "ProcessError", ThrownValue::Other, true)
+            .map_err(|error| error.to_string())?;
+        let result = self
+            .builder
+            .build_load(result_llvm_type, result_slot, "process.exec.value")
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
     }
 }

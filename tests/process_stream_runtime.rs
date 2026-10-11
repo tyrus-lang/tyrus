@@ -51,19 +51,19 @@ fn process_streams_reach_the_generated_native_program() {
 import { ReadableStream, WritableStream } from "tyrus:stream";
 
 async function main(): Promise<void> {
-    try {
-        const child: ChildProcess = exec("sh", ["-c", "printf stream; exit 3"]);
-        const input: WritableStream<u8[]> = child.stdin;
-        const output: ReadableStream<u8[]> = child.stdout;
-        await input.close();
-        const chunk: u8[]? = await output.read();
-        console.log("length", chunk?.length ?? 0);
-        console.log("assert:", 6);
-        const code: i32 = await child.wait();
-        console.log("exit", code);
-        console.log("assert:", 3);
-    } catch (error: ProcessError) {
-        console.error(error.code);
+    match exec("sh", ["-c", "printf stream; exit 3"]) {
+        Ok(child) => {
+            const input: WritableStream<u8[]> = child.stdin;
+            const output: ReadableStream<u8[]> = child.stdout;
+            await input.close();
+            const chunk: u8[]? = await output.read();
+            console.log("length", chunk?.length ?? 0);
+            console.log("assert:", 6);
+            const code: i32 = await child.wait();
+            console.log("exit", code);
+            console.log("assert:", 3);
+        },
+        Err(error) => console.error(error.code),
     }
 }
 "#,
@@ -144,14 +144,14 @@ async function ignore(child: ChildProcess): Promise<void> {
 }
 
 async function main(): Promise<void> {
-    try {
-        const child: ChildProcess = exec("sh", ["-c", "exit 4"]);
-        await inspect(child);
-        await ignore(child);
-        const code: i32 = await child.wait();
-        console.log("exit", code);
-    } catch (error: ProcessError) {
-        console.log("error", error.code);
+    match exec("sh", ["-c", "exit 4"]) {
+        Ok(child) => {
+            await inspect(child);
+            await ignore(child);
+            const code: i32 = await child.wait();
+            console.log("exit", code);
+        },
+        Err(error) => console.log("error", error.code),
     }
 }
 "#,
@@ -251,11 +251,9 @@ async function relayChild(child: ChildProcess): Promise<void> {
 }
 
 async function main(): Promise<void> {
-    try {
-        const child: ChildProcess = exec("cat");
-        await relayChild(child);
-    } catch (error: ProcessError) {
-        console.log("process", error.code);
+    match exec("cat") {
+        Ok(child) => await relayChild(child),
+        Err(error) => console.log("process", error.code),
     }
 }
 "#,
@@ -287,10 +285,8 @@ async function main(): Promise<void> {
     let _ = fs::remove_dir_all(root);
 }
 
-/// A recoverable native error that leaves an `async` function rejects its
-/// Promise with the error's `code` as well as its `message`. The rejection used
-/// to carry only the message, so the awaiting caller's `catch` could not bind a
-/// `ProcessError` from it and the error surfaced as uncaught.
+/// A recoverable process error stays in the `Result` returned by an async
+/// function, so awaiting the function does not reject its promise.
 #[test]
 fn a_process_error_keeps_its_code_across_an_async_boundary() {
     let suffix = format!(
@@ -325,17 +321,15 @@ fn a_process_error_keeps_its_code_across_an_async_boundary() {
         root.join("src/main.tyr"),
         r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
 
-async function start(): Promise<u32> throws ProcessError {
-    const child: ChildProcess = exec("tyrus-command-that-does-not-exist-anywhere");
-    return child.pid;
+async function start(): Promise<Result<u32, ProcessError>> {
+    const child: ChildProcess = exec("tyrus-command-that-does-not-exist-anywhere")?;
+    return Ok(child.pid);
 }
 
 async function main(): Promise<void> {
-    try {
-        const pid: u32 = await start();
-        console.log("unreachable", pid);
-    } catch (error: ProcessError) {
-        console.log("caught", error.code.startsWith("ERR_PROCESS_"));
+    match await start() {
+        Ok(pid) => console.log("unreachable", pid),
+        Err(error) => console.log("caught", error.code.startsWith("ERR_PROCESS_")),
     }
 }
 "#,
@@ -411,29 +405,30 @@ function openDescriptors(): usize throws FsError {
     return entries.length;
 }
 
-async function runOnce(): Promise<void> throws ProcessError {
-    const child: ChildProcess = exec("true");
+async function runOnce(): Promise<Result<void, ProcessError>> {
+    const child: ChildProcess = exec("true")?;
     const code: i32 = await child.wait();
     if (code !== 0) {
         console.log("exit", code);
     }
+    return Ok();
 }
 
-async function runMany(count: i32): Promise<void> throws ProcessError {
+async function runMany(count: i32): Promise<Result<void, ProcessError>> {
     let round: i32 = 0;
     while (round < count) {
-        await runOnce();
+        await runOnce()?;
         round = round + 1;
     }
+    return Ok();
 }
 
 async function main(): Promise<void> {
     // One child first, so whatever the runtime opens once for the first child
     // (its worker threads, its signal pipe) is already counted in `before`.
-    try {
-        await runMany(1);
-    } catch (error: ProcessError) {
-        console.error(error.code);
+    match await runMany(1) {
+        Ok() => {},
+        Err(error) => console.error(error.code),
     }
     let before: usize = 0;
     try {
@@ -441,10 +436,9 @@ async function main(): Promise<void> {
     } catch (error: FsError) {
         console.error(error.code);
     }
-    try {
-        await runMany(40);
-    } catch (error: ProcessError) {
-        console.error(error.code);
+    match await runMany(40) {
+        Ok() => {},
+        Err(error) => console.error(error.code),
     }
     try {
         const after: usize = openDescriptors();

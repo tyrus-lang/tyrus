@@ -10,6 +10,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         || module == "tyrus:encoding"
         || module == "tyrus:math"
         || module == "tyrus:net"
+        || module == "tyrus:process"
         || module == "tyrus:test"
     {
         return tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
@@ -685,7 +686,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("interface StreamError { readonly code: string, readonly message: string }")
         }
         ("tyrus:process", "exec") => {
-            Some("(command: string, args?: string[]) => ChildProcess throws ProcessError")
+            Some("(command: string, args?: string[]) => Result<ChildProcess, ProcessError>")
         }
         ("tyrus:process", "ChildProcess") => Some("type ChildProcess"),
         ("tyrus:process", "ProcessError") => {
@@ -1674,8 +1675,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:stream", "StreamError") => Some(format!(
             "catch (error: {local}) {{ console.error(error.code); }}"
         )),
-        ("tyrus:process", "exec") => Some(format!("const child: ChildProcess = {local}(\"tool\", [\"--version\"]);")),
-        ("tyrus:process", "ChildProcess") => Some(format!("const child: {local} = exec(\"tool\");")),
+        ("tyrus:process", "exec") => Some(format!(
+            "const result: Result<ChildProcess, ProcessError> = {local}(\"tool\", [\"--version\"]);"
+        )),
+        ("tyrus:process", "ChildProcess") => Some(format!(
+            "const result: Result<{local}, ProcessError> = exec(\"tool\");"
+        )),
         ("tyrus:process", "ProcessError") => Some(format!("catch (error: {local}) {{ console.error(error.code); }}")),
         ("tyrus:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
         ("tyrus:http", "HttpRouter") => Some(format!("const app: {local} = createRouter();")),
@@ -2764,5 +2769,26 @@ mod tests {
                 "`{constant}` is missing from the completion index"
             );
         }
+    }
+
+    #[test]
+    fn process_exec_exposes_its_result_contract_to_the_editor() {
+        assert_eq!(
+            native_import_type("tyrus:process", "exec"),
+            Some(Type::Function {
+                params: vec![
+                    Type::Str,
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                ],
+                ret: Box::new(Type::Result {
+                    success: Box::new(Type::Named("ChildProcess".to_string())),
+                    error: Box::new(Type::Named("ProcessError".to_string())),
+                }),
+            })
+        );
+        assert_eq!(
+            native_import_detail("tyrus:process", "exec"),
+            Some("(command: string, args?: string[]) => Result<ChildProcess, ProcessError>")
+        );
     }
 }

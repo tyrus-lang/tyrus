@@ -9,7 +9,7 @@ description: Inspecione falhas recuperáveis de operações de processo.
 
 <SignatureBlock>interface ProcessError { readonly code: string; readonly message: string }</SignatureBlock>
 
-`ProcessError` é um `Error`: um `catch (error)` sem anotação o recebe, e `error is ProcessError` estreita o binding para ele, com todos os campos de `ProcessError`.
+`ProcessError` é um valor `Error` e pode ser lançado por funções definidas pelo usuário. A API nativa `exec` o retorna na variante `Err` de `Result<ChildProcess, ProcessError>`.
 
 ## Campos
 

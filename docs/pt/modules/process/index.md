@@ -17,7 +17,7 @@ description: Inicie programas externos e transporte seus streams padrão progres
 
 | Item | Assinatura | Finalidade |
 | --- | --- | --- |
-| [`exec`](./exec.md) | `(command: string, args?: string[]) => ChildProcess throws ProcessError` | Inicia um programa sem shell. |
+| [`exec`](./exec.md) | `(command: string, args?: string[]) => Result<ChildProcess, ProcessError>` | Inicia um programa sem shell. |
 | [`ChildProcess`](./child-process.md) | `pid`, `stdin`, `stdout`, `stderr`, `wait()`, `kill()` | Controla um filho e seus streams padrão. |
 | [`ProcessError`](./errors.md) | `code: string, message: string` | Descreve uma falha recuperável de processo. |
 
@@ -35,7 +35,7 @@ Cada descritor usa um buffer limitado de 256 KiB e produz chunks de no máximo 6
 
 ## Erros
 
-`ProcessError` possui os campos estáveis `code` e `message` legível. Ele informa falhas recuperáveis ao iniciar, como comando inválido, pipe indisponível ou falha ao criar o processo. Saída em `stderr`, saída parcial e código diferente de zero não são valores `ProcessError`.
+`ProcessError` possui os campos estáveis `code` e `message` legível. `exec` o retorna em `Err` para falhas recuperáveis ao iniciar, como comando inválido, pipe indisponível ou falha ao criar o processo. Saída em `stderr`, saída parcial e código diferente de zero não são valores `ProcessError`.
 
 ::: warning Disponibilidade no playground
 `tyrus:process` exige acesso a processos do sistema operacional e não está disponível em builds sandboxed.
