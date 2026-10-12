@@ -113,12 +113,17 @@ const _: () = {
     assert!(std::mem::size_of::<TemporalErrorTaken>() == 32);
     assert!(std::mem::size_of::<TemporalResultFfi<Instant>>() == 40);
     assert!(std::mem::size_of::<TemporalResultFfi<i32>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<u32>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<i64>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<TyrusString>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<Duration>>() == 88);
     assert!(std::mem::size_of::<TemporalResultFfi<PlainDate>>() == 40);
     assert!(std::mem::size_of::<TemporalResultFfi<PlainTime>>() == 40);
     assert!(std::mem::size_of::<TemporalResultFfi<PlainDateTime>>() == 40);
     assert!(std::mem::size_of::<TemporalResultFfi<PlainYearMonth>>() == 40);
     assert!(std::mem::size_of::<TemporalResultFfi<PlainMonthDay>>() == 40);
     assert!(std::mem::offset_of!(TemporalResultFfi<Instant>, payload) == 8);
+    assert!(std::mem::offset_of!(TemporalResultFfi<Duration>, payload) == 8);
 };
 
 fn begin_temporal_result() {
@@ -332,6 +337,918 @@ pub unsafe extern "C" fn tyrus_temporal_plain_month_day_from_result(
     let mut value = std::mem::MaybeUninit::<PlainMonthDay>::uninit();
     unsafe { tyrus_temporal_plain_month_day_from(input, value.as_mut_ptr()) };
     unsafe { write_temporal_result(out, value.assume_init()) };
+}
+
+macro_rules! temporal_date_unary_result {
+    ($name:ident, $output:ty, $function:path, $fallback:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            date: *const PlainDate,
+            out: *mut TemporalResultFfi<$output>,
+        ) {
+            begin_temporal_result();
+            let date = unsafe {
+                read_ffi_value(
+                    date,
+                    c"ERR_TEMPORAL_INVALID_DATE",
+                    c"date pointer must not be null",
+                )
+            }
+            .unwrap_or($fallback);
+            let value = $function(date);
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+macro_rules! temporal_date_binary_result {
+    ($name:ident, $second:ty, $output:ty, $function:path, $fallback:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            date: *const PlainDate,
+            second: *const $second,
+            out: *mut TemporalResultFfi<$output>,
+        ) {
+            begin_temporal_result();
+            let date = unsafe {
+                read_ffi_value(
+                    date,
+                    c"ERR_TEMPORAL_INVALID_DATE",
+                    c"date pointer must not be null",
+                )
+            };
+            let second = unsafe {
+                read_ffi_value(
+                    second,
+                    c"ERR_TEMPORAL_INVALID_TEMPORAL_VALUE",
+                    c"temporal value pointer must not be null",
+                )
+            };
+            let value = date
+                .zip(second)
+                .map_or($fallback, |(date, second)| $function(date, second));
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+macro_rules! temporal_date_integer_result {
+    ($name:ident, $output:ty, $function:path, $fallback:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            date: *const PlainDate,
+            value: i64,
+            out: *mut TemporalResultFfi<$output>,
+        ) {
+            begin_temporal_result();
+            let date = unsafe {
+                read_ffi_value(
+                    date,
+                    c"ERR_TEMPORAL_INVALID_DATE",
+                    c"date pointer must not be null",
+                )
+            }
+            .unwrap_or(PlainDate {
+                year: 0,
+                month: 1,
+                day: 1,
+            });
+            let result = $function(date, value);
+            unsafe { write_temporal_result(out, result) };
+        }
+    };
+}
+
+temporal_date_unary_result!(
+    tyrus_temporal_plain_date_to_string_result,
+    TyrusString,
+    tyrus_temporal_plain_date_to_string,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_unary_result!(
+    tyrus_temporal_plain_date_day_of_week_result,
+    u32,
+    tyrus_temporal_plain_date_day_of_week,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_unary_result!(
+    tyrus_temporal_plain_date_day_of_year_result,
+    u32,
+    tyrus_temporal_plain_date_day_of_year,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_integer_result!(
+    tyrus_temporal_plain_date_add_days_result,
+    PlainDate,
+    tyrus_temporal_plain_date_add_days,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_integer_result!(
+    tyrus_temporal_plain_date_add_months_result,
+    PlainDate,
+    tyrus_temporal_plain_date_add_months,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_integer_result!(
+    tyrus_temporal_plain_date_add_years_result,
+    PlainDate,
+    tyrus_temporal_plain_date_add_years,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_unary_result!(
+    tyrus_temporal_plain_date_from_fields_result,
+    PlainDate,
+    tyrus_temporal_plain_date_from_fields,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_binary_result!(
+    tyrus_temporal_plain_date_with_result,
+    PlainDate,
+    PlainDate,
+    tyrus_temporal_plain_date_with,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_binary_result!(
+    tyrus_temporal_plain_date_subtract_duration_result,
+    Duration,
+    PlainDate,
+    tyrus_temporal_plain_date_subtract_duration,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+temporal_date_binary_result!(
+    tyrus_temporal_plain_date_until_result,
+    PlainDate,
+    Duration,
+    tyrus_temporal_plain_date_until,
+    Duration {
+        years: 0,
+        months: 0,
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 0,
+        seconds: 0,
+        milliseconds: 0,
+        microseconds: 0,
+        nanoseconds: 0
+    }
+);
+temporal_date_binary_result!(
+    tyrus_temporal_plain_date_since_result,
+    PlainDate,
+    Duration,
+    tyrus_temporal_plain_date_since,
+    Duration {
+        years: 0,
+        months: 0,
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 0,
+        seconds: 0,
+        milliseconds: 0,
+        microseconds: 0,
+        nanoseconds: 0
+    }
+);
+temporal_date_binary_result!(
+    tyrus_temporal_plain_date_days_until_result,
+    PlainDate,
+    i64,
+    tyrus_temporal_plain_date_days_until,
+    0
+);
+temporal_date_binary_result!(
+    tyrus_temporal_plain_date_add_duration_result,
+    Duration,
+    PlainDate,
+    tyrus_temporal_plain_date_add_duration,
+    PlainDate {
+        year: 0,
+        month: 1,
+        day: 1
+    }
+);
+
+macro_rules! temporal_time_unary_result {
+    ($name:ident, $output:ty, $function:path, $fallback:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            time: *const PlainTime,
+            out: *mut TemporalResultFfi<$output>,
+        ) {
+            begin_temporal_result();
+            let time = unsafe {
+                read_ffi_value(
+                    time,
+                    c"ERR_TEMPORAL_INVALID_TIME",
+                    c"time pointer must not be null",
+                )
+            }
+            .unwrap_or($fallback);
+            let value = $function(time);
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+macro_rules! temporal_time_binary_result {
+    ($name:ident, $second:ty, $output:ty, $function:path, $fallback:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            time: *const PlainTime,
+            second: *const $second,
+            out: *mut TemporalResultFfi<$output>,
+        ) {
+            begin_temporal_result();
+            let time = unsafe {
+                read_ffi_value(
+                    time,
+                    c"ERR_TEMPORAL_INVALID_TIME",
+                    c"time pointer must not be null",
+                )
+            };
+            let second = unsafe {
+                read_ffi_value(
+                    second,
+                    c"ERR_TEMPORAL_INVALID_TEMPORAL_VALUE",
+                    c"temporal value pointer must not be null",
+                )
+            };
+            let value = time
+                .zip(second)
+                .map_or($fallback, |(time, second)| $function(time, second));
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+macro_rules! temporal_time_integer_result {
+    ($name:ident, $output:ty, $function:path, $fallback:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            time: *const PlainTime,
+            value: i64,
+            out: *mut TemporalResultFfi<$output>,
+        ) {
+            begin_temporal_result();
+            let time = unsafe {
+                read_ffi_value(
+                    time,
+                    c"ERR_TEMPORAL_INVALID_TIME",
+                    c"time pointer must not be null",
+                )
+            }
+            .unwrap_or(PlainTime {
+                hour: 0,
+                minute: 0,
+                second: 0,
+                nanosecond: 0,
+            });
+            let result = $function(time, value);
+            unsafe { write_temporal_result(out, result) };
+        }
+    };
+}
+
+macro_rules! temporal_difference_options_result {
+    ($name:ident, $value:ty, $function:path, $code:literal, $message:literal) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            start: *const $value,
+            end: *const $value,
+            largest: TyrusString,
+            smallest: TyrusString,
+            increment: i64,
+            mode: TyrusString,
+            out: *mut TemporalResultFfi<Duration>,
+        ) {
+            begin_temporal_result();
+            let start = unsafe { read_ffi_value(start, $code, $message) };
+            let end = unsafe { read_ffi_value(end, $code, $message) };
+            let duration = start
+                .zip(end)
+                .map_or_else(invalid_duration, |(start, end)| {
+                    $function(start, end, largest, smallest, increment, mode)
+                });
+            unsafe { write_temporal_result(out, duration) };
+        }
+    };
+}
+
+temporal_time_unary_result!(
+    tyrus_temporal_plain_time_from_fields_result,
+    PlainTime,
+    tyrus_temporal_plain_time_from_fields,
+    PlainTime {
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nanosecond: 0
+    }
+);
+temporal_time_unary_result!(
+    tyrus_temporal_plain_time_to_string_result,
+    TyrusString,
+    tyrus_temporal_plain_time_to_string,
+    PlainTime {
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nanosecond: 0
+    }
+);
+temporal_time_integer_result!(
+    tyrus_temporal_plain_time_add_seconds_result,
+    PlainTime,
+    tyrus_temporal_plain_time_add_seconds,
+    PlainTime {
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nanosecond: 0
+    }
+);
+temporal_time_integer_result!(
+    tyrus_temporal_plain_time_add_nanoseconds_result,
+    PlainTime,
+    tyrus_temporal_plain_time_add_nanoseconds,
+    PlainTime {
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nanosecond: 0
+    }
+);
+temporal_time_binary_result!(
+    tyrus_temporal_plain_time_subtract_duration_result,
+    Duration,
+    PlainTime,
+    tyrus_temporal_plain_time_subtract_duration,
+    PlainTime {
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nanosecond: 0
+    }
+);
+temporal_time_binary_result!(
+    tyrus_temporal_plain_time_until_result,
+    PlainTime,
+    Duration,
+    tyrus_temporal_plain_time_until,
+    invalid_duration()
+);
+temporal_time_binary_result!(
+    tyrus_temporal_plain_time_since_result,
+    PlainTime,
+    Duration,
+    tyrus_temporal_plain_time_since,
+    invalid_duration()
+);
+temporal_time_binary_result!(
+    tyrus_temporal_plain_time_seconds_until_result,
+    PlainTime,
+    i64,
+    tyrus_temporal_plain_time_seconds_until,
+    0
+);
+temporal_time_binary_result!(
+    tyrus_temporal_plain_time_nanoseconds_until_result,
+    PlainTime,
+    i64,
+    tyrus_temporal_plain_time_nanoseconds_until,
+    0
+);
+temporal_time_binary_result!(
+    tyrus_temporal_plain_time_add_duration_result,
+    Duration,
+    PlainTime,
+    tyrus_temporal_plain_time_add_duration,
+    PlainTime {
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nanosecond: 0
+    }
+);
+temporal_difference_options_result!(
+    tyrus_temporal_plain_date_until_with_options_result,
+    PlainDate,
+    tyrus_temporal_plain_date_until_with_options,
+    c"ERR_TEMPORAL_INVALID_DATE",
+    c"date pointer must not be null"
+);
+temporal_difference_options_result!(
+    tyrus_temporal_plain_date_since_with_options_result,
+    PlainDate,
+    tyrus_temporal_plain_date_since_with_options,
+    c"ERR_TEMPORAL_INVALID_DATE",
+    c"date pointer must not be null"
+);
+temporal_difference_options_result!(
+    tyrus_temporal_plain_time_until_with_options_result,
+    PlainTime,
+    tyrus_temporal_plain_time_until_with_options,
+    c"ERR_TEMPORAL_INVALID_TIME",
+    c"time pointer must not be null"
+);
+temporal_difference_options_result!(
+    tyrus_temporal_plain_time_since_with_options_result,
+    PlainTime,
+    tyrus_temporal_plain_time_since_with_options,
+    c"ERR_TEMPORAL_INVALID_TIME",
+    c"time pointer must not be null"
+);
+
+macro_rules! temporal_aggregate_unary_result {
+    ($name:ident, $input:ty, $output:ty, $function:path, $fallback:expr, $code:literal, $message:literal) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(input: *const $input, out: *mut TemporalResultFfi<$output>) {
+            begin_temporal_result();
+            let input = unsafe { read_ffi_value(input, $code, $message) }.unwrap_or($fallback);
+            let mut value = $fallback;
+            unsafe { $function(&input, &mut value) };
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+macro_rules! temporal_aggregate_string_result {
+    ($name:ident, $input:ty, $function:path, $fallback:expr, $code:literal, $message:literal) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            input: *const $input,
+            out: *mut TemporalResultFfi<TyrusString>,
+        ) {
+            begin_temporal_result();
+            let input = unsafe { read_ffi_value(input, $code, $message) }.unwrap_or($fallback);
+            let value = unsafe { $function(&input) };
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+macro_rules! temporal_aggregate_binary_result {
+    ($name:ident, $first:ty, $second:ty, $output:ty, $function:path, $fallback:expr, $code:literal, $message:literal) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            first: *const $first,
+            second: *const $second,
+            out: *mut TemporalResultFfi<$output>,
+        ) {
+            begin_temporal_result();
+            let first = unsafe { read_ffi_value(first, $code, $message) };
+            let second = unsafe { read_ffi_value(second, $code, $message) };
+            let mut value = $fallback;
+            if let Some((first, second)) = first.zip(second) {
+                unsafe { $function(&first, &second, &mut value) };
+            }
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+macro_rules! temporal_aggregate_integer_result {
+    ($name:ident, $input:ty, $output:ty, $integer:ty, $function:path, $fallback:expr, $code:literal, $message:literal) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            input: *const $input,
+            integer: $integer,
+            out: *mut TemporalResultFfi<$output>,
+        ) {
+            begin_temporal_result();
+            let input = unsafe { read_ffi_value(input, $code, $message) };
+            let mut value = $fallback;
+            if let Some(input) = input {
+                unsafe { $function(&input, integer, &mut value) };
+            }
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+macro_rules! temporal_aggregate_options_result {
+    ($name:ident, $input:ty, $function:path, $code:literal, $message:literal) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            start: *const $input,
+            end: *const $input,
+            largest: TyrusString,
+            smallest: TyrusString,
+            increment: i64,
+            mode: TyrusString,
+            out: *mut TemporalResultFfi<Duration>,
+        ) {
+            begin_temporal_result();
+            let start = unsafe { read_ffi_value(start, $code, $message) };
+            let end = unsafe { read_ffi_value(end, $code, $message) };
+            let mut value = invalid_duration();
+            if let Some((start, end)) = start.zip(end) {
+                unsafe { $function(&start, &end, largest, smallest, increment, mode, &mut value) };
+            }
+            unsafe { write_temporal_result(out, value) };
+        }
+    };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_plain_month_day_to_plain_date_result(
+    value: *const PlainMonthDay,
+    year: i32,
+    out: *mut TemporalResultFfi<PlainDate>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+            c"month-day pointer must not be null",
+        )
+    }
+    .unwrap_or(PlainMonthDay { month: 1, day: 1 });
+    let date = tyrus_temporal_plain_month_day_to_plain_date(value, year);
+    unsafe { write_temporal_result(out, date) };
+}
+
+temporal_aggregate_unary_result!(
+    tyrus_temporal_plain_date_time_from_fields_result,
+    PlainDateTime,
+    PlainDateTime,
+    tyrus_temporal_plain_date_time_from_fields,
+    invalid_plain_date_time(),
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_string_result!(
+    tyrus_temporal_plain_date_time_to_string_result,
+    PlainDateTime,
+    tyrus_temporal_plain_date_time_to_string,
+    invalid_plain_date_time(),
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_binary_result!(
+    tyrus_temporal_plain_date_time_with_result,
+    PlainDateTime,
+    PlainDateTime,
+    PlainDateTime,
+    tyrus_temporal_plain_date_time_with,
+    invalid_plain_date_time(),
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_binary_result!(
+    tyrus_temporal_plain_date_time_add_duration_result,
+    PlainDateTime,
+    Duration,
+    PlainDateTime,
+    tyrus_temporal_plain_date_time_add_duration,
+    invalid_plain_date_time(),
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_binary_result!(
+    tyrus_temporal_plain_date_time_subtract_duration_result,
+    PlainDateTime,
+    Duration,
+    PlainDateTime,
+    tyrus_temporal_plain_date_time_subtract_duration,
+    invalid_plain_date_time(),
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_binary_result!(
+    tyrus_temporal_plain_date_time_until_result,
+    PlainDateTime,
+    PlainDateTime,
+    Duration,
+    tyrus_temporal_plain_date_time_until,
+    invalid_duration(),
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_binary_result!(
+    tyrus_temporal_plain_date_time_since_result,
+    PlainDateTime,
+    PlainDateTime,
+    Duration,
+    tyrus_temporal_plain_date_time_since,
+    invalid_duration(),
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_options_result!(
+    tyrus_temporal_plain_date_time_until_with_options_result,
+    PlainDateTime,
+    tyrus_temporal_plain_date_time_until_with_options,
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_options_result!(
+    tyrus_temporal_plain_date_time_since_with_options_result,
+    PlainDateTime,
+    tyrus_temporal_plain_date_time_since_with_options,
+    c"ERR_TEMPORAL_INVALID_DATE_TIME",
+    c"date-time pointer must not be null"
+);
+temporal_aggregate_unary_result!(
+    tyrus_temporal_plain_year_month_from_fields_result,
+    PlainYearMonth,
+    PlainYearMonth,
+    tyrus_temporal_plain_year_month_from_fields,
+    PlainYearMonth { year: 0, month: 1 },
+    c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+    c"year-month pointer must not be null"
+);
+temporal_aggregate_string_result!(
+    tyrus_temporal_plain_year_month_to_string_result,
+    PlainYearMonth,
+    tyrus_temporal_plain_year_month_to_string,
+    PlainYearMonth { year: 0, month: 1 },
+    c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+    c"year-month pointer must not be null"
+);
+temporal_aggregate_integer_result!(
+    tyrus_temporal_plain_year_month_add_result,
+    PlainYearMonth,
+    PlainYearMonth,
+    i64,
+    tyrus_temporal_plain_year_month_add,
+    PlainYearMonth { year: 0, month: 1 },
+    c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+    c"year-month pointer must not be null"
+);
+temporal_aggregate_unary_result!(
+    tyrus_temporal_plain_month_day_from_fields_result,
+    PlainMonthDay,
+    PlainMonthDay,
+    tyrus_temporal_plain_month_day_from_fields,
+    PlainMonthDay { month: 1, day: 1 },
+    c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+    c"month-day pointer must not be null"
+);
+temporal_aggregate_string_result!(
+    tyrus_temporal_plain_month_day_to_string_result,
+    PlainMonthDay,
+    tyrus_temporal_plain_month_day_to_string,
+    PlainMonthDay { month: 1, day: 1 },
+    c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+    c"month-day pointer must not be null"
+);
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_from_result(
+    input: TyrusString,
+    out: *mut TemporalResultFfi<ZonedDateTime>,
+) {
+    begin_temporal_result();
+    let value = tyrus_temporal_zoned_date_time_from(input);
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_to_instant_result(
+    value: *const ZonedDateTime,
+    out: *mut TemporalResultFfi<Instant>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        )
+    }
+    .unwrap_or(ZonedDateTime {
+        seconds: 0,
+        nanoseconds: 0,
+        time_zone: 0,
+    });
+    unsafe { write_temporal_result(out, tyrus_temporal_zoned_date_time_to_instant(value)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_to_string_result(
+    value: *const ZonedDateTime,
+    out: *mut TemporalResultFfi<TyrusString>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        )
+    }
+    .unwrap_or(ZonedDateTime {
+        seconds: 0,
+        nanoseconds: 0,
+        time_zone: 0,
+    });
+    unsafe { write_temporal_result(out, tyrus_temporal_zoned_date_time_to_string(value)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_add_duration_result(
+    value: *const ZonedDateTime,
+    duration: *const Duration,
+    out: *mut TemporalResultFfi<ZonedDateTime>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        )
+    };
+    let duration = unsafe {
+        read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        )
+    };
+    let result = value.zip(duration).map_or(
+        ZonedDateTime {
+            seconds: 0,
+            nanoseconds: 0,
+            time_zone: 0,
+        },
+        |(value, duration)| tyrus_temporal_zoned_date_time_add_duration(value, duration),
+    );
+    unsafe { write_temporal_result(out, result) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_until_result(
+    start: *const ZonedDateTime,
+    end: *const ZonedDateTime,
+    out: *mut TemporalResultFfi<Duration>,
+) {
+    begin_temporal_result();
+    let start = unsafe {
+        read_ffi_value(
+            start,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        )
+    };
+    let end = unsafe {
+        read_ffi_value(
+            end,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        )
+    };
+    let result = start
+        .zip(end)
+        .map_or_else(invalid_duration, |(start, end)| {
+            tyrus_temporal_zoned_date_time_until(start, end)
+        });
+    unsafe { write_temporal_result(out, result) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_format_result(
+    value: *const ZonedDateTime,
+    pattern: TyrusString,
+    out: *mut TemporalResultFfi<TyrusString>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        )
+    };
+    let result = value.map_or_else(TyrusString::null, |value| {
+        tyrus_temporal_zoned_date_time_format(value, pattern)
+    });
+    unsafe { write_temporal_result(out, result) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_instant_to_zoned_date_time_result(
+    instant: *const Instant,
+    time_zone: *const i32,
+    out: *mut TemporalResultFfi<ZonedDateTime>,
+) {
+    begin_temporal_result();
+    let instant = unsafe {
+        read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        )
+    };
+    let time_zone = unsafe {
+        read_ffi_value(
+            time_zone,
+            c"ERR_TEMPORAL_INVALID_TIME_ZONE",
+            c"time-zone pointer must not be null",
+        )
+    };
+    let result = instant.zip(time_zone).map_or(
+        ZonedDateTime {
+            seconds: 0,
+            nanoseconds: 0,
+            time_zone: 0,
+        },
+        |(instant, time_zone)| tyrus_temporal_instant_to_zoned_date_time(instant, time_zone),
+    );
+    unsafe { write_temporal_result(out, result) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_duration_total_result(
+    duration: *const Duration,
+    unit: TyrusString,
+    out: *mut TemporalResultFfi<i64>,
+) {
+    begin_temporal_result();
+    let duration = unsafe {
+        read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        )
+    };
+    let total = duration.map_or(0, |duration| unsafe {
+        tyrus_temporal_duration_total(&duration, unit)
+    });
+    unsafe { write_temporal_result(out, total) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_duration_round_result(
+    duration: *const Duration,
+    unit: TyrusString,
+    increment: i64,
+    mode: TyrusString,
+    relative_to: *const PlainDate,
+    out: *mut TemporalResultFfi<Duration>,
+) {
+    begin_temporal_result();
+    let duration = unsafe {
+        read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        )
+    };
+    let relative_to = unsafe {
+        read_ffi_value(
+            relative_to,
+            c"ERR_TEMPORAL_INVALID_DATE",
+            c"relative date pointer must not be null",
+        )
+    };
+    let result =
+        duration
+            .zip(relative_to)
+            .map_or_else(invalid_duration, |(duration, relative_to)| {
+                tyrus_temporal_duration_round(duration, unit, increment, mode, relative_to)
+            });
+    unsafe { write_temporal_result(out, result) };
 }
 
 #[unsafe(no_mangle)]
@@ -2749,6 +3666,331 @@ mod tests {
             error.code.release();
             error.message.release();
         }
+    }
+
+    #[test]
+    fn plain_date_result_operations_preserve_success_and_error_variants() {
+        let date = super::PlainDate {
+            year: 2026,
+            month: 7,
+            day: 9,
+        };
+        let mut next = std::mem::MaybeUninit::<TemporalResultFfi<super::PlainDate>>::uninit();
+        unsafe { super::tyrus_temporal_plain_date_add_days_result(&date, 1, next.as_mut_ptr()) };
+        let next = unsafe { next.assume_init() };
+        assert_eq!(next.tag, 0);
+        let next = unsafe { std::mem::ManuallyDrop::into_inner(next.payload.ok) };
+        assert_eq!(next.year, 2026);
+        assert_eq!(next.month, 7);
+        assert_eq!(next.day, 10);
+
+        let mut overflow = std::mem::MaybeUninit::<TemporalResultFfi<super::PlainDate>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_date_add_days_result(&date, i64::MAX, overflow.as_mut_ptr())
+        };
+        let overflow = unsafe { overflow.assume_init() };
+        unsafe { assert_temporal_result_error(overflow, "ERR_TEMPORAL_DATE_OVERFLOW") };
+    }
+
+    #[test]
+    fn plain_time_result_operations_preserve_success_and_error_variants() {
+        let time = super::PlainTime {
+            hour: 14,
+            minute: 30,
+            second: 15,
+            nanosecond: 500_000_000,
+        };
+        let mut text = std::mem::MaybeUninit::<TemporalResultFfi<TyrusString>>::uninit();
+        unsafe { super::tyrus_temporal_plain_time_to_string_result(&time, text.as_mut_ptr()) };
+        let text = unsafe { text.assume_init() };
+        assert_eq!(text.tag, 0);
+        let text = unsafe { std::mem::ManuallyDrop::into_inner(text.payload.ok) };
+        assert_eq!(unsafe { text.as_str() }, "14:30:15.5");
+        unsafe { text.release() };
+
+        let invalid = super::PlainTime {
+            hour: 24,
+            minute: 0,
+            second: 0,
+            nanosecond: 0,
+        };
+        let mut invalid_text = std::mem::MaybeUninit::<TemporalResultFfi<TyrusString>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_time_to_string_result(&invalid, invalid_text.as_mut_ptr())
+        };
+        let invalid_text = unsafe { invalid_text.assume_init() };
+        unsafe { assert_temporal_result_error(invalid_text, "ERR_TEMPORAL_INVALID_TIME") };
+
+        let end = super::PlainTime {
+            hour: 15,
+            minute: 0,
+            second: 0,
+            nanosecond: 0,
+        };
+        let mut difference = std::mem::MaybeUninit::<TemporalResultFfi<Duration>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_time_until_with_options_result(
+                &time,
+                &end,
+                TyrusString::literal("hours"),
+                TyrusString::literal("minutes"),
+                1,
+                TyrusString::literal("trunc"),
+                difference.as_mut_ptr(),
+            )
+        };
+        let difference = unsafe { difference.assume_init() };
+        assert_eq!(difference.tag, 0);
+        let _difference = unsafe { std::mem::ManuallyDrop::into_inner(difference.payload.ok) };
+
+        let mut invalid_options = std::mem::MaybeUninit::<TemporalResultFfi<Duration>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_time_until_with_options_result(
+                &time,
+                &end,
+                TyrusString::literal("invalid"),
+                TyrusString::literal("minutes"),
+                1,
+                TyrusString::literal("trunc"),
+                invalid_options.as_mut_ptr(),
+            )
+        };
+        let invalid_options = unsafe { invalid_options.assume_init() };
+        unsafe {
+            assert_temporal_result_error(invalid_options, "ERR_TEMPORAL_INVALID_DIFFERENCE_OPTIONS")
+        };
+    }
+
+    #[test]
+    fn civil_calendar_result_operations_return_typed_values_and_errors() {
+        let date_time = super::PlainDateTime {
+            date: super::PlainDate {
+                year: 2026,
+                month: 7,
+                day: 9,
+            },
+            time: super::PlainTime {
+                hour: 23,
+                minute: 30,
+                second: 0,
+                nanosecond: 0,
+            },
+        };
+        let mut text = std::mem::MaybeUninit::<TemporalResultFfi<TyrusString>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_date_time_to_string_result(&date_time, text.as_mut_ptr())
+        };
+        let text = unsafe { text.assume_init() };
+        assert_eq!(text.tag, 0);
+        let text = unsafe { std::mem::ManuallyDrop::into_inner(text.payload.ok) };
+        assert_eq!(unsafe { text.as_str() }, "2026-07-09T23:30:00");
+        unsafe { text.release() };
+
+        let duration = Duration {
+            years: 0,
+            months: 0,
+            weeks: 0,
+            days: 0,
+            hours: 1,
+            minutes: 0,
+            seconds: 0,
+            milliseconds: 0,
+            microseconds: 0,
+            nanoseconds: 0,
+        };
+        let mut next_date_time =
+            std::mem::MaybeUninit::<TemporalResultFfi<super::PlainDateTime>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_date_time_add_duration_result(
+                &date_time,
+                &duration,
+                next_date_time.as_mut_ptr(),
+            )
+        };
+        let next_date_time = unsafe { next_date_time.assume_init() };
+        assert_eq!(next_date_time.tag, 0);
+        let next_date_time =
+            unsafe { std::mem::ManuallyDrop::into_inner(next_date_time.payload.ok) };
+        assert_eq!(next_date_time.date.day, 10);
+        assert_eq!(next_date_time.time.hour, 0);
+        assert_eq!(next_date_time.time.minute, 30);
+
+        let mut date_time_difference =
+            std::mem::MaybeUninit::<TemporalResultFfi<Duration>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_date_time_until_with_options_result(
+                &date_time,
+                &next_date_time,
+                TyrusString::literal("hours"),
+                TyrusString::literal("minutes"),
+                30,
+                TyrusString::literal("halfExpand"),
+                date_time_difference.as_mut_ptr(),
+            )
+        };
+        let date_time_difference = unsafe { date_time_difference.assume_init() };
+        assert_eq!(date_time_difference.tag, 0);
+        let _date_time_difference =
+            unsafe { std::mem::ManuallyDrop::into_inner(date_time_difference.payload.ok) };
+
+        let year_month = super::PlainYearMonth {
+            year: 2026,
+            month: 7,
+        };
+        let mut next_month =
+            std::mem::MaybeUninit::<TemporalResultFfi<super::PlainYearMonth>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_year_month_add_result(
+                &year_month,
+                6,
+                next_month.as_mut_ptr(),
+            )
+        };
+        let next_month = unsafe { next_month.assume_init() };
+        assert_eq!(next_month.tag, 0);
+        let next_month = unsafe { std::mem::ManuallyDrop::into_inner(next_month.payload.ok) };
+        assert_eq!(next_month.year, 2027);
+        assert_eq!(next_month.month, 1);
+
+        let mut overflow =
+            std::mem::MaybeUninit::<TemporalResultFfi<super::PlainYearMonth>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_year_month_add_result(
+                &year_month,
+                i64::MAX,
+                overflow.as_mut_ptr(),
+            )
+        };
+        let overflow = unsafe { overflow.assume_init() };
+        unsafe { assert_temporal_result_error(overflow, "ERR_TEMPORAL_YEAR_MONTH_OVERFLOW") };
+
+        let birthday = super::PlainMonthDay { month: 2, day: 29 };
+        let mut date = std::mem::MaybeUninit::<TemporalResultFfi<super::PlainDate>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_month_day_to_plain_date_result(
+                &birthday,
+                2028,
+                date.as_mut_ptr(),
+            )
+        };
+        let date = unsafe { date.assume_init() };
+        assert_eq!(date.tag, 0);
+        let date = unsafe { std::mem::ManuallyDrop::into_inner(date.payload.ok) };
+        assert_eq!((date.year, date.month, date.day), (2028, 2, 29));
+
+        let mut invalid_date =
+            std::mem::MaybeUninit::<TemporalResultFfi<super::PlainDate>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_month_day_to_plain_date_result(
+                &birthday,
+                2027,
+                invalid_date.as_mut_ptr(),
+            )
+        };
+        let invalid_date = unsafe { invalid_date.assume_init() };
+        unsafe { assert_temporal_result_error(invalid_date, "ERR_TEMPORAL_INVALID_DATE") };
+    }
+
+    #[test]
+    fn zoned_and_duration_result_operations_return_typed_values_and_errors() {
+        let mut zoned = std::mem::MaybeUninit::<TemporalResultFfi<super::ZonedDateTime>>::uninit();
+        unsafe {
+            super::tyrus_temporal_zoned_date_time_from_result(
+                TyrusString::literal("2026-07-09T14:30:00-03:00[America/Sao_Paulo]"),
+                zoned.as_mut_ptr(),
+            )
+        };
+        let zoned = unsafe { zoned.assume_init() };
+        assert_eq!(zoned.tag, 0);
+        let zoned = unsafe { std::mem::ManuallyDrop::into_inner(zoned.payload.ok) };
+
+        let mut text = std::mem::MaybeUninit::<TemporalResultFfi<TyrusString>>::uninit();
+        unsafe {
+            super::tyrus_temporal_zoned_date_time_to_string_result(&zoned, text.as_mut_ptr())
+        };
+        let text = unsafe { text.assume_init() };
+        assert_eq!(text.tag, 0);
+        let text = unsafe { std::mem::ManuallyDrop::into_inner(text.payload.ok) };
+        assert_eq!(
+            unsafe { text.as_str() },
+            "2026-07-09T14:30:00-03:00[America/Sao_Paulo]"
+        );
+        unsafe { text.release() };
+
+        let mut formatted = std::mem::MaybeUninit::<TemporalResultFfi<TyrusString>>::uninit();
+        unsafe {
+            super::tyrus_temporal_zoned_date_time_format_result(
+                &zoned,
+                TyrusString::literal("yyyy-MM-dd HH:mm"),
+                formatted.as_mut_ptr(),
+            )
+        };
+        let formatted = unsafe { formatted.assume_init() };
+        assert_eq!(formatted.tag, 0);
+        let formatted = unsafe { std::mem::ManuallyDrop::into_inner(formatted.payload.ok) };
+        assert_eq!(unsafe { formatted.as_str() }, "2026-07-09 14:30");
+        unsafe { formatted.release() };
+
+        let duration = Duration {
+            years: 0,
+            months: 0,
+            weeks: 0,
+            days: 0,
+            hours: 1,
+            minutes: 30,
+            seconds: 0,
+            milliseconds: 0,
+            microseconds: 0,
+            nanoseconds: 0,
+        };
+        let mut total = std::mem::MaybeUninit::<TemporalResultFfi<i64>>::uninit();
+        unsafe {
+            super::tyrus_temporal_duration_total_result(
+                &duration,
+                TyrusString::literal("minutes"),
+                total.as_mut_ptr(),
+            )
+        };
+        let total = unsafe { total.assume_init() };
+        assert_eq!(total.tag, 0);
+        assert_eq!(unsafe { *total.payload.ok }, 90);
+
+        let relative_to = super::PlainDate {
+            year: 2026,
+            month: 7,
+            day: 9,
+        };
+        let mut rounded = std::mem::MaybeUninit::<TemporalResultFfi<Duration>>::uninit();
+        unsafe {
+            super::tyrus_temporal_duration_round_result(
+                &duration,
+                TyrusString::literal("minutes"),
+                15,
+                TyrusString::literal("halfExpand"),
+                &relative_to,
+                rounded.as_mut_ptr(),
+            )
+        };
+        let rounded = unsafe { rounded.assume_init() };
+        assert_eq!(rounded.tag, 0);
+        let _rounded = unsafe { std::mem::ManuallyDrop::into_inner(rounded.payload.ok) };
+
+        let mut variable_total = std::mem::MaybeUninit::<TemporalResultFfi<i64>>::uninit();
+        let year_duration = Duration {
+            years: 1,
+            ..duration
+        };
+        unsafe {
+            super::tyrus_temporal_duration_total_result(
+                &year_duration,
+                TyrusString::literal("days"),
+                variable_total.as_mut_ptr(),
+            )
+        };
+        let variable_total = unsafe { variable_total.assume_init() };
+        unsafe {
+            assert_temporal_result_error(variable_total, "ERR_TEMPORAL_VARIABLE_DURATION_UNIT")
+        };
     }
 
     #[test]

@@ -295,6 +295,13 @@ pub fn encoding_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn crypto_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
 pub fn memory_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -1478,6 +1485,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("Page".to_string(), db_page_fields());
     interfaces.insert("SimdError".to_string(), simd_error_fields());
     interfaces.insert("EncodingError".to_string(), encoding_error_fields());
+    interfaces.insert("CryptoError".to_string(), crypto_error_fields());
     interfaces.insert("MemoryError".to_string(), memory_error_fields());
     interfaces.insert("SortInfo".to_string(), sort_info_fields());
     interfaces.insert("BubbleSortInfo".to_string(), bubble_sort_info_fields());

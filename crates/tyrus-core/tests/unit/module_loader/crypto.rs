@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn exposes_only_the_final_crypto_surface() {
     for export in [
+        "CryptoError",
         "timingSafeEqual",
         "digest",
         "hmac",

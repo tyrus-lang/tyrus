@@ -793,10 +793,10 @@ impl TypeChecker {
                         .is_some_and(|symbol| symbol.kind == SymbolKind::Import)
                 {
                     if crate::http_body::fetch_verb_method(method).is_some() {
-                        return self.check_fetch_verb(method, method_span, args, object.span);
+                        return self.check_fetch_verb(method, args);
                     }
                     if method == "stream" {
-                        return self.check_fetch_stream(method_span, args, object.span);
+                        return self.check_fetch_stream(args);
                     }
                 }
             }
@@ -1464,27 +1464,15 @@ impl TypeChecker {
                     "sign" | "verify" | "verifyWithJwks" | "decodeUnverified"
                 )
             {
-                let claim_type = if method == "sign" {
-                    substitutions.get("T")
-                } else {
-                    Some(&return_type)
-                };
+                let claim_type = substitutions.get("T").cloned();
                 if let Some(claim_type) = claim_type {
-                    self.check_jwt_claim_type(claim_type, method);
+                    self.check_jwt_claim_type(&claim_type, method);
                 }
             }
             if let ValueType::Known(Type::Named(namespace)) = &object_ty {
                 if crate::crypto::crypto_method_throws(namespace, method) {
                     self.check_unhandled_effect(
                         &Type::Named("Error".to_string()),
-                        &format!("call to `{method}`"),
-                        method_span.unwrap_or(object.span),
-                        true,
-                    );
-                }
-                if crate::encoding::encoding_method_throws(namespace, method) {
-                    self.check_unhandled_effect(
-                        &Type::Named("EncodingError".to_string()),
                         &format!("call to `{method}`"),
                         method_span.unwrap_or(object.span),
                         true,
@@ -1537,14 +1525,6 @@ impl TypeChecker {
                 if crate::crypto::crypto_method_throws(namespace, method) {
                     self.check_unhandled_effect(
                         &Type::Named("Error".to_string()),
-                        &format!("call to `{method}`"),
-                        method_span.unwrap_or(object.span),
-                        true,
-                    );
-                }
-                if crate::encoding::encoding_method_throws(namespace, method) {
-                    self.check_unhandled_effect(
-                        &Type::Named("EncodingError".to_string()),
                         &format!("call to `{method}`"),
                         method_span.unwrap_or(object.span),
                         true,

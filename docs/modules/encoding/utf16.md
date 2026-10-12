@@ -11,15 +11,15 @@ description: UTF-16 code-unit and byte-order conversion.
 
 <SignatureBlock>utf16.encodeBE(text: string): u8[]</SignatureBlock>
 
-<SignatureBlock>utf16.decode(units: u16[]): string throws EncodingError</SignatureBlock>
+<SignatureBlock>utf16.decode(units: u16[]): Result<string, EncodingError></SignatureBlock>
 
 <SignatureBlock>utf16.decodeLossy(units: u16[]): string</SignatureBlock>
 
-<SignatureBlock>utf16.decodeLE(bytes: u8[]): string throws EncodingError</SignatureBlock>
+<SignatureBlock>utf16.decodeLE(bytes: u8[]): Result<string, EncodingError></SignatureBlock>
 
 <SignatureBlock>utf16.decodeLELossy(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>utf16.decodeBE(bytes: u8[]): string throws EncodingError</SignatureBlock>
+<SignatureBlock>utf16.decodeBE(bytes: u8[]): Result<string, EncodingError></SignatureBlock>
 
 <SignatureBlock>utf16.decodeBELossy(bytes: u8[]): string</SignatureBlock>
 
@@ -27,4 +27,4 @@ Import `utf16` from `tyrus:encoding`. `encode(text)` returns host-independent `u
 
 <!-- @include: ../../.fragments/modules/encoding/utf16/utf16.md -->
 
-Byte-oriented decoders require an even number of bytes. The strict variants throw `EncodingError` for an odd byte length or malformed surrogate sequence; the lossy variants repair malformed surrogate sequences only.
+Byte-oriented decoders require an even number of bytes. The strict variants return `Err(EncodingError)` for an odd byte length or malformed surrogate sequence; the lossy variants repair malformed surrogate sequences only.

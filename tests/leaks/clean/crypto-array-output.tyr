@@ -24,17 +24,25 @@
 // nothing else needs to vouch for its shape.
 //
 // Expected output is 192.
-import { hmac, digest } from "tyrus:crypto";
+import { CryptoError, hmac, digest } from "tyrus:crypto";
+
+function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return []; }
+    }
+}
+
 import { utf8 } from "tyrus:encoding";
 
 const main = (): void => {
     let total: usize = 0;
     for (let i: i32 = 0; i < 3; i += 1) {
         const binary: u8[] = [0, 1, 0, 255];
-        const mac: u8[] = hmac.sha256(binary, utf8.encode("key"));
+        const mac: u8[] = cryptoBytes(hmac.sha256(binary, utf8.encode("key")));
         total += mac.length;
 
-        const hashed: u8[] = digest.sha256(utf8.encode("payload"));
+        const hashed: u8[] = cryptoBytes(digest.sha256(utf8.encode("payload")));
         total += hashed.length;
     }
     console.log(total);

@@ -30,7 +30,11 @@ async function main(): Promise<void> {
     app.ws("/echo", { handler: echo, origins: ["https://app.example.com"], subprotocols: ["chat"], maxMessageBytes: 65536 });
     try {
         const server: HttpServer = app.start(3000);
-        const socket: WebSocket = await connectWebSocket("ws://127.0.0.1:3000/echo", ["chat"]);
+        const connection = await connectWebSocket("ws://127.0.0.1:3000/echo", ["chat"]);
+        const socket: WebSocket = match connection {
+            Ok(value) => value,
+            Err(error) => { console.error(error.code); return; }
+        };
         await socket.sendText("hello");
         const reply: WebSocketMessage? = await socket.receive();
         if (reply) {

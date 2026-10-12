@@ -7,7 +7,7 @@ description: Standard base64 byte encoding with padded, canonical decoding.
 
 <SignatureBlock>base64.encode(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>base64.decode(text: string): u8[] throws EncodingError</SignatureBlock>
+<SignatureBlock>base64.decode(text: string): Result<u8[], EncodingError></SignatureBlock>
 
 Import `base64` from `tyrus:encoding`. `encode(bytes)` produces the standard RFC 4648 base64 representation of the byte array, using the `+/` alphabet and mandatory `=` padding so every non-empty result has a length divisible by 4. `decode(text)` reverses the encoding strictly: only the canonical form is accepted.
 

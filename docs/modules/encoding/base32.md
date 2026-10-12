@@ -7,7 +7,7 @@ description: Canonical uppercase base32 byte encoding with padded, strict decodi
 
 <SignatureBlock>base32.encode(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>base32.decode(text: string): u8[] throws EncodingError</SignatureBlock>
+<SignatureBlock>base32.decode(text: string): Result<u8[], EncodingError></SignatureBlock>
 
 Import `base32` from `tyrus:encoding`. `encode(bytes)` produces the canonical uppercase RFC 4648 base32 representation, using the `A`-`Z` and `2`-`7` alphabet with mandatory `=` padding so every non-empty result has a length divisible by 8. `decode(text)` reverses the encoding strictly: only the canonical form is accepted.
 

@@ -4,6 +4,7 @@ use crate::stream::{TyrusReadableStream, byte_readable_stream, take_owned_readab
 use axum::body::Bytes;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 use std::sync::Mutex;
 use std::time::Duration;
 use tyrus_string::TyrusString;
@@ -59,6 +60,84 @@ pub struct HttpClientResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+#[repr(C)]
+pub(crate) struct HttpErrorFfi {
+    pub(crate) code: TyrusString,
+    pub(crate) message: TyrusString,
+}
+
+#[repr(C)]
+pub(crate) struct HttpResultFfi<T> {
+    pub(crate) tag: u8,
+    pub(crate) payload: HttpResultPayload<T>,
+}
+
+#[repr(C)]
+pub(crate) union HttpResultPayload<T> {
+    pub(crate) ok: ManuallyDrop<T>,
+    pub(crate) err: ManuallyDrop<HttpErrorFfi>,
+    words: [u64; 4],
+}
+
+pub(crate) const HTTP_RESULT_TAG_OK: u8 = 0;
+pub(crate) const HTTP_RESULT_TAG_ERR: u8 = 1;
+
+const _: () = {
+    assert!(std::mem::size_of::<HttpErrorFfi>() == 32);
+    assert!(std::mem::size_of::<HttpResultFfi<*mut c_void>>() == 40);
+    assert!(std::mem::size_of::<HttpResultFfi<*const c_void>>() == 40);
+    assert!(std::mem::offset_of!(HttpResultFfi<*mut c_void>, payload) == 8);
+};
+
+pub(crate) fn http_error(code: &'static str, message: &'static str) -> HttpErrorFfi {
+    HttpErrorFfi {
+        code: TyrusString::literal(code),
+        message: TyrusString::literal(message),
+    }
+}
+
+pub(crate) unsafe fn fulfill_http_result<T: Copy>(
+    promise: *mut TyrusPromise,
+    outcome: Result<T, HttpErrorFfi>,
+    drop_ok: unsafe fn(T),
+    drop_result: unsafe extern "C" fn(*mut c_void),
+    allocation_error: (&'static str, &'static str),
+) {
+    let value = match outcome {
+        Ok(value) => HttpResultFfi {
+            tag: HTTP_RESULT_TAG_OK,
+            payload: HttpResultPayload {
+                ok: ManuallyDrop::new(value),
+            },
+        },
+        Err(error) => HttpResultFfi {
+            tag: HTTP_RESULT_TAG_ERR,
+            payload: HttpResultPayload {
+                err: ManuallyDrop::new(error),
+            },
+        },
+    };
+    let result =
+        unsafe { libc::malloc(std::mem::size_of::<HttpResultFfi<T>>()).cast::<HttpResultFfi<T>>() };
+    if result.is_null() {
+        if value.tag == HTTP_RESULT_TAG_OK {
+            unsafe { drop_ok(*value.payload.ok) };
+        }
+        unsafe {
+            crate::tyrus_promise_reject_pending_structured(
+                promise,
+                TyrusString::literal(allocation_error.0),
+                TyrusString::literal(allocation_error.1),
+            )
+        };
+        return;
+    }
+    unsafe {
+        std::ptr::write(result, value);
+        crate::tyrus_promise_fulfill_owned(promise, result.cast(), Some(drop_result));
+    }
 }
 
 pub struct HttpClientStreamResponse {
@@ -121,16 +200,6 @@ impl std::fmt::Display for TooManyRedirects {
 }
 
 impl std::error::Error for TooManyRedirects {}
-
-fn reject(promise: *mut TyrusPromise, code: &'static str, message: &'static str) {
-    unsafe {
-        crate::tyrus_promise_reject_pending_structured(
-            promise,
-            TyrusString::literal(code),
-            TyrusString::literal(message),
-        )
-    };
-}
 
 fn error_chain(error: &reqwest::Error) -> String {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
@@ -223,12 +292,10 @@ pub unsafe extern "C" fn tyrus_http_fetch(
     unsafe {
         let promise = crate::tyrus_promise_pending();
         if url.is_null() {
-            crate::tyrus_promise_retain(promise);
-            let held = PromiseReference(promise as usize);
-            crate::executor::executor().spawn(async move {
-                let promise = held.0 as *mut TyrusPromise;
-                reject(promise, "ERR_HTTP_FETCH_URL", "the request URL is empty");
-            });
+            fulfill_response_result(
+                promise,
+                Err(("ERR_HTTP_FETCH_URL", "the request URL is empty")),
+            );
             return promise;
         }
         let url = url.as_str().to_owned();
@@ -238,10 +305,7 @@ pub unsafe extern "C" fn tyrus_http_fetch(
         let running = crate::executor::executor().spawn(async move {
             let outcome = perform(url, request).await;
             let promise = held.0 as *mut TyrusPromise;
-            match outcome {
-                Ok(response) => fulfill(promise, response),
-                Err((code, message)) => reject(promise, code, message),
-            }
+            fulfill_response_result(promise, outcome);
         });
         crate::tyrus_promise_on_cancel_request(
             promise,
@@ -261,12 +325,10 @@ pub unsafe extern "C" fn tyrus_http_fetch_stream(
     unsafe {
         let promise = crate::tyrus_promise_pending();
         if url.is_null() {
-            crate::tyrus_promise_retain(promise);
-            let held = PromiseReference(promise as usize);
-            crate::executor::executor().spawn(async move {
-                let promise = held.0 as *mut TyrusPromise;
-                reject(promise, "ERR_HTTP_FETCH_URL", "the request URL is empty");
-            });
+            fulfill_stream_response_result(
+                promise,
+                Err(("ERR_HTTP_FETCH_URL", "the request URL is empty")),
+            );
             return promise;
         }
         let url = url.as_str().to_owned();
@@ -276,10 +338,7 @@ pub unsafe extern "C" fn tyrus_http_fetch_stream(
         let running = crate::executor::executor().spawn(async move {
             let outcome = perform_stream(url, request).await;
             let promise = held.0 as *mut TyrusPromise;
-            match outcome {
-                Ok(response) => fulfill_stream(promise, response),
-                Err((code, message)) => reject(promise, code, message),
-            }
+            fulfill_stream_response_result(promise, outcome);
         });
         crate::tyrus_promise_on_cancel_request(
             promise,
@@ -566,47 +625,89 @@ async fn read_bounded_body(
     }
 }
 
-fn fulfill(promise: *mut TyrusPromise, response: HttpClientResponse) {
-    let handle = Box::into_raw(Box::new(response));
-    let payload = Box::into_raw(Box::new(handle));
+fn fulfill_response_result(
+    promise: *mut TyrusPromise,
+    outcome: Result<HttpClientResponse, (&'static str, &'static str)>,
+) {
+    let outcome = outcome.map_or_else(
+        |(code, message)| Err(http_error(code, message)),
+        |response| Ok(Box::into_raw(Box::new(response)).cast::<c_void>()),
+    );
     unsafe {
-        crate::tyrus_promise_fulfill_owned(promise, payload.cast(), Some(drop_response_payload))
-    };
-}
-
-fn fulfill_stream(promise: *mut TyrusPromise, response: HttpClientStreamResponse) {
-    let handle = Box::into_raw(Box::new(response));
-    let payload = Box::into_raw(Box::new(handle));
-    unsafe {
-        crate::tyrus_promise_fulfill_owned(
+        fulfill_http_result(
             promise,
-            payload.cast(),
-            Some(drop_stream_response_payload),
+            outcome,
+            drop_response_handle,
+            drop_response_result,
+            (
+                "ERR_HTTP_FETCH_ALLOCATION",
+                "the response result could not be allocated",
+            ),
         )
     };
 }
 
-unsafe extern "C" fn drop_response_payload(value: *mut c_void) {
+fn fulfill_stream_response_result(
+    promise: *mut TyrusPromise,
+    outcome: Result<HttpClientStreamResponse, (&'static str, &'static str)>,
+) {
+    let outcome = outcome.map_or_else(
+        |(code, message)| Err(http_error(code, message)),
+        |response| Ok(Box::into_raw(Box::new(response)).cast::<c_void>()),
+    );
     unsafe {
-        if value.is_null() {
-            return;
-        }
-        let slot = Box::from_raw(value.cast::<*mut HttpClientResponse>());
-        if !slot.is_null() {
-            drop(Box::from_raw(*slot));
+        fulfill_http_result(
+            promise,
+            outcome,
+            drop_stream_response_handle,
+            drop_stream_response_result,
+            (
+                "ERR_HTTP_FETCH_ALLOCATION",
+                "the response result could not be allocated",
+            ),
+        )
+    };
+}
+
+unsafe fn drop_response_handle(value: *mut c_void) {
+    unsafe {
+        if !value.is_null() {
+            drop(Box::from_raw(value.cast::<HttpClientResponse>()));
         }
     }
 }
 
-unsafe extern "C" fn drop_stream_response_payload(value: *mut c_void) {
+unsafe fn drop_stream_response_handle(value: *mut c_void) {
+    unsafe {
+        if !value.is_null() {
+            drop(Box::from_raw(value.cast::<HttpClientStreamResponse>()));
+        }
+    }
+}
+
+unsafe extern "C" fn drop_response_result(value: *mut c_void) {
     unsafe {
         if value.is_null() {
             return;
         }
-        let slot = Box::from_raw(value.cast::<*mut HttpClientStreamResponse>());
-        if !slot.is_null() {
-            drop(Box::from_raw(*slot));
+        let result = value.cast::<HttpResultFfi<*mut c_void>>();
+        if (*result).tag == HTTP_RESULT_TAG_OK {
+            drop_response_handle(*(*result).payload.ok);
         }
+        libc::free(value);
+    }
+}
+
+unsafe extern "C" fn drop_stream_response_result(value: *mut c_void) {
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        let result = value.cast::<HttpResultFfi<*mut c_void>>();
+        if (*result).tag == HTTP_RESULT_TAG_OK {
+            drop_stream_response_handle(*(*result).payload.ok);
+        }
+        libc::free(value);
     }
 }
 
@@ -819,6 +920,33 @@ pub unsafe extern "C" fn tyrus_http_client_stream_response_free(handle: *mut c_v
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_fetch_url_is_fulfilled_as_http_error_result() {
+        let promise = unsafe { tyrus_http_fetch(TyrusString::null(), std::ptr::null()) };
+        assert_eq!(
+            unsafe { crate::tyrus_promise_state(promise) },
+            crate::TYRUS_PROMISE_FULFILLED
+        );
+        let result =
+            unsafe { crate::tyrus_promise_await(promise).cast::<HttpResultFfi<*mut c_void>>() };
+        assert_eq!(unsafe { (*result).tag }, HTTP_RESULT_TAG_ERR);
+        assert_eq!(
+            unsafe { (*(*result).payload.err).code.as_str() },
+            "ERR_HTTP_FETCH_URL"
+        );
+        unsafe { crate::tyrus_promise_free(promise) };
+
+        let promise = unsafe { tyrus_http_fetch_stream(TyrusString::null(), std::ptr::null()) };
+        let result =
+            unsafe { crate::tyrus_promise_await(promise).cast::<HttpResultFfi<*mut c_void>>() };
+        assert_eq!(unsafe { (*result).tag }, HTTP_RESULT_TAG_ERR);
+        assert_eq!(
+            unsafe { (*(*result).payload.err).code.as_str() },
+            "ERR_HTTP_FETCH_URL"
+        );
+        unsafe { crate::tyrus_promise_free(promise) };
+    }
 
     #[tokio::test]
     async fn closing_a_stream_response_keeps_a_retained_body_reader_alive() {

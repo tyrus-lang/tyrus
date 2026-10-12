@@ -52,12 +52,92 @@ const AES_NONCE_LENGTH: usize = 12;
 const AES_TAG_LENGTH: usize = 16;
 const AES_ENVELOPE_HEADER: &[u8; 7] = b"TYRUS\x01\x01";
 
+#[repr(C)]
+pub struct CryptoErrorFfi {
+    pub code: TyrusString,
+    pub message: TyrusString,
+}
+
+#[repr(C)]
+pub struct CryptoResultFfi<T> {
+    pub tag: u8,
+    pub payload: CryptoResultPayload<T>,
+}
+
+#[repr(C)]
+pub union CryptoResultPayload<T> {
+    pub ok: std::mem::ManuallyDrop<T>,
+    pub err: std::mem::ManuallyDrop<CryptoErrorFfi>,
+    words: [u64; 4],
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<CryptoErrorFfi>() == 32);
+    assert!(std::mem::size_of::<CryptoResultFfi<TyrusString>>() == 40);
+    assert!(std::mem::size_of::<CryptoResultFfi<TyrusArray>>() == 40);
+    assert!(std::mem::size_of::<CryptoResultFfi<i64>>() == 40);
+    assert!(std::mem::size_of::<CryptoResultFfi<u8>>() == 40);
+    assert!(std::mem::offset_of!(CryptoResultFfi<TyrusString>, payload) == 8);
+    assert!(std::mem::offset_of!(CryptoResultFfi<i64>, payload) == 8);
+    assert!(std::mem::offset_of!(CryptoResultFfi<u8>, payload) == 8);
+};
+
 thread_local! {
     static LAST_CRYPTO_ERROR: Cell<Option<&'static CStr>> = const { Cell::new(None) };
 }
 
 fn set_crypto_error(error: &'static CStr) {
     LAST_CRYPTO_ERROR.with(|slot| slot.set(Some(error)));
+}
+
+fn crypto_error_message(code: &CStr) -> &'static str {
+    match code.to_bytes() {
+        b"ERR_CRYPTO_INVALID_INPUT" => "input is invalid or exceeds the supported size",
+        b"ERR_CRYPTO_INVALID_KEY_SIZE" => "AES-256-GCM requires a 32-byte key",
+        b"ERR_CRYPTO_INVALID_ENVELOPE" => "ciphertext envelope is malformed",
+        b"ERR_CRYPTO_DECRYPTION_FAILED" => "ciphertext authentication failed",
+        b"ERR_CRYPTO_INVALID_UTF8" => "decrypted plaintext is not valid UTF-8",
+        b"ERR_CRYPTO_ENCRYPTION_FAILED" => "AES-GCM encryption failed",
+        b"ERR_CRYPTO_INVALID_KEY" => "HMAC key is invalid",
+        b"ERR_CRYPTO_INVALID_RANGE" => "minimum must not be greater than maximum",
+        b"ERR_CRYPTO_RANDOM_LIMIT" => "requested random byte length exceeds the 16 MiB limit",
+        b"ERR_CRYPTO_RANDOM_FAILED" => "secure random number generation failed",
+        b"ERR_CRYPTO_ALLOCATION_FAILED" => "unable to allocate the requested random bytes",
+        b"ERR_CRYPTO_JWT_INVALID_CLAIMS" => "JWT claims do not match the declared type",
+        b"ERR_CRYPTO_JWT_INVALID_KEY" => "JWT signing or verification key is invalid",
+        b"ERR_CRYPTO_JWT_INVALID_PAYLOAD" => "JWT claims payload is invalid",
+        b"ERR_CRYPTO_JWT_MALFORMED" => "JWT is malformed or has an invalid signature",
+        b"ERR_CRYPTO_JWT_EXPIRED" => "JWT has expired or is not yet valid",
+        b"ERR_CRYPTO_JWT_INPUT_TOO_LARGE" => "JWT input exceeds the supported size",
+        b"ERR_CRYPTO_JWT_INVALID_ALGORITHM" => {
+            "JWT algorithm is not allowed or does not match its key"
+        }
+        b"ERR_CRYPTO_JWT_INVALID_OPTION" => "JWT options are invalid",
+        b"ERR_CRYPTO_JWT_INVALID_SIGNATURE" => "JWT signature verification failed",
+        b"ERR_CRYPTO_JWT_MISSING_KID" => "JWT header is missing a key identifier",
+        b"ERR_CRYPTO_JWT_SIGN_FAILED" => "JWT signing failed",
+        b"ERR_CRYPTO_JWT_UNSUPPORTED_CRITICAL_HEADER" => "JWT uses an unsupported critical header",
+        b"ERR_CRYPTO_JWT_WEAK_KEY" => "JWT key does not meet the minimum strength requirement",
+        b"ERR_CRYPTO_CLOCK_FAILED" => "system clock is before the Unix epoch",
+        b"ERR_CRYPTO_JWKS_INVALID" => "JWKS document is invalid",
+        b"ERR_CRYPTO_JWKS_DUPLICATE_KID" => "JWKS contains duplicate key identifiers",
+        b"ERR_CRYPTO_JWKS_KEY_NOT_FOUND" => "JWKS contains no compatible key for the token",
+        b"ERR_CRYPTO_ARGON2_INVALID_HASH" => {
+            "Argon2 PHC hash is invalid or exceeds the supported size"
+        }
+        b"ERR_CRYPTO_ARGON2_INVALID_PASSWORD" => "Argon2 password exceeds the supported size",
+        b"ERR_CRYPTO_ARGON2_INVALID_PEPPER" => {
+            "Argon2 pepper is invalid or exceeds the supported size"
+        }
+        b"ERR_CRYPTO_ARGON2_PARAMETERS" => {
+            "Argon2 parameters are invalid or exceed supported limits"
+        }
+        b"ERR_CRYPTO_ARGON2_PEPPER_REQUIRED" => "this Argon2 hash requires its pepper",
+        b"ERR_CRYPTO_ARGON2_BUSY" => "all Argon2 worker slots are busy",
+        b"ERR_CRYPTO_ARGON2_WORKER_FAILED" => "Argon2 worker task failed",
+        b"ERR_CRYPTO_ARGON2_FAILED" => "Argon2 operation failed",
+        _ => "cryptographic operation failed",
+    }
 }
 
 macro_rules! crypto_error {
@@ -88,6 +168,165 @@ pub extern "C" fn tyrus_crypto_take_error() -> TyrusString {
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_crypto_set_invalid_jwt_claims_error() {
     set_crypto_error(c"ERR_CRYPTO_JWT_INVALID_CLAIMS");
+}
+
+unsafe fn write_crypto_result<T>(out: *mut CryptoResultFfi<T>, value: T) {
+    if out.is_null() {
+        unsafe { crate::tyrus_panic(c"tyrus runtime error: null crypto Result output".as_ptr()) };
+    }
+    let error = LAST_CRYPTO_ERROR.with(std::cell::Cell::take);
+    let result = if let Some(code) = error {
+        let message = crypto_error_message(code);
+        CryptoResultFfi {
+            tag: 1,
+            payload: CryptoResultPayload {
+                err: std::mem::ManuallyDrop::new(CryptoErrorFfi {
+                    code: TyrusString::literal(code.to_str().expect("static crypto error code")),
+                    message: TyrusString::literal(message),
+                }),
+            },
+        }
+    } else {
+        CryptoResultFfi {
+            tag: 0,
+            payload: CryptoResultPayload {
+                ok: std::mem::ManuallyDrop::new(value),
+            },
+        }
+    };
+    unsafe { out.write(result) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_take_error_result(out: *mut u8) {
+    if out.is_null() {
+        unsafe { crate::tyrus_panic(c"tyrus runtime error: null crypto Result output".as_ptr()) };
+    }
+    let Some(code) = LAST_CRYPTO_ERROR.with(std::cell::Cell::take) else {
+        unsafe { crate::tyrus_panic(c"tyrus runtime error: missing crypto error".as_ptr()) };
+    };
+    let error = CryptoErrorFfi {
+        code: TyrusString::literal(code.to_str().expect("static crypto error code is UTF-8")),
+        message: TyrusString::literal(crypto_error_message(code)),
+    };
+    // SAFETY: the codegen caller provides a writable Result slot whose tag is at byte 0 and whose aligned payload starts at byte 8, as asserted above for the shared ABI.
+    unsafe {
+        out.write(1);
+        out.add(8)
+            .cast::<std::mem::ManuallyDrop<CryptoErrorFfi>>()
+            .write(std::mem::ManuallyDrop::new(error));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_rand_ulid_result(out: *mut CryptoResultFfi<TyrusString>) {
+    tyrus_crypto_clear_error();
+    let value = tyrus_crypto_rand_ulid();
+    unsafe { write_crypto_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_rand_random_bytes_result(
+    length: u32,
+    out: *mut CryptoResultFfi<TyrusArray>,
+) {
+    tyrus_crypto_clear_error();
+    let mut value = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    unsafe { tyrus_crypto_rand_random_bytes(length, &mut value) };
+    unsafe { write_crypto_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_rand_random_int_result(
+    min: i64,
+    max: i64,
+    out: *mut CryptoResultFfi<i64>,
+) {
+    tyrus_crypto_clear_error();
+    let value = tyrus_crypto_rand_random_int(min, max);
+    unsafe { write_crypto_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_cipher_aes_encrypt_result(
+    data_ptr: *const u8,
+    data_len: usize,
+    key_ptr: *const u8,
+    key_len: usize,
+    aad_ptr: *const u8,
+    aad_len: usize,
+    out: *mut CryptoResultFfi<TyrusArray>,
+) {
+    tyrus_crypto_clear_error();
+    let mut value = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    unsafe {
+        tyrus_crypto_cipher_aes_encrypt(
+            data_ptr, data_len, key_ptr, key_len, aad_ptr, aad_len, &mut value,
+        )
+    };
+    unsafe { write_crypto_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_cipher_aes_decrypt_str_result(
+    envelope_ptr: *const u8,
+    envelope_len: usize,
+    key_ptr: *const u8,
+    key_len: usize,
+    aad_ptr: *const u8,
+    aad_len: usize,
+    out: *mut CryptoResultFfi<TyrusString>,
+) {
+    tyrus_crypto_clear_error();
+    let value = unsafe {
+        tyrus_crypto_cipher_aes_decrypt_str(
+            envelope_ptr,
+            envelope_len,
+            key_ptr,
+            key_len,
+            aad_ptr,
+            aad_len,
+        )
+    };
+    unsafe { write_crypto_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_cipher_aes_decrypt_bytes_result(
+    envelope_ptr: *const u8,
+    envelope_len: usize,
+    key_ptr: *const u8,
+    key_len: usize,
+    aad_ptr: *const u8,
+    aad_len: usize,
+    out: *mut CryptoResultFfi<TyrusArray>,
+) {
+    tyrus_crypto_clear_error();
+    let mut value = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    unsafe {
+        tyrus_crypto_cipher_aes_decrypt_bytes(
+            envelope_ptr,
+            envelope_len,
+            key_ptr,
+            key_len,
+            aad_ptr,
+            aad_len,
+            &mut value,
+        )
+    };
+    unsafe { write_crypto_result(out, value) };
 }
 
 unsafe fn cstr_to_string(ptr: TyrusString) -> Result<String, ()> {
@@ -208,27 +447,139 @@ unsafe fn fulfill_string(promise: *mut promise::TyrusPromise, value: String) {
     }
 }
 
-unsafe fn fulfill_bool(promise: *mut promise::TyrusPromise, value: bool) {
-    unsafe {
-        let slot = crypto_malloc(1).cast::<u8>();
-        if slot.is_null() {
-            reject_promise(promise, "ERR_CRYPTO_ALLOCATION_FAILED".to_string());
-            return;
-        }
-        slot.write(u8::from(value));
-        crate::tyrus_promise_fulfill_owned(
-            promise,
-            slot.cast(),
-            Some(crate::async_payload::tyrus_drop_async_box),
-        );
-    }
-}
-
 unsafe fn reject_promise(promise: *mut promise::TyrusPromise, message: String) {
     unsafe {
         let message = crate::strings::alloc_string(&message);
         crate::tyrus_promise_reject_pending(promise, message.borrow());
         message.release();
+    }
+}
+
+fn argon2_error_code(code: &'static str) -> &'static CStr {
+    match code {
+        "ERR_CRYPTO_ARGON2_INVALID_HASH" => c"ERR_CRYPTO_ARGON2_INVALID_HASH",
+        "ERR_CRYPTO_ARGON2_INVALID_PASSWORD" => c"ERR_CRYPTO_ARGON2_INVALID_PASSWORD",
+        "ERR_CRYPTO_ARGON2_INVALID_PEPPER" => c"ERR_CRYPTO_ARGON2_INVALID_PEPPER",
+        "ERR_CRYPTO_ARGON2_PARAMETERS" => c"ERR_CRYPTO_ARGON2_PARAMETERS",
+        "ERR_CRYPTO_ARGON2_PEPPER_REQUIRED" => c"ERR_CRYPTO_ARGON2_PEPPER_REQUIRED",
+        "ERR_CRYPTO_ARGON2_BUSY" => c"ERR_CRYPTO_ARGON2_BUSY",
+        "ERR_CRYPTO_ARGON2_WORKER_FAILED" => c"ERR_CRYPTO_ARGON2_WORKER_FAILED",
+        "ERR_CRYPTO_ARGON2_FAILED" => c"ERR_CRYPTO_ARGON2_FAILED",
+        "ERR_CRYPTO_RANDOM_FAILED" => c"ERR_CRYPTO_RANDOM_FAILED",
+        "ERR_CRYPTO_ALLOCATION_FAILED" => c"ERR_CRYPTO_ALLOCATION_FAILED",
+        _ => c"ERR_CRYPTO_ARGON2_FAILED",
+    }
+}
+
+fn argon2_error(code: &'static str) -> CryptoErrorFfi {
+    let code = argon2_error_code(code);
+    CryptoErrorFfi {
+        code: TyrusString::literal(code.to_str().expect("static crypto error code")),
+        message: TyrusString::literal(crypto_error_message(code)),
+    }
+}
+
+unsafe extern "C" fn drop_argon2_hash_result(value: *mut std::ffi::c_void) {
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        let result = value.cast::<CryptoResultFfi<TyrusString>>();
+        if (*result).tag == 0 {
+            let string = std::mem::replace(&mut *(*result).payload.ok, TyrusString::null());
+            string.release();
+        }
+        libc::free(value);
+    }
+}
+
+unsafe extern "C" fn drop_argon2_verify_result(value: *mut std::ffi::c_void) {
+    if !value.is_null() {
+        unsafe { libc::free(value) };
+    }
+}
+
+unsafe fn fulfill_argon2_hash_result(
+    promise: *mut promise::TyrusPromise,
+    outcome: Result<String, &'static str>,
+) {
+    unsafe {
+        let outcome = outcome.and_then(|value| {
+            let string = crate::strings::alloc_string(&value);
+            if string.is_null() {
+                Err("ERR_CRYPTO_ALLOCATION_FAILED")
+            } else {
+                Ok(string)
+            }
+        });
+        let result = match outcome {
+            Ok(value) => CryptoResultFfi {
+                tag: 0,
+                payload: CryptoResultPayload {
+                    ok: std::mem::ManuallyDrop::new(value),
+                },
+            },
+            Err(code) => CryptoResultFfi {
+                tag: 1,
+                payload: CryptoResultPayload {
+                    err: std::mem::ManuallyDrop::new(argon2_error(code)),
+                },
+            },
+        };
+        let slot =
+            crypto_malloc(std::mem::size_of_val(&result)).cast::<CryptoResultFfi<TyrusString>>();
+        if slot.is_null() {
+            crate::tyrus_panic(
+                c"tyrus runtime error: unable to allocate Argon2 Result payload".as_ptr(),
+            );
+        }
+        slot.write(result);
+        crate::tyrus_promise_fulfill_owned(promise, slot.cast(), Some(drop_argon2_hash_result));
+    }
+}
+
+unsafe fn fulfill_argon2_verify_result(
+    promise: *mut promise::TyrusPromise,
+    outcome: Result<bool, &'static str>,
+) {
+    unsafe {
+        let result = match outcome {
+            Ok(value) => CryptoResultFfi {
+                tag: 0,
+                payload: CryptoResultPayload {
+                    ok: std::mem::ManuallyDrop::new(u8::from(value)),
+                },
+            },
+            Err(code) => CryptoResultFfi {
+                tag: 1,
+                payload: CryptoResultPayload {
+                    err: std::mem::ManuallyDrop::new(argon2_error(code)),
+                },
+            },
+        };
+        let slot = crypto_malloc(std::mem::size_of_val(&result)).cast::<CryptoResultFfi<u8>>();
+        if slot.is_null() {
+            crate::tyrus_panic(
+                c"tyrus runtime error: unable to allocate Argon2 Result payload".as_ptr(),
+            );
+        }
+        slot.write(result);
+        crate::tyrus_promise_fulfill_owned(promise, slot.cast(), Some(drop_argon2_verify_result));
+    }
+}
+
+unsafe fn argon2_error_promise(
+    code: &'static str,
+    hash_result: bool,
+) -> *mut promise::TyrusPromise {
+    unsafe {
+        let promise = crate::tyrus_promise_pending();
+        if hash_result {
+            fulfill_argon2_hash_result(promise, Err(code));
+        } else {
+            fulfill_argon2_verify_result(promise, Err(code));
+        }
+        promise
     }
 }
 
@@ -396,6 +747,65 @@ pub unsafe extern "C" fn tyrus_crypto_digest_md5(
         write_array(output, &h.finalize());
     }
 }
+
+macro_rules! hmac_result_wrapper {
+    ($wrapper:ident, $operation:ident) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $wrapper(
+            data_ptr: *const u8,
+            data_len: usize,
+            key_ptr: *const u8,
+            key_len: usize,
+            out: *mut CryptoResultFfi<TyrusArray>,
+        ) {
+            tyrus_crypto_clear_error();
+            let mut value = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            unsafe { $operation(data_ptr, data_len, key_ptr, key_len, &mut value) };
+            unsafe { write_crypto_result(out, value) };
+        }
+    };
+}
+
+macro_rules! digest_result_wrapper {
+    ($wrapper:ident, $operation:ident) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $wrapper(
+            data_ptr: *const u8,
+            data_len: usize,
+            out: *mut CryptoResultFfi<TyrusArray>,
+        ) {
+            tyrus_crypto_clear_error();
+            let mut value = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            unsafe { $operation(data_ptr, data_len, &mut value) };
+            unsafe { write_crypto_result(out, value) };
+        }
+    };
+}
+
+hmac_result_wrapper!(tyrus_crypto_hmac_sha256_result, tyrus_crypto_hmac_sha256);
+hmac_result_wrapper!(tyrus_crypto_hmac_sha384_result, tyrus_crypto_hmac_sha384);
+hmac_result_wrapper!(tyrus_crypto_hmac_sha512_result, tyrus_crypto_hmac_sha512);
+digest_result_wrapper!(
+    tyrus_crypto_digest_sha256_result,
+    tyrus_crypto_digest_sha256
+);
+digest_result_wrapper!(
+    tyrus_crypto_digest_sha384_result,
+    tyrus_crypto_digest_sha384
+);
+digest_result_wrapper!(
+    tyrus_crypto_digest_sha512_result,
+    tyrus_crypto_digest_sha512
+);
+digest_result_wrapper!(tyrus_crypto_digest_md5_result, tyrus_crypto_digest_md5);
 
 fn validate_random_bytes_length(length: usize) -> Result<(), &'static str> {
     if length > MAX_RANDOM_BYTES {
@@ -752,11 +1162,10 @@ fn hash_argon2id_with_salt(
     pepper: Option<&[u8]>,
     salt_bytes: &[u8],
     profile: Argon2Profile,
-) -> Result<String, String> {
+) -> Result<String, &'static str> {
     use argon2::password_hash::{PasswordHasher, SaltString};
     use argon2::{AssociatedData, ParamsBuilder};
-    let salt =
-        SaltString::encode_b64(salt_bytes).map_err(|_| "ERR_CRYPTO_ARGON2_FAILED".to_string())?;
+    let salt = SaltString::encode_b64(salt_bytes).map_err(|_| "ERR_CRYPTO_ARGON2_FAILED")?;
     let mut builder = ParamsBuilder::new();
     builder
         .m_cost(profile.memory_cost)
@@ -766,12 +1175,12 @@ fn hash_argon2id_with_salt(
     if pepper.is_some() {
         builder.data(
             AssociatedData::new(ARGON2_PEPPER_MARKER)
-                .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?,
+                .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS")?,
         );
     }
     let params = builder
         .build()
-        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
+        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS")?;
     let a2 = match pepper {
         Some(secret) => argon2::Argon2::new_with_secret(
             secret,
@@ -779,22 +1188,21 @@ fn hash_argon2id_with_salt(
             argon2::Version::V0x13,
             params,
         )
-        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?,
+        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS")?,
         None => argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params),
     };
     a2.hash_password(password, &salt)
         .map(|hash| hash.to_string())
-        .map_err(|_| "ERR_CRYPTO_ARGON2_FAILED".to_string())
+        .map_err(|_| "ERR_CRYPTO_ARGON2_FAILED")
 }
 
 fn verify_argon2_password(
     hash: &str,
     password: &[u8],
     pepper: Option<&[u8]>,
-) -> Result<bool, String> {
+) -> Result<bool, &'static str> {
     use argon2::password_hash::{PasswordHash, PasswordVerifier};
-    let parsed =
-        PasswordHash::new(hash).map_err(|_| "ERR_CRYPTO_ARGON2_INVALID_HASH".to_string())?;
+    let parsed = PasswordHash::new(hash).map_err(|_| "ERR_CRYPTO_ARGON2_INVALID_HASH")?;
     let memory = parsed.params.get_decimal("m").unwrap_or(0);
     let iterations = parsed.params.get_decimal("t").unwrap_or(0);
     let parallelism = parsed.params.get_decimal("p").unwrap_or(0);
@@ -805,12 +1213,11 @@ fn verify_argon2_password(
         || parallelism == 0
         || parallelism > 16
     {
-        return Err("ERR_CRYPTO_ARGON2_PARAMETERS".to_string());
+        return Err("ERR_CRYPTO_ARGON2_PARAMETERS");
     }
-    let params = argon2::Params::try_from(&parsed)
-        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?;
+    let params = argon2::Params::try_from(&parsed).map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS")?;
     if params.data() == ARGON2_PEPPER_MARKER && pepper.is_none() {
-        return Err("ERR_CRYPTO_ARGON2_PEPPER_REQUIRED".to_string());
+        return Err("ERR_CRYPTO_ARGON2_PEPPER_REQUIRED");
     }
     let a2 = match pepper {
         Some(secret) => argon2::Argon2::new_with_secret(
@@ -819,7 +1226,7 @@ fn verify_argon2_password(
             argon2::Version::V0x13,
             argon2::Params::default(),
         )
-        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS".to_string())?,
+        .map_err(|_| "ERR_CRYPTO_ARGON2_PARAMETERS")?,
         None => argon2::Argon2::default(),
     };
     Ok(a2.verify_password(password, &parsed).is_ok())
@@ -831,8 +1238,7 @@ fn start_argon2_hash(
     profile: Argon2Profile,
 ) -> *mut promise::TyrusPromise {
     let Ok(permit) = argon2_slots().clone().try_acquire_owned() else {
-        // SAFETY: the error code is a static NUL-terminated string.
-        return unsafe { tyrus_promise_reject(TyrusString::literal("ERR_CRYPTO_ARGON2_BUSY")) };
+        return unsafe { argon2_error_promise("ERR_CRYPTO_ARGON2_BUSY", true) };
     };
     let promise = crate::tyrus_promise_pending();
     unsafe { crate::tyrus_promise_retain(promise) };
@@ -841,8 +1247,7 @@ fn start_argon2_hash(
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let mut salt_bytes = Zeroizing::new([0u8; ARGON2_SALT_LENGTH]);
-            fill_system_random(&mut *salt_bytes)
-                .map_err(|()| "ERR_CRYPTO_RANDOM_FAILED".to_string())?;
+            fill_system_random(&mut *salt_bytes).map_err(|()| "ERR_CRYPTO_RANDOM_FAILED")?;
             hash_argon2id_with_salt(
                 &password,
                 pepper.as_ref().map(|value| value.as_slice()),
@@ -851,18 +1256,12 @@ fn start_argon2_hash(
             )
         })
         .await
-        .map_err(|_| "ERR_CRYPTO_ARGON2_WORKER_FAILED".to_string())
+        .map_err(|_| "ERR_CRYPTO_ARGON2_WORKER_FAILED")
         .and_then(|result| result);
         let p = addr as *mut promise::TyrusPromise;
-        match result {
-            Ok(hash) => unsafe {
-                fulfill_string(p, hash);
-                crate::tyrus_promise_free(p);
-            },
-            Err(msg) => unsafe {
-                reject_promise(p, msg);
-                crate::tyrus_promise_free(p);
-            },
+        unsafe {
+            fulfill_argon2_hash_result(p, result);
+            crate::tyrus_promise_free(p);
         }
     });
     promise
@@ -878,9 +1277,7 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_hash(
         let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
             Ok(password) => password,
             Err(()) => {
-                return tyrus_promise_reject(TyrusString::literal(
-                    "ERR_CRYPTO_ARGON2_INVALID_PASSWORD",
-                ));
+                return argon2_error_promise("ERR_CRYPTO_ARGON2_INVALID_PASSWORD", true);
             }
         };
         let mut profile = Argon2Profile::default();
@@ -899,27 +1296,21 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_hash(
                 || !(2..=10).contains(&profile.time_cost)
                 || !(1..=16).contains(&profile.parallelism)
             {
-                return tyrus_promise_reject(TyrusString::literal("ERR_CRYPTO_ARGON2_PARAMETERS"));
+                return argon2_error_promise("ERR_CRYPTO_ARGON2_PARAMETERS", true);
             }
             if let Some(algorithm) = options.algorithm.as_ref() {
                 let Ok(algorithm) = cstr_to_string(algorithm.borrow()) else {
-                    return tyrus_promise_reject(TyrusString::literal(
-                        "ERR_CRYPTO_ARGON2_PARAMETERS",
-                    ));
+                    return argon2_error_promise("ERR_CRYPTO_ARGON2_PARAMETERS", true);
                 };
                 if algorithm != "argon2id" {
-                    return tyrus_promise_reject(TyrusString::literal(
-                        "ERR_CRYPTO_ARGON2_PARAMETERS",
-                    ));
+                    return argon2_error_promise("ERR_CRYPTO_ARGON2_PARAMETERS", true);
                 }
             }
             if let Some(secret) = options.secret.as_ref() {
                 pepper = match argon2_input(secret.data, secret.length, MAX_PEPPER_BYTES) {
                     Ok(secret) if !secret.is_empty() => Some(secret),
                     _ => {
-                        return tyrus_promise_reject(TyrusString::literal(
-                            "ERR_CRYPTO_ARGON2_INVALID_PEPPER",
-                        ));
+                        return argon2_error_promise("ERR_CRYPTO_ARGON2_INVALID_PEPPER", true);
                     }
                 };
             }
@@ -934,8 +1325,7 @@ fn start_argon2_verify(
     pepper: Option<Zeroizing<Vec<u8>>>,
 ) -> *mut promise::TyrusPromise {
     let Ok(permit) = argon2_slots().clone().try_acquire_owned() else {
-        // SAFETY: the error code is a static NUL-terminated string.
-        return unsafe { tyrus_promise_reject(TyrusString::literal("ERR_CRYPTO_ARGON2_BUSY")) };
+        return unsafe { argon2_error_promise("ERR_CRYPTO_ARGON2_BUSY", false) };
     };
     let promise = crate::tyrus_promise_pending();
     unsafe { crate::tyrus_promise_retain(promise) };
@@ -950,18 +1340,12 @@ fn start_argon2_verify(
             )
         })
         .await
-        .map_err(|_| "ERR_CRYPTO_ARGON2_WORKER_FAILED".to_string())
+        .map_err(|_| "ERR_CRYPTO_ARGON2_WORKER_FAILED")
         .and_then(|result| result);
         let p = addr as *mut promise::TyrusPromise;
-        match result {
-            Ok(matched) => unsafe {
-                fulfill_bool(p, matched);
-                crate::tyrus_promise_free(p);
-            },
-            Err(msg) => unsafe {
-                reject_promise(p, msg);
-                crate::tyrus_promise_free(p);
-            },
+        unsafe {
+            fulfill_argon2_verify_result(p, result);
+            crate::tyrus_promise_free(p);
         }
     });
     promise
@@ -972,9 +1356,10 @@ unsafe fn read_argon2_hash(hash_ptr: TyrusString) -> Result<String, *mut promise
         let hash = match cstr_to_string(hash_ptr) {
             Ok(s) if s.len() <= MAX_PHC_BYTES => s,
             _ => {
-                return Err(tyrus_promise_reject(TyrusString::literal(
+                return Err(argon2_error_promise(
                     "ERR_CRYPTO_ARGON2_INVALID_HASH",
-                )));
+                    false,
+                ));
             }
         };
         Ok(hash)
@@ -996,9 +1381,7 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_verify(
         let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
             Ok(password) => password,
             Err(()) => {
-                return tyrus_promise_reject(TyrusString::literal(
-                    "ERR_CRYPTO_ARGON2_INVALID_PASSWORD",
-                ));
+                return argon2_error_promise("ERR_CRYPTO_ARGON2_INVALID_PASSWORD", false);
             }
         };
         let mut pepper = None;
@@ -1007,9 +1390,7 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_verify(
                 pepper = match argon2_input(secret.data, secret.length, MAX_PEPPER_BYTES) {
                     Ok(secret) if !secret.is_empty() => Some(secret),
                     _ => {
-                        return tyrus_promise_reject(TyrusString::literal(
-                            "ERR_CRYPTO_ARGON2_INVALID_PEPPER",
-                        ));
+                        return argon2_error_promise("ERR_CRYPTO_ARGON2_INVALID_PEPPER", false);
                     }
                 };
             }
@@ -1067,6 +1448,16 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_needs_rehash(hash_ptr: TyrusString)
             Err(()) => crypto_error!(c"ERR_CRYPTO_ARGON2_INVALID_HASH", false),
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_argon2_needs_rehash_result(
+    hash_ptr: TyrusString,
+    out: *mut CryptoResultFfi<u8>,
+) {
+    tyrus_crypto_clear_error();
+    let value = unsafe { tyrus_crypto_argon2_needs_rehash(hash_ptr) };
+    unsafe { write_crypto_result(out, u8::from(value)) };
 }
 
 const MAX_JWKS_BYTES: usize = 256 * 1024;
@@ -1935,6 +2326,18 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_sign(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_jwt_sign_result(
+    payload_ptr: TyrusString,
+    key_ptr: TyrusString,
+    options_ptr: *const TyrusJwtSignOptions,
+    out: *mut CryptoResultFfi<TyrusString>,
+) {
+    tyrus_crypto_clear_error();
+    let value = unsafe { tyrus_crypto_jwt_sign(payload_ptr, key_ptr, options_ptr) };
+    unsafe { write_crypto_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_crypto_jwt_verify(
     token_ptr: TyrusString,
     key_ptr: TyrusString,
@@ -1961,6 +2364,18 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_verify(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_jwt_verify_result(
+    token_ptr: TyrusString,
+    key_ptr: TyrusString,
+    options_ptr: *const TyrusJwtVerifyOptions,
+    out: *mut CryptoResultFfi<TyrusString>,
+) {
+    tyrus_crypto_clear_error();
+    let value = unsafe { tyrus_crypto_jwt_verify(token_ptr, key_ptr, options_ptr) };
+    unsafe { write_crypto_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_crypto_jwt_verify_with_jwks(
     token_ptr: TyrusString,
     jwks_ptr: TyrusString,
@@ -1983,6 +2398,18 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_verify_with_jwks(
         };
         crate::strings::alloc_string(&result)
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_jwt_verify_with_jwks_result(
+    token_ptr: TyrusString,
+    jwks_ptr: TyrusString,
+    options_ptr: *const TyrusJwtVerifyOptions,
+    out: *mut CryptoResultFfi<TyrusString>,
+) {
+    tyrus_crypto_clear_error();
+    let value = unsafe { tyrus_crypto_jwt_verify_with_jwks(token_ptr, jwks_ptr, options_ptr) };
+    unsafe { write_crypto_result(out, value) };
 }
 
 #[unsafe(no_mangle)]
@@ -2018,6 +2445,16 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_decode_unverified(token_ptr: TyrusStri
         };
         crate::strings::alloc_string(&result)
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_crypto_jwt_decode_unverified_result(
+    token_ptr: TyrusString,
+    out: *mut CryptoResultFfi<TyrusString>,
+) {
+    tyrus_crypto_clear_error();
+    let value = unsafe { tyrus_crypto_jwt_decode_unverified(token_ptr) };
+    unsafe { write_crypto_result(out, value) };
 }
 
 enum DigestStreamInner {
@@ -2117,6 +2554,203 @@ pub unsafe extern "C" fn tyrus_crypto_digest_stream_free(stream: *mut DigestStre
 mod tests {
     use super::*;
 
+    #[test]
+    fn random_int_result_wrapper_returns_ok_and_structured_error() {
+        let mut ok = std::mem::MaybeUninit::<CryptoResultFfi<i64>>::uninit();
+        unsafe { tyrus_crypto_rand_random_int_result(-4, -4, ok.as_mut_ptr()) };
+        let ok = unsafe { ok.assume_init() };
+        assert_eq!(ok.tag, 0);
+        assert_eq!(unsafe { *ok.payload.ok }, -4);
+
+        let mut err = std::mem::MaybeUninit::<CryptoResultFfi<i64>>::uninit();
+        unsafe { tyrus_crypto_rand_random_int_result(2, 1, err.as_mut_ptr()) };
+        let err = unsafe { err.assume_init() };
+        assert_eq!(err.tag, 1);
+        let payload = unsafe { &*err.payload.err };
+        assert_eq!(unsafe { payload.code.as_str() }, "ERR_CRYPTO_INVALID_RANGE");
+        assert_eq!(
+            unsafe { payload.message.as_str() },
+            "minimum must not be greater than maximum"
+        );
+    }
+
+    #[test]
+    fn aes_result_wrapper_returns_structured_invalid_key_error() {
+        let mut result = std::mem::MaybeUninit::<CryptoResultFfi<TyrusString>>::uninit();
+        unsafe {
+            tyrus_crypto_cipher_aes_decrypt_str_result(
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                result.as_mut_ptr(),
+            )
+        };
+        let result = unsafe { result.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe { &*result.payload.err };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_CRYPTO_INVALID_KEY_SIZE"
+        );
+        assert_eq!(
+            unsafe { error.message.as_str() },
+            "AES-256-GCM requires a 32-byte key"
+        );
+    }
+
+    #[test]
+    fn digest_and_hmac_result_wrappers_return_structured_input_errors() {
+        let mut success = std::mem::MaybeUninit::<CryptoResultFfi<TyrusArray>>::uninit();
+        unsafe {
+            tyrus_crypto_digest_sha256_result(b"abc".as_ptr(), 3, success.as_mut_ptr());
+        }
+        let success = unsafe { success.assume_init() };
+        assert_eq!(success.tag, 0);
+        let digest_bytes = unsafe { &*success.payload.ok };
+        assert_eq!(digest_bytes.length, 32);
+        unsafe { free(digest_bytes.data.cast()) };
+
+        let mut digest = std::mem::MaybeUninit::<CryptoResultFfi<TyrusArray>>::uninit();
+        unsafe {
+            tyrus_crypto_digest_sha256_result(ptr::null(), 1, digest.as_mut_ptr());
+        }
+        let digest = unsafe { digest.assume_init() };
+        assert_eq!(digest.tag, 1);
+        let digest_error = unsafe { &*digest.payload.err };
+        assert_eq!(
+            unsafe { digest_error.code.as_str() },
+            "ERR_CRYPTO_INVALID_INPUT"
+        );
+
+        let mut hmac = std::mem::MaybeUninit::<CryptoResultFfi<TyrusArray>>::uninit();
+        unsafe {
+            tyrus_crypto_hmac_sha256_result(ptr::null(), 1, ptr::null(), 0, hmac.as_mut_ptr());
+        }
+        let hmac = unsafe { hmac.assume_init() };
+        assert_eq!(hmac.tag, 1);
+        let hmac_error = unsafe { &*hmac.payload.err };
+        assert_eq!(
+            unsafe { hmac_error.code.as_str() },
+            "ERR_CRYPTO_INVALID_INPUT"
+        );
+    }
+
+    #[test]
+    fn jwt_sign_result_wrapper_returns_token_or_structured_error() {
+        let payload = TyrusString::literal(r#"{"sub":"user-1"}"#);
+        let key = TyrusString::literal("0123456789abcdef0123456789abcdef");
+        let mut success = std::mem::MaybeUninit::<CryptoResultFfi<TyrusString>>::uninit();
+        unsafe {
+            tyrus_crypto_jwt_sign_result(payload, key, ptr::null(), success.as_mut_ptr());
+        }
+        let mut success = unsafe { success.assume_init() };
+        assert_eq!(success.tag, 0);
+        let token = unsafe { &*success.payload.ok };
+        assert!(unsafe { token.as_str() }.contains('.'));
+        let token = unsafe { std::mem::ManuallyDrop::take(&mut success.payload.ok) };
+        unsafe { token.release() };
+
+        let mut failure = std::mem::MaybeUninit::<CryptoResultFfi<TyrusString>>::uninit();
+        unsafe {
+            tyrus_crypto_jwt_sign_result(
+                TyrusString::null(),
+                TyrusString::literal("0123456789abcdef0123456789abcdef"),
+                ptr::null(),
+                failure.as_mut_ptr(),
+            );
+        }
+        let failure = unsafe { failure.assume_init() };
+        assert_eq!(failure.tag, 1);
+        let error = unsafe { &*failure.payload.err };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_CRYPTO_JWT_INVALID_PAYLOAD"
+        );
+    }
+
+    #[test]
+    fn jwt_claim_result_wrappers_return_typed_success_and_structured_errors() {
+        let key = TyrusString::literal("0123456789abcdef0123456789abcdef");
+        let payload = TyrusString::literal(r#"{"sub":"user-1"}"#);
+        let token = unsafe { tyrus_crypto_jwt_sign(payload, key, ptr::null()) };
+        assert!(!token.is_null());
+
+        let mut verified = std::mem::MaybeUninit::<CryptoResultFfi<TyrusString>>::uninit();
+        unsafe {
+            tyrus_crypto_jwt_verify_result(
+                token.borrow(),
+                TyrusString::literal("0123456789abcdef0123456789abcdef"),
+                ptr::null(),
+                verified.as_mut_ptr(),
+            );
+        }
+        let mut verified = unsafe { verified.assume_init() };
+        assert_eq!(verified.tag, 0);
+        let json = unsafe { std::mem::ManuallyDrop::take(&mut verified.payload.ok) };
+        assert!(unsafe { json.as_str() }.contains("user-1"));
+        unsafe { json.release() };
+
+        let mut decoded = std::mem::MaybeUninit::<CryptoResultFfi<TyrusString>>::uninit();
+        unsafe { tyrus_crypto_jwt_decode_unverified_result(token.borrow(), decoded.as_mut_ptr()) };
+        let mut decoded = unsafe { decoded.assume_init() };
+        assert_eq!(decoded.tag, 0);
+        let json = unsafe { std::mem::ManuallyDrop::take(&mut decoded.payload.ok) };
+        assert!(unsafe { json.as_str() }.contains("user-1"));
+        unsafe { json.release() };
+
+        let mut verify_error = std::mem::MaybeUninit::<CryptoResultFfi<TyrusString>>::uninit();
+        unsafe {
+            tyrus_crypto_jwt_verify_result(
+                TyrusString::null(),
+                TyrusString::literal("0123456789abcdef0123456789abcdef"),
+                ptr::null(),
+                verify_error.as_mut_ptr(),
+            )
+        };
+        let verify_error = unsafe { verify_error.assume_init() };
+        assert_eq!(verify_error.tag, 1);
+        assert_eq!(
+            unsafe { (&*verify_error.payload.err).code.as_str() },
+            "ERR_CRYPTO_JWT_MALFORMED"
+        );
+
+        let mut jwks_error = std::mem::MaybeUninit::<CryptoResultFfi<TyrusString>>::uninit();
+        unsafe {
+            tyrus_crypto_jwt_verify_with_jwks_result(
+                token.borrow(),
+                TyrusString::literal(r#"{"keys":[]}"#),
+                ptr::null(),
+                jwks_error.as_mut_ptr(),
+            )
+        };
+        let jwks_error = unsafe { jwks_error.assume_init() };
+        assert_eq!(jwks_error.tag, 1);
+        assert_eq!(
+            unsafe { (&*jwks_error.payload.err).code.as_str() },
+            "ERR_CRYPTO_JWKS_INVALID"
+        );
+        unsafe { token.release() };
+    }
+
+    #[test]
+    fn crypto_error_result_writer_supports_success_payloads_larger_than_the_error() {
+        type LargeResult = CryptoResultFfi<[u64; 8]>;
+        assert_eq!(std::mem::offset_of!(LargeResult, payload), 8);
+        let mut result = std::mem::MaybeUninit::<LargeResult>::zeroed();
+        set_crypto_error(c"ERR_CRYPTO_JWT_INVALID_CLAIMS");
+        unsafe { tyrus_crypto_take_error_result(result.as_mut_ptr().cast()) };
+        let result = unsafe { result.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe { &*result.payload.err };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_CRYPTO_JWT_INVALID_CLAIMS"
+        );
+    }
+
     fn hex_bytes(value: &str) -> Vec<u8> {
         value
             .as_bytes()
@@ -2170,18 +2804,47 @@ mod tests {
         }
     }
 
-    unsafe fn take_promise_bool(promise: *mut promise::TyrusPromise) -> Result<bool, String> {
+    unsafe fn take_promise_crypto_string(
+        promise: *mut promise::TyrusPromise,
+    ) -> Result<String, String> {
         unsafe {
-            let state = promise::wait_until_settled(promise);
-            let result = if state == promise::TYRUS_PROMISE_FULFILLED {
-                let value = crate::tyrus_promise_take_value(promise).cast::<u8>();
-                assert!(!value.is_null());
-                let result = value.read() != 0;
-                free(value.cast());
-                Ok(result)
+            assert_eq!(
+                promise::wait_until_settled(promise),
+                promise::TYRUS_PROMISE_FULFILLED
+            );
+            let slot =
+                crate::tyrus_promise_take_value(promise).cast::<CryptoResultFfi<TyrusString>>();
+            assert!(!slot.is_null());
+            let result = if (*slot).tag == 0 {
+                Ok(take_string(std::mem::replace(
+                    &mut *(*slot).payload.ok,
+                    TyrusString::null(),
+                )))
             } else {
-                Err(promise::promise_error_string(promise))
+                Err((&(*slot).payload.err).code.as_str().to_owned())
             };
+            drop_argon2_hash_result(slot.cast());
+            crate::tyrus_promise_free(promise);
+            result
+        }
+    }
+
+    unsafe fn take_promise_crypto_bool(
+        promise: *mut promise::TyrusPromise,
+    ) -> Result<bool, String> {
+        unsafe {
+            assert_eq!(
+                promise::wait_until_settled(promise),
+                promise::TYRUS_PROMISE_FULFILLED
+            );
+            let slot = crate::tyrus_promise_take_value(promise).cast::<CryptoResultFfi<u8>>();
+            assert!(!slot.is_null());
+            let result = if (*slot).tag == 0 {
+                Ok(*(*slot).payload.ok != 0)
+            } else {
+                Err((&(*slot).payload.err).code.as_str().to_owned())
+            };
+            drop_argon2_verify_result(slot.cast());
             crate::tyrus_promise_free(promise);
             result
         }
@@ -2380,6 +3043,29 @@ mod tests {
         assert_eq!(argon2_hash_needs_rehash(SHORT_SALT), Ok(true));
         assert!(argon2_hash_needs_rehash("not-a-phc-string").is_err());
         assert!(argon2_hash_needs_rehash(&"x".repeat(MAX_PHC_BYTES + 1)).is_err());
+
+        unsafe {
+            let mut valid = std::mem::MaybeUninit::<CryptoResultFfi<u8>>::uninit();
+            tyrus_crypto_argon2_needs_rehash_result(
+                TyrusString::literal(CURRENT),
+                valid.as_mut_ptr(),
+            );
+            let valid = valid.assume_init();
+            assert_eq!(valid.tag, 0);
+            assert_eq!(*valid.payload.ok, 0);
+
+            let mut invalid = std::mem::MaybeUninit::<CryptoResultFfi<u8>>::uninit();
+            tyrus_crypto_argon2_needs_rehash_result(
+                TyrusString::literal("not-a-phc-string"),
+                invalid.as_mut_ptr(),
+            );
+            let invalid = invalid.assume_init();
+            assert_eq!(invalid.tag, 1);
+            assert_eq!(
+                invalid.payload.err.code.as_str(),
+                "ERR_CRYPTO_ARGON2_INVALID_HASH"
+            );
+        }
     }
 
     #[test]
@@ -2405,7 +3091,7 @@ mod tests {
         );
         assert_eq!(
             verify_argon2_password(&hash, password, None),
-            Err("ERR_CRYPTO_ARGON2_PEPPER_REQUIRED".to_string())
+            Err("ERR_CRYPTO_ARGON2_PEPPER_REQUIRED")
         );
         assert_eq!(
             verify_argon2_password(&hash, password, Some(b"wrong-pepper")),
@@ -2444,7 +3130,7 @@ mod tests {
         };
 
         unsafe {
-            let hash = take_promise_string(tyrus_crypto_argon2_hash(
+            let hash = take_promise_crypto_string(tyrus_crypto_argon2_hash(
                 password.as_ptr(),
                 password.len(),
                 &hash_options,
@@ -2457,7 +3143,7 @@ mod tests {
             let hash_c = TyrusString::lend(&hash).expect("within the limit");
             let verify_options = TyrusArgon2VerifyOptions { secret: &secret };
             assert_eq!(
-                take_promise_bool(tyrus_crypto_argon2_verify(
+                take_promise_crypto_bool(tyrus_crypto_argon2_verify(
                     hash_c.borrow(),
                     password.as_ptr(),
                     password.len(),
@@ -2466,7 +3152,7 @@ mod tests {
                 Ok(true)
             );
             assert_eq!(
-                take_promise_bool(tyrus_crypto_argon2_verify(
+                take_promise_crypto_bool(tyrus_crypto_argon2_verify(
                     hash_c.borrow(),
                     b"wrong-password".as_ptr(),
                     b"wrong-password".len(),
@@ -2485,7 +3171,7 @@ mod tests {
                 secret: &empty_secret,
             };
             assert_eq!(
-                take_promise_bool(tyrus_crypto_argon2_verify(
+                take_promise_crypto_bool(tyrus_crypto_argon2_verify(
                     hash_c.borrow(),
                     password.as_ptr(),
                     password.len(),
@@ -2503,7 +3189,7 @@ mod tests {
                 algorithm: ptr::null(),
             };
             assert_eq!(
-                take_promise_string(tyrus_crypto_argon2_hash(
+                take_promise_crypto_string(tyrus_crypto_argon2_hash(
                     password.as_ptr(),
                     password.len(),
                     &invalid_hash_options,
@@ -2652,11 +3338,11 @@ mod tests {
             );
 
             assert_eq!(
-                take_promise_string(tyrus_crypto_argon2_hash(ptr::null(), 1, ptr::null())),
+                take_promise_crypto_string(tyrus_crypto_argon2_hash(ptr::null(), 1, ptr::null())),
                 Err("ERR_CRYPTO_ARGON2_INVALID_PASSWORD".to_string())
             );
             assert_eq!(
-                take_promise_bool(tyrus_crypto_argon2_verify(
+                take_promise_crypto_bool(tyrus_crypto_argon2_verify(
                     TyrusString::null(),
                     b"password".as_ptr(),
                     8,
@@ -2666,7 +3352,7 @@ mod tests {
             );
             let hash = TyrusString::literal("$argon2id$v=19$m=65536,t=3,p=4$bad$bad");
             assert_eq!(
-                take_promise_bool(tyrus_crypto_argon2_verify(
+                take_promise_crypto_bool(tyrus_crypto_argon2_verify(
                     hash.borrow(),
                     ptr::null(),
                     1,

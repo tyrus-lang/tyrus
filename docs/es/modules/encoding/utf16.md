@@ -11,15 +11,15 @@ description: Conversión de unidades de código y orden de bytes UTF-16.
 
 <SignatureBlock>utf16.encodeBE(text: string): u8[]</SignatureBlock>
 
-<SignatureBlock>utf16.decode(units: u16[]): string throws EncodingError</SignatureBlock>
+<SignatureBlock>utf16.decode(units: u16[]): Result<string, EncodingError></SignatureBlock>
 
 <SignatureBlock>utf16.decodeLossy(units: u16[]): string</SignatureBlock>
 
-<SignatureBlock>utf16.decodeLE(bytes: u8[]): string throws EncodingError</SignatureBlock>
+<SignatureBlock>utf16.decodeLE(bytes: u8[]): Result<string, EncodingError></SignatureBlock>
 
 <SignatureBlock>utf16.decodeLELossy(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>utf16.decodeBE(bytes: u8[]): string throws EncodingError</SignatureBlock>
+<SignatureBlock>utf16.decodeBE(bytes: u8[]): Result<string, EncodingError></SignatureBlock>
 
 <SignatureBlock>utf16.decodeBELossy(bytes: u8[]): string</SignatureBlock>
 
@@ -27,4 +27,4 @@ Importe `utf16` de `tyrus:encoding`. `encode(text)` devuelve unidades `u16` inde
 
 <!-- @include: ../../../.fragments/modules/encoding/utf16/utf16.md -->
 
-Los decodificadores orientados a bytes requieren una cantidad par de bytes. Las variantes estrictas lanzan `EncodingError` para una longitud impar o una secuencia surrogate no válida; las variantes lossy reparan solo secuencias surrogate no válidas.
+Los decodificadores orientados a bytes requieren una cantidad par de bytes. Las variantes estrictas devuelven `Err(EncodingError)` para una longitud impar o una secuencia surrogate no válida; las variantes lossy reparan solo secuencias surrogate no válidas.

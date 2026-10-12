@@ -28,12 +28,64 @@ pub struct EncodingErrorTaken {
     pub message: TyrusString,
 }
 
+#[repr(C)]
+pub struct EncodingResultFfi<T> {
+    pub tag: u8,
+    pub payload: EncodingResultPayload<T>,
+}
+
+#[repr(C)]
+pub union EncodingResultPayload<T> {
+    pub ok: std::mem::ManuallyDrop<T>,
+    pub err: std::mem::ManuallyDrop<EncodingErrorTaken>,
+    words: [u64; 4],
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<EncodingErrorTaken>() == 32);
+    assert!(std::mem::size_of::<EncodingResultFfi<TyrusString>>() == 40);
+    assert!(std::mem::size_of::<EncodingResultFfi<TyrusArray>>() == 40);
+    assert!(std::mem::size_of::<EncodingResultFfi<i64>>() == 40);
+    assert!(std::mem::size_of::<EncodingResultFfi<u64>>() == 40);
+    assert!(std::mem::offset_of!(EncodingResultFfi<TyrusString>, payload) == 8);
+};
+
 thread_local! {
     static LAST_ENCODING_ERROR: Cell<Option<(&'static CStr, &'static CStr)>> = const { Cell::new(None) };
 }
 
 fn set_encoding_error(code: &'static CStr, message: &'static CStr) {
     LAST_ENCODING_ERROR.with(|slot| slot.set(Some((code, message))));
+}
+
+fn clear_last_encoding_error() {
+    LAST_ENCODING_ERROR.with(|slot| slot.set(None));
+}
+
+unsafe fn write_encoding_result<T>(out: *mut EncodingResultFfi<T>, value: T) {
+    if out.is_null() {
+        encoding_abort(c"tyrus runtime error: `tyrus:encoding` received a null Result output");
+    }
+    let error = LAST_ENCODING_ERROR.with(std::cell::Cell::take);
+    let result = if let Some((code, message)) = error {
+        EncodingResultFfi {
+            tag: 1,
+            payload: EncodingResultPayload {
+                err: std::mem::ManuallyDrop::new(EncodingErrorTaken {
+                    code: TyrusString::literal(code.to_str().expect("static UTF-8 code")),
+                    message: TyrusString::literal(message.to_str().expect("static UTF-8 message")),
+                }),
+            },
+        }
+    } else {
+        EncodingResultFfi {
+            tag: 0,
+            payload: EncodingResultPayload {
+                ok: std::mem::ManuallyDrop::new(value),
+            },
+        }
+    };
+    unsafe { out.write(result) };
 }
 
 macro_rules! encoding_error {
@@ -412,6 +464,97 @@ pub unsafe extern "C" fn tyrus_encoding_radix_parse_u64(value: TyrusString, base
     })
 }
 
+macro_rules! strict_string_decode_result {
+    ($wrapper:ident, $raw:ident, $unit:ty) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $wrapper(
+            data: *const $unit,
+            length: usize,
+            out: *mut EncodingResultFfi<TyrusString>,
+        ) {
+            clear_last_encoding_error();
+            let value = unsafe { $raw(data, length) };
+            unsafe { write_encoding_result(out, value) };
+        }
+    };
+}
+
+strict_string_decode_result!(
+    tyrus_encoding_utf8_decode_result,
+    tyrus_encoding_utf8_decode,
+    u8
+);
+strict_string_decode_result!(
+    tyrus_encoding_utf16_decode_result,
+    tyrus_encoding_utf16_decode,
+    u16
+);
+strict_string_decode_result!(
+    tyrus_encoding_utf16_decode_le_result,
+    tyrus_encoding_utf16_decode_le,
+    u8
+);
+strict_string_decode_result!(
+    tyrus_encoding_utf16_decode_be_result,
+    tyrus_encoding_utf16_decode_be,
+    u8
+);
+
+macro_rules! strict_array_decode_result {
+    ($wrapper:ident, $raw:ident) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $wrapper(
+            value: TyrusString,
+            out: *mut EncodingResultFfi<TyrusArray>,
+        ) {
+            clear_last_encoding_error();
+            let mut bytes = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            unsafe { $raw(value, &mut bytes) };
+            unsafe { write_encoding_result(out, bytes) };
+        }
+    };
+}
+
+strict_array_decode_result!(tyrus_encoding_hex_decode_result, tyrus_encoding_hex_decode);
+strict_array_decode_result!(
+    tyrus_encoding_base64_decode_result,
+    tyrus_encoding_base64_decode
+);
+strict_array_decode_result!(
+    tyrus_encoding_base64url_decode_result,
+    tyrus_encoding_base64url_decode
+);
+strict_array_decode_result!(
+    tyrus_encoding_base32_decode_result,
+    tyrus_encoding_base32_decode
+);
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_encoding_radix_parse_i64_result(
+    value: TyrusString,
+    base: i32,
+    out: *mut EncodingResultFfi<i64>,
+) {
+    clear_last_encoding_error();
+    let parsed = unsafe { tyrus_encoding_radix_parse_i64(value, base) };
+    unsafe { write_encoding_result(out, parsed) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_encoding_radix_parse_u64_result(
+    value: TyrusString,
+    base: i32,
+    out: *mut EncodingResultFfi<u64>,
+) {
+    clear_last_encoding_error();
+    let parsed = unsafe { tyrus_encoding_radix_parse_u64(value, base) };
+    unsafe { write_encoding_result(out, parsed) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,6 +576,30 @@ mod tests {
         };
         unsafe { tyrus_encoding_take_error(&mut error) };
         unsafe { error.code.as_str() }.to_owned()
+    }
+
+    #[test]
+    fn radix_result_wrapper_returns_ok_and_structured_err() {
+        let value = crate::strings::alloc_string("-ff");
+        let mut result = std::mem::MaybeUninit::<EncodingResultFfi<i64>>::uninit();
+        unsafe { tyrus_encoding_radix_parse_i64_result(value.borrow(), 16, result.as_mut_ptr()) };
+        unsafe { value.release() };
+        let result = unsafe { result.assume_init() };
+        assert_eq!(result.tag, 0);
+        assert_eq!(unsafe { *result.payload.ok }, -255);
+
+        let value = crate::strings::alloc_string("-1");
+        let mut result = std::mem::MaybeUninit::<EncodingResultFfi<u64>>::uninit();
+        unsafe { tyrus_encoding_radix_parse_u64_result(value.borrow(), 10, result.as_mut_ptr()) };
+        unsafe { value.release() };
+        let result = unsafe { result.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe { &*result.payload.err };
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_ENCODING_INVALID_RADIX");
+        assert_eq!(
+            unsafe { error.message.as_str() },
+            "input is not a valid base 2, 8, 10, or 16 integer"
+        );
     }
 
     #[test]

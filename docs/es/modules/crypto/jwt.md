@@ -13,19 +13,19 @@ El namespace `jwt` proporciona firma, verificación y gestión de claves JWKS de
 
 | Función | Firma |
 |---------|-------|
-| `jwt.sign<T>` | `<T>(T, string, options?) => string` |
-| `jwt.verify<T>` | `<T>(string, string, options?) => T` |
-| `jwt.verifyWithJwks<T>` | `<T>(string, string, options?) => T` |
-| `jwt.decodeUnverified<T>` | `<T>(string) => T` |
+| `jwt.sign<T>` | `<T>(T, string, options?) => Result<string, CryptoError>` |
+| `jwt.verify<T>` | `<T>(string, string, options?) => Result<T, CryptoError>` |
+| `jwt.verifyWithJwks<T>` | `<T>(string, string, options?) => Result<T, CryptoError>` |
+| `jwt.decodeUnverified<T>` | `<T>(string) => Result<T, CryptoError>` |
 | `jwt.fetchJwks` | `(string, options?) => Promise<string>` |
 
 ### jwt.sign
 
-Acepta un objeto tipado de claims y admite HS256/384/512 con un secreto de 32 a 65.536 bytes y RS256/384/512, ES256/384 o EdDSA con una clave privada PEM. `T` se infiere de `claims`; los campos admitidos son `string`, `boolean`, `f32`/`f64` finitos e `i32`/`i64`/`u32`/`u64`. Las opciones seleccionan `algorithm`, `audience`, `expiresIn`, `issuer`, `jwtId`, `keyId`, `noTimestamp` y `subject`. La firma añade `iat` salvo que se deshabilite y añade `exp` solo cuando `expiresIn` está presente. Los payloads y tokens se limitan a 1 MiB.
+Acepta un objeto tipado de claims y admite HS256/384/512 con un secreto de 32 a 65.536 bytes y RS256/384/512, ES256/384 o EdDSA con una clave privada PEM. `T` se infiere de `claims`; los campos admitidos son `string`, `boolean`, `f32`/`f64` finitos e `i32`/`i64`/`u32`/`u64`. Los fallos recuperables se devuelven como `Result<string, CryptoError>` y se pueden gestionar con `match` o propagar con `?`. Las opciones seleccionan `algorithm`, `audience`, `expiresIn`, `issuer`, `jwtId`, `keyId`, `noTimestamp` y `subject`. La firma añade `iat` salvo que se deshabilite y añade `exp` solo cuando `expiresIn` está presente. Los payloads y tokens se limitan a 1 MiB.
 
 ### jwt.verify
 
-Acepta un secreto simétrico, una clave pública PEM o una JWK pública asimétrica codificada como JSON; los valores JWK simétricos `oct` se rechazan para impedir que secrets se introduzcan por la ruta de clave pública. El argumento de tipo explícito obligatorio hace inequívoco el layout esperado de los claims; el runtime analiza el payload una sola vez, valida cada campo declarado y rango numérico, ignora claims registrados adicionales y lanza `ERR_CRYPTO_JWT_INVALID_CLAIMS` para campos ausentes, incompatibles o fuera de rango. La lista permitida predeterminada contiene solo HS256; las aplicaciones que usan otro algoritmo deben pasar `algorithms`, y el algoritmo del token, la familia de la clave, `alg`, `use` y `key_ops` de la JWK deben coincidir. La verificación aplica `exp` y `nbf` cuando están presentes. Las opciones también restringen `audience`, `issuer`, `subject`, `clockTolerance` y `maxAge`. Un header JOSE `crit` se rechaza porque el runtime no implementa extensiones críticas de header.
+Acepta un secreto simétrico, una clave pública PEM o una JWK pública asimétrica codificada como JSON; los valores JWK simétricos `oct` se rechazan para impedir que secrets se introduzcan por la ruta de clave pública. El argumento de tipo explícito obligatorio hace inequívoco el layout esperado de los claims; el runtime analiza el payload una sola vez, valida cada campo declarado y rango numérico, ignora claims registrados adicionales y devuelve `Err(CryptoError)` con `ERR_CRYPTO_JWT_INVALID_CLAIMS` para campos ausentes, incompatibles o fuera de rango. La lista permitida predeterminada contiene solo HS256; las aplicaciones que usan otro algoritmo deben pasar `algorithms`, y el algoritmo del token, la familia de la clave, `alg`, `use` y `key_ops` de la JWK deben coincidir. La verificación aplica `exp` y `nbf` cuando están presentes. Las opciones también restringen `audience`, `issuer`, `subject`, `clockTolerance` y `maxAge`. La verificación y la decodificación devuelven `Result<T, CryptoError>` para fallos recuperables; gestiónelos con `match` o propáguelos con `?`. Un header JOSE `crit` se rechaza porque el runtime no implementa extensiones críticas de header.
 
 ### jwt.fetchJwks
 

@@ -4,7 +4,11 @@ import { ReadableStream, StreamError } from "tyrus:stream";
 
 async function openDownload(url: string): Promise<ReadableStream<u8[]>> {
     try {
-        const response: HttpClientStreamResponse = await fetch.stream(url);
+        const result = await fetch.stream(url);
+        const response: HttpClientStreamResponse = match result {
+            Ok(value) => value,
+            Err(error) => { console.error(error.code); throw error; }
+        };
         const body: ReadableStream<u8[]> = await response.stream();
         response.close();
         return body;

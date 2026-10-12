@@ -6,7 +6,11 @@ import { ReadableStream } from "tyrus:stream";
 async function upload(url: string): Promise<void> {
     try {
         const source: ReadableStream<u8[]> = readFileStream("media/recording-source.bin");
-        const response: HttpClientResponse = await fetch.post(url, { bodyStream: source });
+        const result = await fetch.post(url, { bodyStream: source });
+        const response: HttpClientResponse = match result {
+            Ok(value) => value,
+            Err(error) => { console.error(error.code); return; }
+        };
         response.close();
     } catch (error: FsError) {
         console.error(error.code);

@@ -72,29 +72,43 @@ impl<'ctx> Codegen<'ctx> {
                 &tyrus_core::crypto::jwt_sign_options_type(),
                 "crypto.jwt.sign.options",
             )?;
+            let result_type = Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("CryptoError".to_string())),
+            };
+            let result_llvm_type = self.llvm_type(&result_type);
+            let result_slot = self
+                .builder
+                .build_alloca(result_llvm_type, "crypto.jwt.sign.result")
+                .map_err(|error| error.to_string())?;
             let function = self.declare_libc_fn(
-                "tyrus_crypto_jwt_sign",
+                "tyrus_crypto_jwt_sign_result",
                 &[
                     self.string_abi_type(),
                     self.string_abi_type(),
                     pointer.into(),
+                    pointer.into(),
                 ],
-                Some(self.string_abi_type()),
+                None,
             );
-            let result = self
-                .builder
+            self.builder
                 .build_call(
                     function,
-                    &[payload.into(), key.into(), options.into()],
+                    &[
+                        payload.into(),
+                        key.into(),
+                        options.into(),
+                        result_slot.into(),
+                    ],
                     "crypto.jwt.sign",
                 )
-                .map_err(|error| error.to_string())?
-                .try_as_basic_value()
-                .basic()
-                .unwrap();
+                .map_err(|error| error.to_string())?;
             self.emit_string_release(payload)?;
-            self.guard_crypto_runtime_error()?;
-            self.record_owned_native_result(result, Type::Str);
+            let result = self
+                .builder
+                .build_load(result_llvm_type, result_slot, "crypto.jwt.sign.value")
+                .map_err(|error| error.to_string())?;
+            self.record_owned_native_result(result, result_type);
             return Ok(result);
         }
 
@@ -102,80 +116,146 @@ impl<'ctx> Codegen<'ctx> {
             .first()
             .cloned()
             .ok_or_else(|| "error: JWT verification requires a claims type argument".to_string())?;
+        self.emit_typed_jwt_result_call(target, &claim_type, args)
+    }
+
+    fn emit_typed_jwt_result_call(
+        &mut self,
+        target: &str,
+        claim_type: &Type,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let (runtime, options) = match target {
-            tyrus_core::crypto::JWT_VERIFY_TARGET => {
+            tyrus_core::crypto::JWT_VERIFY_TARGET
+            | tyrus_core::crypto::JWT_VERIFY_WITH_JWKS_TARGET => {
                 if !(2..=3).contains(&args.len()) {
-                    return Err("error: `jwt.verify` expects 2 or 3 arguments".into());
+                    let method = if target == tyrus_core::crypto::JWT_VERIFY_TARGET {
+                        "jwt.verify"
+                    } else {
+                        "jwt.verifyWithJwks"
+                    };
+                    return Err(format!("error: `{method}` expects 2 or 3 arguments"));
                 }
+                let runtime = if target == tyrus_core::crypto::JWT_VERIFY_TARGET {
+                    "tyrus_crypto_jwt_verify_result"
+                } else {
+                    "tyrus_crypto_jwt_verify_with_jwks_result"
+                };
                 (
-                    "tyrus_crypto_jwt_verify",
-                    self.emit_crypto_options_pointer(
+                    runtime,
+                    Some(self.emit_crypto_options_pointer(
                         args.get(2),
                         &tyrus_core::crypto::jwt_verify_options_type(),
                         "crypto.jwt.verify.options",
-                    )?,
-                )
-            }
-            tyrus_core::crypto::JWT_VERIFY_WITH_JWKS_TARGET => {
-                if !(2..=3).contains(&args.len()) {
-                    return Err("error: `jwt.verifyWithJwks` expects 2 or 3 arguments".into());
-                }
-                (
-                    "tyrus_crypto_jwt_verify_with_jwks",
-                    self.emit_crypto_options_pointer(
-                        args.get(2),
-                        &tyrus_core::crypto::jwt_verify_options_type(),
-                        "crypto.jwt.verify.options",
-                    )?,
+                    )?),
                 )
             }
             tyrus_core::crypto::JWT_DECODE_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `jwt.decodeUnverified` expects 1 argument".into());
                 }
-                ("tyrus_crypto_jwt_decode_unverified", pointer.const_null())
+                ("tyrus_crypto_jwt_decode_unverified_result", None)
             }
             _ => unreachable!(),
         };
         let token = self.emit_string_arg(&args[0])?;
-        let json = if target == tyrus_core::crypto::JWT_DECODE_TARGET {
-            let function = self.declare_libc_fn(
-                runtime,
-                &[self.string_abi_type()],
-                Some(self.string_abi_type()),
-            );
-            self.builder
-                .build_call(function, &[token.into()], "crypto.jwt.decode")
-                .map_err(|error| error.to_string())?
+        let mut call_args = vec![token.into()];
+        if target != tyrus_core::crypto::JWT_DECODE_TARGET {
+            call_args.push(self.emit_string_arg(&args[1])?.into());
+            call_args.push(options.unwrap().into());
+        }
+        let result_type = Type::Result {
+            success: Box::new(claim_type.clone()),
+            error: Box::new(Type::Named("CryptoError".to_string())),
+        };
+        let ffi_type = Type::Result {
+            success: Box::new(Type::Str),
+            error: Box::new(Type::Named("CryptoError".to_string())),
+        };
+        let result_variants = vec![claim_type.clone(), Type::Named("CryptoError".to_string())];
+        let ffi_variants = vec![Type::Str, Type::Named("CryptoError".to_string())];
+        let result_slot = self.entry_alloca(self.llvm_type(&result_type), "crypto.jwt.result")?;
+        self.builder
+            .build_store(result_slot, self.llvm_type(&result_type).const_zero())
+            .map_err(|error| error.to_string())?;
+        let ffi_slot = self.entry_alloca(self.llvm_type(&ffi_type), "crypto.jwt.ffi.result")?;
+        let signature = if target == tyrus_core::crypto::JWT_DECODE_TARGET {
+            vec![self.string_abi_type().into(), pointer.into()]
         } else {
-            let key = self.emit_string_arg(&args[1])?;
-            let function = self.declare_libc_fn(
-                runtime,
-                &[
-                    self.string_abi_type(),
-                    self.string_abi_type(),
-                    pointer.into(),
-                ],
-                Some(self.string_abi_type()),
-            );
-            self.builder
-                .build_call(
-                    function,
-                    &[token.into(), key.into(), options.into()],
-                    "crypto.jwt.verify",
-                )
-                .map_err(|error| error.to_string())?
-        }
-        .try_as_basic_value()
-        .basic()
-        .unwrap()
-        .into_struct_value();
-        self.guard_crypto_runtime_error()?;
-        let claims = self.emit_jwt_claims_from_json(json, &claim_type)?;
-        if self.jwt_claim_type_owns_memory(&claim_type)? {
-            self.record_owned_native_result(claims, claim_type);
-        }
-        Ok(claims)
+            vec![
+                self.string_abi_type().into(),
+                self.string_abi_type().into(),
+                pointer.into(),
+                pointer.into(),
+            ]
+        };
+        let function = self.declare_libc_fn(runtime, &signature, None);
+        call_args.push(ffi_slot.into());
+        self.builder
+            .build_call(function, &call_args, "crypto.jwt.verify")
+            .map_err(|error| error.to_string())?;
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: JWT Result conversion outside a function")?;
+        let merge = self
+            .context
+            .append_basic_block(function, "crypto.jwt.result.merge");
+        let error_block = self
+            .context
+            .append_basic_block(function, "crypto.jwt.result.error");
+        let success_block = self
+            .context
+            .append_basic_block(function, "crypto.jwt.result.success");
+        let tag = self.load_union_tag(&ffi_variants, ffi_slot)?;
+        let succeeded = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.context.i8_type().const_zero(),
+                "crypto.jwt.result.is_ok",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(succeeded, success_block, error_block)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(error_block);
+        let error = self.load_union_payload(
+            &ffi_variants,
+            ffi_slot,
+            &Type::Named("CryptoError".to_string()),
+            "crypto.jwt.error",
+        )?;
+        self.store_union_variant(&result_variants, result_slot, 1, error)?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(success_block);
+        let json =
+            self.load_union_payload(&ffi_variants, ffi_slot, &Type::Str, "crypto.jwt.json")?;
+        self.emit_jwt_claims_result_from_json(
+            json.into_struct_value(),
+            claim_type,
+            result_slot,
+            merge,
+        )?;
+        self.builder.position_at_end(merge);
+        let result = self
+            .builder
+            .build_load(
+                self.llvm_type(&result_type),
+                result_slot,
+                "crypto.jwt.result.value",
+            )
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
     }
 
     fn infer_jwt_claim_type(&self, expression: &Expr) -> Option<Type> {
@@ -381,12 +461,15 @@ impl<'ctx> Codegen<'ctx> {
             .into_int_value())
     }
 
-    fn emit_jwt_claims_from_json(
+    fn emit_jwt_claims_result_from_json(
         &mut self,
         json: StructValue<'ctx>,
         claim_type: &Type,
-    ) -> Result<BasicValueEnum<'ctx>, String> {
+        result_slot: PointerValue<'ctx>,
+        merge: inkwell::basic_block::BasicBlock<'ctx>,
+    ) -> Result<(), String> {
         let fields = self.jwt_claim_fields(claim_type)?;
+        let result_variants = vec![claim_type.clone(), Type::Named("CryptoError".to_string())];
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let status_slot = self
             .builder
@@ -419,8 +502,8 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?
             .into_int_value();
-        self.guard_jwt_json_status(parse_status, &[])?;
-        let mut result = self.llvm_type(claim_type).into_struct_type().get_undef();
+        self.guard_jwt_json_result_status(parse_status, &[], result_slot, merge)?;
+        let mut claims = self.llvm_type(claim_type).into_struct_type().get_undef();
         let mut owned_strings = Vec::new();
         for (index, field) in fields.iter().enumerate() {
             let field_type = self.resolve_type(&field_storage_type(field));
@@ -429,13 +512,13 @@ impl<'ctx> Codegen<'ctx> {
             let mut failure_cleanups =
                 vec![JwtCleanup::Handle(document, "tyrus_json_document_free")];
             failure_cleanups.extend(owned_strings.iter().copied().map(JwtCleanup::Text));
-            self.guard_jwt_json_status(status, &failure_cleanups)?;
+            self.guard_jwt_json_result_status(status, &failure_cleanups, result_slot, merge)?;
             if matches!(transparent_codegen_type(&field_type), Type::Str) {
                 owned_strings.push(field_value.into_struct_value());
             }
-            result = self
+            claims = self
                 .builder
-                .build_insert_value(result, field_value, index as u32, &field.name)
+                .build_insert_value(claims, field_value, index as u32, &field.name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
@@ -444,7 +527,11 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_call(free_document, &[document.into()], "")
             .map_err(|error| error.to_string())?;
-        Ok(result.into())
+        self.store_union_variant(&result_variants, result_slot, 0, claims.into())?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+        Ok(())
     }
 
     fn emit_jwt_json_document_field(
@@ -522,6 +609,72 @@ impl<'ctx> Codegen<'ctx> {
         self.guard_jwt_json_condition(valid, cleanups)
     }
 
+    fn guard_jwt_json_result_status(
+        &mut self,
+        status: IntValue<'ctx>,
+        cleanups: &[JwtCleanup<'ctx>],
+        result_slot: PointerValue<'ctx>,
+        merge: inkwell::basic_block::BasicBlock<'ctx>,
+    ) -> Result<(), String> {
+        let valid = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                status,
+                self.context.i32_type().const_zero(),
+                "crypto.jwt.json.status.valid",
+            )
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or_else(|| "error: JWT JSON conversion is not inside a function".to_string())?;
+        let success = self
+            .context
+            .append_basic_block(function, "crypto.jwt.json.ok");
+        let failure = self
+            .context
+            .append_basic_block(function, "crypto.jwt.json.error");
+        self.builder
+            .build_conditional_branch(valid, success, failure)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failure);
+        for cleanup in cleanups {
+            match cleanup {
+                JwtCleanup::Handle(allocation, symbol) => {
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
+                    self.builder
+                        .build_call(free, &[(*allocation).into()], "")
+                        .map_err(|error| error.to_string())?;
+                }
+                JwtCleanup::Text(value) => self.emit_string_release(*value)?,
+            }
+        }
+        let set_error =
+            self.declare_libc_fn("tyrus_crypto_set_invalid_jwt_claims_error", &[], None);
+        self.builder
+            .build_call(set_error, &[], "")
+            .map_err(|error| error.to_string())?;
+        let take_error = self.declare_libc_fn(
+            "tyrus_crypto_take_error_result",
+            &[self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into()],
+            None,
+        );
+        self.builder
+            .build_call(take_error, &[result_slot.into()], "crypto.jwt.claims.error")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(success);
+        Ok(())
+    }
+
     fn guard_jwt_json_condition(
         &mut self,
         valid: IntValue<'ctx>,
@@ -565,13 +718,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(success);
         Ok(())
-    }
-
-    fn jwt_claim_type_owns_memory(&self, claim_type: &Type) -> Result<bool, String> {
-        Ok(self
-            .jwt_claim_fields(claim_type)?
-            .iter()
-            .any(|field| matches!(transparent_codegen_type(&field.ty), Type::Str)))
     }
 
     fn clear_crypto_runtime_error(&self) {
@@ -713,10 +859,19 @@ impl<'ctx> Codegen<'ctx> {
                 let data = self.emit_bytes_as_ptr_len(&args[0])?;
                 let key = self.emit_bytes_as_ptr_len(&args[1])?;
                 let c_fn_name = match target {
-                    tyrus_core::crypto::HMAC_SHA256_TARGET => "tyrus_crypto_hmac_sha256",
-                    tyrus_core::crypto::HMAC_SHA384_TARGET => "tyrus_crypto_hmac_sha384",
-                    _ => "tyrus_crypto_hmac_sha512",
+                    tyrus_core::crypto::HMAC_SHA256_TARGET => "tyrus_crypto_hmac_sha256_result",
+                    tyrus_core::crypto::HMAC_SHA384_TARGET => "tyrus_crypto_hmac_sha384_result",
+                    _ => "tyrus_crypto_hmac_sha512_result",
                 };
+                let result_type = Type::Result {
+                    success: Box::new(Type::Array(Box::new(Type::U8))),
+                    error: Box::new(Type::Named("CryptoError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let output = self
+                    .builder
+                    .build_alloca(result_llvm_type, "crypto.hmac.result")
+                    .map_err(|error| error.to_string())?;
                 let fn_val = self.declare_libc_fn(
                     c_fn_name,
                     &[
@@ -728,7 +883,6 @@ impl<'ctx> Codegen<'ctx> {
                     ],
                     None,
                 );
-                let output = self.allocate_crypto_array_output("crypto.hmac.output");
                 self.builder
                     .build_call(
                         fn_val,
@@ -742,7 +896,12 @@ impl<'ctx> Codegen<'ctx> {
                         "crypto.hmac",
                     )
                     .unwrap();
-                Ok(self.load_crypto_array_output(output))
+                let value = self
+                    .builder
+                    .build_load(result_llvm_type, output, "crypto.hmac.value")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(value, result_type);
+                Ok(value)
             }
             tyrus_core::crypto::DIGEST_SHA256_TARGET
             | tyrus_core::crypto::DIGEST_SHA384_TARGET
@@ -753,17 +912,25 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 let data = self.emit_bytes_as_ptr_len(&args[0])?;
                 let c_fn_name = match target {
-                    tyrus_core::crypto::DIGEST_SHA256_TARGET => "tyrus_crypto_digest_sha256",
-                    tyrus_core::crypto::DIGEST_SHA384_TARGET => "tyrus_crypto_digest_sha384",
-                    tyrus_core::crypto::DIGEST_SHA512_TARGET => "tyrus_crypto_digest_sha512",
-                    _ => "tyrus_crypto_digest_md5",
+                    tyrus_core::crypto::DIGEST_SHA256_TARGET => "tyrus_crypto_digest_sha256_result",
+                    tyrus_core::crypto::DIGEST_SHA384_TARGET => "tyrus_crypto_digest_sha384_result",
+                    tyrus_core::crypto::DIGEST_SHA512_TARGET => "tyrus_crypto_digest_sha512_result",
+                    _ => "tyrus_crypto_digest_md5_result",
                 };
+                let result_type = Type::Result {
+                    success: Box::new(Type::Array(Box::new(Type::U8))),
+                    error: Box::new(Type::Named("CryptoError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let output = self
+                    .builder
+                    .build_alloca(result_llvm_type, "crypto.digest.result")
+                    .map_err(|error| error.to_string())?;
                 let fn_val = self.declare_libc_fn(
                     c_fn_name,
                     &[pointer.into(), self.usize_type().into(), pointer.into()],
                     None,
                 );
-                let output = self.allocate_crypto_array_output("crypto.digest.output");
                 self.builder
                     .build_call(
                         fn_val,
@@ -771,11 +938,41 @@ impl<'ctx> Codegen<'ctx> {
                         "crypto.digest",
                     )
                     .unwrap();
-                Ok(self.load_crypto_array_output(output))
+                let value = self
+                    .builder
+                    .build_load(result_llvm_type, output, "crypto.digest.value")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(value, result_type);
+                Ok(value)
             }
             tyrus_core::crypto::RAND_UUIDV7_TARGET
             | tyrus_core::crypto::RAND_UUIDV4_TARGET
             | tyrus_core::crypto::RAND_ULID_TARGET => {
+                if target == tyrus_core::crypto::RAND_ULID_TARGET {
+                    let result_type = Type::Result {
+                        success: Box::new(Type::Str),
+                        error: Box::new(Type::Named("CryptoError".to_string())),
+                    };
+                    let result_llvm_type = self.llvm_type(&result_type);
+                    let output = self
+                        .builder
+                        .build_alloca(result_llvm_type, "crypto.ulid.result")
+                        .map_err(|error| error.to_string())?;
+                    let function = self.declare_libc_fn(
+                        "tyrus_crypto_rand_ulid_result",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(function, &[output.into()], "crypto.ulid")
+                        .map_err(|error| error.to_string())?;
+                    let result = self
+                        .builder
+                        .build_load(result_llvm_type, output, "crypto.ulid.value")
+                        .map_err(|error| error.to_string())?;
+                    self.record_owned_native_result(result, result_type);
+                    return Ok(result);
+                }
                 let c_fn_name = match target {
                     tyrus_core::crypto::RAND_UUIDV7_TARGET => "tyrus_crypto_rand_uuidv7",
                     tyrus_core::crypto::RAND_UUIDV4_TARGET => "tyrus_crypto_rand_uuidv4",
@@ -796,16 +993,29 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: `randomBytes` expects 1 argument".into());
                 }
                 let len = self.emit_expr_as(&args[0], &Type::U32)?;
+                let result_type = Type::Result {
+                    success: Box::new(Type::Array(Box::new(Type::U8))),
+                    error: Box::new(Type::Named("CryptoError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let output = self
+                    .builder
+                    .build_alloca(result_llvm_type, "crypto.random_bytes.result")
+                    .map_err(|error| error.to_string())?;
                 let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_rand_random_bytes",
+                    "tyrus_crypto_rand_random_bytes_result",
                     &[self.context.i32_type().into(), pointer.into()],
                     None,
                 );
-                let output = self.allocate_crypto_array_output("crypto.random_bytes.output");
                 self.builder
                     .build_call(fn_val, &[len.into(), output.into()], "crypto.random_bytes")
                     .unwrap();
-                Ok(self.load_crypto_array_output(output))
+                let result = self
+                    .builder
+                    .build_load(result_llvm_type, output, "crypto.random_bytes.value")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(result, result_type);
+                return Ok(result);
             }
             tyrus_core::crypto::RAND_RANDOM_INT_TARGET => {
                 if args.len() != 2 {
@@ -813,22 +1023,37 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 let min = self.emit_expr_as(&args[0], &Type::I64)?;
                 let max = self.emit_expr_as(&args[1], &Type::I64)?;
+                let result_type = Type::Result {
+                    success: Box::new(Type::I64),
+                    error: Box::new(Type::Named("CryptoError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let output = self
+                    .builder
+                    .build_alloca(result_llvm_type, "crypto.random_int.result")
+                    .map_err(|error| error.to_string())?;
                 let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_rand_random_int",
+                    "tyrus_crypto_rand_random_int_result",
                     &[
                         self.context.i64_type().into(),
                         self.context.i64_type().into(),
+                        pointer.into(),
                     ],
-                    Some(self.context.i64_type().into()),
+                    None,
                 );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[min.into(), max.into(), output.into()],
+                        "crypto.random_int",
+                    )
+                    .unwrap();
                 let result = self
                     .builder
-                    .build_call(fn_val, &[min.into(), max.into()], "crypto.random_int")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
-                Ok(result)
+                    .build_load(result_llvm_type, output, "crypto.random_int.value")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(result, result_type);
+                return Ok(result);
             }
             tyrus_core::crypto::RAND_RANDOM_FLOAT_TARGET => {
                 let fn_val = self.declare_libc_fn(
@@ -853,11 +1078,9 @@ impl<'ctx> Codegen<'ctx> {
             tyrus_core::crypto::ARGON2_HASH_TARGET
             | tyrus_core::crypto::ARGON2_VERIFY_TARGET
             | tyrus_core::crypto::ARGON2_NEEDS_REHASH_TARGET
-            | tyrus_core::crypto::JWT_SIGN_TARGET
-            | tyrus_core::crypto::JWT_VERIFY_TARGET
-            | tyrus_core::crypto::JWT_VERIFY_WITH_JWKS_TARGET
-            | tyrus_core::crypto::JWT_FETCH_JWKS_TARGET
-            | tyrus_core::crypto::JWT_DECODE_TARGET => self.emit_crypto_token_call(target, args),
+            | tyrus_core::crypto::JWT_FETCH_JWKS_TARGET => {
+                self.emit_crypto_token_call(target, args)
+            }
             tyrus_core::crypto::DIGEST_CREATE_TARGET
             | tyrus_core::crypto::DIGEST_STREAM_UPDATE_TARGET
             | tyrus_core::crypto::DIGEST_STREAM_DIGEST_TARGET
@@ -869,6 +1092,29 @@ impl<'ctx> Codegen<'ctx> {
         };
         if let Ok(value) = result {
             self.guard_crypto_runtime_error()?;
+            if matches!(
+                target,
+                tyrus_core::crypto::RAND_ULID_TARGET
+                    | tyrus_core::crypto::RAND_RANDOM_BYTES_TARGET
+                    | tyrus_core::crypto::RAND_RANDOM_INT_TARGET
+                    | tyrus_core::crypto::HMAC_SHA256_TARGET
+                    | tyrus_core::crypto::HMAC_SHA384_TARGET
+                    | tyrus_core::crypto::HMAC_SHA512_TARGET
+                    | tyrus_core::crypto::DIGEST_SHA256_TARGET
+                    | tyrus_core::crypto::DIGEST_SHA384_TARGET
+                    | tyrus_core::crypto::DIGEST_SHA512_TARGET
+                    | tyrus_core::crypto::DIGEST_MD5_TARGET
+            ) {
+                return Ok(value);
+            }
+            if matches!(
+                target,
+                tyrus_core::crypto::CIPHER_AES_ENCRYPT_TARGET
+                    | tyrus_core::crypto::CIPHER_AES_DECRYPT_STR_TARGET
+                    | tyrus_core::crypto::CIPHER_AES_DECRYPT_BYTES_TARGET
+            ) {
+                return Ok(value);
+            }
             let owned_type = match target {
                 tyrus_core::crypto::HMAC_SHA256_TARGET
                 | tyrus_core::crypto::HMAC_SHA384_TARGET
@@ -886,11 +1132,7 @@ impl<'ctx> Codegen<'ctx> {
                 tyrus_core::crypto::RAND_UUIDV7_TARGET
                 | tyrus_core::crypto::RAND_UUIDV4_TARGET
                 | tyrus_core::crypto::RAND_ULID_TARGET
-                | tyrus_core::crypto::CIPHER_AES_DECRYPT_STR_TARGET
-                | tyrus_core::crypto::JWT_SIGN_TARGET
-                | tyrus_core::crypto::JWT_VERIFY_TARGET
-                | tyrus_core::crypto::JWT_VERIFY_WITH_JWKS_TARGET
-                | tyrus_core::crypto::JWT_DECODE_TARGET => Some(Type::Str),
+                | tyrus_core::crypto::CIPHER_AES_DECRYPT_STR_TARGET => Some(Type::Str),
                 tyrus_core::crypto::DIGEST_CREATE_TARGET => {
                     Some(Type::Named("DigestStream".to_string()))
                 }

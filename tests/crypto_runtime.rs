@@ -83,8 +83,24 @@ impl Drop for CryptoProject {
 #[test]
 fn synchronous_primitives_survive_native_codegen_and_runtime() {
     let project = CryptoProject::new(
-        r#"import { cipher, digest, hmac, jwt, rand, timingSafeEqual } from "tyrus:crypto";
+        r#"import { cipher, CryptoError, digest, hmac, jwt, rand, timingSafeEqual } from "tyrus:crypto";
+
+
+
 import { EncodingError, utf8 } from "tyrus:encoding";
+function cryptoString(result: Result<string, CryptoError>): string {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return ""; }
+    }
+}
+
+function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return []; }
+    }
+}
 
 function check(value: boolean): void {
     console.log(value);
@@ -93,8 +109,8 @@ function check(value: boolean): void {
 
 function exerciseRepeatedCleanup(input: u8[]): void throws Error {
     for (let index: i32 = 0; index < 1024; index++) {
-        const repeatedDigest: u8[] = digest.sha256(input);
-        const repeatedMac: u8[] = hmac.sha256(input, input);
+        const repeatedDigest: u8[] = cryptoBytes(digest.sha256(input));
+        const repeatedMac: u8[] = cryptoBytes(hmac.sha256(input, input));
         timingSafeEqual(repeatedDigest, repeatedMac);
     }
 }
@@ -109,10 +125,10 @@ function runChecks(): void throws Error {
         console.error(error.code);
     }
 
-    const sha256: u8[] = digest.sha256(text);
-    const sha384: u8[] = digest.sha384(encoded);
-    const sha512: u8[] = digest.sha512(text);
-    const md5: u8[] = digest.md5(text);
+    const sha256: u8[] = cryptoBytes(digest.sha256(text));
+    const sha384: u8[] = cryptoBytes(digest.sha384(encoded));
+    const sha512: u8[] = cryptoBytes(digest.sha512(text));
+    const md5: u8[] = cryptoBytes(digest.md5(text));
     check(sha256.length === 32);
     check(sha384.length === 48);
     check(sha512.length === 64);
@@ -125,14 +141,14 @@ function runChecks(): void throws Error {
         16, 17, 18, 19, 20, 21, 22, 23,
         24, 25, 26, 27, 28, 29, 30, 31,
     ];
-    const mac256: u8[] = hmac.sha256(text, key);
+    const mac256: u8[] = cryptoBytes(hmac.sha256(text, key));
     check(mac256.length === 32);
-    const mac384: u8[] = hmac.sha384(encoded, key);
-    const mac512: u8[] = hmac.sha512(text, key);
+    const mac384: u8[] = cryptoBytes(hmac.sha384(encoded, key));
+    const mac512: u8[] = cryptoBytes(hmac.sha512(text, key));
     check(mac384.length === 48);
     check(mac512.length === 64);
-    const sameMac: u8[] = hmac.sha256(text, key);
-    const differentMac: u8[] = hmac.sha256("different", key);
+    const sameMac: u8[] = cryptoBytes(hmac.sha256(text, key));
+    const differentMac: u8[] = cryptoBytes(hmac.sha256("different", key));
     check(timingSafeEqual(mac256, sameMac));
     check(!timingSafeEqual(mac256, differentMac));
     const shortA: u8[] = [1];
@@ -151,48 +167,79 @@ function runChecks(): void throws Error {
     check(timingSafeEqual(streamed, streamedAgain));
     stream.dispose();
 
-    const encrypted: u8[] = cipher.aes.encrypt(text, key);
-    const decrypted: string = cipher.aes.decryptText(encrypted, key);
-    check(timingSafeEqual(decrypted, text));
+    match (cipher.aes.encrypt(text, key)) {
+        Ok(encrypted) => {
+            match (cipher.aes.decryptText(encrypted, key)) {
+                Ok(decrypted) => { check(timingSafeEqual(decrypted, text)); }
+                Err(error) => { check(false); }
+            }
+        }
+        Err(error) => { check(false); }
+    }
     const binary: u8[] = [0, 127, 128, 255];
-    const encryptedBinary: u8[] = cipher.aes.encrypt(binary, key);
-    const decryptedBinary: u8[] = cipher.aes.decryptBytes(encryptedBinary, key);
-    check(timingSafeEqual(decryptedBinary, binary));
+    match (cipher.aes.encrypt(binary, key)) {
+        Ok(encryptedBinary) => {
+            match (cipher.aes.decryptBytes(encryptedBinary, key)) {
+                Ok(decryptedBinary) => { check(timingSafeEqual(decryptedBinary, binary)); }
+                Err(error) => { check(false); }
+            }
+        }
+        Err(error) => { check(false); }
+    }
     const aad: u8[] = utf8.encode("record:42");
-    const protectedEnvelope: u8[] = cipher.aes.encryptWithAad(text, key, aad);
-    const decryptedWithAad: string = cipher.aes.decryptTextWithAad(protectedEnvelope, key, aad);
-    check(timingSafeEqual(decryptedWithAad, text));
-    try {
-        const wrongAad: u8[] = utf8.encode("record:43");
-        cipher.aes.decryptTextWithAad(protectedEnvelope, key, wrongAad);
-    } catch (error: Error) {
-        check(timingSafeEqual(error.message, "ERR_CRYPTO_DECRYPTION_FAILED"));
+    match (cipher.aes.encryptWithAad(text, key, aad)) {
+        Ok(protectedEnvelope) => {
+            match (cipher.aes.decryptTextWithAad(protectedEnvelope, key, aad)) {
+                Ok(decryptedWithAad) => { check(timingSafeEqual(decryptedWithAad, text)); }
+                Err(error) => { check(false); }
+            }
+            const wrongAad: u8[] = utf8.encode("record:43");
+            match (cipher.aes.decryptTextWithAad(protectedEnvelope, key, wrongAad)) {
+                Ok(value) => { check(false); }
+                Err(error) => { check(timingSafeEqual(error.code, "ERR_CRYPTO_DECRYPTION_FAILED")); }
+            }
+            match (cipher.aes.decryptBytesWithAad(protectedEnvelope, key, aad)) {
+                Ok(value) => { check(value.length > 0); }
+                Err(error) => { check(false); }
+            }
+        }
+        Err(error) => { check(false); }
     }
 
-    const randomBytes: u8[] = rand.randomBytes(32);
-    check(randomBytes.length === 32);
-    const integer: i64 = rand.randomInt(-5, 5);
-    check(integer >= -5 && integer <= 5);
+    match (rand.randomBytes(32)) {
+        Ok(randomBytes) => { check(randomBytes.length === 32); }
+        Err(error) => { check(false); }
+    }
+    match (rand.randomInt(-5, 5)) {
+        Ok(integer) => { check(integer >= -5 && integer <= 5); }
+        Err(error) => { check(false); }
+    }
     const fraction: f64 = rand.randomFloat();
     check(fraction >= 0.0 && fraction < 1.0);
     const uuidv4: string = rand.uuidv4();
     const uuidv7: string = rand.uuidv7();
     check(uuidv4.length === 36);
     check(uuidv7.length === 36);
-    const firstUlid: string = rand.ulid();
-    const secondUlid: string = rand.ulid();
-    check(firstUlid.length === 26);
-    check(!timingSafeEqual(firstUlid, secondUlid));
+    match (rand.ulid()) {
+        Ok(firstUlid) => {
+            check(firstUlid.length === 26);
+            match (rand.ulid()) {
+                Ok(secondUlid) => { check(!timingSafeEqual(firstUlid, secondUlid)); }
+                Err(error) => { check(false); }
+            }
+        }
+        Err(error) => { check(false); }
+    }
 
     const jwtKey: string = "0123456789abcdef0123456789abcdef";
-    const token: string = jwt.sign({ role: "reader" }, jwtKey, { noTimestamp: true });
-    const claims: RuntimeClaims = jwt.verify<RuntimeClaims>(token, jwtKey);
-    check(timingSafeEqual(claims.role, "reader"));
-    try {
-        const wrongClaims: NumericRuntimeClaims = jwt.verify<NumericRuntimeClaims>(token, jwtKey);
-        console.log(wrongClaims.count);
-    } catch (error: Error) {
-        check(timingSafeEqual(error.message, "ERR_CRYPTO_JWT_INVALID_CLAIMS"));
+    const token: string = cryptoString(jwt.sign({ role: "reader" }, jwtKey, { noTimestamp: true }));
+    match (jwt.verify<RuntimeClaims>(token, jwtKey)) {
+        Ok(claims) => { check(timingSafeEqual(claims.role, "reader")); }
+        Err(error) => { check(false); }
+    }
+    match (jwt.verify<NumericRuntimeClaims>(token, jwtKey)) {
+        Ok(wrongClaims) => { console.log(wrongClaims.count); check(false); }
+        Err(error) => { check(timingSafeEqual(error.code, "ERR_CRYPTO_JWT_INVALID_CLAIMS")); }
     }
 }
 
@@ -210,8 +257,7 @@ function main(): void {
     } catch (error: Error) {
         console.log(error.message);
     }
-}
-"#,
+}"#,
     );
 
     for release in [false, true] {
@@ -247,6 +293,7 @@ function main(): void {
 fn argon2_options_and_pepper_survive_native_async_execution() {
     let project = CryptoProject::new(
         r#"import { argon2 } from "tyrus:crypto";
+
 
 async function main(): Promise<void> {
     const pepper: u8[] = [7, 11, 13, 17, 19, 23, 29, 31];

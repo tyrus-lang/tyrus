@@ -13,10 +13,10 @@ El namespace `digest` proporciona hashing de uso único e incremental.
 
 | Función | Firma |
 |---------|-------|
-| `digest.sha256` | `(string \| u8[]) => u8[]` |
-| `digest.sha384` | `(string \| u8[]) => u8[]` |
-| `digest.sha512` | `(string \| u8[]) => u8[]` |
-| `digest.md5` | `(string \| u8[]) => u8[]` |
+| `digest.sha256` | `(string \| u8[]) => Result<u8[], CryptoError>` |
+| `digest.sha384` | `(string \| u8[]) => Result<u8[], CryptoError>` |
+| `digest.sha512` | `(string \| u8[]) => Result<u8[], CryptoError>` |
+| `digest.md5` | `(string \| u8[]) => Result<u8[], CryptoError>` |
 | `digest.create` | `(string) => DigestStream` |
 
 ::: danger ATENCIÓN

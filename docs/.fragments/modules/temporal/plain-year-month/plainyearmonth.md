@@ -3,7 +3,7 @@ import { PlainYearMonth, TemporalError, plainYearMonthAdd, plainYearMonthFrom, p
 
 export const example = (): void => {
     const value: PlainYearMonth = match plainYearMonthFrom("2026-07") { Ok(result) => result, Err(error) => { printError(error.code); return; } };
-    const next: PlainYearMonth = plainYearMonthAdd(value, 6);
-    const text: string = plainYearMonthToString(next); // "2027-01"
+    const next: PlainYearMonth = match plainYearMonthAdd(value, 6) { Ok(result) => result, Err(error) => { printError(error.code); return; } };
+    const text: string = match plainYearMonthToString(next) { Ok(result) => result, Err(error) => { printError(error.code); return; } }; // "2027-01"
 };
 ```

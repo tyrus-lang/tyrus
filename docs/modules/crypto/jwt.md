@@ -13,19 +13,19 @@ The `jwt` namespace provides JWT signing, verification, and JWKS key management.
 
 | Function | Signature |
 |----------|-----------|
-| `jwt.sign<T>` | `<T>(T, string, options?) => string` |
-| `jwt.verify<T>` | `<T>(string, string, options?) => T` |
-| `jwt.verifyWithJwks<T>` | `<T>(string, string, options?) => T` |
-| `jwt.decodeUnverified<T>` | `<T>(string) => T` |
+| `jwt.sign<T>` | `<T>(T, string, options?) => Result<string, CryptoError>` |
+| `jwt.verify<T>` | `<T>(string, string, options?) => Result<T, CryptoError>` |
+| `jwt.verifyWithJwks<T>` | `<T>(string, string, options?) => Result<T, CryptoError>` |
+| `jwt.decodeUnverified<T>` | `<T>(string) => Result<T, CryptoError>` |
 | `jwt.fetchJwks` | `(string, options?) => Promise<string>` |
 
 ### jwt.sign
 
-Accepts a typed claims object and supports HS256/384/512 with a secret of 32 to 65,536 bytes and RS256/384/512, ES256/384, or EdDSA with a private PEM key. `T` is inferred from `claims`; supported fields are `string`, `boolean`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`. Options select `algorithm`, `audience`, `expiresIn`, `issuer`, `jwtId`, `keyId`, `noTimestamp`, and `subject`. Signing adds `iat` unless disabled and adds `exp` only when `expiresIn` is present. Payloads and tokens are limited to 1 MiB.
+Accepts a typed claims object and supports HS256/384/512 with a secret of 32 to 65,536 bytes and RS256/384/512, ES256/384, or EdDSA with a private PEM key. `T` is inferred from `claims`; supported fields are `string`, `boolean`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`. Recoverable failures are returned as `Result<string, CryptoError>` and can be handled with `match` or propagated with `?`. Options select `algorithm`, `audience`, `expiresIn`, `issuer`, `jwtId`, `keyId`, `noTimestamp`, and `subject`. Signing adds `iat` unless disabled and adds `exp` only when `expiresIn` is present. Payloads and tokens are limited to 1 MiB.
 
 ### jwt.verify
 
-Accepts a symmetric secret, a public PEM key, or an asymmetric public JWK encoded as JSON; symmetric `oct` JWK values are rejected so secrets cannot be smuggled through the public-key path. The required explicit type argument makes the expected claim layout unambiguous; the runtime parses the payload once, validates every declared field and numeric range, ignores additional registered claims, and throws `ERR_CRYPTO_JWT_INVALID_CLAIMS` for missing, mismatched, or out-of-range fields. The default allowlist contains only HS256; applications using another algorithm must pass `algorithms`, and the token algorithm, key family, JWK `alg`, `use`, and `key_ops` must agree. Verification enforces `exp` and `nbf` when present. Options also constrain `audience`, `issuer`, `subject`, `clockTolerance`, and `maxAge`. A JOSE `crit` header is rejected because the runtime does not implement critical header extensions.
+Accepts a symmetric secret, a public PEM key, or an asymmetric public JWK encoded as JSON; symmetric `oct` JWK values are rejected so secrets cannot be smuggled through the public-key path. The required explicit type argument makes the expected claim layout unambiguous; the runtime parses the payload once, validates every declared field and numeric range, ignores additional registered claims, and returns `Err(CryptoError)` with `ERR_CRYPTO_JWT_INVALID_CLAIMS` for missing, mismatched, or out-of-range fields. Verification and decoding return `Result<T, CryptoError>` for recoverable failures; handle them with `match` or propagate them with `?`. The default allowlist contains only HS256; applications using another algorithm must pass `algorithms`, and the token algorithm, key family, JWK `alg`, `use`, and `key_ops` must agree. Verification enforces `exp` and `nbf` when present. Options also constrain `audience`, `issuer`, `subject`, `clockTolerance`, and `maxAge`. A JOSE `crit` header is rejected because the runtime does not implement critical header extensions.
 
 ### jwt.fetchJwks
 

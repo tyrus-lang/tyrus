@@ -9,12 +9,12 @@ description: Absolute instants associated with IANA time zones.
 
 ## API
 
-- `zonedDateTimeFrom(value: string): ZonedDateTime` parses an ISO zoned date-time.
-- `zonedDateTimeToInstant(value): Instant` removes the calendar projection.
-- `zonedDateTimeToString(value): string` formats the value with its zone.
+- `zonedDateTimeFrom(value: string): Result<ZonedDateTime, TemporalError>` parses an ISO zoned date-time.
+- `zonedDateTimeToInstant(value): Result<Instant, TemporalError>` removes the calendar projection.
+- `zonedDateTimeToString(value): Result<string, TemporalError>` formats the value with its zone.
 - `zonedDateTimeEquals(left, right): boolean` compares the complete zoned values.
-- `zonedDateTimeAddDuration(value, duration): ZonedDateTime` applies a duration.
-- `zonedDateTimeUntil(start, end): Duration` returns a signed difference.
-- `zonedDateTimeFormat(value, pattern): string` supports `yyyy`, `MM`, `dd`, `HH`, `mm`, and `ss`.
+- `zonedDateTimeAddDuration(value, duration): Result<ZonedDateTime, TemporalError>` applies a duration.
+- `zonedDateTimeUntil(start, end): Result<Duration, TemporalError>` returns a signed difference.
+- `zonedDateTimeFormat(value, pattern): Result<string, TemporalError>` supports `yyyy`, `MM`, `dd`, `HH`, `mm`, and `ss`.
 
 <!-- @include: ../../.fragments/modules/temporal/zoned-date-time/api.md -->

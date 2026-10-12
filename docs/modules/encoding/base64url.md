@@ -7,7 +7,7 @@ description: Unpadded URL-safe base64 byte encoding and strict decoding.
 
 <SignatureBlock>base64Url.encode(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>base64Url.decode(text: string): u8[] throws EncodingError</SignatureBlock>
+<SignatureBlock>base64Url.decode(text: string): Result<u8[], EncodingError></SignatureBlock>
 
 Import `base64Url` from `tyrus:encoding`. `encode(bytes)` produces the URL-safe RFC 4648 base64 representation, substituting `-` for `+` and `_` for `/` and omitting the `=` padding. The alphabet contains no characters that need percent-encoding in URLs or within JSON strings, and the unpadded form stays the shortest one. `decode(text)` reverses the encoding strictly: padding and standard-alphabet characters are rejected with `ERR_ENCODING_INVALID_BASE64`.
 

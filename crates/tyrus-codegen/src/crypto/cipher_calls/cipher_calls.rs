@@ -20,8 +20,17 @@ impl<'ctx> Codegen<'ctx> {
                     .transpose()?;
                 let aad_ptr = aad.map_or_else(|| pointer.const_null(), |value| value.0);
                 let aad_len = aad.map_or_else(|| self.usize_type().const_zero(), |value| value.1);
+                let result_type = Type::Result {
+                    success: Box::new(Type::Array(Box::new(Type::U8))),
+                    error: Box::new(Type::Named("CryptoError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let output = self
+                    .builder
+                    .build_alloca(result_llvm_type, "crypto.cipher.encrypt.result")
+                    .map_err(|error| error.to_string())?;
                 let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_cipher_aes_encrypt",
+                    "tyrus_crypto_cipher_aes_encrypt_result",
                     &[
                         pointer.into(),
                         self.usize_type().into(),
@@ -33,7 +42,6 @@ impl<'ctx> Codegen<'ctx> {
                     ],
                     None,
                 );
-                let output = self.allocate_crypto_array_output("crypto.cipher.encrypt.output");
                 self.builder
                     .build_call(
                         fn_val,
@@ -49,7 +57,12 @@ impl<'ctx> Codegen<'ctx> {
                         "crypto.cipher.encrypt",
                     )
                     .unwrap();
-                Ok(self.load_crypto_array_output(output))
+                let result = self
+                    .builder
+                    .build_load(result_llvm_type, output, "crypto.cipher.encrypt.value")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(result, result_type);
+                Ok(result)
             }
             tyrus_core::crypto::CIPHER_AES_DECRYPT_STR_TARGET => {
                 if !(2..=3).contains(&args.len()) {
@@ -63,8 +76,17 @@ impl<'ctx> Codegen<'ctx> {
                     .transpose()?;
                 let aad_ptr = aad.map_or_else(|| pointer.const_null(), |value| value.0);
                 let aad_len = aad.map_or_else(|| self.usize_type().const_zero(), |value| value.1);
+                let result_type = Type::Result {
+                    success: Box::new(Type::Str),
+                    error: Box::new(Type::Named("CryptoError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let output = self
+                    .builder
+                    .build_alloca(result_llvm_type, "crypto.cipher.decrypt_text.result")
+                    .map_err(|error| error.to_string())?;
                 let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_cipher_aes_decrypt_str",
+                    "tyrus_crypto_cipher_aes_decrypt_str_result",
                     &[
                         pointer.into(),
                         self.usize_type().into(),
@@ -72,11 +94,11 @@ impl<'ctx> Codegen<'ctx> {
                         self.usize_type().into(),
                         pointer.into(),
                         self.usize_type().into(),
+                        pointer.into(),
                     ],
-                    Some(self.string_abi_type()),
+                    None,
                 );
-                let result = self
-                    .builder
+                self.builder
                     .build_call(
                         fn_val,
                         &[
@@ -86,13 +108,16 @@ impl<'ctx> Codegen<'ctx> {
                             key.1.into(),
                             aad_ptr.into(),
                             aad_len.into(),
+                            output.into(),
                         ],
                         "crypto.cipher.decrypt_text",
                     )
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
+                    .map_err(|error| error.to_string())?;
+                let result = self
+                    .builder
+                    .build_load(result_llvm_type, output, "crypto.cipher.decrypt_text.value")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(result, result_type);
                 Ok(result)
             }
             tyrus_core::crypto::CIPHER_AES_DECRYPT_BYTES_TARGET => {
@@ -107,8 +132,17 @@ impl<'ctx> Codegen<'ctx> {
                     .transpose()?;
                 let aad_ptr = aad.map_or_else(|| pointer.const_null(), |value| value.0);
                 let aad_len = aad.map_or_else(|| self.usize_type().const_zero(), |value| value.1);
+                let result_type = Type::Result {
+                    success: Box::new(Type::Array(Box::new(Type::U8))),
+                    error: Box::new(Type::Named("CryptoError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let output = self
+                    .builder
+                    .build_alloca(result_llvm_type, "crypto.cipher.decrypt_bytes.result")
+                    .map_err(|error| error.to_string())?;
                 let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_cipher_aes_decrypt_bytes",
+                    "tyrus_crypto_cipher_aes_decrypt_bytes_result",
                     &[
                         pointer.into(),
                         self.usize_type().into(),
@@ -120,8 +154,6 @@ impl<'ctx> Codegen<'ctx> {
                     ],
                     None,
                 );
-                let output =
-                    self.allocate_crypto_array_output("crypto.cipher.decrypt_bytes.output");
                 self.builder
                     .build_call(
                         fn_val,
@@ -137,7 +169,16 @@ impl<'ctx> Codegen<'ctx> {
                         "crypto.cipher.decrypt_bytes",
                     )
                     .unwrap();
-                Ok(self.load_crypto_array_output(output))
+                let result = self
+                    .builder
+                    .build_load(
+                        result_llvm_type,
+                        output,
+                        "crypto.cipher.decrypt_bytes.value",
+                    )
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(result, result_type);
+                Ok(result)
             }
             _ => Err(format!(
                 "internal: `{target}` is not handled by `emit_crypto_cipher_call`"

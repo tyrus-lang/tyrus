@@ -13,9 +13,9 @@ El namespace `hmac` proporciona funciones HMAC para mensajes autenticados.
 
 | Función | Firma |
 |---------|-------|
-| `hmac.sha256` | `(string \| u8[], string \| u8[]) => u8[]` |
-| `hmac.sha384` | `(string \| u8[], string \| u8[]) => u8[]` |
-| `hmac.sha512` | `(string \| u8[], string \| u8[]) => u8[]` |
+| `hmac.sha256` | `(string \| u8[], string \| u8[]) => Result<u8[], CryptoError>` |
+| `hmac.sha384` | `(string \| u8[], string \| u8[]) => Result<u8[], CryptoError>` |
+| `hmac.sha512` | `(string \| u8[], string \| u8[]) => Result<u8[], CryptoError>` |
 
 Tanto `data` como `key` aceptan `string | u8[]`. Las copias temporales de claves controladas por el runtime se ponen a cero después de usarlas.
 

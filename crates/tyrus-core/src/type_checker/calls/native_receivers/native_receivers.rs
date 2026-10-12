@@ -62,32 +62,44 @@ impl TypeChecker {
                 name: "Promise".to_string(),
                 args: vec![payload],
             };
+            let http_result_of = |success: Type| Type::Result {
+                success: Box::new(success),
+                error: Box::new(Type::Named("HttpError".to_string())),
+            };
             let (expected, result, rejects) = match method {
                 "stream" => (
                     Vec::new(),
-                    promise_of(Type::Apply {
+                    promise_of(http_result_of(Type::Apply {
                         name: "DuplexStream".to_string(),
                         args: vec![
                             Type::Array(Box::new(Type::U8)),
                             Type::Array(Box::new(Type::U8)),
                         ],
-                    }),
-                    true,
+                    })),
+                    false,
                 ),
                 "receive" => (
                     Vec::new(),
-                    promise_of(Type::Optional(Box::new(Type::Named(
+                    promise_of(http_result_of(Type::Optional(Box::new(Type::Named(
                         "WebSocketMessage".to_string(),
-                    )))),
-                    true,
+                    ))))),
+                    false,
                 ),
-                "sendText" => (vec![Type::Str], promise_of(Type::Void), true),
+                "sendText" => (
+                    vec![Type::Str],
+                    promise_of(http_result_of(Type::Void)),
+                    false,
+                ),
                 "sendBytes" => (
                     vec![Type::Array(Box::new(Type::U8))],
-                    promise_of(Type::Void),
-                    true,
+                    promise_of(http_result_of(Type::Void)),
+                    false,
                 ),
-                "close" => (vec![Type::I32, Type::Str], promise_of(Type::Void), false),
+                "close" => (
+                    vec![Type::I32, Type::Str],
+                    promise_of(http_result_of(Type::Void)),
+                    false,
+                ),
                 "protocol" => (Vec::new(), Type::Str, false),
                 "closeCode" => (Vec::new(), Type::Optional(Box::new(Type::I32)), false),
                 _ => {
@@ -135,7 +147,7 @@ impl TypeChecker {
                     self.require_assignable(expected, &actual, method, "E0308");
                 }
             }
-            if rejects || (method == "close" && !args.is_empty()) {
+            if rejects {
                 self.check_unhandled_effect(
                     &Type::Named("HttpError".to_string()),
                     &format!("call to `{method}`"),

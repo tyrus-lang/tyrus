@@ -5,7 +5,7 @@ description: Respuesta del cliente HTTP cuyo cuerpo se lee progresivamente.
 
 # HttpClientStreamResponse
 
-`HttpClientStreamResponse` es la respuesta devuelta por `await fetch.stream(url, options?)`. Se resuelve después de que llegan el estado y las cabeceras, mientras que su cuerpo permanece en la conexión hasta que se lee.
+`HttpClientStreamResponse` es el valor de éxito de `await fetch.stream(url, options?)`. La promise devuelve `Err(HttpError)` si la petición falla antes de que lleguen el estado y las cabeceras; después, los fallos del stream se notifican mediante `StreamError`.
 
 <SignatureBlock>HttpClientStreamResponse</SignatureBlock>
 
@@ -23,4 +23,4 @@ description: Respuesta del cliente HTTP cuyo cuerpo se lee progresivamente.
 
 <!-- @include: ../../../.fragments/modules/http/http-client-stream-response/usage.md -->
 
-Usa `fetch(...)` normal cuando se necesite el cuerpo completo como `text()`, `bytes()` o `json<T>()`. `fetch.stream(...)` conserva como máximo un búfer de transferencia limitado en memoria y aplica backpressure mientras `ReadableStream.read()` está esperando. Después de que `stream()` devuelve su lector, `close()` libera la cabecera de la respuesta sin interrumpir ese lector; cierra el lector para abandonar la transferencia. Cerrar una respuesta antes de obtener un lector cancela su transferencia. Un fallo de transporte antes de que lleguen las cabeceras rechaza `fetch.stream(...)` con `HttpError`; un fallo después de ese punto hace que el stream legible falle con `StreamError`.
+Usa `fetch(...)` normal cuando se necesite el cuerpo completo como `text()`, `bytes()` o `json<T>()`. `fetch.stream(...)` conserva como máximo un búfer de transferencia limitado en memoria y aplica backpressure mientras `ReadableStream.read()` está esperando. Después de que `stream()` devuelve su lector, `close()` libera la cabecera de la respuesta sin interrumpir ese lector; cierra el lector para abandonar la transferencia. Cerrar una respuesta antes de obtener un lector cancela su transferencia. Un fallo de transporte antes de que lleguen las cabeceras devuelve `Err(HttpError)` en `fetch.stream(...)`; un fallo después de ese punto hace que el stream legible falle con `StreamError`.

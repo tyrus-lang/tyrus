@@ -3091,11 +3091,27 @@ fn a_websocket_route_is_refused_without_the_socket_type_in_scope() {
 }
 
 #[test]
-fn a_websocket_receive_that_can_fail_must_be_handled() {
+fn websocket_receive_returns_result_without_throw_effects() {
     let source = format!(
-        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{\n    const message: WebSocketMessage? = await socket.receive();\n}}"
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{\n    const message: Result<WebSocketMessage?, HttpError> = await socket.receive();\n}}"
     );
-    assert_error(&source, "E3011");
+    let found = diagnostics(&source);
+    assert!(
+        found.iter().all(|diagnostic| diagnostic.code != "E3011"),
+        "receive should return Result instead of requiring throws: {found:#?}"
+    );
+}
+
+#[test]
+fn websocket_send_and_close_return_results_without_throw_effects() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{\n    const stream: Result<DuplexStream<u8[], u8[]>, HttpError> = await socket.stream();\n    const sent: Result<void, HttpError> = await socket.sendText(\"hello\");\n    const closed: Result<void, HttpError> = await socket.close();\n}}"
+    );
+    let found = diagnostics(&source);
+    assert!(
+        found.iter().all(|diagnostic| diagnostic.code != "E3011"),
+        "send and close should return Result instead of requiring throws: {found:#?}"
+    );
 }
 
 #[test]
@@ -3109,7 +3125,7 @@ fn a_websocket_method_that_does_not_exist_is_refused() {
 #[test]
 fn a_well_formed_websocket_route_and_handler_are_accepted() {
     let source = format!(
-        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> throws HttpError {{\n    const message: WebSocketMessage? = await socket.receive();\n    const closeCode: i32? = socket.closeCode();\n    await socket.sendText(socket.protocol());\n    await socket.close();\n}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, origins: [\"https://example.com\"], subprotocols: [\"chat\"], maxMessageBytes: 65536 }});"
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> throws HttpError {{\n    const message: Result<WebSocketMessage?, HttpError> = await socket.receive();\n    const closeCode: i32? = socket.closeCode();\n    const sent: Result<void, HttpError> = await socket.sendText(socket.protocol());\n    const closed: Result<void, HttpError> = await socket.close();\n}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, origins: [\"https://example.com\"], subprotocols: [\"chat\"], maxMessageBytes: 65536 }});"
     );
     let found = diagnostics(&source);
     assert!(

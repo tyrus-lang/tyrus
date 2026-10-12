@@ -1299,9 +1299,17 @@ fn emits_plain_date_temporal_calls() {
 
 #[test]
 fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
-    let source = r#"
-        import { argon2, cipher, digest, hmac, rand, timingSafeEqual } from "tyrus:crypto";
+    let source = r#"        import { CryptoError, argon2, cipher, digest, hmac, rand, timingSafeEqual } from "tyrus:crypto";
+
+
+
         import { EncodingError, utf8 } from "tyrus:encoding";
+function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return []; }
+    }
+}
         function main(): void {
             try {
                 const bytes: u8[] = [0, 1, 2, 0, 255];
@@ -1318,29 +1326,35 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
                 } catch (encodingError: EncodingError) {
                     console.error(encodingError.code);
                 }
-                const textHash: u8[] = digest.sha256("abc");
-                const binaryHash: u8[] = digest.sha256(bytes);
-                const hash384: u8[] = digest.sha384(bytes);
-                const hash512: u8[] = digest.sha512(bytes);
-                const legacyHash: u8[] = digest.md5(bytes);
-                const mac: u8[] = hmac.sha256(bytes, key);
-                const mac384: u8[] = hmac.sha384(bytes, key);
-                const mac512: u8[] = hmac.sha512(bytes, key);
+                const textHash: u8[] = cryptoBytes(digest.sha256("abc"));
+                const binaryHash: u8[] = cryptoBytes(digest.sha256(bytes));
+                const hash384: u8[] = cryptoBytes(digest.sha384(bytes));
+                const hash512: u8[] = cryptoBytes(digest.sha512(bytes));
+                const legacyHash: u8[] = cryptoBytes(digest.md5(bytes));
+                const mac: u8[] = cryptoBytes(hmac.sha256(bytes, key));
+                const mac384: u8[] = cryptoBytes(hmac.sha384(bytes, key));
+                const mac512: u8[] = cryptoBytes(hmac.sha512(bytes, key));
                 const stream: DigestStream = digest.create("sha256");
                 stream.update(bytes);
                 const streamed: u8[] = stream.digest();
                 stream.reset();
                 stream.dispose();
-                const encrypted: u8[] = cipher.aes.encrypt(bytes, key);
-                const decrypted: u8[] = cipher.aes.decryptBytes(encrypted, key);
-                const equal: boolean = timingSafeEqual(bytes, decrypted);
+                match (cipher.aes.encrypt(bytes, key)) {
+                    Ok(encrypted) => {
+                        match (cipher.aes.decryptBytes(encrypted, key)) {
+                            Ok(decrypted) => { timingSafeEqual(bytes, decrypted); }
+                            Err(_) => {}
+                        }
+                    }
+                    Err(_) => {}
+                }
                 const equalText: boolean = timingSafeEqual("same", "same");
-                const randomBytes: u8[] = rand.randomBytes(16);
-                const randomInteger: i64 = rand.randomInt(-10, 10);
+                match (rand.randomBytes(16)) { Ok(_) => {}, Err(_) => {} }
+                match (rand.randomInt(-10, 10)) { Ok(_) => {}, Err(_) => {} }
                 const randomFloat: f64 = rand.randomFloat();
                 const uuid4: string = rand.uuidv4();
                 const uuid7: string = rand.uuidv7();
-                const ulid: string = rand.ulid();
+                match (rand.ulid()) { Ok(_) => {}, Err(_) => {} }
                 const migrate: boolean = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
             } catch (error: Error) {
                 console.error(error.message);
@@ -1377,13 +1391,13 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     for symbol in [
         "tyrus_encoding_utf8_encode",
         "tyrus_encoding_utf8_decode",
-        "tyrus_crypto_digest_sha256",
-        "tyrus_crypto_digest_sha384",
-        "tyrus_crypto_digest_sha512",
-        "tyrus_crypto_digest_md5",
-        "tyrus_crypto_hmac_sha256",
-        "tyrus_crypto_hmac_sha384",
-        "tyrus_crypto_hmac_sha512",
+        "tyrus_crypto_digest_sha256_result",
+        "tyrus_crypto_digest_sha384_result",
+        "tyrus_crypto_digest_sha512_result",
+        "tyrus_crypto_digest_md5_result",
+        "tyrus_crypto_hmac_sha256_result",
+        "tyrus_crypto_hmac_sha384_result",
+        "tyrus_crypto_hmac_sha512_result",
         "tyrus_crypto_digest_create",
         "tyrus_crypto_digest_stream_update",
         "tyrus_crypto_digest_stream_digest",
@@ -1395,8 +1409,8 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
         "tyrus_crypto_rand_uuidv4",
         "tyrus_crypto_rand_uuidv7",
         "tyrus_crypto_rand_ulid",
-        "tyrus_crypto_cipher_aes_encrypt",
-        "tyrus_crypto_cipher_aes_decrypt_bytes",
+        "tyrus_crypto_cipher_aes_encrypt_result",
+        "tyrus_crypto_cipher_aes_decrypt_bytes_result",
         "tyrus_crypto_timing_safe_equal",
         "tyrus_crypto_argon2_needs_rehash",
         "tyrus_crypto_argon2_hash",
@@ -1408,7 +1422,7 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
         !ir.contains("crypto.string.length"),
         "hashing text should read the byte length from the value:\n{ir}"
     );
-    assert!(ir.contains("crypto.digest.output"));
+    assert!(ir.contains("crypto.digest.result"));
     assert!(ir.contains("crypto.cipher.encrypt.output"));
     assert!(ir.contains("crypto.argon2.hash.options.memoryCost"));
     assert!(ir.contains("crypto.argon2.hash.options.secret"));
@@ -1610,7 +1624,15 @@ fn emits_utf16_encoding_abi_for_aliased_namespaces() {
 #[test]
 fn emits_jwt_options_jwks_and_catchable_error_abi() {
     let source = r#"
-        import { jwt } from "tyrus:crypto";
+        import { CryptoError, jwt } from "tyrus:crypto";
+
+
+function cryptoString(result: Result<string, CryptoError>): string {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return ""; }
+    }
+}
 
         interface SessionClaims {
             sub: string;
@@ -1621,15 +1643,15 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
             try {
                 const secret: string = "0123456789abcdef0123456789abcdef";
                 const payload: SessionClaims = { sub: "user-42", amount: 0.1d };
-                const token: string = jwt.sign(payload, secret, {
+                const token: string = cryptoString(jwt.sign(payload, secret, {
                     algorithm: "HS384",
                     audience: "tyrus-api",
                     expiresIn: "2h",
                     issuer: "https://issuer.example",
                     keyId: "active-key",
                     subject: "user-42",
-                });
-                const claims: SessionClaims = jwt.verify<SessionClaims>(token, secret, {
+                }));
+                const claimsResult: Result<SessionClaims, CryptoError> = jwt.verify<SessionClaims>(token, secret, {
                     algorithms: ["HS384"],
                     audience: "tyrus-api",
                     clockTolerance: 5,
@@ -1637,9 +1659,25 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
                     maxAge: "2h",
                     subject: "user-42",
                 });
-                console.log(claims);
+                match (claimsResult) {
+                    Ok(claims) => { console.log(claims); }
+                    Err(error) => { console.log(error.code); }
+                }
+                const decoded: Result<SessionClaims, CryptoError> = jwt.decodeUnverified<SessionClaims>(token);
+                match (decoded) {
+                    Ok(claims) => { console.log(claims.sub); }
+                    Err(error) => { console.log(error.code); }
+                }
+                const jwksClaims: Result<SessionClaims, CryptoError> = jwt.verifyWithJwks<SessionClaims>(token, "{}", { algorithms: ["RS256"] });
+                match (jwksClaims) {
+                    Ok(claims) => { console.log(claims.sub); }
+                    Err(error) => { console.log(error.code); }
+                }
                 try {
-                    jwt.verify<SessionClaims>(token, secret);
+                    match (jwt.verify<SessionClaims>(token, secret)) {
+                        Ok(claims) => { console.log(claims); }
+                        Err(error) => { console.log(error.code); }
+                    }
                 } catch (error: Error) {
                     console.log(error.message);
                 }
@@ -1666,8 +1704,11 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
     compile(&program, "jwt_abi", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     for symbol in [
-        "tyrus_crypto_jwt_sign",
-        "tyrus_crypto_jwt_verify",
+        "tyrus_crypto_jwt_sign_result",
+        "tyrus_crypto_jwt_verify_result",
+        "tyrus_crypto_jwt_verify_with_jwks_result",
+        "tyrus_crypto_jwt_decode_unverified_result",
+        "tyrus_crypto_take_error_result",
         "tyrus_crypto_jwt_fetch_jwks",
         "tyrus_crypto_clear_error",
         "tyrus_crypto_take_error",
@@ -1687,10 +1728,18 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
 
 #[test]
 fn releases_top_level_crypto_results_before_synthetic_main_returns() {
-    let source = r#"
-        import { digest } from "tyrus:crypto";
+    let source = r#"        import { CryptoError, digest } from "tyrus:crypto";
+function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return []; }
+    }
+}
+
+
+
         const bytes: u8[] = [1, 2, 3];
-        const hash: u8[] = digest.sha256(bytes);
+        const hash: u8[] = cryptoBytes(digest.sha256(bytes));
     "#;
     let root =
         std::env::temp_dir().join(format!("tyrus-crypto-global-source-{}", std::process::id()));
@@ -1712,6 +1761,7 @@ fn releases_top_level_crypto_results_before_synthetic_main_returns() {
 fn automatically_drops_digest_streams_and_disarms_explicit_dispose() {
     let source = r#"
         import { digest } from "tyrus:crypto";
+
         function automatic(): void throws Error {
             const stream: DigestStream = digest.create("sha256");
             stream.update("data");
@@ -3235,7 +3285,15 @@ fn emits_public_cooperative_task_cancellation() {
 #[test]
 fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() {
     let source = r#"
-        import { jwt } from "tyrus:crypto";
+        import { CryptoError, jwt } from "tyrus:crypto";
+
+
+function cryptoString(result: Result<string, CryptoError>): string {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return ""; }
+    }
+}
 
         interface SessionClaims {
             sub: string;
@@ -3248,7 +3306,7 @@ fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() 
             try {
                 const secret: string = "0123456789abcdef0123456789abcdef";
                 const payload: SessionClaims = { sub: "user-42" };
-                const token: string = jwt.sign(payload, secret, {});
+                const token: string = cryptoString(jwt.sign(payload, secret, {}));
                 console.log(token);
             } catch (error: Error) {
                 console.error(error.message);
@@ -3266,7 +3324,7 @@ fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() 
     let output = std::env::temp_dir().join(format!("tyrus-jwt-async-frame-{}", std::process::id()));
     compile(&program, "jwt_async_frame", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("tyrus_crypto_jwt_sign"));
+    assert!(ir.contains("tyrus_crypto_jwt_sign_result"));
     assert!(ir.contains("async.frame.local.token"));
     assert!(
         ir.contains("@tyrus_string_release_buffer"),
@@ -3287,7 +3345,15 @@ fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() 
 #[test]
 fn releases_cloned_claims_source_from_native_crypto_call_in_async_fn() {
     let source = r#"
-        import { jwt } from "tyrus:crypto";
+        import { CryptoError, jwt } from "tyrus:crypto";
+
+
+function cryptoString(result: Result<string, CryptoError>): string {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return ""; }
+    }
+}
 
         interface SessionClaims {
             role: string;
@@ -3301,9 +3367,12 @@ fn releases_cloned_claims_source_from_native_crypto_call_in_async_fn() {
             try {
                 const secret: string = "0123456789abcdef0123456789abcdef";
                 const payload: SessionClaims = { role: "administrator", sub: "user-42" };
-                const token: string = jwt.sign(payload, secret, {});
-                const claims: SessionClaims = jwt.verify<SessionClaims>(token, secret, {});
-                console.log(claims.sub);
+                const token: string = cryptoString(jwt.sign(payload, secret, {}));
+                const claimsResult: Result<SessionClaims, CryptoError> = jwt.verify<SessionClaims>(token, secret, {});
+                match (claimsResult) {
+                    Ok(claims) => { console.log(claims.sub); }
+                    Err(error) => { console.log(error.code); }
+                }
             } catch (error: Error) {
                 console.error(error.message);
             }
@@ -3327,7 +3396,7 @@ fn releases_cloned_claims_source_from_native_crypto_call_in_async_fn() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("tyrus_crypto_jwt_verify"));
+    assert!(ir.contains("tyrus_crypto_jwt_verify_result"));
     assert!(ir.contains("async.payload.string.clone"));
     assert!(
         ir.contains("native.cleanup.owned"),
@@ -8968,6 +9037,7 @@ fn uncaught_native_errors_print_their_code_or_message() {
     let source = r#"
         import { OsError, allowSleep, openUrl, preventSleep, trash } from "tyrus:os";
         import { rand } from "tyrus:crypto";
+
         import { FsError, readFileSync } from "tyrus:fs";
         function main(): void {
             match (openUrl("https://example.com")) {
@@ -8987,11 +9057,10 @@ fn uncaught_native_errors_print_their_code_or_message() {
                 Err(error) => { console.log(error.code); }
             }
             try {
-                const bytes: u8[] = rand.randomBytes(4);
-                console.log(bytes.length);
-            } catch (error: Error) {
-                console.log(error.message);
-            }
+                match (rand.randomBytes(4)) {
+                    Ok(bytes) => { console.log(bytes.length); }
+                    Err(error) => { console.log(error.code); }
+                }
             match (readFileSync("missing.txt")) {
                 Ok(text) => { console.log(text); }
                 Err(error) => { console.log(error.code); }

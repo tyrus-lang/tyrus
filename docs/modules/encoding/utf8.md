@@ -7,11 +7,11 @@ description: UTF-8 byte conversion.
 
 <SignatureBlock>utf8.encode(text: string): u8[]</SignatureBlock>
 
-<SignatureBlock>utf8.decode(bytes: u8[]): string throws EncodingError</SignatureBlock>
+<SignatureBlock>utf8.decode(bytes: u8[]): Result<string, EncodingError></SignatureBlock>
 
 <SignatureBlock>utf8.decodeLossy(bytes: u8[]): string</SignatureBlock>
 
-Import `utf8` from `tyrus:encoding`. `encode(text)` returns the UTF-8 bytes of a string. `decode(bytes)` accepts only well-formed UTF-8 and throws `EncodingError` otherwise. `decodeLossy(bytes)` instead replaces each malformed sequence with U+FFFD.
+Import `utf8` from `tyrus:encoding`. `encode(text)` returns the UTF-8 bytes of a string. `decode(bytes)` accepts only well-formed UTF-8 and returns `Err(EncodingError)` otherwise. `decodeLossy(bytes)` instead replaces each malformed sequence with U+FFFD.
 
 <!-- @include: ../../.fragments/modules/encoding/utf8/utf8.md -->
 

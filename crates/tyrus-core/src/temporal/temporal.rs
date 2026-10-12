@@ -7,7 +7,7 @@ mod temporal_builtins;
 
 pub(crate) use temporal_builtins::temporal_builtins;
 
-fn temporal_function(target: &str, params: Vec<Type>, ret: Type, throws: bool) -> ExportInfo {
+fn temporal_function(target: &str, params: Vec<Type>, ret: Type) -> ExportInfo {
     ExportInfo {
         target: target.to_string(),
         ty: Type::Function {
@@ -18,17 +18,13 @@ fn temporal_function(target: &str, params: Vec<Type>, ret: Type, throws: bool) -
         behavior_info: None,
         type_alias_ty: None,
         enum_info: None,
-        throws: if throws {
-            vec![Type::Named("TemporalError".to_string())]
-        } else {
-            Vec::new()
-        },
+        throws: Vec::new(),
         db_model: None,
     }
 }
 
 fn temporal_result_function(target: &str, params: Vec<Type>, success: Type) -> ExportInfo {
-    let mut export = temporal_function(target, params, success.clone(), false);
+    let mut export = temporal_function(target, params, success.clone());
     let Type::Function { ret, .. } = &mut export.ty else {
         unreachable!("temporal_function always creates a function export");
     };
@@ -188,6 +184,57 @@ mod tests {
             "plainDateTimeFrom",
             "plainYearMonthFrom",
             "plainMonthDayFrom",
+            "plainDateFromFields",
+            "plainDateWith",
+            "plainDateSubtractDuration",
+            "plainDateUntil",
+            "plainDateSince",
+            "plainDateToString",
+            "plainDateAddDays",
+            "plainDateDayOfWeek",
+            "plainDateDayOfYear",
+            "plainDateAddMonths",
+            "plainDateAddYears",
+            "plainDateDaysUntil",
+            "plainDateAddDuration",
+            "plainDateUntilWithOptions",
+            "plainDateSinceWithOptions",
+            "plainTimeFromFields",
+            "plainTimeSubtractDuration",
+            "plainTimeUntil",
+            "plainTimeSince",
+            "plainTimeUntilWithOptions",
+            "plainTimeSinceWithOptions",
+            "plainTimeToString",
+            "plainTimeAddSeconds",
+            "plainTimeSecondsUntil",
+            "plainTimeAddNanoseconds",
+            "plainTimeNanosecondsUntil",
+            "plainTimeAddDuration",
+            "plainDateTimeFromFields",
+            "plainDateTimeToString",
+            "plainDateTimeWith",
+            "plainDateTimeAddDuration",
+            "plainDateTimeSubtractDuration",
+            "plainDateTimeUntil",
+            "plainDateTimeSince",
+            "plainDateTimeUntilWithOptions",
+            "plainDateTimeSinceWithOptions",
+            "plainYearMonthFromFields",
+            "plainYearMonthToString",
+            "plainYearMonthAdd",
+            "plainMonthDayFromFields",
+            "plainMonthDayToString",
+            "plainMonthDayToPlainDate",
+            "zonedDateTimeFrom",
+            "zonedDateTimeToInstant",
+            "zonedDateTimeToString",
+            "zonedDateTimeAddDuration",
+            "zonedDateTimeUntil",
+            "zonedDateTimeFormat",
+            "instantToZonedDateTime",
+            "durationTotal",
+            "durationRound",
         ] {
             let Type::Function { ret, .. } = &builtins[name].ty else {
                 panic!("{name} must export a function");

@@ -5,7 +5,7 @@ description: HTTP client response whose body is read progressively.
 
 # HttpClientStreamResponse
 
-`HttpClientStreamResponse` is the response returned by `await fetch.stream(url, options?)`. It resolves after the status and headers arrive, while its body remains in the connection until it is read.
+`HttpClientStreamResponse` is the successful value in `await fetch.stream(url, options?)`. The promise returns `Err(HttpError)` if the request fails before the status and headers arrive; after that, stream failures are reported through `StreamError`.
 
 <SignatureBlock>HttpClientStreamResponse</SignatureBlock>
 
@@ -23,4 +23,4 @@ description: HTTP client response whose body is read progressively.
 
 <!-- @include: ../../.fragments/modules/http/http-client-stream-response/usage.md -->
 
-Use ordinary `fetch(...)` when the full body is needed as `text()`, `bytes()`, or `json<T>()`. `fetch.stream(...)` keeps at most a bounded transfer buffer in memory and applies backpressure while `ReadableStream.read()` is waiting. Once `stream()` returns its reader, `close()` releases the response head without interrupting that reader; close the reader to abandon the transfer. Closing a response before obtaining a reader cancels its transfer. A transport failure before the headers arrive rejects `fetch.stream(...)` with `HttpError`; a failure after that point fails the readable stream with `StreamError`.
+Use ordinary `fetch(...)` when the full body is needed as `text()`, `bytes()`, or `json<T>()`. `fetch.stream(...)` keeps at most a bounded transfer buffer in memory and applies backpressure while `ReadableStream.read()` is waiting. Once `stream()` returns its reader, `close()` releases the response head without interrupting that reader; close the reader to abandon the transfer. Closing a response before obtaining a reader cancels its transfer. A transport failure before the headers arrive returns `Err(HttpError)`; a failure after that point fails the readable stream with `StreamError`.

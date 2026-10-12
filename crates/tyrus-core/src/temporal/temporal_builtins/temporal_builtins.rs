@@ -57,51 +57,27 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "zonedDateTimeFrom".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_zonedDateTime_from".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Str],
-                    ret: Box::new(Type::Named("ZonedDateTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_zonedDateTime_from_result",
+                vec![Type::Str],
+                Type::Named("ZonedDateTime".to_string()),
+            ),
         ),
         (
             "zonedDateTimeToInstant".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_zonedDateTime_toInstant".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("ZonedDateTime".to_string())],
-                    ret: Box::new(Type::Named("Instant".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_zonedDateTime_toInstant_result",
+                vec![Type::Named("ZonedDateTime".to_string())],
+                Type::Named("Instant".to_string()),
+            ),
         ),
         (
             "zonedDateTimeToString".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_zonedDateTime_toString".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("ZonedDateTime".to_string())],
-                    ret: Box::new(Type::Str),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_zonedDateTime_toString_result",
+                vec![Type::Named("ZonedDateTime".to_string())],
+                Type::Str,
+            ),
         ),
         (
             "zonedDateTimeEquals".to_string(),
@@ -124,57 +100,33 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "zonedDateTimeAddDuration".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_zonedDateTime_addDuration".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("ZonedDateTime".to_string()),
-                        Type::Named("Duration".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("ZonedDateTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_zonedDateTime_addDuration_result",
+                vec![
+                    Type::Named("ZonedDateTime".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                Type::Named("ZonedDateTime".to_string()),
+            ),
         ),
         (
             "zonedDateTimeUntil".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_zonedDateTime_until".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("ZonedDateTime".to_string()),
-                        Type::Named("ZonedDateTime".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("Duration".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_zonedDateTime_until_result",
+                vec![
+                    Type::Named("ZonedDateTime".to_string()),
+                    Type::Named("ZonedDateTime".to_string()),
+                ],
+                Type::Named("Duration".to_string()),
+            ),
         ),
         (
             "zonedDateTimeFormat".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_zonedDateTime_format".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("ZonedDateTime".to_string()), Type::Str],
-                    ret: Box::new(Type::Str),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_zonedDateTime_format_result",
+                vec![Type::Named("ZonedDateTime".to_string()), Type::Str],
+                Type::Str,
+            ),
         ),
         (
             "PlainDate".to_string(),
@@ -264,20 +216,18 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainDateTimeFromFields".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_fromFields",
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_fromFields_result",
                 vec![Type::Named("PlainDateTime".to_string())],
                 Type::Named("PlainDateTime".to_string()),
-                true,
             ),
         ),
         (
             "plainDateTimeToString".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_toString",
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_toString_result",
                 vec![Type::Named("PlainDateTime".to_string())],
                 Type::Str,
-                true,
             ),
         ),
         (
@@ -289,67 +239,61 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
                     Type::Named("PlainDateTime".to_string()),
                 ],
                 Type::Bool,
-                false,
             ),
         ),
         (
             "plainDateTimeWith".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_with",
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_with_result",
                 vec![
                     Type::Named("PlainDateTime".to_string()),
                     Type::Named("PlainDateTime".to_string()),
                 ],
                 Type::Named("PlainDateTime".to_string()),
-                true,
             ),
         ),
         (
             "plainDateTimeAddDuration".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_addDuration",
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_addDuration_result",
                 vec![
                     Type::Named("PlainDateTime".to_string()),
                     Type::Named("Duration".to_string()),
                 ],
                 Type::Named("PlainDateTime".to_string()),
-                true,
             ),
         ),
         (
             "plainDateTimeSubtractDuration".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_subtractDuration",
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_subtractDuration_result",
                 vec![
                     Type::Named("PlainDateTime".to_string()),
                     Type::Named("Duration".to_string()),
                 ],
                 Type::Named("PlainDateTime".to_string()),
-                true,
             ),
         ),
         (
             "plainDateTimeUntil".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_until",
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_until_result",
                 vec![
                     Type::Named("PlainDateTime".to_string()),
                     Type::Named("PlainDateTime".to_string()),
                 ],
                 Type::Named("Duration".to_string()),
-                true,
             ),
         ),
         (
             "plainDateTimeSince".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_since",
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_since_result",
                 vec![
                     Type::Named("PlainDateTime".to_string()),
                     Type::Named("PlainDateTime".to_string()),
                 ],
                 Type::Named("Duration".to_string()),
-                true,
             ),
         ),
         (
@@ -362,29 +306,26 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainYearMonthFromFields".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainYearMonth_fromFields",
+            temporal_result_function(
+                "__tyrus_temporal_plainYearMonth_fromFields_result",
                 vec![Type::Named("PlainYearMonth".to_string())],
                 Type::Named("PlainYearMonth".to_string()),
-                true,
             ),
         ),
         (
             "plainYearMonthToString".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainYearMonth_toString",
+            temporal_result_function(
+                "__tyrus_temporal_plainYearMonth_toString_result",
                 vec![Type::Named("PlainYearMonth".to_string())],
                 Type::Str,
-                true,
             ),
         ),
         (
             "plainYearMonthAdd".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainYearMonth_add",
+            temporal_result_function(
+                "__tyrus_temporal_plainYearMonth_add_result",
                 vec![Type::Named("PlainYearMonth".to_string()), Type::I64],
                 Type::Named("PlainYearMonth".to_string()),
-                true,
             ),
         ),
         (
@@ -397,35 +338,32 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainMonthDayFromFields".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainMonthDay_fromFields",
+            temporal_result_function(
+                "__tyrus_temporal_plainMonthDay_fromFields_result",
                 vec![Type::Named("PlainMonthDay".to_string())],
                 Type::Named("PlainMonthDay".to_string()),
-                true,
             ),
         ),
         (
             "plainMonthDayToString".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainMonthDay_toString",
+            temporal_result_function(
+                "__tyrus_temporal_plainMonthDay_toString_result",
                 vec![Type::Named("PlainMonthDay".to_string())],
                 Type::Str,
-                true,
             ),
         ),
         (
             "plainMonthDayToPlainDate".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainMonthDay_toPlainDate",
+            temporal_result_function(
+                "__tyrus_temporal_plainMonthDay_toPlainDate_result",
                 vec![Type::Named("PlainMonthDay".to_string()), Type::I32],
                 Type::Named("PlainDate".to_string()),
-                true,
             ),
         ),
         (
             "durationRound".to_string(),
-            temporal_function(
-                "__tyrus_temporal_duration_round",
+            temporal_result_function(
+                "__tyrus_temporal_duration_round_result",
                 vec![
                     Type::Named("Duration".to_string()),
                     Type::Str,
@@ -434,123 +372,7 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
                     Type::Named("PlainDate".to_string()),
                 ],
                 Type::Named("Duration".to_string()),
-                true,
             ),
-        ),
-        (
-            "plainDateUntilWithOptions".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDate_untilWithOptions",
-                vec![
-                    Type::Named("PlainDate".to_string()),
-                    Type::Named("PlainDate".to_string()),
-                    Type::Str,
-                    Type::Str,
-                    Type::I64,
-                    Type::Str,
-                ],
-                Type::Named("Duration".to_string()),
-                true,
-            ),
-        ),
-        (
-            "plainDateSinceWithOptions".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDate_sinceWithOptions",
-                vec![
-                    Type::Named("PlainDate".to_string()),
-                    Type::Named("PlainDate".to_string()),
-                    Type::Str,
-                    Type::Str,
-                    Type::I64,
-                    Type::Str,
-                ],
-                Type::Named("Duration".to_string()),
-                true,
-            ),
-        ),
-        (
-            "plainTimeUntilWithOptions".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainTime_untilWithOptions",
-                vec![
-                    Type::Named("PlainTime".to_string()),
-                    Type::Named("PlainTime".to_string()),
-                    Type::Str,
-                    Type::Str,
-                    Type::I64,
-                    Type::Str,
-                ],
-                Type::Named("Duration".to_string()),
-                true,
-            ),
-        ),
-        (
-            "plainTimeSinceWithOptions".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainTime_sinceWithOptions",
-                vec![
-                    Type::Named("PlainTime".to_string()),
-                    Type::Named("PlainTime".to_string()),
-                    Type::Str,
-                    Type::Str,
-                    Type::I64,
-                    Type::Str,
-                ],
-                Type::Named("Duration".to_string()),
-                true,
-            ),
-        ),
-        (
-            "plainDateTimeUntilWithOptions".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_untilWithOptions",
-                vec![
-                    Type::Named("PlainDateTime".to_string()),
-                    Type::Named("PlainDateTime".to_string()),
-                    Type::Str,
-                    Type::Str,
-                    Type::I64,
-                    Type::Str,
-                ],
-                Type::Named("Duration".to_string()),
-                true,
-            ),
-        ),
-        (
-            "plainDateTimeSinceWithOptions".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_sinceWithOptions",
-                vec![
-                    Type::Named("PlainDateTime".to_string()),
-                    Type::Named("PlainDateTime".to_string()),
-                    Type::Str,
-                    Type::Str,
-                    Type::I64,
-                    Type::Str,
-                ],
-                Type::Named("Duration".to_string()),
-                true,
-            ),
-        ),
-        (
-            "timeZone".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_timezone_from_result".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Str],
-                    ret: Box::new(Type::Result {
-                        success: Box::new(Type::Named("TimeZone".to_string())),
-                        error: Box::new(Type::Named("TemporalError".to_string())),
-                    }),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: Vec::new(),
-                db_model: None,
-            },
         ),
         (
             "instantNow".to_string(),
@@ -654,203 +476,115 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "instantToZonedDateTime".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_instant_toZonedDateTime".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("Instant".to_string()),
-                        Type::Named("TimeZone".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("ZonedDateTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_instant_toZonedDateTime_result",
+                vec![
+                    Type::Named("Instant".to_string()),
+                    Type::Named("TimeZone".to_string()),
+                ],
+                Type::Named("ZonedDateTime".to_string()),
+            ),
         ),
         (
             "plainDateFromFields".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_fromFields".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainDate".to_string())],
-                    ret: Box::new(Type::Named("PlainDate".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_fromFields_result",
+                vec![Type::Named("PlainDate".to_string())],
+                Type::Named("PlainDate".to_string()),
+            ),
         ),
         (
             "plainDateWith".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_with".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainDate".to_string()),
-                        Type::Named("PlainDate".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("PlainDate".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_with_result",
+                vec![
+                    Type::Named("PlainDate".to_string()),
+                    Type::Named("PlainDate".to_string()),
+                ],
+                Type::Named("PlainDate".to_string()),
+            ),
         ),
         (
             "plainDateSubtractDuration".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_subtractDuration".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainDate".to_string()),
-                        Type::Named("Duration".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("PlainDate".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_subtractDuration_result",
+                vec![
+                    Type::Named("PlainDate".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                Type::Named("PlainDate".to_string()),
+            ),
         ),
         (
             "plainDateUntil".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_until".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainDate".to_string()),
-                        Type::Named("PlainDate".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("Duration".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_until_result",
+                vec![
+                    Type::Named("PlainDate".to_string()),
+                    Type::Named("PlainDate".to_string()),
+                ],
+                Type::Named("Duration".to_string()),
+            ),
         ),
         (
             "plainDateSince".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_since".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainDate".to_string()),
-                        Type::Named("PlainDate".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("Duration".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_since_result",
+                vec![
+                    Type::Named("PlainDate".to_string()),
+                    Type::Named("PlainDate".to_string()),
+                ],
+                Type::Named("Duration".to_string()),
+            ),
         ),
         (
             "plainTimeFromFields".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_fromFields".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainTime".to_string())],
-                    ret: Box::new(Type::Named("PlainTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_fromFields_result",
+                vec![Type::Named("PlainTime".to_string())],
+                Type::Named("PlainTime".to_string()),
+            ),
         ),
         (
             "plainTimeSubtractDuration".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_subtractDuration".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainTime".to_string()),
-                        Type::Named("Duration".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("PlainTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_subtractDuration_result",
+                vec![
+                    Type::Named("PlainTime".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                Type::Named("PlainTime".to_string()),
+            ),
         ),
         (
             "plainTimeUntil".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_until".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainTime".to_string()),
-                        Type::Named("PlainTime".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("Duration".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_until_result",
+                vec![
+                    Type::Named("PlainTime".to_string()),
+                    Type::Named("PlainTime".to_string()),
+                ],
+                Type::Named("Duration".to_string()),
+            ),
         ),
         (
             "plainTimeSince".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_since".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainTime".to_string()),
-                        Type::Named("PlainTime".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("Duration".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_since_result",
+                vec![
+                    Type::Named("PlainTime".to_string()),
+                    Type::Named("PlainTime".to_string()),
+                ],
+                Type::Named("Duration".to_string()),
+            ),
         ),
         (
             "plainDateToString".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_toString".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainDate".to_string())],
-                    ret: Box::new(Type::Str),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_toString_result",
+                vec![Type::Named("PlainDate".to_string())],
+                Type::Str,
+            ),
         ),
         (
             "plainDateEquals".to_string(),
@@ -873,102 +607,54 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainDateAddDays".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_addDays".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainDate".to_string()), Type::I64],
-                    ret: Box::new(Type::Named("PlainDate".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_addDays_result",
+                vec![Type::Named("PlainDate".to_string()), Type::I64],
+                Type::Named("PlainDate".to_string()),
+            ),
         ),
         (
             "plainDateDayOfWeek".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_dayOfWeek".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainDate".to_string())],
-                    ret: Box::new(Type::U32),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_dayOfWeek_result",
+                vec![Type::Named("PlainDate".to_string())],
+                Type::U32,
+            ),
         ),
         (
             "plainDateDayOfYear".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_dayOfYear".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainDate".to_string())],
-                    ret: Box::new(Type::U32),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_dayOfYear_result",
+                vec![Type::Named("PlainDate".to_string())],
+                Type::U32,
+            ),
         ),
         (
             "plainDateAddMonths".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_addMonths".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainDate".to_string()), Type::I64],
-                    ret: Box::new(Type::Named("PlainDate".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_addMonths_result",
+                vec![Type::Named("PlainDate".to_string()), Type::I64],
+                Type::Named("PlainDate".to_string()),
+            ),
         ),
         (
             "plainDateAddYears".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_addYears".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainDate".to_string()), Type::I64],
-                    ret: Box::new(Type::Named("PlainDate".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_addYears_result",
+                vec![Type::Named("PlainDate".to_string()), Type::I64],
+                Type::Named("PlainDate".to_string()),
+            ),
         ),
         (
             "plainDateDaysUntil".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_daysUntil".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainDate".to_string()),
-                        Type::Named("PlainDate".to_string()),
-                    ],
-                    ret: Box::new(Type::I64),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_daysUntil_result",
+                vec![
+                    Type::Named("PlainDate".to_string()),
+                    Type::Named("PlainDate".to_string()),
+                ],
+                Type::I64,
+            ),
         ),
         (
             "plainTimeFrom".to_string(),
@@ -980,19 +666,11 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainTimeToString".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_toString".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainTime".to_string())],
-                    ret: Box::new(Type::Str),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_toString_result",
+                vec![Type::Named("PlainTime".to_string())],
+                Type::Str,
+            ),
         ),
         (
             "plainTimeEquals".to_string(),
@@ -1015,73 +693,41 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainTimeAddSeconds".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_addSeconds".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainTime".to_string()), Type::I64],
-                    ret: Box::new(Type::Named("PlainTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_addSeconds_result",
+                vec![Type::Named("PlainTime".to_string()), Type::I64],
+                Type::Named("PlainTime".to_string()),
+            ),
         ),
         (
             "plainTimeSecondsUntil".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_secondsUntil".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainTime".to_string()),
-                        Type::Named("PlainTime".to_string()),
-                    ],
-                    ret: Box::new(Type::I64),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_secondsUntil_result",
+                vec![
+                    Type::Named("PlainTime".to_string()),
+                    Type::Named("PlainTime".to_string()),
+                ],
+                Type::I64,
+            ),
         ),
         (
             "plainTimeAddNanoseconds".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_addNanoseconds".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("PlainTime".to_string()), Type::I64],
-                    ret: Box::new(Type::Named("PlainTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_addNanoseconds_result",
+                vec![Type::Named("PlainTime".to_string()), Type::I64],
+                Type::Named("PlainTime".to_string()),
+            ),
         ),
         (
             "plainTimeNanosecondsUntil".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_nanosecondsUntil".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainTime".to_string()),
-                        Type::Named("PlainTime".to_string()),
-                    ],
-                    ret: Box::new(Type::I64),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_nanosecondsUntil_result",
+                vec![
+                    Type::Named("PlainTime".to_string()),
+                    Type::Named("PlainTime".to_string()),
+                ],
+                Type::I64,
+            ),
         ),
         (
             "durationFromFields".to_string(),
@@ -1101,57 +747,33 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "durationTotal".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_duration_total".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("Duration".to_string()), Type::Str],
-                    ret: Box::new(Type::I64),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_duration_total_result",
+                vec![Type::Named("Duration".to_string()), Type::Str],
+                Type::I64,
+            ),
         ),
         (
             "plainDateAddDuration".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_addDuration".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainDate".to_string()),
-                        Type::Named("Duration".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("PlainDate".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_addDuration_result",
+                vec![
+                    Type::Named("PlainDate".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                Type::Named("PlainDate".to_string()),
+            ),
         ),
         (
             "plainTimeAddDuration".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_addDuration".to_string(),
-                ty: Type::Function {
-                    params: vec![
-                        Type::Named("PlainTime".to_string()),
-                        Type::Named("Duration".to_string()),
-                    ],
-                    ret: Box::new(Type::Named("PlainTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_addDuration_result",
+                vec![
+                    Type::Named("PlainTime".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                Type::Named("PlainTime".to_string()),
+            ),
         ),
     ]
     .into_iter()

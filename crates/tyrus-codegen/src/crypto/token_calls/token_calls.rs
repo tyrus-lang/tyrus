@@ -75,90 +75,32 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: `argon2.needsRehash` expects 1 argument".into());
                 }
                 let hash = self.emit_string_arg(&args[0])?;
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_argon2_needs_rehash",
-                    &[self.string_abi_type()],
-                    Some(self.context.bool_type().into()),
-                );
-                let result = self
-                    .builder
-                    .build_call(fn_val, &[hash.into()], "crypto.argon2.needs_rehash")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
-                Ok(result)
-            }
-            tyrus_core::crypto::JWT_SIGN_TARGET => {
-                if !(2..=3).contains(&args.len()) {
-                    return Err("error: `jwt.sign` expects 2 or 3 arguments".into());
-                }
-                let payload = self.emit_string_arg(&args[0])?;
-                let key = self.emit_string_arg(&args[1])?;
-                let options = self.emit_crypto_options_pointer(
-                    args.get(2),
-                    &tyrus_core::crypto::jwt_sign_options_type(),
-                    "crypto.jwt.sign.options",
-                )?;
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_jwt_sign",
-                    &[
-                        self.string_abi_type(),
-                        self.string_abi_type(),
-                        pointer.into(),
-                    ],
-                    Some(self.string_abi_type()),
-                );
-                let result = self
-                    .builder
-                    .build_call(
-                        fn_val,
-                        &[payload.into(), key.into(), options.into()],
-                        "crypto.jwt.sign",
-                    )
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
-                Ok(result)
-            }
-            tyrus_core::crypto::JWT_VERIFY_TARGET
-            | tyrus_core::crypto::JWT_VERIFY_WITH_JWKS_TARGET => {
-                if !(2..=3).contains(&args.len()) {
-                    return Err(format!("error: `{target}` expects 2 or 3 arguments"));
-                }
-                let token = self.emit_string_arg(&args[0])?;
-                let key = self.emit_string_arg(&args[1])?;
-                let options = self.emit_crypto_options_pointer(
-                    args.get(2),
-                    &tyrus_core::crypto::jwt_verify_options_type(),
-                    "crypto.jwt.verify.options",
-                )?;
-                let runtime_name = if target == tyrus_core::crypto::JWT_VERIFY_TARGET {
-                    "tyrus_crypto_jwt_verify"
-                } else {
-                    "tyrus_crypto_jwt_verify_with_jwks"
+                let result_type = Type::Result {
+                    success: Box::new(Type::Bool),
+                    error: Box::new(Type::Named("CryptoError".to_string())),
                 };
-                let fn_val = self.declare_libc_fn(
-                    runtime_name,
-                    &[
-                        self.string_abi_type(),
-                        self.string_abi_type(),
-                        pointer.into(),
-                    ],
-                    Some(pointer.into()),
-                );
-                let result = self
+                let result_llvm_type = self.llvm_type(&result_type);
+                let output = self
                     .builder
+                    .build_alloca(result_llvm_type, "crypto.argon2.needs_rehash.result")
+                    .map_err(|error| error.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_crypto_argon2_needs_rehash_result",
+                    &[self.string_abi_type(), pointer.into()],
+                    None,
+                );
+                self.builder
                     .build_call(
                         fn_val,
-                        &[token.into(), key.into(), options.into()],
-                        "crypto.jwt.verify",
+                        &[hash.into(), output.into()],
+                        "crypto.argon2.needs_rehash",
                     )
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
+                    .map_err(|error| error.to_string())?;
+                let result = self
+                    .builder
+                    .build_load(result_llvm_type, output, "crypto.argon2.needs_rehash.value")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(result, result_type);
                 Ok(result)
             }
             tyrus_core::crypto::JWT_FETCH_JWKS_TARGET => {
@@ -183,25 +125,6 @@ impl<'ctx> Codegen<'ctx> {
                         &[url.into(), options.into()],
                         "crypto.jwt.fetch_jwks",
                     )
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
-                Ok(result)
-            }
-            tyrus_core::crypto::JWT_DECODE_TARGET => {
-                if args.len() != 1 {
-                    return Err("error: `jwt.decodeUnverified` expects 1 argument".into());
-                }
-                let token = self.emit_string_arg(&args[0])?;
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_jwt_decode_unverified",
-                    &[self.string_abi_type()],
-                    Some(self.string_abi_type()),
-                );
-                let result = self
-                    .builder
-                    .build_call(fn_val, &[token.into()], "crypto.jwt.decode")
                     .unwrap()
                     .try_as_basic_value()
                     .basic()

@@ -42,6 +42,13 @@ fn u8_array_type() -> Type {
     Type::Array(Box::new(Type::U8))
 }
 
+fn crypto_result(success: Type) -> Type {
+    Type::Result {
+        success: Box::new(success),
+        error: Box::new(Type::Named("CryptoError".to_string())),
+    }
+}
+
 fn promise_type(inner: Type) -> Type {
     Type::Apply {
         name: "Promise".to_string(),
@@ -193,21 +200,21 @@ pub fn hmac_namespace_fields() -> Vec<Field> {
             "sha256",
             Type::Function {
                 params: vec![str_or_bytes_type(), str_or_bytes_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "sha384",
             Type::Function {
                 params: vec![str_or_bytes_type(), str_or_bytes_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "sha512",
             Type::Function {
                 params: vec![str_or_bytes_type(), str_or_bytes_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
     ]
@@ -226,28 +233,28 @@ pub fn digest_namespace_fields() -> Vec<Field> {
             "sha256",
             Type::Function {
                 params: vec![str_or_bytes_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "sha384",
             Type::Function {
                 params: vec![str_or_bytes_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "sha512",
             Type::Function {
                 params: vec![str_or_bytes_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "md5",
             Type::Function {
                 params: vec![str_or_bytes_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
     ]
@@ -266,42 +273,42 @@ pub fn cipher_aes_namespace_fields() -> Vec<Field> {
             "encrypt",
             Type::Function {
                 params: vec![str_or_bytes_type(), u8_array_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "encryptWithAad",
             Type::Function {
                 params: vec![str_or_bytes_type(), u8_array_type(), u8_array_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "decryptText",
             Type::Function {
                 params: vec![u8_array_type(), u8_array_type()],
-                ret: Box::new(Type::Str),
+                ret: Box::new(crypto_result(Type::Str)),
             },
         ),
         crypto_field(
             "decryptBytes",
             Type::Function {
                 params: vec![u8_array_type(), u8_array_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "decryptTextWithAad",
             Type::Function {
                 params: vec![u8_array_type(), u8_array_type(), u8_array_type()],
-                ret: Box::new(Type::Str),
+                ret: Box::new(crypto_result(Type::Str)),
             },
         ),
         crypto_field(
             "decryptBytesWithAad",
             Type::Function {
                 params: vec![u8_array_type(), u8_array_type(), u8_array_type()],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
     ]
@@ -327,21 +334,21 @@ pub fn rand_namespace_fields() -> Vec<Field> {
             "ulid",
             Type::Function {
                 params: vec![],
-                ret: Box::new(Type::Str),
+                ret: Box::new(crypto_result(Type::Str)),
             },
         ),
         crypto_field(
             "randomBytes",
             Type::Function {
                 params: vec![Type::U32],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "randomInt",
             Type::Function {
                 params: vec![Type::I64, Type::I64],
-                ret: Box::new(Type::I64),
+                ret: Box::new(crypto_result(Type::I64)),
             },
         ),
         crypto_field(
@@ -364,7 +371,7 @@ pub fn argon2_namespace_fields() -> Vec<Field> {
                     str_or_bytes_type(),
                     Type::Optional(Box::new(argon2_hash_options_type())),
                 ],
-                ret: Box::new(promise_type(Type::Str)),
+                ret: Box::new(promise_type(crypto_result(Type::Str))),
             },
         ),
         crypto_field(
@@ -375,14 +382,14 @@ pub fn argon2_namespace_fields() -> Vec<Field> {
                     str_or_bytes_type(),
                     Type::Optional(Box::new(argon2_verify_options_type())),
                 ],
-                ret: Box::new(promise_type(Type::Bool)),
+                ret: Box::new(promise_type(crypto_result(Type::Bool))),
             },
         ),
         crypto_field(
             "needsRehash",
             Type::Function {
                 params: vec![Type::Str],
-                ret: Box::new(Type::Bool),
+                ret: Box::new(crypto_result(Type::Bool)),
             },
         ),
     ]
@@ -449,7 +456,7 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
                     Type::Str,
                     Type::Optional(Box::new(jwt_sign_options_type())),
                 ],
-                ret: Box::new(Type::Str),
+                ret: Box::new(crypto_result(Type::Str)),
             },
         ),
         crypto_field(
@@ -461,7 +468,7 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
                     Type::Str,
                     Type::Optional(Box::new(jwt_verify_options_type())),
                 ],
-                ret: Box::new(Type::Generic("T".to_string())),
+                ret: Box::new(crypto_result(Type::Generic("T".to_string()))),
             },
         ),
         crypto_field(
@@ -473,7 +480,7 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
                     Type::Str,
                     Type::Optional(Box::new(jwt_verify_options_type())),
                 ],
-                ret: Box::new(Type::Generic("T".to_string())),
+                ret: Box::new(crypto_result(Type::Generic("T".to_string()))),
             },
         ),
         crypto_field(
@@ -481,7 +488,7 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
             Type::GenericFunction {
                 type_params: vec![claim_type_parameter],
                 params: vec![Type::Str],
-                ret: Box::new(Type::Generic("T".to_string())),
+                ret: Box::new(crypto_result(Type::Generic("T".to_string()))),
             },
         ),
     ]
@@ -489,6 +496,19 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
 
 pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
     vec![
+        (
+            "CryptoError".to_string(),
+            ExportInfo {
+                target: "CryptoError".to_string(),
+                ty: Type::Named("CryptoError".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::crypto_error_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+                db_model: None,
+            },
+        ),
         (
             "digest".to_string(),
             ExportInfo {
@@ -647,11 +667,7 @@ pub fn nested_crypto_method_target(namespace: &str, method: &str) -> Option<&'st
 pub fn method_returns_owned_string(target: &str) -> bool {
     matches!(
         target,
-        JWT_SIGN_TARGET
-            | RAND_UUIDV7_TARGET
-            | RAND_UUIDV4_TARGET
-            | RAND_ULID_TARGET
-            | CIPHER_AES_DECRYPT_STR_TARGET
+        RAND_UUIDV7_TARGET | RAND_UUIDV4_TARGET | RAND_ULID_TARGET | CIPHER_AES_DECRYPT_STR_TARGET
     )
 }
 
@@ -666,10 +682,10 @@ pub fn crypto_method_throws(namespace_type: &str, method: &str) -> bool {
     match namespace_type {
         "DigestNamespace" => method == "create",
         "DigestStream" => matches!(method, "update" | "digest"),
-        "RandNamespace" => matches!(method, "ulid" | "randomBytes" | "randomInt"),
-        "CipherAesNamespace" => true,
-        "Argon2Namespace" => method == "needsRehash",
-        "JwtNamespace" => method != "fetchJwks",
+        "RandNamespace" => false,
+        "CipherAesNamespace" => false,
+        "Argon2Namespace" => false,
+        "JwtNamespace" => method == "fetchJwks",
         _ => false,
     }
 }
@@ -687,4 +703,116 @@ pub fn crypto_namespace_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("Argon2Namespace".to_string(), argon2_namespace_fields()),
         ("JwtNamespace".to_string(), jwt_namespace_fields()),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallible_random_methods_return_crypto_error_results() {
+        let builtin_interfaces = crate::builtin_interfaces::builtin_interfaces();
+        assert_eq!(
+            builtin_interfaces.get("CryptoError"),
+            Some(&crate::builtin_interfaces::crypto_error_fields())
+        );
+        assert!(
+            !crate::builtin_interfaces::ambient_builtin_interfaces().contains_key("CryptoError")
+        );
+
+        for name in ["ulid", "randomBytes", "randomInt"] {
+            let field = rand_namespace_fields()
+                .into_iter()
+                .find(|field| field.name == name)
+                .unwrap();
+            let Type::Function { ret, .. } = field.ty else {
+                panic!("rand.{name} is not callable");
+            };
+            assert!(matches!(
+                ret.as_ref(),
+                Type::Result { error, .. }
+                    if matches!(error.as_ref(), Type::Named(type_name) if type_name == "CryptoError")
+            ));
+            assert!(!crypto_method_throws("RandNamespace", name));
+        }
+        let cases: [(&str, Vec<Field>, &[&str]); 2] = [
+            (
+                "HmacNamespace",
+                hmac_namespace_fields(),
+                &["sha256", "sha384", "sha512"],
+            ),
+            (
+                "DigestNamespace",
+                digest_namespace_fields(),
+                &["sha256", "sha384", "sha512", "md5"],
+            ),
+        ];
+        for (namespace, fields, names) in cases {
+            for name in names {
+                let field = fields.iter().find(|field| field.name == *name).unwrap();
+                let Type::Function { ret, .. } = &field.ty else {
+                    panic!("{namespace}.{name} is not callable");
+                };
+                assert!(matches!(
+                    ret.as_ref(),
+                    Type::Result { error, .. }
+                        if matches!(error.as_ref(), Type::Named(type_name) if type_name == "CryptoError")
+                ));
+            }
+        }
+        for name in [
+            "encrypt",
+            "encryptWithAad",
+            "decryptText",
+            "decryptBytes",
+            "decryptTextWithAad",
+            "decryptBytesWithAad",
+        ] {
+            let field = cipher_aes_namespace_fields()
+                .into_iter()
+                .find(|field| field.name == name)
+                .unwrap();
+            let Type::Function { ret, .. } = field.ty else {
+                panic!("cipher.aes.{name} is not callable");
+            };
+            assert!(matches!(
+                ret.as_ref(),
+                Type::Result { error, .. }
+                    if matches!(error.as_ref(), Type::Named(type_name) if type_name == "CryptoError")
+            ));
+            assert!(!crypto_method_throws("CipherAesNamespace", name));
+        }
+
+        let sign = jwt_namespace_fields()
+            .into_iter()
+            .find(|field| field.name == "sign")
+            .unwrap();
+        let Type::GenericFunction { ret, .. } = sign.ty else {
+            panic!("jwt.sign is not callable");
+        };
+        assert!(matches!(
+            ret.as_ref(),
+            Type::Result { success, error }
+                if matches!(success.as_ref(), Type::Str)
+                    && matches!(error.as_ref(), Type::Named(type_name) if type_name == "CryptoError")
+        ));
+        assert!(!crypto_method_throws("JwtNamespace", "sign"));
+
+        for name in ["verify", "verifyWithJwks", "decodeUnverified"] {
+            let field = jwt_namespace_fields()
+                .into_iter()
+                .find(|field| field.name == name)
+                .unwrap();
+            let Type::GenericFunction { ret, .. } = field.ty else {
+                panic!("jwt.{name} is not callable");
+            };
+            assert!(matches!(
+                ret.as_ref(),
+                Type::Result { success, error }
+                    if matches!(success.as_ref(), Type::Generic(type_name) if type_name == "T")
+                        && matches!(error.as_ref(), Type::Named(type_name) if type_name == "CryptoError")
+            ));
+            assert!(!crypto_method_throws("JwtNamespace", name));
+        }
+    }
 }

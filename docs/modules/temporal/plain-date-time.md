@@ -10,10 +10,10 @@ description: Calendar dates combined with clock times.
 ## API
 
 - `plainDateTimeFrom(value: string): Result<PlainDateTime, TemporalError>` parses ISO date-time text.
-- `plainDateTimeFromFields(fields: PlainDateTime): PlainDateTime` validates composed fields.
-- `plainDateTimeToString(value): string` formats ISO text with `T`.
-- `plainDateTimeEquals`, `plainDateTimeWith`, `plainDateTimeAddDuration`, and `plainDateTimeSubtractDuration` provide immutable value operations.
-- `plainDateTimeUntil` and `plainDateTimeSince` return signed durations.
-- `plainDateTimeUntilWithOptions` and `plainDateTimeSinceWithOptions` accept `largestUnit`, `smallestUnit`, `roundingIncrement`, and `roundingMode`.
+- `plainDateTimeFromFields(fields: PlainDateTime): Result<PlainDateTime, TemporalError>` validates composed fields.
+- `plainDateTimeToString(value): Result<string, TemporalError>` formats ISO text with `T`.
+- `plainDateTimeEquals` compares values, while `plainDateTimeWith`, `plainDateTimeAddDuration`, and `plainDateTimeSubtractDuration` return `Result<PlainDateTime, TemporalError>`.
+- `plainDateTimeUntil` and `plainDateTimeSince` return signed durations as `Result<Duration, TemporalError>`.
+- `plainDateTimeUntilWithOptions` and `plainDateTimeSinceWithOptions` return `Result<Duration, TemporalError>` and accept `largestUnit`, `smallestUnit`, `roundingIncrement`, and `roundingMode`.
 
 <!-- @include: ../../.fragments/modules/temporal/plain-date-time/api.md -->

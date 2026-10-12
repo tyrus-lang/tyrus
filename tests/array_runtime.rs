@@ -898,17 +898,25 @@ const main = (): void => {
 fn crypto_array_literals_match_typed_byte_inputs() {
     let stdout = run_program(
         "crypto-literal-width",
-        r#"import { digest, timingSafeEqual } from "tyrus:crypto";
+        r#"import { CryptoError, digest, timingSafeEqual } from "tyrus:crypto";
+
+
+
 import { hex } from "tyrus:encoding";
+function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
+    match (result) {
+        Ok(value) => { return value; }
+        Err(error) => { printError(error.code); return []; }
+    }
+}
 const main = (): void => {
     const bytes: u8[] = [0xde, 0xad, 0xbe, 0xef];
     console.log(timingSafeEqual(bytes, [0xde, 0xad, 0xbe, 0xef]));
     console.log(timingSafeEqual(bytes, [0xde, 0xad, 0xbe, 0xef] as u8[]));
-    console.log(hex.encode(digest.sha256([0xde, 0xad, 0xbe, 0xef])) === hex.encode(digest.sha256(bytes)));
+    console.log(hex.encode(cryptoBytes(digest.sha256([0xde, 0xad, 0xbe, 0xef]))) === hex.encode(cryptoBytes(digest.sha256(bytes))));
     console.log(timingSafeEqual([222; 2], [222, 222]));
     console.log(timingSafeEqual([], []));
-};
-"#,
+};"#,
     );
     assert_eq!(stdout, "true\ntrue\ntrue\ntrue\ntrue\n");
 }

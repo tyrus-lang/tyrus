@@ -4230,13 +4230,7 @@ impl TypeChecker {
             })
     }
 
-    fn check_fetch_verb(
-        &mut self,
-        verb: &str,
-        method_span: Option<Span>,
-        args: &[Expr],
-        object_span: Span,
-    ) -> ValueType {
+    fn check_fetch_verb(&mut self, verb: &str, args: &[Expr]) -> ValueType {
         if args.is_empty() || args.len() > 2 {
             self.error(
                 "E0061",
@@ -4278,24 +4272,16 @@ impl TypeChecker {
                 );
             }
         }
-        self.check_unhandled_effect(
-            &Type::Named("HttpError".to_string()),
-            &format!("call to `fetch.{verb}`"),
-            method_span.unwrap_or(object_span),
-            true,
-        );
         ValueType::Known(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Named("HttpClientResponse".to_string())],
+            args: vec![Type::Result {
+                success: Box::new(Type::Named("HttpClientResponse".to_string())),
+                error: Box::new(Type::Named("HttpError".to_string())),
+            }],
         })
     }
 
-    fn check_fetch_stream(
-        &mut self,
-        method_span: Option<Span>,
-        args: &[Expr],
-        object_span: Span,
-    ) -> ValueType {
+    fn check_fetch_stream(&mut self, args: &[Expr]) -> ValueType {
         if args.is_empty() || args.len() > 2 {
             self.error(
                 "E0061",
@@ -4337,15 +4323,12 @@ impl TypeChecker {
                 );
             }
         }
-        self.check_unhandled_effect(
-            &Type::Named("HttpError".to_string()),
-            "call to `fetch.stream`",
-            method_span.unwrap_or(object_span),
-            true,
-        );
         ValueType::Known(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Named("HttpClientStreamResponse".to_string())],
+            args: vec![Type::Result {
+                success: Box::new(Type::Named("HttpClientStreamResponse".to_string())),
+                error: Box::new(Type::Named("HttpError".to_string())),
+            }],
         })
     }
 

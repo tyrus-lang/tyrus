@@ -5,7 +5,7 @@ description: Resposta do cliente HTTP cujo corpo é lido progressivamente.
 
 # HttpClientStreamResponse
 
-`HttpClientStreamResponse` é a resposta devolvida por `await fetch.stream(url, options?)`. Ela resolve depois que o status e os headers chegam, enquanto seu corpo permanece na conexão até ser lido.
+`HttpClientStreamResponse` é o valor de sucesso em `await fetch.stream(url, options?)`. A promise retorna `Err(HttpError)` se a requisição falhar antes da chegada do status e dos headers; depois disso, falhas do stream são informadas por `StreamError`.
 
 <SignatureBlock>HttpClientStreamResponse</SignatureBlock>
 
@@ -23,4 +23,4 @@ description: Resposta do cliente HTTP cujo corpo é lido progressivamente.
 
 <!-- @include: ../../../.fragments/modules/http/http-client-stream-response/usage.md -->
 
-Use `fetch(...)` comum quando o corpo inteiro for necessário como `text()`, `bytes()` ou `json<T>()`. `fetch.stream(...)` mantém no máximo um buffer limitado de transferência em memória e aplica backpressure enquanto `ReadableStream.read()` está esperando. Depois que `stream()` devolve seu leitor, `close()` libera o cabeçalho da resposta sem interromper esse leitor; feche o leitor para abandonar a transferência. Fechar uma resposta antes de obter um leitor cancela sua transferência. Uma falha de transporte antes de os headers chegarem rejeita `fetch.stream(...)` com `HttpError`; uma falha depois desse ponto faz o stream legível falhar com `StreamError`.
+Use `fetch(...)` comum quando o corpo inteiro for necessário como `text()`, `bytes()` ou `json<T>()`. `fetch.stream(...)` mantém no máximo um buffer limitado de transferência em memória e aplica backpressure enquanto `ReadableStream.read()` está esperando. Depois que `stream()` devolve seu leitor, `close()` libera o cabeçalho da resposta sem interromper esse leitor; feche o leitor para abandonar a transferência. Fechar uma resposta antes de obter um leitor cancela sua transferência. Uma falha de transporte antes de os headers chegarem retorna `Err(HttpError)` em `fetch.stream(...)`; uma falha depois desse ponto faz o stream legível falhar com `StreamError`.

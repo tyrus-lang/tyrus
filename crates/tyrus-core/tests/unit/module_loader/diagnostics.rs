@@ -156,7 +156,20 @@ fn a_native_export_answers_with_the_return_type_it_declares() {
         native_target_return_type("__tyrus_http_fetch"),
         Some(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Named("HttpClientResponse".to_string())],
+            args: vec![Type::Result {
+                success: Box::new(Type::Named("HttpClientResponse".to_string())),
+                error: Box::new(Type::Named("HttpError".to_string())),
+            }],
+        }),
+    );
+    assert_eq!(
+        native_target_return_type("__tyrus_http_connectWebSocket"),
+        Some(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Result {
+                success: Box::new(Type::Named("WebSocket".to_string())),
+                error: Box::new(Type::Named("HttpError".to_string())),
+            }],
         }),
     );
     assert_eq!(native_target_return_type("__tyrus_not_an_export"), None);

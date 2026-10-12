@@ -46,6 +46,13 @@ fn u16_array() -> Type {
     Type::Array(Box::new(Type::U16))
 }
 
+fn encoding_result(success: Type) -> Type {
+    Type::Result {
+        success: Box::new(success),
+        error: Box::new(Type::Named("EncodingError".to_string())),
+    }
+}
+
 pub fn utf8_namespace_fields() -> Vec<Field> {
     vec![
         field(
@@ -59,7 +66,7 @@ pub fn utf8_namespace_fields() -> Vec<Field> {
             "decode",
             Type::Function {
                 params: vec![u8_array()],
-                ret: Box::new(Type::Str),
+                ret: Box::new(encoding_result(Type::Str)),
             },
         ),
         field(
@@ -99,7 +106,7 @@ pub fn utf16_namespace_fields() -> Vec<Field> {
             "decode",
             Type::Function {
                 params: vec![u16_array()],
-                ret: Box::new(Type::Str),
+                ret: Box::new(encoding_result(Type::Str)),
             },
         ),
         field(
@@ -113,7 +120,7 @@ pub fn utf16_namespace_fields() -> Vec<Field> {
             "decodeLE",
             Type::Function {
                 params: vec![u8_array()],
-                ret: Box::new(Type::Str),
+                ret: Box::new(encoding_result(Type::Str)),
             },
         ),
         field(
@@ -127,7 +134,7 @@ pub fn utf16_namespace_fields() -> Vec<Field> {
             "decodeBE",
             Type::Function {
                 params: vec![u8_array()],
-                ret: Box::new(Type::Str),
+                ret: Box::new(encoding_result(Type::Str)),
             },
         ),
         field(
@@ -153,7 +160,7 @@ pub fn hex_namespace_fields() -> Vec<Field> {
             "decode",
             Type::Function {
                 params: vec![Type::Str],
-                ret: Box::new(u8_array()),
+                ret: Box::new(encoding_result(u8_array())),
             },
         ),
     ]
@@ -172,7 +179,7 @@ pub fn base64_namespace_fields() -> Vec<Field> {
             "decode",
             Type::Function {
                 params: vec![Type::Str],
-                ret: Box::new(u8_array()),
+                ret: Box::new(encoding_result(u8_array())),
             },
         ),
     ]
@@ -191,7 +198,7 @@ pub fn base64_url_namespace_fields() -> Vec<Field> {
             "decode",
             Type::Function {
                 params: vec![Type::Str],
-                ret: Box::new(u8_array()),
+                ret: Box::new(encoding_result(u8_array())),
             },
         ),
     ]
@@ -210,7 +217,7 @@ pub fn base32_namespace_fields() -> Vec<Field> {
             "decode",
             Type::Function {
                 params: vec![Type::Str],
-                ret: Box::new(u8_array()),
+                ret: Box::new(encoding_result(u8_array())),
             },
         ),
     ]
@@ -238,20 +245,20 @@ pub fn radix_namespace_fields() -> Vec<Field> {
             "parseI64",
             Type::Function {
                 params: vec![Type::Str, radix_base_type()],
-                ret: Box::new(Type::I64),
+                ret: Box::new(encoding_result(Type::I64)),
             },
         ),
         field(
             "parseU64",
             Type::Function {
                 params: vec![Type::Str, radix_base_type()],
-                ret: Box::new(Type::U64),
+                ret: Box::new(encoding_result(Type::U64)),
             },
         ),
     ]
 }
 
-pub fn encoding_target_throws(target: &str) -> bool {
+pub fn encoding_target_returns_result(target: &str) -> bool {
     matches!(
         target,
         UTF8_DECODE_TARGET
@@ -265,20 +272,6 @@ pub fn encoding_target_throws(target: &str) -> bool {
             | RADIX_PARSE_I64_TARGET
             | RADIX_PARSE_U64_TARGET
     )
-}
-
-pub fn encoding_method_throws(namespace_type: &str, method: &str) -> bool {
-    let namespace = match namespace_type {
-        "Utf8Namespace" => "utf8",
-        "Utf16Namespace" => "utf16",
-        "HexNamespace" => "hex",
-        "Base64Namespace" => "base64",
-        "Base64UrlNamespace" => "base64Url",
-        "Base32Namespace" => "base32",
-        "RadixNamespace" => "radix",
-        _ => return false,
-    };
-    encoding_method_target(namespace, method).is_some_and(encoding_target_throws)
 }
 
 pub fn encoding_method_target(namespace: &str, method: &str) -> Option<&'static str> {
@@ -307,6 +300,35 @@ pub fn encoding_method_target(namespace: &str, method: &str) -> Option<&'static 
         ("radix", "parseI64") => Some(RADIX_PARSE_I64_TARGET),
         ("radix", "parseU64") => Some(RADIX_PARSE_U64_TARGET),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallible_encoding_methods_return_result_without_throw_effects() {
+        for (fields, names) in [
+            (utf8_namespace_fields(), vec!["decode"]),
+            (
+                utf16_namespace_fields(),
+                vec!["decode", "decodeLE", "decodeBE"],
+            ),
+            (hex_namespace_fields(), vec!["decode"]),
+            (base64_namespace_fields(), vec!["decode"]),
+            (base64_url_namespace_fields(), vec!["decode"]),
+            (base32_namespace_fields(), vec!["decode"]),
+            (radix_namespace_fields(), vec!["parseI64", "parseU64"]),
+        ] {
+            for name in names {
+                let field = fields.iter().find(|field| field.name == name).unwrap();
+                let Type::Function { ret, .. } = &field.ty else {
+                    panic!("encoding method `{name}` is not callable");
+                };
+                assert!(matches!(ret.as_ref(), Type::Result { .. }));
+            }
+        }
     }
 }
 

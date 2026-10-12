@@ -238,7 +238,10 @@ impl Codegen<'_> {
                 .or_else(|| {
                     (callee == "__tyrus_http_connectWebSocket").then_some(Type::Apply {
                         name: "Promise".to_string(),
-                        args: vec![Type::Named("WebSocket".to_string())],
+                        args: vec![Type::Result {
+                            success: Box::new(Type::Named("WebSocket".to_string())),
+                            error: Box::new(Type::Named("HttpError".to_string())),
+                        }],
                     })
                 })
                 .or_else(|| {
