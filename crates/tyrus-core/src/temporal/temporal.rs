@@ -27,6 +27,18 @@ fn temporal_function(target: &str, params: Vec<Type>, ret: Type, throws: bool) -
     }
 }
 
+fn temporal_result_function(target: &str, params: Vec<Type>, success: Type) -> ExportInfo {
+    let mut export = temporal_function(target, params, success.clone(), false);
+    let Type::Function { ret, .. } = &mut export.ty else {
+        unreachable!("temporal_function always creates a function export");
+    };
+    *ret = Box::new(Type::Result {
+        success: Box::new(success),
+        error: Box::new(Type::Named("TemporalError".to_string())),
+    });
+    export
+}
+
 #[cfg(test)]
 fn time_zone_names() -> impl Iterator<Item = &'static str> {
     tyrus_temporal_data::TIME_ZONES
@@ -164,7 +176,14 @@ mod tests {
         };
         assert!(matches!(ret.as_ref(), Type::Result { .. }));
         assert!(builtins["timeZone"].throws.is_empty());
-        for name in ["instantFrom", "instantFromEpochMilliseconds"] {
+        for name in [
+            "instantFrom",
+            "instantFromEpochMilliseconds",
+            "instantToEpochMilliseconds",
+            "instantToString",
+            "instantAddDuration",
+            "instantSubtractDuration",
+        ] {
             let Type::Function { ret, .. } = &builtins[name].ty else {
                 panic!("{name} must export a function");
             };

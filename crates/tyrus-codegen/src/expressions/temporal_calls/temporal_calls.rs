@@ -430,34 +430,87 @@ impl<'ctx> Codegen<'ctx> {
         callee: &str,
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
-        let (symbol, name, input_ty) = match callee {
-            "__tyrus_temporal_timezone_from_result" => {
-                ("tyrus_temporal_timezone_from_result", "timeZone", Type::Str)
-            }
+        let (symbol, name, input_types, success_ty) = match callee {
+            "__tyrus_temporal_timezone_from_result" => (
+                "tyrus_temporal_timezone_from_result",
+                "timeZone",
+                vec![Type::Str],
+                Type::Named("TimeZone".to_string()),
+            ),
             "__tyrus_temporal_instant_from_result" => (
                 "tyrus_temporal_instant_from_result",
                 "instantFrom",
-                Type::Str,
+                vec![Type::Str],
+                Type::Named("Instant".to_string()),
             ),
             "__tyrus_temporal_instant_fromEpochMilliseconds_result" => (
                 "tyrus_temporal_instant_from_epoch_milliseconds_result",
                 "instantFromEpochMilliseconds",
+                vec![Type::I64],
+                Type::Named("Instant".to_string()),
+            ),
+            "__tyrus_temporal_instant_toEpochMilliseconds_result" => (
+                "tyrus_temporal_instant_to_epoch_milliseconds_result",
+                "instantToEpochMilliseconds",
+                vec![Type::Named("Instant".to_string())],
                 Type::I64,
+            ),
+            "__tyrus_temporal_instant_toString_result" => (
+                "tyrus_temporal_instant_to_string_result",
+                "instantToString",
+                vec![Type::Named("Instant".to_string())],
+                Type::Str,
+            ),
+            "__tyrus_temporal_instant_addDuration_result" => (
+                "tyrus_temporal_instant_add_duration_result",
+                "instantAddDuration",
+                vec![
+                    Type::Named("Instant".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                Type::Named("Instant".to_string()),
+            ),
+            "__tyrus_temporal_instant_subtractDuration_result" => (
+                "tyrus_temporal_instant_subtract_duration_result",
+                "instantSubtractDuration",
+                vec![
+                    Type::Named("Instant".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                Type::Named("Instant".to_string()),
             ),
             _ => return Ok(None),
         };
-        if args.len() != 1 {
+        if args.len() != input_types.len() {
             return Err(format!(
-                "error: `{name}` expects 1 argument, found {}",
+                "error: `{name}` expects {} argument(s), found {}",
+                input_types.len(),
                 args.len()
             ));
         }
-        let value = self.emit_expr_as(&args[0], &input_ty)?;
-        let success_ty = if name == "timeZone" {
-            Type::Named("TimeZone".to_string())
-        } else {
-            Type::Named("Instant".to_string())
-        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let mut abi_params = Vec::with_capacity(input_types.len() + 1);
+        let mut call_args = Vec::with_capacity(input_types.len() + 1);
+        let mut strings = Vec::new();
+        for (index, (argument, input_ty)) in args.iter().zip(&input_types).enumerate() {
+            let value = self.emit_expr_as(argument, input_ty)?;
+            if matches!(input_ty, Type::Named(_)) {
+                let value_type = self.llvm_type(input_ty);
+                let slot = self.native_value_slot(
+                    value_type,
+                    value,
+                    &format!("temporal.result.argument.{index}"),
+                )?;
+                abi_params.push(pointer.into());
+                call_args.push(slot.into());
+            } else {
+                abi_params.push(self.llvm_type(input_ty).into());
+                call_args.push(value.into());
+                if input_ty == &Type::Str {
+                    strings.push((value.into_struct_value(), argument));
+                }
+            }
+        }
         let result_ty = Type::Result {
             success: Box::new(success_ty),
             error: Box::new(Type::Named("TemporalError".to_string())),
@@ -467,18 +520,14 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(result_llvm_ty, "temporal.result")
             .map_err(|error| error.to_string())?;
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let function =
-            self.declare_libc_fn(symbol, &[self.llvm_type(&input_ty), pointer.into()], None);
+        abi_params.push(pointer.into());
+        call_args.push(slot.into());
+        let function = self.declare_libc_fn(symbol, &abi_params, None);
         self.builder
-            .build_call(
-                function,
-                &[value.into(), slot.into()],
-                "temporal.result.call",
-            )
+            .build_call(function, &call_args, "temporal.result.call")
             .map_err(|error| error.to_string())?;
-        if input_ty == Type::Str {
-            self.emit_native_string_argument_release(value.into_struct_value(), &args[0])?;
+        for (value, argument) in strings {
+            self.emit_native_string_argument_release(value, argument)?;
         }
         let result = self
             .builder

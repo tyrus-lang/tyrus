@@ -14,9 +14,9 @@ When Tyrus serializes an `Instant` as JSON, it uses the UTC ISO 8601 string retu
 - `instantNow(): Instant` reads the current native clock.
 - `instantFrom(value: string): Result<Instant, TemporalError>` parses an ISO instant.
 - `instantFromEpochMilliseconds(milliseconds: i64): Result<Instant, TemporalError>` creates an instant from Unix epoch milliseconds.
-- `instantToEpochMilliseconds(value: Instant): i64` converts an instant to epoch milliseconds.
-- `instantToString(value: Instant): string` formats an instant as UTC ISO text.
-- `instantAddDuration` and `instantSubtractDuration` apply fixed-length durations; calendar units are rejected.
+- `instantToEpochMilliseconds(value: Instant): Result<i64, TemporalError>` converts an instant to epoch milliseconds.
+- `instantToString(value: Instant): Result<string, TemporalError>` formats an instant as UTC ISO text.
+- `instantAddDuration` and `instantSubtractDuration` return `Result<Instant, TemporalError>` and apply fixed-length durations; calendar units are rejected.
 - `instantToZonedDateTime(value: Instant, timeZone: TimeZone): ZonedDateTime` associates an instant with a checked-in IANA zone.
 
 <!-- @include: ../../.fragments/modules/temporal/instant/api.md -->

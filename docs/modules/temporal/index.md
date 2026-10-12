@@ -5,7 +5,7 @@ description: Native date and time values exposed by tyrus:temporal.
 
 # Temporal
 
-`tyrus:temporal` provides native values for absolute instants, calendar dates, clock times, durations, zoned date-times, and checked-in IANA time zones. `timeZone`, `instantFrom`, and `instantFromEpochMilliseconds` report recoverable parsing failures as `Result<T, TemporalError>`; other fallible temporal APIs are still being migrated.
+`tyrus:temporal` provides native values for absolute instants, calendar dates, clock times, durations, zoned date-times, and checked-in IANA time zones. `timeZone` and `Instant` construction, epoch/string conversion, and fixed-length arithmetic report recoverable failures as `Result<T, TemporalError>`; other fallible temporal APIs are still being migrated.
 
 ## Available APIs
 

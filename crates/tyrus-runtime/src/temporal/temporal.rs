@@ -120,7 +120,7 @@ fn begin_temporal_result() {
     LAST_TEMPORAL_ERROR.with(|slot| slot.set(None));
 }
 
-unsafe fn write_temporal_result<T: Copy>(out: *mut TemporalResultFfi<T>, value: T) {
+unsafe fn write_temporal_result<T>(out: *mut TemporalResultFfi<T>, value: T) {
     let error = LAST_TEMPORAL_ERROR.with(std::cell::Cell::take);
     if out.is_null() {
         return;
@@ -173,6 +173,106 @@ pub unsafe extern "C" fn tyrus_temporal_instant_from_epoch_milliseconds_result(
 ) {
     begin_temporal_result();
     let value = tyrus_temporal_instant_from_epoch_milliseconds(milliseconds);
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_instant_to_epoch_milliseconds_result(
+    instant: *const Instant,
+    out: *mut TemporalResultFfi<i64>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        )
+    }
+    .map_or(0, |value| {
+        tyrus_temporal_instant_to_epoch_milliseconds(value)
+    });
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_instant_to_string_result(
+    instant: *const Instant,
+    out: *mut TemporalResultFfi<TyrusString>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        )
+    }
+    .map_or_else(TyrusString::null, |value| {
+        tyrus_temporal_instant_to_string(value)
+    });
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_instant_add_duration_result(
+    instant: *const Instant,
+    duration: *const Duration,
+    out: *mut TemporalResultFfi<Instant>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        )
+    }
+    .zip(unsafe {
+        read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        )
+    })
+    .map_or(
+        Instant {
+            seconds: 0,
+            nanoseconds: 0,
+        },
+        |(instant, duration)| tyrus_temporal_instant_add_duration(instant, duration),
+    );
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_instant_subtract_duration_result(
+    instant: *const Instant,
+    duration: *const Duration,
+    out: *mut TemporalResultFfi<Instant>,
+) {
+    begin_temporal_result();
+    let value = unsafe {
+        read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        )
+    }
+    .zip(unsafe {
+        read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        )
+    })
+    .map_or(
+        Instant {
+            seconds: 0,
+            nanoseconds: 0,
+        },
+        |(instant, duration)| tyrus_temporal_instant_subtract_duration(instant, duration),
+    );
     unsafe { write_temporal_result(out, value) };
 }
 
@@ -2576,6 +2676,73 @@ mod tests {
         assert_eq!(
             unsafe { error.code.as_str() },
             "ERR_TEMPORAL_INVALID_INSTANT"
+        );
+        unsafe {
+            error.code.release();
+            error.message.release();
+        }
+    }
+
+    #[test]
+    fn instant_result_operations_return_owned_success_and_typed_errors() {
+        let instant = Instant {
+            seconds: 0,
+            nanoseconds: 0,
+        };
+        let mut text = std::mem::MaybeUninit::<TemporalResultFfi<TyrusString>>::uninit();
+        unsafe { super::tyrus_temporal_instant_to_string_result(&instant, text.as_mut_ptr()) };
+        let text = unsafe { text.assume_init() };
+        assert_eq!(text.tag, 0);
+        let text = unsafe { std::mem::ManuallyDrop::into_inner(text.payload.ok) };
+        assert_eq!(unsafe { text.as_str() }, "1970-01-01T00:00:00Z");
+        unsafe { text.release() };
+
+        let mut milliseconds = std::mem::MaybeUninit::<TemporalResultFfi<i64>>::uninit();
+        unsafe {
+            super::tyrus_temporal_instant_to_epoch_milliseconds_result(
+                &instant,
+                milliseconds.as_mut_ptr(),
+            )
+        };
+        let milliseconds = unsafe { milliseconds.assume_init() };
+        assert_eq!(milliseconds.tag, 0);
+        assert_eq!(unsafe { *milliseconds.payload.ok }, 0);
+
+        let second = Duration {
+            years: 0,
+            months: 0,
+            weeks: 0,
+            days: 0,
+            hours: 0,
+            minutes: 0,
+            seconds: 1,
+            milliseconds: 0,
+            microseconds: 0,
+            nanoseconds: 0,
+        };
+        let mut later = std::mem::MaybeUninit::<TemporalResultFfi<Instant>>::uninit();
+        unsafe {
+            super::tyrus_temporal_instant_add_duration_result(&instant, &second, later.as_mut_ptr())
+        };
+        let later = unsafe { later.assume_init() };
+        assert_eq!(later.tag, 0);
+        assert_eq!(unsafe { (*later.payload.ok).seconds }, 1);
+
+        let calendar_duration = Duration { years: 1, ..second };
+        let mut invalid = std::mem::MaybeUninit::<TemporalResultFfi<Instant>>::uninit();
+        unsafe {
+            super::tyrus_temporal_instant_add_duration_result(
+                &instant,
+                &calendar_duration,
+                invalid.as_mut_ptr(),
+            )
+        };
+        let invalid = unsafe { invalid.assume_init() };
+        assert_eq!(invalid.tag, 1);
+        let error = unsafe { std::mem::ManuallyDrop::into_inner(invalid.payload.err) };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_TEMPORAL_INSTANT_CALENDAR_DURATION"
         );
         unsafe {
             error.code.release();

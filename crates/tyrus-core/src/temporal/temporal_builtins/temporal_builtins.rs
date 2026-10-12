@@ -611,58 +611,40 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "instantToEpochMilliseconds".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_instant_toEpochMilliseconds".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("Instant".to_string())],
-                    ret: Box::new(Type::I64),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_instant_toEpochMilliseconds_result",
+                vec![Type::Named("Instant".to_string())],
+                Type::I64,
+            ),
         ),
         (
             "instantToString".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_instant_toString".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Named("Instant".to_string())],
-                    ret: Box::new(Type::Str),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_instant_toString_result",
+                vec![Type::Named("Instant".to_string())],
+                Type::Str,
+            ),
         ),
         (
             "instantAddDuration".to_string(),
-            temporal_function(
-                "__tyrus_temporal_instant_addDuration",
+            temporal_result_function(
+                "__tyrus_temporal_instant_addDuration_result",
                 vec![
                     Type::Named("Instant".to_string()),
                     Type::Named("Duration".to_string()),
                 ],
                 Type::Named("Instant".to_string()),
-                true,
             ),
         ),
         (
             "instantSubtractDuration".to_string(),
-            temporal_function(
-                "__tyrus_temporal_instant_subtractDuration",
+            temporal_result_function(
+                "__tyrus_temporal_instant_subtractDuration_result",
                 vec![
                     Type::Named("Instant".to_string()),
                     Type::Named("Duration".to_string()),
                 ],
                 Type::Named("Instant".to_string()),
-                true,
             ),
         ),
         (
