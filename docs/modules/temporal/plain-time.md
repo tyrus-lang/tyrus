@@ -9,7 +9,7 @@ description: Clock times without a date or time zone.
 
 ## API
 
-- `plainTimeFrom(value: string): PlainTime` parses ISO clock text.
+- `plainTimeFrom(value: string): Result<PlainTime, TemporalError>` parses ISO clock text.
 - `plainTimeFromFields(fields: PlainTime): PlainTime` validates time fields.
 - `plainTimeToString(value: PlainTime): string` formats the clock time.
 - `plainTimeEquals(left, right): boolean` compares times by value.

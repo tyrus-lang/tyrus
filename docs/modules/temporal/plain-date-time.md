@@ -9,7 +9,7 @@ description: Calendar dates combined with clock times.
 
 ## API
 
-- `plainDateTimeFrom(value: string): PlainDateTime` parses ISO date-time text.
+- `plainDateTimeFrom(value: string): Result<PlainDateTime, TemporalError>` parses ISO date-time text.
 - `plainDateTimeFromFields(fields: PlainDateTime): PlainDateTime` validates composed fields.
 - `plainDateTimeToString(value): string` formats ISO text with `T`.
 - `plainDateTimeEquals`, `plainDateTimeWith`, `plainDateTimeAddDuration`, and `plainDateTimeSubtractDuration` provide immutable value operations.

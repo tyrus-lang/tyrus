@@ -479,6 +479,36 @@ impl<'ctx> Codegen<'ctx> {
                 ],
                 Type::Named("Instant".to_string()),
             ),
+            "__tyrus_temporal_plainDate_from_result" => (
+                "tyrus_temporal_plain_date_from_result",
+                "plainDateFrom",
+                vec![Type::Str],
+                Type::Named("PlainDate".to_string()),
+            ),
+            "__tyrus_temporal_plainTime_from_result" => (
+                "tyrus_temporal_plain_time_from_result",
+                "plainTimeFrom",
+                vec![Type::Str],
+                Type::Named("PlainTime".to_string()),
+            ),
+            "__tyrus_temporal_plainDateTime_from_result" => (
+                "tyrus_temporal_plain_date_time_from_result",
+                "plainDateTimeFrom",
+                vec![Type::Str],
+                Type::Named("PlainDateTime".to_string()),
+            ),
+            "__tyrus_temporal_plainYearMonth_from_result" => (
+                "tyrus_temporal_plain_year_month_from_result",
+                "plainYearMonthFrom",
+                vec![Type::Str],
+                Type::Named("PlainYearMonth".to_string()),
+            ),
+            "__tyrus_temporal_plainMonthDay_from_result" => (
+                "tyrus_temporal_plain_month_day_from_result",
+                "plainMonthDayFrom",
+                vec![Type::Str],
+                Type::Named("PlainMonthDay".to_string()),
+            ),
             _ => return Ok(None),
         };
         if args.len() != input_types.len() {

@@ -9,7 +9,7 @@ description: Horários sem data ou fuso horário.
 
 ## API
 
-- `plainTimeFrom(value: string): PlainTime` analisa um texto de relógio ISO.
+- `plainTimeFrom(value: string): Result<PlainTime, TemporalError>` analisa um texto de relógio ISO.
 - `plainTimeFromFields(fields: PlainTime): PlainTime` valida os campos do horário.
 - `plainTimeToString(value: PlainTime): string` formata o horário.
 - `plainTimeEquals(left, right): boolean` compara horários por valor.

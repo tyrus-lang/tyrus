@@ -5,7 +5,7 @@ description: Valores nativos de data e hora expostos por tyrus:temporal.
 
 # Temporal
 
-`tyrus:temporal` fornece valores nativos para instantes absolutos, datas de calendário, horários, durações, datas e horas com fuso e fusos horários IANA versionados no repositório. `timeZone` e a construção de `Instant`, conversão para epoch/texto e aritmética de duração fixa retornam falhas recuperáveis como `Result<T, TemporalError>`; as demais APIs temporais que podem falhar ainda estão sendo migradas.
+`tyrus:temporal` fornece valores nativos para instantes absolutos, datas de calendário, horários, durações, datas e horas com fuso e fusos horários IANA versionados no repositório. `timeZone`, os construtores de parsing civil e a construção de `Instant`, conversão para epoch/texto e aritmética de duração fixa retornam falhas recuperáveis como `Result<T, TemporalError>`; as demais APIs temporais que podem falhar ainda estão sendo migradas.
 
 ## APIs disponíveis
 

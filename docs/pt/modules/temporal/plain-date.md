@@ -9,7 +9,7 @@ description: Datas de calendário sem hora ou fuso horário.
 
 ## API
 
-- `plainDateFrom(value: string): PlainDate` analisa uma data ISO.
+- `plainDateFrom(value: string): Result<PlainDate, TemporalError>` analisa uma data ISO.
 - `plainDateFromFields(fields: PlainDate): PlainDate` valida os campos da data.
 - `plainDateToString(value: PlainDate): string` formata a data como `YYYY-MM-DD`.
 - `plainDateEquals(left, right): boolean` compara datas por valor.

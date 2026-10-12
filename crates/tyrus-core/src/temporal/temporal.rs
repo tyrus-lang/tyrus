@@ -183,6 +183,11 @@ mod tests {
             "instantToString",
             "instantAddDuration",
             "instantSubtractDuration",
+            "plainDateFrom",
+            "plainTimeFrom",
+            "plainDateTimeFrom",
+            "plainYearMonthFrom",
+            "plainMonthDayFrom",
         ] {
             let Type::Function { ret, .. } = &builtins[name].ty else {
                 panic!("{name} must export a function");

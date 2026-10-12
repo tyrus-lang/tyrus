@@ -9,7 +9,7 @@ description: Calendar dates without a time or time zone.
 
 ## API
 
-- `plainDateFrom(value: string): PlainDate` parses an ISO date.
+- `plainDateFrom(value: string): Result<PlainDate, TemporalError>` parses an ISO date.
 - `plainDateFromFields(fields: PlainDate): PlainDate` validates date fields.
 - `plainDateToString(value: PlainDate): string` formats the date as `YYYY-MM-DD`.
 - `plainDateEquals(left, right): boolean` compares dates by value.

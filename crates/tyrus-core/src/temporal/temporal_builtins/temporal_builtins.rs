@@ -256,11 +256,10 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainDateTimeFrom".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainDateTime_from",
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_from_result",
                 vec![Type::Str],
                 Type::Named("PlainDateTime".to_string()),
-                true,
             ),
         ),
         (
@@ -355,11 +354,10 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainYearMonthFrom".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainYearMonth_from",
+            temporal_result_function(
+                "__tyrus_temporal_plainYearMonth_from_result",
                 vec![Type::Str],
                 Type::Named("PlainYearMonth".to_string()),
-                true,
             ),
         ),
         (
@@ -391,11 +389,10 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainMonthDayFrom".to_string(),
-            temporal_function(
-                "__tyrus_temporal_plainMonthDay_from",
+            temporal_result_function(
+                "__tyrus_temporal_plainMonthDay_from_result",
                 vec![Type::Str],
                 Type::Named("PlainMonthDay".to_string()),
-                true,
             ),
         ),
         (
@@ -649,19 +646,11 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainDateFrom".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainDate_from".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Str],
-                    ret: Box::new(Type::Named("PlainDate".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_from_result",
+                vec![Type::Str],
+                Type::Named("PlainDate".to_string()),
+            ),
         ),
         (
             "instantToZonedDateTime".to_string(),
@@ -983,19 +972,11 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "plainTimeFrom".to_string(),
-            ExportInfo {
-                target: "__tyrus_temporal_plainTime_from".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Str],
-                    ret: Box::new(Type::Named("PlainTime".to_string())),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
-                db_model: None,
-            },
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_from_result",
+                vec![Type::Str],
+                Type::Named("PlainTime".to_string()),
+            ),
         ),
         (
             "plainTimeToString".to_string(),

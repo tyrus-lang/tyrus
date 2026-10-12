@@ -9,7 +9,7 @@ description: Datas de calendário combinadas com horários.
 
 ## API
 
-- `plainDateTimeFrom(value: string): PlainDateTime` analisa texto de data e hora ISO.
+- `plainDateTimeFrom(value: string): Result<PlainDateTime, TemporalError>` analisa texto de data e hora ISO.
 - `plainDateTimeFromFields(fields: PlainDateTime): PlainDateTime` valida campos compostos.
 - `plainDateTimeToString(value): string` formata texto ISO com `T`.
 - `plainDateTimeEquals`, `plainDateTimeWith`, `plainDateTimeAddDuration` e `plainDateTimeSubtractDuration` fornecem operações imutáveis.

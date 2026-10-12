@@ -113,6 +113,11 @@ const _: () = {
     assert!(std::mem::size_of::<TemporalErrorTaken>() == 32);
     assert!(std::mem::size_of::<TemporalResultFfi<Instant>>() == 40);
     assert!(std::mem::size_of::<TemporalResultFfi<i32>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<PlainDate>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<PlainTime>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<PlainDateTime>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<PlainYearMonth>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<PlainMonthDay>>() == 40);
     assert!(std::mem::offset_of!(TemporalResultFfi<Instant>, payload) == 8);
 };
 
@@ -274,6 +279,59 @@ pub unsafe extern "C" fn tyrus_temporal_instant_subtract_duration_result(
         |(instant, duration)| tyrus_temporal_instant_subtract_duration(instant, duration),
     );
     unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_plain_date_from_result(
+    input: TyrusString,
+    out: *mut TemporalResultFfi<PlainDate>,
+) {
+    begin_temporal_result();
+    let value = tyrus_temporal_plain_date_from(input);
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_plain_time_from_result(
+    input: TyrusString,
+    out: *mut TemporalResultFfi<PlainTime>,
+) {
+    begin_temporal_result();
+    let value = tyrus_temporal_plain_time_from(input);
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_plain_date_time_from_result(
+    input: TyrusString,
+    out: *mut TemporalResultFfi<PlainDateTime>,
+) {
+    begin_temporal_result();
+    let mut value = std::mem::MaybeUninit::<PlainDateTime>::uninit();
+    unsafe { tyrus_temporal_plain_date_time_from(input, value.as_mut_ptr()) };
+    unsafe { write_temporal_result(out, value.assume_init()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_plain_year_month_from_result(
+    input: TyrusString,
+    out: *mut TemporalResultFfi<PlainYearMonth>,
+) {
+    begin_temporal_result();
+    let mut value = std::mem::MaybeUninit::<PlainYearMonth>::uninit();
+    unsafe { tyrus_temporal_plain_year_month_from(input, value.as_mut_ptr()) };
+    unsafe { write_temporal_result(out, value.assume_init()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_plain_month_day_from_result(
+    input: TyrusString,
+    out: *mut TemporalResultFfi<PlainMonthDay>,
+) {
+    begin_temporal_result();
+    let mut value = std::mem::MaybeUninit::<PlainMonthDay>::uninit();
+    unsafe { tyrus_temporal_plain_month_day_from(input, value.as_mut_ptr()) };
+    unsafe { write_temporal_result(out, value.assume_init()) };
 }
 
 #[unsafe(no_mangle)]
@@ -2629,6 +2687,16 @@ mod tests {
     };
     use tyrus_string::TyrusString;
 
+    unsafe fn assert_temporal_result_error<T>(result: TemporalResultFfi<T>, expected_code: &str) {
+        assert_eq!(result.tag, 1);
+        let error = unsafe { std::mem::ManuallyDrop::into_inner(result.payload.err) };
+        assert_eq!(unsafe { error.code.as_str() }, expected_code);
+        unsafe {
+            error.code.release();
+            error.message.release();
+        }
+    }
+
     #[test]
     fn temporal_result_constructors_return_ok_and_err_payloads() {
         let zone_name = TyrusString::literal("Europe/Paris");
@@ -2748,6 +2816,66 @@ mod tests {
             error.code.release();
             error.message.release();
         }
+    }
+
+    #[test]
+    fn civil_parsers_return_err_values_for_invalid_input() {
+        let mut date = std::mem::MaybeUninit::<TemporalResultFfi<super::PlainDate>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_date_from_result(
+                TyrusString::literal("not-a-date"),
+                date.as_mut_ptr(),
+            )
+        };
+        unsafe { assert_temporal_result_error(date.assume_init(), "ERR_TEMPORAL_INVALID_DATE") };
+
+        let mut time = std::mem::MaybeUninit::<TemporalResultFfi<super::PlainTime>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_time_from_result(
+                TyrusString::literal("not-a-time"),
+                time.as_mut_ptr(),
+            )
+        };
+        unsafe { assert_temporal_result_error(time.assume_init(), "ERR_TEMPORAL_INVALID_TIME") };
+
+        let mut date_time =
+            std::mem::MaybeUninit::<TemporalResultFfi<super::PlainDateTime>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_date_time_from_result(
+                TyrusString::literal("not-a-date-time"),
+                date_time.as_mut_ptr(),
+            )
+        };
+        unsafe {
+            assert_temporal_result_error(date_time.assume_init(), "ERR_TEMPORAL_INVALID_DATE_TIME")
+        };
+
+        let mut year_month =
+            std::mem::MaybeUninit::<TemporalResultFfi<super::PlainYearMonth>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_year_month_from_result(
+                TyrusString::literal("not-a-month"),
+                year_month.as_mut_ptr(),
+            )
+        };
+        unsafe {
+            assert_temporal_result_error(
+                year_month.assume_init(),
+                "ERR_TEMPORAL_INVALID_YEAR_MONTH",
+            )
+        };
+
+        let mut month_day =
+            std::mem::MaybeUninit::<TemporalResultFfi<super::PlainMonthDay>>::uninit();
+        unsafe {
+            super::tyrus_temporal_plain_month_day_from_result(
+                TyrusString::literal("not-a-day"),
+                month_day.as_mut_ptr(),
+            )
+        };
+        unsafe {
+            assert_temporal_result_error(month_day.assume_init(), "ERR_TEMPORAL_INVALID_MONTH_DAY")
+        };
     }
 
     #[test]

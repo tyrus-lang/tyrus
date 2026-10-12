@@ -9,7 +9,7 @@ description: Fechas de calendario sin hora ni zona horaria.
 
 ## API
 
-- `plainDateFrom(value: string): PlainDate` analiza una fecha ISO.
+- `plainDateFrom(value: string): Result<PlainDate, TemporalError>` analiza una fecha ISO.
 - `plainDateFromFields(fields: PlainDate): PlainDate` valida los campos de la fecha.
 - `plainDateToString(value: PlainDate): string` formatea la fecha como `YYYY-MM-DD`.
 - `plainDateEquals(left, right): boolean` compara fechas por valor.
