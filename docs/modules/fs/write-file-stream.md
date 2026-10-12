@@ -5,7 +5,7 @@ description: Write bounded binary chunks progressively to a file.
 
 # writeFileStream
 
-`writeFileStream` creates or truncates a file and returns a bounded `WritableStream<u8[]>`. Backpressure keeps producers from buffering the complete output in memory.
+`writeFileStream` creates or truncates a file and returns a bounded `Result<WritableStream<u8[]>, FsError>`. Backpressure keeps producers from buffering the complete output in memory.
 
 ## Signature
 
@@ -17,4 +17,4 @@ The queue holds at most 256 KiB. `await stream.close()` and `await source.pipeTo
 
 <!-- @include: ../../.fragments/modules/fs/write-file-stream/basic-usage.md -->
 
-Opening failures throw `FsError`. Write or flush failures reject stream operations with `StreamError`.
+Opening failures return `Err(FsError)`. Write or flush failures reject stream operations with `StreamError`.

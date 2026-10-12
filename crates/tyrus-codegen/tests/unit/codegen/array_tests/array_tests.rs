@@ -173,11 +173,17 @@ pub(super) fn emits_net_resolve_as_an_async_string_array_promise() {
         root.join("main.tyr"),
         r#"
             import { NetError, resolve, reverseLookup } from "tyrus:net";
-            async function load(): Promise<void> throws NetError {
-                const addresses: string[] = await resolve("localhost");
-                console.log(addresses.length);
-                const name: string = await reverseLookup("127.0.0.1");
-                console.log(name);
+            async function load(): Promise<void> {
+                const addresses: Result<string[], NetError> = await resolve("localhost");
+                match (addresses) {
+                    Ok(values) => { console.log(values.length); }
+                    Err(error) => { console.error(error.code); }
+                }
+                const name: Result<string, NetError> = await reverseLookup("127.0.0.1");
+                match (name) {
+                    Ok(value) => { console.log(value); }
+                    Err(error) => { console.error(error.code); }
+                }
             }
         "#,
     )
@@ -224,8 +230,8 @@ pub(super) fn emits_memory_zeroize_for_owned_strings_and_u8_arrays() {
         }
     "#;
     let ir = compile_to_ir(source, "memory-zeroize");
-    assert!(ir.contains("tyrus_memory_zeroize_string"), "{ir}");
-    assert!(ir.contains("tyrus_memory_zeroize_u8_array"), "{ir}");
+    assert!(ir.contains("tyrus_memory_zeroize_string_result"), "{ir}");
+    assert!(ir.contains("tyrus_memory_zeroize_u8_array_result"), "{ir}");
 }
 
 #[test]

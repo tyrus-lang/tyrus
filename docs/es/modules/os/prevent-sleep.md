@@ -7,7 +7,7 @@ description: Inhibe la suspensión automática del sistema/pantalla mediante el 
 
 `preventSleep` inhibe la suspensión automática del sistema/pantalla hasta que se llame a [`allowSleep`](./allow-sleep.md).
 
-<SignatureBlock>preventSleep(): void throws OsError</SignatureBlock>
+<SignatureBlock>preventSleep(): Result<void, OsError></SignatureBlock>
 
 
 
@@ -20,7 +20,7 @@ Implementado por plataforma:
 - **macOS**, inicia `caffeinate -dims`.
 - **Windows**, llama a `SetThreadExecutionState` con `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; no hay proceso hijo involucrado.
 
-Lanza `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) si el mecanismo de la plataforma no está disponible, por ejemplo, `systemd-inhibit` ausente en una distribución Linux sin systemd.
+Devuelve `Err(OsError)` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) si el mecanismo de la plataforma no está disponible, por ejemplo, `systemd-inhibit` ausente en una distribución Linux sin systemd.
 
 ### Campos de OsError
 

@@ -7,16 +7,16 @@ description: Searches for files matching a pattern.
 
 Searches for files matching a glob pattern, optionally recursively.
 
-<SignatureBlock>search(pattern: string, options?: SearchOptions): string[] throws FsError</SignatureBlock>
+<SignatureBlock>search(pattern: string, options?: SearchOptions): Result&lt;string[], FsError&gt;</SignatureBlock>
 
 ## Options
 
 `SearchOptions` is an interface with two optional fields:
 
 - `recursive?: boolean`, when `true`, searches subdirectories recursively.
-  Defaults to `false`.
+Defaults to `false`.
 - `maxResults?: u32`, maximum number of results to return. Defaults to no
-  limit.
+limit.
 
 ## Example
 

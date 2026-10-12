@@ -1,3 +1,3 @@
 ```tyrus
-function readFileStream(path: string): ReadableStream<u8[]> throws FsError
+function readFileStream(path: string): Result<ReadableStream<u8[]>, FsError>
 ```

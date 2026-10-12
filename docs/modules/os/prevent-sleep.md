@@ -7,7 +7,7 @@ description: Inhibit automatic system/display sleep through the native tyrus:os 
 
 `preventSleep` inhibits automatic system/display sleep until [`allowSleep`](./allow-sleep.md) is called.
 
-<SignatureBlock>preventSleep(): void throws OsError</SignatureBlock>
+<SignatureBlock>preventSleep(): Result<void, OsError></SignatureBlock>
 
 
 
@@ -20,7 +20,7 @@ Implemented per platform:
 - **macOS**, spawns `caffeinate -dims`.
 - **Windows**, calls `SetThreadExecutionState` with `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; no child process involved.
 
-Throws `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) if the platform's mechanism is unavailable, e.g. `systemd-inhibit` missing on a non-systemd Linux distribution.
+Returns `Err(OsError)` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) if the platform's mechanism is unavailable, e.g. `systemd-inhibit` missing on a non-systemd Linux distribution.
 
 ### OsError Fields
 

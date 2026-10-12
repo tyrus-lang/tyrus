@@ -22,7 +22,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:http`](./http/) | Servidor HTTP, rotas, resposta, status e helpers orientados a API. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |
 | [`tyrus:memory`](./memory/) | Ownership explícito, apagamento seguro e consultas de layout em tempo de compilação. |
-| [`tyrus:net`](./net/) | Parsing de endereços, resolução de nomes, comunicação TCP e UDP assíncrona e sondagens condicionais à capacidade. |
+| [`tyrus:net`](./net/) | Parsing de endereços, resolução de nomes com `Result`, comunicação TCP e UDP assíncrona e sondagens condicionais à capacidade. |
 | [`tyrus:os`](./os/) | Identificação multiplataforma do sistema operacional: plataforma, arquitetura, hostname, locale. |
 | [`tyrus:process`](./process/) | Subprocessos sem shell com streams padrão de bytes limitados. |
 | [`tyrus:simd`](./simd/) | Soma vetorizada de arrays `f32[]` e `f64[]` de mesmo tamanho, com erros recuperáveis em `Result`. |

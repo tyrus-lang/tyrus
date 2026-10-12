@@ -1,6 +1,9 @@
 ```tyrus
-import { readFileSync } from "tyrus:fs";
+import { readFileSync, type FsError } from "tyrus:fs";
 
-const readme: string = readFileSync("README.md");
-print(readme); // "# project"
+match (readFileSync("README.md")) {
+    Ok(readme) => { print(readme); }
+    Err(error) => { printError(error.code); // ERR_FS_READ_FAILED
+    }
+}
 ```

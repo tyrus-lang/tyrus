@@ -1,5 +1,9 @@
 ```tyrus
-import { removeAll } from "tyrus:fs";
+import { removeAll, type FsError } from "tyrus:fs";
 
-removeAll("tempdir");
+match (removeAll("tempdir")) {
+    Ok(_) => {}
+    Err(error) => { printError(error.code); // ERR_FS_REMOVE_FAILED
+    }
+}
 ```

@@ -7,14 +7,14 @@ description: Añade datos a un archivo de forma asíncrona mediante el módulo n
 
 `appendFile` añade datos a un archivo de forma asíncrona. Si el archivo no existe, se crea.
 
-<SignatureBlock>appendFile(path: string, data: string): Promise&lt;void&gt; throws FsError</SignatureBlock>
+<SignatureBlock>appendFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
 
 
 
 <!-- @include: ../../../.fragments/modules/fs/append-file/basic-usage.md -->
 ## Tratamiento de errores
 
-Si el archivo no puede añadirse, la promise devuelta se rechaza con un `FsError`. Trátelo con `try`/`catch`:
+Si no se pueden añadir datos al archivo, la promise se cumple con `Err(FsError)`. Trata el resultado con `match`:
 
 ::: danger error
 <!-- @include: ../../../.fragments/modules/fs/append-file/error-handling.md -->

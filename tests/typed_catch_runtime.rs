@@ -1104,10 +1104,9 @@ function checkProcess(): void {
 }
 
 function checkOs(): void {
-    try {
-        trash("./tyrus-file-that-does-not-exist.txt");
-    } catch (error) {
-        console.log("os", error is OsError, error.code.startsWith("ERR_OS_"));
+    match (trash("./tyrus-file-that-does-not-exist.txt")) {
+        Ok() => { console.log("os", false, false); }
+        Err(error) => { console.log("os", error is OsError, error.code.startsWith("ERR_OS_")); }
     }
 }
 

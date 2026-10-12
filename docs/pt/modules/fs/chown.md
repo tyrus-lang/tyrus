@@ -5,10 +5,9 @@ description: Changes file ownership.
 
 # chown
 
-Changes the owner and group of a file or directory. On non-Unix platforms,
-this throws `ERR_FS_CHOWN_FAILED`.
+Altera o proprietário e o grupo de um arquivo ou diretório. Em plataformas que não são Unix, retorna `Err` com o código `ERR_FS_CHOWN_FAILED`.
 
-<SignatureBlock>chown(path: string, uid: u32, gid: u32): void throws FsError</SignatureBlock>
+<SignatureBlock>chown(path: string, uid: u32, gid: u32): Result&lt;void, FsError&gt;</SignatureBlock>
 
 ## Parameters
 

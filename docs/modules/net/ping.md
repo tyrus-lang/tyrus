@@ -5,11 +5,11 @@ description: Measure one ICMP Echo round trip.
 
 # ping
 
-`ping` sends one ICMP Echo request and returns its round-trip time in milliseconds.
+`ping` sends one ICMP Echo request and returns its round-trip time in milliseconds inside `Ok`; recoverable probe failures are returned as `Err(NetError)`.
 
-The function is available when `supportsIcmp()` is true. It is implemented on Linux and rejects recoverably when the platform or sandbox does not provide the required capability.
+The function is available when `supportsIcmp()` is true. It is implemented on Linux and returns `Err(NetError)` when the platform or sandbox does not provide the required capability.
 
-<SignatureBlock>ping(address: string, timeoutMs?: u64): Promise&lt;u64&gt; throws NetError</SignatureBlock>
+<SignatureBlock>ping(address: string, timeoutMs?: u64): Promise&lt;Result&lt;u64, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/ping/ping.md -->
 

@@ -539,16 +539,19 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         (
             "timeZone".to_string(),
             ExportInfo {
-                target: "__tyrus_temporal_timezone_from".to_string(),
+                target: "__tyrus_temporal_timezone_from_result".to_string(),
                 ty: Type::Function {
                     params: vec![Type::Str],
-                    ret: Box::new(Type::Named("TimeZone".to_string())),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Named("TimeZone".to_string())),
+                        error: Box::new(Type::Named("TemporalError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),
@@ -571,32 +574,38 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
         (
             "instantFrom".to_string(),
             ExportInfo {
-                target: "__tyrus_temporal_instant_from".to_string(),
+                target: "__tyrus_temporal_instant_from_result".to_string(),
                 ty: Type::Function {
                     params: vec![Type::Str],
-                    ret: Box::new(Type::Named("Instant".to_string())),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Named("Instant".to_string())),
+                        error: Box::new(Type::Named("TemporalError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),
         (
             "instantFromEpochMilliseconds".to_string(),
             ExportInfo {
-                target: "__tyrus_temporal_instant_fromEpochMilliseconds".to_string(),
+                target: "__tyrus_temporal_instant_fromEpochMilliseconds_result".to_string(),
                 ty: Type::Function {
                     params: vec![Type::I64],
-                    ret: Box::new(Type::Named("Instant".to_string())),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Named("Instant".to_string())),
+                        error: Box::new(Type::Named("TemporalError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Type::Named("TemporalError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),

@@ -1,11 +1,9 @@
 ```tyrus
 import { readFileSync, type FsError } from "tyrus:fs";
 
-try {
-    const readme: string = readFileSync("README.md");
-    print(readme);
-} catch (e: FsError) {
-    printError(e.code);     // "ERR_FS_READ_FAILED"
-    printError(e.message);  // "failed to read file"
+match (readFileSync("README.md")) {
+    Ok(readme) => { print(readme); }
+    Err(error) => { printError(error.code); // ERR_FS_READ_FAILED
+    }
 }
 ```

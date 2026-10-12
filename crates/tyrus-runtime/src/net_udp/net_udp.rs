@@ -25,6 +25,38 @@ pub struct TyrusUdpPacket {
     pub address: TyrusString,
 }
 
+#[repr(C)]
+struct UdpErrorFfi {
+    code: TyrusString,
+    message: TyrusString,
+}
+
+#[repr(C)]
+struct UdpResultFfi<T> {
+    tag: u8,
+    payload: UdpResultPayload<T>,
+}
+
+#[repr(C)]
+union UdpResultPayload<T> {
+    ok: std::mem::ManuallyDrop<T>,
+    err: std::mem::ManuallyDrop<UdpErrorFfi>,
+    words: [u64; 5],
+}
+
+const UDP_RESULT_OK: u8 = 0;
+const UDP_RESULT_ERR: u8 = 1;
+
+const _: () = {
+    assert!(std::mem::size_of::<UdpErrorFfi>() == 32);
+    assert!(std::mem::size_of::<TyrusUdpPacket>() == 40);
+    assert!(std::mem::size_of::<UdpResultFfi<*mut c_void>>() == 48);
+    assert!(std::mem::size_of::<UdpResultFfi<TyrusUdpPacket>>() == 48);
+    assert!(std::mem::size_of::<UdpResultFfi<u64>>() == 48);
+    assert!(std::mem::size_of::<UdpResultFfi<()>>() == 48);
+    assert!(std::mem::offset_of!(UdpResultFfi<*mut c_void>, payload) == 8);
+};
+
 fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
     match code {
         "ERR_NET_CLOSED" => ("ERR_NET_CLOSED", "the UDP socket is closed"),
@@ -60,41 +92,125 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
         )
     };
 }
+
+#[derive(Clone, Copy)]
+enum UdpResultKind {
+    Socket,
+    Packet,
+    Count,
+    Unit,
+}
+
+impl UdpResultKind {
+    unsafe fn release(self, value: *mut c_void) {
+        unsafe {
+            let result = value.cast::<UdpResultFfi<*mut c_void>>();
+            if (*result).tag == UDP_RESULT_ERR {
+                let error = &mut *(*result).payload.err;
+                std::mem::replace(&mut error.code, TyrusString::null()).release();
+                std::mem::replace(&mut error.message, TyrusString::null()).release();
+            } else {
+                match self {
+                    Self::Socket => {
+                        let handle = *(*result).payload.ok;
+                        if !handle.is_null() {
+                            drop(Box::from_raw(handle.cast::<UdpSocketHandle>()));
+                        }
+                    }
+                    Self::Packet => {
+                        let result = value.cast::<UdpResultFfi<TyrusUdpPacket>>();
+                        let packet = &mut *(*result).payload.ok;
+                        if !packet.data.data.is_null() {
+                            libc::free(packet.data.data.cast());
+                            packet.data.data = std::ptr::null_mut();
+                            packet.data.length = 0;
+                            packet.data.capacity = 0;
+                        }
+                        std::mem::replace(&mut packet.address, TyrusString::null()).release();
+                    }
+                    Self::Count | Self::Unit => {}
+                }
+            }
+        }
+    }
+
+    fn drop_callback(self) -> unsafe extern "C" fn(*mut c_void) {
+        match self {
+            Self::Socket => drop_udp_socket_result,
+            Self::Packet => drop_udp_packet_result,
+            Self::Count => drop_udp_count_result,
+            Self::Unit => drop_udp_unit_result,
+        }
+    }
+}
+
+unsafe extern "C" fn drop_udp_socket_result(value: *mut c_void) {
+    unsafe { drop_udp_result(value, UdpResultKind::Socket) }
+}
+
+unsafe extern "C" fn drop_udp_packet_result(value: *mut c_void) {
+    unsafe { drop_udp_result(value, UdpResultKind::Packet) }
+}
+
+unsafe extern "C" fn drop_udp_count_result(value: *mut c_void) {
+    unsafe { drop_udp_result(value, UdpResultKind::Count) }
+}
+
+unsafe extern "C" fn drop_udp_unit_result(value: *mut c_void) {
+    unsafe { drop_udp_result(value, UdpResultKind::Unit) }
+}
+
+unsafe fn drop_udp_result(value: *mut c_void, kind: UdpResultKind) {
+    unsafe {
+        if !value.is_null() {
+            kind.release(value);
+            libc::free(value);
+        }
+    }
+}
+
+unsafe fn fulfill_udp_result<T>(
+    promise: *mut TyrusPromise,
+    outcome: Result<T, &'static str>,
+    kind: UdpResultKind,
+) {
+    unsafe {
+        let value = match outcome {
+            Ok(value) => UdpResultFfi {
+                tag: UDP_RESULT_OK,
+                payload: UdpResultPayload {
+                    ok: std::mem::ManuallyDrop::new(value),
+                },
+            },
+            Err(code) => {
+                let (code, message) = rejection_text(code);
+                UdpResultFfi {
+                    tag: UDP_RESULT_ERR,
+                    payload: UdpResultPayload {
+                        err: std::mem::ManuallyDrop::new(UdpErrorFfi {
+                            code: TyrusString::literal(code),
+                            message: TyrusString::literal(message),
+                        }),
+                    },
+                }
+            }
+        };
+        let result = libc::malloc(std::mem::size_of::<UdpResultFfi<T>>()).cast::<UdpResultFfi<T>>();
+        if result.is_null() {
+            let mut value = value;
+            kind.release(std::ptr::addr_of_mut!(value).cast());
+            reject(promise, "ERR_NET_ALLOCATION_FAILED");
+            return;
+        }
+        std::ptr::write(result, value);
+        crate::tyrus_promise_fulfill_owned(promise, result.cast(), Some(kind.drop_callback()));
+    }
+}
 unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration> {
     unsafe {
         timeout_ms
             .as_ref()
             .map(|value| std::time::Duration::from_millis(*value))
-    }
-}
-
-unsafe extern "C" fn drop_udp_socket_payload(value: *mut c_void) {
-    unsafe {
-        if !value.is_null() {
-            let slot = Box::from_raw(value.cast::<*mut UdpSocketHandle>());
-            if !slot.is_null() {
-                drop(Box::from_raw(*slot));
-            }
-        }
-    }
-}
-unsafe extern "C" fn drop_udp_packet_payload(value: *mut c_void) {
-    unsafe {
-        if value.is_null() {
-            return;
-        }
-        let packet = Box::from_raw(value.cast::<TyrusUdpPacket>());
-        if !packet.data.data.is_null() {
-            libc::free(packet.data.data.cast());
-        }
-        if !packet.address.is_null() {
-            packet.address.release();
-        }
-    }
-}
-unsafe extern "C" fn drop_u64_payload(value: *mut c_void) {
-    unsafe {
-        crate::async_payload::tyrus_drop_async_box(value);
     }
 }
 
@@ -107,7 +223,11 @@ pub unsafe extern "C" fn tyrus_net_udp_bind(address: TyrusString) -> *mut TyrusP
         } else {
             Ok(address.as_str().to_owned())
         }) else {
-            reject(promise, "ERR_NET_INVALID_ADDRESS");
+            fulfill_udp_result::<*mut c_void>(
+                promise,
+                Err("ERR_NET_INVALID_ADDRESS"),
+                UdpResultKind::Socket,
+            );
             return promise;
         };
         crate::tyrus_promise_retain(promise);
@@ -121,20 +241,23 @@ pub unsafe extern "C" fn tyrus_net_udp_bind(address: TyrusString) -> *mut TyrusP
                         closed: AtomicBool::new(false),
                         close_signal,
                     }));
-                    let payload = Box::into_raw(Box::new(handle));
-                    crate::tyrus_promise_fulfill_owned(
+                    fulfill_udp_result::<*mut c_void>(
                         promise_address as *mut TyrusPromise,
-                        payload.cast(),
-                        Some(drop_udp_socket_payload),
+                        Ok(handle.cast()),
+                        UdpResultKind::Socket,
                     );
                 }
                 Err(error) => {
-                    let code = if error.kind() == std::io::ErrorKind::PermissionDenied {
-                        "ERR_NET_PERMISSION"
-                    } else {
-                        "ERR_NET_BIND"
+                    let code = match error.kind() {
+                        std::io::ErrorKind::PermissionDenied => "ERR_NET_PERMISSION",
+                        std::io::ErrorKind::InvalidInput => "ERR_NET_INVALID_ADDRESS",
+                        _ => "ERR_NET_BIND",
                     };
-                    reject(promise_address as *mut TyrusPromise, code);
+                    fulfill_udp_result::<*mut c_void>(
+                        promise_address as *mut TyrusPromise,
+                        Err(code),
+                        UdpResultKind::Socket,
+                    );
                 }
             }
             crate::tyrus_promise_free(promise_address as *mut TyrusPromise);
@@ -153,11 +276,11 @@ pub unsafe extern "C" fn tyrus_net_udp_send_to(
     unsafe {
         let promise = crate::tyrus_promise_pending();
         let Some(handle) = handle.cast::<UdpSocketHandle>().as_ref() else {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_udp_result::<u64>(promise, Err("ERR_NET_CLOSED"), UdpResultKind::Count);
             return promise;
         };
         let Some(data) = data.as_ref() else {
-            reject(promise, "ERR_NET_INVALID_DATA");
+            fulfill_udp_result::<u64>(promise, Err("ERR_NET_INVALID_DATA"), UdpResultKind::Count);
             return promise;
         };
         let Ok(address) = (if address.is_null() {
@@ -165,28 +288,36 @@ pub unsafe extern "C" fn tyrus_net_udp_send_to(
         } else {
             Ok(address.as_str().to_owned())
         }) else {
-            reject(promise, "ERR_NET_INVALID_ADDRESS");
+            fulfill_udp_result::<u64>(
+                promise,
+                Err("ERR_NET_INVALID_ADDRESS"),
+                UdpResultKind::Count,
+            );
             return promise;
         };
         if handle.closed.load(Ordering::Acquire) {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_udp_result::<u64>(promise, Err("ERR_NET_CLOSED"), UdpResultKind::Count);
             return promise;
         }
         if data.length > 0 && data.data.is_null() {
-            reject(promise, "ERR_NET_INVALID_DATA");
+            fulfill_udp_result::<u64>(promise, Err("ERR_NET_INVALID_DATA"), UdpResultKind::Count);
             return promise;
         }
         if data.length > MAX_UDP_DATAGRAM_BYTES {
-            reject(promise, "ERR_NET_INVALID_DATA");
+            fulfill_udp_result::<u64>(promise, Err("ERR_NET_INVALID_DATA"), UdpResultKind::Count);
             return promise;
         }
-        let bytes = std::slice::from_raw_parts(data.data.cast::<u8>(), data.length).to_vec();
+        let bytes = if data.length == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(data.data.cast::<u8>(), data.length).to_vec()
+        };
         let socket = Arc::clone(&handle.socket);
         let mut close_signal = handle.close_signal.subscribe();
         let timeout = timeout_duration(timeout_ms);
         crate::tyrus_promise_retain(promise);
         let promise_address = promise as usize;
-        executor().spawn(async move { let operation = async { tokio::select! { result = async { socket.lock().await.send_to(&bytes, &address).await } => result, changed = close_signal.changed() => { let _ = changed; Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "UDP socket closed")) } } }; let result = if let Some(timeout) = timeout { tokio::time::timeout(timeout, operation).await.unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "UDP send timeout"))) } else { operation.await }; let promise = promise_address as *mut TyrusPromise; match result { Ok(sent) => { let value = Box::into_raw(Box::new(sent as u64)); crate::tyrus_promise_fulfill_owned(promise, value.cast(), Some(drop_u64_payload)); }, Err(error) if error.kind() == std::io::ErrorKind::TimedOut => reject(promise, "ERR_NET_TIMEOUT"), Err(_) => reject(promise, "ERR_NET_SEND") } crate::tyrus_promise_free(promise); });
+        executor().spawn(async move { let operation = async { tokio::select! { result = async { socket.lock().await.send_to(&bytes, &address).await } => result, changed = close_signal.changed() => { let _ = changed; Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "UDP socket closed")) } } }; let result = if let Some(timeout) = timeout { tokio::time::timeout(timeout, operation).await.unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "UDP send timeout"))) } else { operation.await }; let promise = promise_address as *mut TyrusPromise; match result { Ok(sent) => fulfill_udp_result::<u64>(promise, Ok(sent as u64), UdpResultKind::Count), Err(error) if error.kind() == std::io::ErrorKind::TimedOut => fulfill_udp_result::<u64>(promise, Err("ERR_NET_TIMEOUT"), UdpResultKind::Count), Err(error) if error.kind() == std::io::ErrorKind::Interrupted => fulfill_udp_result::<u64>(promise, Err("ERR_NET_CLOSED"), UdpResultKind::Count), Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => fulfill_udp_result::<u64>(promise, Err("ERR_NET_INVALID_ADDRESS"), UdpResultKind::Count), Err(_) => fulfill_udp_result::<u64>(promise, Err("ERR_NET_SEND"), UdpResultKind::Count) } crate::tyrus_promise_free(promise); });
         promise
     }
 }
@@ -200,15 +331,27 @@ pub unsafe extern "C" fn tyrus_net_udp_receive_from(
     unsafe {
         let promise = crate::tyrus_promise_pending();
         let Some(handle) = handle.cast::<UdpSocketHandle>().as_ref() else {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_udp_result::<TyrusUdpPacket>(
+                promise,
+                Err("ERR_NET_CLOSED"),
+                UdpResultKind::Packet,
+            );
             return promise;
         };
         if handle.closed.load(Ordering::Acquire) {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_udp_result::<TyrusUdpPacket>(
+                promise,
+                Err("ERR_NET_CLOSED"),
+                UdpResultKind::Packet,
+            );
             return promise;
         }
         if max_bytes as usize > MAX_UDP_DATAGRAM_BYTES {
-            reject(promise, "ERR_NET_INVALID_DATA");
+            fulfill_udp_result::<TyrusUdpPacket>(
+                promise,
+                Err("ERR_NET_INVALID_DATA"),
+                UdpResultKind::Packet,
+            );
             return promise;
         }
         let socket = Arc::clone(&handle.socket);
@@ -216,7 +359,7 @@ pub unsafe extern "C" fn tyrus_net_udp_receive_from(
         let timeout = timeout_duration(timeout_ms);
         crate::tyrus_promise_retain(promise);
         let promise_address = promise as usize;
-        executor().spawn(async move { let mut buffer = vec![0_u8; max_bytes as usize]; let operation = async { tokio::select! { result = async { socket.lock().await.recv_from(&mut buffer).await } => result, changed = close_signal.changed() => { let _ = changed; Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "UDP socket closed")) } } }; let result = if let Some(timeout) = timeout { tokio::time::timeout(timeout, operation).await.unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "UDP receive timeout"))) } else { operation.await }; let promise = promise_address as *mut TyrusPromise; match result { Ok((length, address)) => { buffer.truncate(length); let data: *mut u8 = if buffer.is_empty() { std::ptr::null_mut() } else { let allocation = libc::malloc(buffer.len()).cast::<u8>(); if allocation.is_null() { reject(promise, "ERR_NET_ALLOCATION_FAILED"); crate::tyrus_promise_free(promise); return; } std::ptr::copy_nonoverlapping(buffer.as_ptr(), allocation, buffer.len()); allocation }; let address = alloc_string(&address.to_string()); if address.is_null() { if !data.is_null() { libc::free(data.cast()); } reject(promise, "ERR_NET_ALLOCATION_FAILED"); crate::tyrus_promise_free(promise); return; } let packet = Box::new(TyrusUdpPacket { data: TyrusArray { data, length: buffer.len(), capacity: buffer.len() }, address }); crate::tyrus_promise_fulfill_owned(promise, Box::into_raw(packet).cast(), Some(drop_udp_packet_payload)); }, Err(error) if error.kind() == std::io::ErrorKind::TimedOut => reject(promise, "ERR_NET_TIMEOUT"), Err(_) => reject(promise, "ERR_NET_RECEIVE") } crate::tyrus_promise_free(promise); });
+        executor().spawn(async move { let mut buffer = vec![0_u8; max_bytes as usize]; let operation = async { tokio::select! { result = async { socket.lock().await.recv_from(&mut buffer).await } => result, changed = close_signal.changed() => { let _ = changed; Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "UDP socket closed")) } } }; let result = if let Some(timeout) = timeout { tokio::time::timeout(timeout, operation).await.unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "UDP receive timeout"))) } else { operation.await }; let promise = promise_address as *mut TyrusPromise; match result { Ok((length, address)) => { buffer.truncate(length); let data: *mut u8 = if buffer.is_empty() { std::ptr::null_mut() } else { let allocation = libc::malloc(buffer.len()).cast::<u8>(); if allocation.is_null() { fulfill_udp_result::<TyrusUdpPacket>(promise, Err("ERR_NET_ALLOCATION_FAILED"), UdpResultKind::Packet); crate::tyrus_promise_free(promise); return; } std::ptr::copy_nonoverlapping(buffer.as_ptr(), allocation, buffer.len()); allocation }; let address = alloc_string(&address.to_string()); if address.is_null() { if !data.is_null() { libc::free(data.cast()); } fulfill_udp_result::<TyrusUdpPacket>(promise, Err("ERR_NET_ALLOCATION_FAILED"), UdpResultKind::Packet); crate::tyrus_promise_free(promise); return; } let packet = TyrusUdpPacket { data: TyrusArray { data, length: buffer.len(), capacity: buffer.len() }, address }; fulfill_udp_result::<TyrusUdpPacket>(promise, Ok(packet), UdpResultKind::Packet); }, Err(error) if error.kind() == std::io::ErrorKind::TimedOut => fulfill_udp_result::<TyrusUdpPacket>(promise, Err("ERR_NET_TIMEOUT"), UdpResultKind::Packet), Err(error) if error.kind() == std::io::ErrorKind::Interrupted => fulfill_udp_result::<TyrusUdpPacket>(promise, Err("ERR_NET_CLOSED"), UdpResultKind::Packet), Err(_) => fulfill_udp_result::<TyrusUdpPacket>(promise, Err("ERR_NET_RECEIVE"), UdpResultKind::Packet) } crate::tyrus_promise_free(promise); });
         promise
     }
 }
@@ -228,11 +371,11 @@ unsafe fn udp_option_result(
     unsafe {
         let promise = crate::tyrus_promise_pending();
         let Some(handle) = handle.cast::<UdpSocketHandle>().as_ref() else {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_udp_result::<()>(promise, Err("ERR_NET_CLOSED"), UdpResultKind::Unit);
             return promise;
         };
         if handle.closed.load(Ordering::Acquire) {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_udp_result::<()>(promise, Err("ERR_NET_CLOSED"), UdpResultKind::Unit);
             return promise;
         }
         let socket = Arc::clone(&handle.socket);
@@ -250,15 +393,15 @@ unsafe fn udp_option_result(
         let promise = promise_address as *mut TyrusPromise;
         match result {
             Ok(()) => {
-                crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+                fulfill_udp_result::<()>(promise, Ok(()), UdpResultKind::Unit);
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                reject(promise, "ERR_NET_CLOSED");
+                fulfill_udp_result::<()>(promise, Err("ERR_NET_CLOSED"), UdpResultKind::Unit);
             }
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                reject(promise, "ERR_NET_PERMISSION");
+                fulfill_udp_result::<()>(promise, Err("ERR_NET_PERMISSION"), UdpResultKind::Unit);
             }
-            Err(_) => reject(promise, "ERR_NET_OPTION"),
+            Err(_) => fulfill_udp_result::<()>(promise, Err("ERR_NET_OPTION"), UdpResultKind::Unit),
         }
         crate::tyrus_promise_free(promise);
     });
@@ -279,7 +422,7 @@ pub unsafe extern "C" fn tyrus_net_udp_set_ttl(handle: *mut c_void, ttl: u32) ->
     unsafe {
         if !(1..=255).contains(&ttl) {
             let promise = crate::tyrus_promise_pending();
-            reject(promise, "ERR_NET_INVALID_TTL");
+            fulfill_udp_result::<()>(promise, Err("ERR_NET_INVALID_TTL"), UdpResultKind::Unit);
             return promise;
         }
         udp_option_result(handle, move |socket| socket.set_ttl(ttl))
@@ -325,20 +468,20 @@ pub unsafe extern "C" fn tyrus_net_udp_socket_free(handle: *mut c_void) {
 mod tests {
     use super::*;
 
-    fn promise_error_code(promise: *mut TyrusPromise) -> String {
-        let code = unsafe { crate::tyrus_promise_error_code(promise) };
-        let value = unsafe { code.as_str().to_owned() };
-        unsafe { code.release() };
-        value
-    }
-
-    fn promise_error_message(promise: *mut TyrusPromise) -> String {
-        let message = unsafe { crate::tyrus_promise_error_message(promise) };
-        let value = unsafe { message.as_str().to_owned() };
-        unsafe { message.release() };
-        value
-    }
     use tyrus_string::TyrusString;
+
+    unsafe fn assert_error_result<T>(promise: *mut TyrusPromise, expected_code: &str) {
+        unsafe {
+            crate::wait_until_settled(promise);
+            assert_eq!(
+                crate::tyrus_promise_state(promise),
+                crate::TYRUS_PROMISE_FULFILLED
+            );
+            let result = crate::tyrus_promise_await(promise).cast::<UdpResultFfi<T>>();
+            assert_eq!((*result).tag, UDP_RESULT_ERR);
+            assert_eq!((*(*result).payload.err).code.as_str(), expected_code);
+        }
+    }
 
     #[test]
     fn every_code_this_file_rejects_with_has_its_own_message() {
@@ -377,7 +520,11 @@ mod tests {
             if crate::tyrus_promise_state(promise) != crate::TYRUS_PROMISE_FULFILLED {
                 return None;
             }
-            Some(*(crate::tyrus_promise_await(promise).cast::<*mut UdpSocketHandle>()))
+            let result = crate::tyrus_promise_await(promise).cast::<UdpResultFfi<*mut c_void>>();
+            if (*result).tag != UDP_RESULT_OK {
+                return None;
+            }
+            Some((*(*result).payload.ok).cast::<UdpSocketHandle>())
         }
     }
 
@@ -386,7 +533,7 @@ mod tests {
         let bind_address = TyrusString::literal("127.0.0.1:0");
         let first = unsafe { tyrus_net_udp_bind(bind_address.borrow()) };
         let Some(first_handle) = (unsafe { promise_handle(first) }) else {
-            assert_eq!(promise_error_code(first), "ERR_NET_PERMISSION");
+            unsafe { assert_error_result::<*mut c_void>(first, "ERR_NET_PERMISSION") };
             unsafe { crate::tyrus_promise_free(first) };
             return;
         };
@@ -399,7 +546,7 @@ mod tests {
 
         let second = unsafe { tyrus_net_udp_bind(bind_address.borrow()) };
         let Some(second_handle) = (unsafe { promise_handle(second) }) else {
-            assert_eq!(promise_error_code(second), "ERR_NET_PERMISSION");
+            unsafe { assert_error_result::<*mut c_void>(second, "ERR_NET_PERMISSION") };
             unsafe {
                 crate::tyrus_promise_free(second);
                 tyrus_net_udp_close(first_handle.cast());
@@ -431,15 +578,18 @@ mod tests {
         };
         unsafe { destination.release() };
         unsafe { crate::wait_until_settled(send) };
-        assert_eq!(
-            unsafe { crate::tyrus_promise_await(send).cast::<u64>().read() },
-            4
-        );
+        let send_result = unsafe { crate::tyrus_promise_await(send).cast::<UdpResultFfi<u64>>() };
+        assert_eq!(unsafe { (*send_result).tag }, UDP_RESULT_OK);
+        assert_eq!(unsafe { *(*send_result).payload.ok }, 4);
 
         let receive =
             unsafe { tyrus_net_udp_receive_from(second_handle.cast(), 16, std::ptr::null()) };
         unsafe { crate::wait_until_settled(receive) };
-        let packet = unsafe { &*crate::tyrus_promise_await(receive).cast::<TyrusUdpPacket>() };
+        let packet_result =
+            unsafe { crate::tyrus_promise_await(receive).cast::<UdpResultFfi<TyrusUdpPacket>>() };
+        assert_eq!(unsafe { (*packet_result).tag }, UDP_RESULT_OK);
+        let packet =
+            unsafe { &*std::ptr::addr_of!((*packet_result).payload.ok).cast::<TyrusUdpPacket>() };
         let received = unsafe { std::slice::from_raw_parts(packet.data.data, packet.data.length) };
         assert_eq!(received, b"ping");
         assert_eq!(unsafe { packet.address.as_str() }, first_address);
@@ -459,20 +609,20 @@ mod tests {
         let bind_address = TyrusString::literal("127.0.0.1:0");
         let bind = unsafe { tyrus_net_udp_bind(bind_address.borrow()) };
         let Some(handle) = (unsafe { promise_handle(bind) }) else {
-            assert_eq!(promise_error_code(bind), "ERR_NET_PERMISSION");
+            unsafe { assert_error_result::<*mut c_void>(bind, "ERR_NET_PERMISSION") };
             unsafe { crate::tyrus_promise_free(bind) };
             return;
         };
         let timeout = 5_u64;
         let receive = unsafe { tyrus_net_udp_receive_from(handle.cast(), 16, &timeout) };
         unsafe { crate::wait_until_settled(receive) };
-        assert_eq!(promise_error_code(receive), "ERR_NET_TIMEOUT");
+        unsafe { assert_error_result::<TyrusUdpPacket>(receive, "ERR_NET_TIMEOUT") };
         unsafe { crate::tyrus_promise_free(receive) };
 
         let pending = unsafe { tyrus_net_udp_receive_from(handle.cast(), 16, std::ptr::null()) };
         unsafe { tyrus_net_udp_close(handle.cast()) };
         unsafe { crate::wait_until_settled(pending) };
-        assert_eq!(promise_error_code(pending), "ERR_NET_RECEIVE");
+        unsafe { assert_error_result::<TyrusUdpPacket>(pending, "ERR_NET_CLOSED") };
         unsafe {
             crate::tyrus_promise_free(pending);
             crate::tyrus_promise_free(bind);
@@ -501,29 +651,13 @@ mod tests {
         );
         let invalid_ttl = unsafe { tyrus_net_udp_set_ttl(handle.cast(), 0) };
         unsafe { crate::wait_until_settled(invalid_ttl) };
-        assert_eq!(promise_error_code(invalid_ttl), "ERR_NET_INVALID_TTL");
+        unsafe { assert_error_result::<()>(invalid_ttl, "ERR_NET_INVALID_TTL") };
         unsafe {
             crate::tyrus_promise_free(broadcast);
             crate::tyrus_promise_free(ttl);
             crate::tyrus_promise_free(invalid_ttl);
             tyrus_net_udp_close(handle.cast());
             crate::tyrus_promise_free(bind);
-        }
-    }
-
-    #[test]
-    fn probes_reject_invalid_destinations_with_structured_errors() {
-        let address = TyrusString::literal("not a host\n");
-        let ping = unsafe { crate::tyrus_net_ping(address.borrow(), std::ptr::null()) };
-        let trace = unsafe { crate::tyrus_net_traceroute(address.borrow(), std::ptr::null()) };
-        for promise in [ping, trace] {
-            unsafe { crate::wait_until_settled(promise) };
-            assert_eq!(promise_error_code(promise), "ERR_NET_RESOLVE");
-            assert_eq!(
-                promise_error_message(promise),
-                "the probe destination could not be resolved"
-            );
-            unsafe { crate::tyrus_promise_free(promise) };
         }
     }
 }

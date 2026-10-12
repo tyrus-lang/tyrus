@@ -111,7 +111,7 @@ pub(super) fn quick_fix_code_lenses_serve_the_real_dispatch_with_multiple_fixes(
 
 #[test]
 pub(super) fn an_unimported_native_type_offers_its_import_as_a_quick_fix() {
-    let source = "const main = (): void => {\n    try {\n        openUrl(\"https://example.com\");\n    } catch (error: OsError) {\n        console.log(error.code);\n    }\n};\n";
+    let source = "const main = (): void => {\n    try {\n        throw { code: \"ERR_OS_TEST\", message: \"test\" };\n    } catch (error: OsError) {\n        console.log(error.code);\n    }\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
     let diagnostic = Diagnostic {

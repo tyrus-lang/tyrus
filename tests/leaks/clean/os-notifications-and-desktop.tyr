@@ -2,9 +2,9 @@
 // through the same `emit_expr_as` path `tyrus:cli`'s prompt options already
 // use, each optional field (`icon`/`urgency`/`timeout`) boxes the way any
 // `T?` does, read back on the Rust side through `unbox_str`/`unbox_i32`/
-// `unbox_u32`. `openUrl`/`trash` throw `OsError` (`code`/`message`, both
-// pointers into immutable static storage, never freed, unlike `Error` from
-// `tyrus:crypto`, which shares the exact same guard mechanism). Kept to 3
+// `unbox_u32`. `openUrl`/`trash` return `Result<void, OsError>` with static
+// `code`/`message` strings; the selected result variant owns its payload.
+// Kept to 3
 // iterations, not the usual 200: `notify()` pops a real, visible desktop
 // notification every call.
 import { NotifyOptions, NotifyUrgency, OsError, notify, openUrl, trash } from "tyrus:os";
@@ -15,18 +15,20 @@ const main = (): void => {
         notify("Build", "no options");
         notify("Build", "with options", { icon: "dialog-information", urgency: NotifyUrgency.Low, timeout: 1 });
 
-        try {
-            openUrl("not-a-real-scheme://nope");
-        } catch (error: OsError) {
-            total += error.code.length;
-            total += error.message.length;
+        match (openUrl("not-a-real-scheme://nope")) {
+            Ok() => {}
+            Err(error) => {
+                total += error.code.length;
+                total += error.message.length;
+            }
         }
 
-        try {
-            trash("/tmp/does-not-exist-tyrus-leak-test");
-        } catch (error: OsError) {
-            total += error.code.length;
-            total += error.message.length;
+        match (trash("/tmp/does-not-exist-tyrus-leak-test")) {
+            Ok() => {}
+            Err(error) => {
+                total += error.code.length;
+                total += error.message.length;
+            }
         }
     }
     console.log(total > 0);

@@ -1,6 +1,4 @@
 use super::*;
-use crate::statements::ThrownValue;
-
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_memory_swap(
         &mut self,
@@ -273,41 +271,26 @@ impl<'ctx> Codegen<'ctx> {
                 "error: `zeroize` requires a local binding, found `{name}`"
             ));
         };
-        self.clear_memory_runtime_error();
-        let status_type = self.context.i32_type();
-        let status = match transparent_codegen_type(&ty) {
+        let result_type = Type::Result {
+            success: Box::new(Type::Void),
+            error: Box::new(Type::Named("MemoryError".to_string())),
+        };
+        let result_llvm_type = self.llvm_type(&result_type);
+        let result_slot = self
+            .builder
+            .build_alloca(result_llvm_type, "memory.zeroize.result")
+            .map_err(|error| error.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let (symbol, arguments) = match transparent_codegen_type(&ty) {
             Type::Str => {
                 let value = self
                     .builder
                     .build_load(self.string_abi_type(), slot, "memory.zeroize.string")
-                    .unwrap();
-                let function = self.declare_libc_fn(
-                    "tyrus_memory_zeroize_string",
-                    &[self.string_abi_type()],
-                    Some(status_type.into()),
-                );
-                self.builder
-                    .build_call(function, &[value.into()], "memory.zeroize.string.call")
-                    .map_err(|error| error.to_string())?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_int_value()
+                    .map_err(|error| error.to_string())?;
+                ("tyrus_memory_zeroize_string_result", vec![value.into()])
             }
             Type::Array(element) if matches!(element.as_ref(), Type::U8) => {
-                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                let function = self.declare_libc_fn(
-                    "tyrus_memory_zeroize_u8_array",
-                    &[pointer.into()],
-                    Some(status_type.into()),
-                );
-                self.builder
-                    .build_call(function, &[slot.into()], "memory.zeroize.array.call")
-                    .map_err(|error| error.to_string())?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_int_value()
+                ("tyrus_memory_zeroize_u8_array_result", vec![slot.into()])
             }
             other => {
                 return Err(format!(
@@ -315,56 +298,27 @@ impl<'ctx> Codegen<'ctx> {
                 ));
             }
         };
-        self.guard_memory_runtime_error()?;
-        let succeeded = self
-            .builder
-            .build_int_compare(
-                IntPredicate::EQ,
-                status,
-                status_type.const_zero(),
-                "memory.zeroize.ok",
-            )
-            .map_err(|error| error.to_string())?;
-        let function = self
-            .builder
-            .get_insert_block()
-            .and_then(inkwell::basic_block::BasicBlock::get_parent)
-            .ok_or_else(|| "error: `zeroize` is not inside a function".to_string())?;
-        let success = self
-            .context
-            .append_basic_block(function, "memory.zeroize.success");
-        let impossible_failure = self
-            .context
-            .append_basic_block(function, "memory.zeroize.failed");
+        let mut parameter_types = if symbol.ends_with("string_result") {
+            vec![self.string_abi_type().into()]
+        } else {
+            vec![pointer.into()]
+        };
+        parameter_types.push(pointer.into());
+        let function = self.declare_libc_fn(symbol, &parameter_types, None);
+        let mut call_arguments = arguments;
+        call_arguments.push(result_slot.into());
         self.builder
-            .build_conditional_branch(succeeded, success, impossible_failure)
+            .build_call(function, &call_arguments, "memory.zeroize.call")
             .map_err(|error| error.to_string())?;
-        self.builder.position_at_end(impossible_failure);
-        self.emit_recoverable_runtime_error_cleanups()?;
-        self.builder
-            .build_unreachable()
+        let result = self
+            .builder
+            .build_load(result_llvm_type, result_slot, "memory.zeroize.value")
             .map_err(|error| error.to_string())?;
-        self.builder.position_at_end(success);
         self.dispose_owned_native_binding(name);
         self.builder
             .build_store(slot, self.llvm_type(&ty).const_zero())
             .map_err(|error| error.to_string())?;
-        Ok(self.context.i8_type().const_zero().into())
-    }
-
-    fn clear_memory_runtime_error(&self) {
-        let clear = self.declare_libc_fn("tyrus_memory_clear_error", &[], None);
-        self.builder
-            .build_call(clear, &[], "memory.error.clear")
-            .unwrap();
-    }
-
-    fn guard_memory_runtime_error(&mut self) -> Result<(), String> {
-        self.guard_module_runtime_error(
-            "memory",
-            "MemoryError",
-            ThrownValue::Coded("MemoryError"),
-            true,
-        )
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
     }
 }

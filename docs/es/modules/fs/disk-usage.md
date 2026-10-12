@@ -7,7 +7,7 @@ description: Gets disk usage information.
 
 Returns disk usage information for the filesystem containing the given path.
 
-<SignatureBlock>diskUsage(path: string): DiskUsage throws FsError</SignatureBlock>
+<SignatureBlock>diskUsage(path: string): Result&lt;DiskUsage, FsError&gt;</SignatureBlock>
 
 ## Fields
 

@@ -2,9 +2,40 @@ use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
+use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 use tyrus_string::TyrusString;
+
+#[repr(C)]
+pub(crate) struct ProbeErrorFfi {
+    pub(crate) code: TyrusString,
+    pub(crate) message: TyrusString,
+}
+
+#[repr(C)]
+pub(crate) struct ProbeResultFfi<T> {
+    pub(crate) tag: u8,
+    pub(crate) payload: ProbeResultPayload<T>,
+}
+
+#[repr(C)]
+pub(crate) union ProbeResultPayload<T> {
+    pub(crate) ok: ManuallyDrop<T>,
+    pub(crate) err: ManuallyDrop<ProbeErrorFfi>,
+    words: [u64; 4],
+}
+
+const RESULT_TAG_OK: u8 = 0;
+const RESULT_TAG_ERR: u8 = 1;
+
+const _: () = {
+    assert!(std::mem::size_of::<ProbeErrorFfi>() == 32);
+    assert!(std::mem::size_of::<ProbeResultFfi<u64>>() == 40);
+    assert!(std::mem::size_of::<ProbeResultFfi<TyrusArray>>() == 40);
+    assert!(std::mem::offset_of!(ProbeResultFfi<u64>, payload) == 8);
+};
 
 fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
     match code {
@@ -23,6 +54,10 @@ fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
             "ICMP probes are unavailable on this platform",
         ),
         "ERR_NET_PROBE" => ("ERR_NET_PROBE", "the network probe failed"),
+        "ERR_NET_ALLOCATION_FAILED" => (
+            "ERR_NET_ALLOCATION_FAILED",
+            "network memory allocation failed",
+        ),
         _ => ("ERR_NET", "the network operation failed"),
     }
 }
@@ -240,31 +275,140 @@ fn traceroute_ipv4(_address: Ipv4Addr, _timeout: Duration) -> Result<Vec<String>
     Err("ERR_NET_UNSUPPORTED")
 }
 
-unsafe fn fulfill_string_array(promise: *mut TyrusPromise, values: Vec<String>) {
+fn error_value(code: &'static str) -> ProbeErrorFfi {
+    let (code, message) = rejection_text(code);
+    ProbeErrorFfi {
+        code: TyrusString::literal(code),
+        message: TyrusString::literal(message),
+    }
+}
+
+unsafe fn release_string_array(array: &mut TyrusArray) {
     unsafe {
-        let mut strings = Vec::<TyrusString>::with_capacity(values.len());
-        for value in values {
-            let string = alloc_string(&value);
-            if string.is_null() {
-                for previous in strings {
-                    previous.release();
-                }
-                reject(promise, "ERR_NET_PROBE");
-                return;
-            }
-            strings.push(string);
+        if array.data.is_null() {
+            return;
         }
-        let array = Box::new(TyrusArray {
-            data: strings.as_mut_ptr().cast(),
-            length: strings.len(),
-            capacity: strings.capacity(),
-        });
-        std::mem::forget(strings);
-        crate::tyrus_promise_fulfill_owned(
-            promise,
-            Box::into_raw(array).cast(),
-            Some(crate::async_payload::tyrus_drop_async_string_array),
-        );
+        let strings =
+            std::slice::from_raw_parts_mut(array.data.cast::<TyrusString>(), array.length);
+        for string in strings {
+            std::mem::replace(string, TyrusString::null()).release();
+        }
+        libc::free(array.data.cast());
+        array.data = std::ptr::null_mut();
+        array.length = 0;
+        array.capacity = 0;
+    }
+}
+
+unsafe fn string_array(values: Vec<String>) -> Option<TyrusArray> {
+    unsafe {
+        let capacity = values.len().max(1);
+        let bytes = capacity.checked_mul(std::mem::size_of::<TyrusString>())?;
+        let data = libc::malloc(bytes).cast::<TyrusString>();
+        if data.is_null() {
+            return None;
+        }
+        for (index, value) in values.iter().enumerate() {
+            let string = alloc_string(value);
+            if string.is_null() {
+                let mut array = TyrusArray {
+                    data: data.cast(),
+                    length: index,
+                    capacity,
+                };
+                release_string_array(&mut array);
+                return None;
+            }
+            std::ptr::write(data.add(index), string);
+        }
+        Some(TyrusArray {
+            data: data.cast(),
+            length: values.len(),
+            capacity,
+        })
+    }
+}
+
+unsafe fn fulfill_u64_result(promise: *mut TyrusPromise, outcome: Result<u64, &'static str>) {
+    unsafe {
+        let value = match outcome {
+            Ok(value) => ProbeResultFfi {
+                tag: RESULT_TAG_OK,
+                payload: ProbeResultPayload {
+                    ok: ManuallyDrop::new(value),
+                },
+            },
+            Err(code) => ProbeResultFfi {
+                tag: RESULT_TAG_ERR,
+                payload: ProbeResultPayload {
+                    err: ManuallyDrop::new(error_value(code)),
+                },
+            },
+        };
+        let result =
+            libc::malloc(std::mem::size_of::<ProbeResultFfi<u64>>()).cast::<ProbeResultFfi<u64>>();
+        if result.is_null() {
+            reject(promise, "ERR_NET_ALLOCATION_FAILED");
+            return;
+        }
+        std::ptr::write(result, value);
+        crate::tyrus_promise_fulfill_owned(promise, result.cast(), Some(drop_u64_result));
+    }
+}
+
+unsafe fn fulfill_string_array_result(
+    promise: *mut TyrusPromise,
+    outcome: Result<Vec<String>, &'static str>,
+) {
+    unsafe {
+        let mut value = match outcome
+            .and_then(|values| string_array(values).ok_or("ERR_NET_ALLOCATION_FAILED"))
+        {
+            Ok(array) => ProbeResultFfi {
+                tag: RESULT_TAG_OK,
+                payload: ProbeResultPayload {
+                    ok: ManuallyDrop::new(array),
+                },
+            },
+            Err(code) => ProbeResultFfi {
+                tag: RESULT_TAG_ERR,
+                payload: ProbeResultPayload {
+                    err: ManuallyDrop::new(error_value(code)),
+                },
+            },
+        };
+        let result = libc::malloc(std::mem::size_of::<ProbeResultFfi<TyrusArray>>())
+            .cast::<ProbeResultFfi<TyrusArray>>();
+        if result.is_null() {
+            if value.tag == RESULT_TAG_OK {
+                release_string_array(&mut *value.payload.ok);
+            }
+            reject(promise, "ERR_NET_ALLOCATION_FAILED");
+            return;
+        }
+        std::ptr::write(result, value);
+        crate::tyrus_promise_fulfill_owned(promise, result.cast(), Some(drop_string_array_result));
+    }
+}
+
+unsafe extern "C" fn drop_u64_result(value: *mut c_void) {
+    unsafe {
+        if !value.is_null() {
+            libc::free(value);
+        }
+    }
+}
+
+unsafe extern "C" fn drop_string_array_result(value: *mut c_void) {
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        let result = value.cast::<ProbeResultFfi<TyrusArray>>();
+        if (*result).tag == RESULT_TAG_OK {
+            release_string_array(&mut *(*result).payload.ok);
+        }
+        libc::free(value);
     }
 }
 
@@ -287,7 +431,7 @@ pub unsafe extern "C" fn tyrus_net_ping(
         let address = match input(address) {
             Ok(address) => address,
             Err(code) => {
-                reject(promise, code);
+                fulfill_u64_result(promise, Err(code));
                 return promise;
             }
         };
@@ -300,18 +444,11 @@ pub unsafe extern "C" fn tyrus_net_ping(
             })
             .await;
             let promise = promise_address as *mut TyrusPromise;
-            match result {
-                Ok(Ok(rtt)) => {
-                    let value = Box::into_raw(Box::new(rtt));
-                    crate::tyrus_promise_fulfill_owned(
-                        promise,
-                        value.cast(),
-                        Some(crate::async_payload::tyrus_drop_async_box),
-                    );
-                }
-                Ok(Err(code)) => reject(promise, code),
-                Err(_) => reject(promise, "ERR_NET_PROBE"),
-            }
+            let outcome = match result {
+                Ok(outcome) => outcome,
+                Err(_) => Err("ERR_NET_PROBE"),
+            };
+            fulfill_u64_result(promise, outcome);
             crate::tyrus_promise_free(promise);
         });
         promise
@@ -328,7 +465,7 @@ pub unsafe extern "C" fn tyrus_net_traceroute(
         let address = match input(address) {
             Ok(address) => address,
             Err(code) => {
-                reject(promise, code);
+                fulfill_string_array_result(promise, Err(code));
                 return promise;
             }
         };
@@ -341,11 +478,11 @@ pub unsafe extern "C" fn tyrus_net_traceroute(
             })
             .await;
             let promise = promise_address as *mut TyrusPromise;
-            match result {
-                Ok(Ok(hops)) => fulfill_string_array(promise, hops),
-                Ok(Err(code)) => reject(promise, code),
-                Err(_) => reject(promise, "ERR_NET_PROBE"),
-            }
+            let outcome = match result {
+                Ok(outcome) => outcome,
+                Err(_) => Err("ERR_NET_PROBE"),
+            };
+            fulfill_string_array_result(promise, outcome);
             crate::tyrus_promise_free(promise);
         });
         promise
@@ -376,15 +513,20 @@ pub extern "C" fn tyrus_net_supports_icmp() -> bool {
 mod tests {
     use super::*;
 
-    fn promise_error_code(promise: *mut TyrusPromise) -> String {
-        let code = unsafe { crate::tyrus_promise_error_code(promise) };
-        let value = unsafe { code.as_str().to_owned() };
-        unsafe { code.release() };
-        value
+    unsafe fn assert_error<T>(promise: *mut TyrusPromise, expected: &str) {
+        unsafe {
+            assert_eq!(
+                crate::tyrus_promise_state(promise),
+                crate::TYRUS_PROMISE_FULFILLED
+            );
+            let result = crate::tyrus_promise_await(promise).cast::<ProbeResultFfi<T>>();
+            assert_eq!((*result).tag, RESULT_TAG_ERR);
+            assert_eq!((*(*result).payload.err).code.as_str(), expected);
+        }
     }
 
     #[test]
-    fn every_code_this_file_rejects_with_has_its_own_message() {
+    fn every_probe_error_code_has_its_own_message() {
         let source = include_str!("net_probe.rs");
         let mut unmapped = Vec::new();
         for (index, _) in source.match_indices("\"ERR_NET_") {
@@ -415,15 +557,16 @@ mod tests {
     }
 
     #[test]
-    fn probe_input_is_validated_before_the_background_operation() {
+    fn probe_failures_are_fulfilled_as_net_error_results() {
         let address = TyrusString::literal("invalid host\n");
         let ping = unsafe { tyrus_net_ping(address.borrow(), std::ptr::null()) };
         let trace = unsafe { tyrus_net_traceroute(address.borrow(), std::ptr::null()) };
-        for promise in [ping, trace] {
-            unsafe { crate::wait_until_settled(promise) };
-            assert_eq!(promise_error_code(promise), "ERR_NET_RESOLVE");
-            unsafe { crate::tyrus_promise_free(promise) };
-        }
+        unsafe { crate::wait_until_settled(ping) };
+        unsafe { assert_error::<u64>(ping, "ERR_NET_RESOLVE") };
+        unsafe { crate::tyrus_promise_free(ping) };
+        unsafe { crate::wait_until_settled(trace) };
+        unsafe { assert_error::<TyrusArray>(trace, "ERR_NET_RESOLVE") };
+        unsafe { crate::tyrus_promise_free(trace) };
     }
 
     #[cfg(target_os = "linux")]
@@ -457,7 +600,9 @@ mod tests {
             unsafe { crate::tyrus_promise_state(promise) },
             crate::TYRUS_PROMISE_FULFILLED
         );
-        let _rtt = unsafe { crate::tyrus_promise_await(promise).cast::<u64>().read() };
+        let result = unsafe { crate::tyrus_promise_await(promise).cast::<ProbeResultFfi<u64>>() };
+        assert_eq!(unsafe { (*result).tag }, RESULT_TAG_OK);
+        let _rtt = unsafe { *(*result).payload.ok };
         unsafe { crate::tyrus_promise_free(promise) };
     }
 
@@ -475,7 +620,10 @@ mod tests {
             unsafe { crate::tyrus_promise_state(promise) },
             crate::TYRUS_PROMISE_FULFILLED
         );
-        let array = unsafe { &*crate::tyrus_promise_await(promise).cast::<TyrusArray>() };
+        let result =
+            unsafe { crate::tyrus_promise_await(promise).cast::<ProbeResultFfi<TyrusArray>>() };
+        assert_eq!(unsafe { (*result).tag }, RESULT_TAG_OK);
+        let array = unsafe { &*(*result).payload.ok };
         assert!(!array.data.is_null());
         assert_ne!(array.length, 0);
         unsafe { crate::tyrus_promise_free(promise) };

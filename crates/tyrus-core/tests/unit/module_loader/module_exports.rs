@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn os_recoverable_operations_return_result_instead_of_throws() {
+    for name in ["openUrl", "trash", "preventSleep", "allowSleep"] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:os", name)
+            .expect("OS operation is exported");
+        assert!(info.throws.is_empty(), "`{name}` must not declare throws");
+        assert!(
+            matches!(info.ty, Type::Function { ret, .. } if matches!(ret.as_ref(), Type::Result { success, error } if **success == Type::Void && **error == Type::Named("OsError".to_string()))),
+            "`{name}` must return Result<void, OsError>"
+        );
+    }
+}
+
+#[test]
 fn encoding_base_namespaces_are_exported() {
     for namespace in ["base64", "base64Url", "base32"] {
         let (_, fields, _) = native_export_info("tyrus:encoding", namespace).unwrap();

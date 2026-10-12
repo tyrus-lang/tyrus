@@ -5,10 +5,9 @@ description: Compares two files or directories.
 
 # diff
 
-Compares two files or directories and returns a `DiffResult` describing the
-differences.
+Compares two files or directories and returns a `DiffResult` describing the differences.
 
-<SignatureBlock>diff(path1: string, path2: string): DiffResult throws FsError</SignatureBlock>
+<SignatureBlock>diff(path1: string, path2: string): Result&lt;DiffResult, FsError&gt;</SignatureBlock>
 
 ## DiffResult fields
 

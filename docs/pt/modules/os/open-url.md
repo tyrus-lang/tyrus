@@ -7,12 +7,12 @@ description: Abra uma URL com o manipulador padrão da plataforma através do m�
 
 `openUrl` abre `url` com o manipulador padrão da plataforma (navegador, cliente de e-mail etc.), o mesmo efeito de clicar duas vezes num link.
 
-<SignatureBlock>openUrl(url: string): void throws OsError</SignatureBlock>
+<SignatureBlock>openUrl(url: string): Result<void, OsError></SignatureBlock>
 
 
 
 <!-- @include: ../../../.fragments/modules/os/usage-open-url.md -->
-Lança `OsError` (`code: "ERR_OS_NO_HANDLER"`) se nenhum aplicativo está registrado para abrir `url`.
+Retorna `Err(OsError)` (`code: "ERR_OS_NO_HANDLER"`) se nenhum aplicativo está registrado para abrir `url`.
 
 ### Campos de OsError
 

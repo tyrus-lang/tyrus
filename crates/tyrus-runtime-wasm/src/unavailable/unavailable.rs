@@ -11,6 +11,60 @@ use crate::panic::tyrus_panic;
 use crate::sandbox::{FS_ERROR, OS_ERROR, unavailable};
 use crate::stubs::BoxedPayload;
 use std::ffi::{c_char, c_void};
+use std::mem::ManuallyDrop;
+
+#[repr(C)]
+struct OsErrorResult {
+    code: TyrusString,
+    message: TyrusString,
+}
+
+#[repr(C)]
+union OsVoidResultPayload {
+    error: ManuallyDrop<OsErrorResult>,
+    words: [u64; 4],
+}
+
+#[repr(C)]
+struct OsVoidResult {
+    tag: u8,
+    payload: OsVoidResultPayload,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<OsErrorResult>() == 32);
+    assert!(std::mem::size_of::<OsVoidResult>() == 40);
+    assert!(std::mem::offset_of!(OsVoidResult, payload) == 8);
+};
+
+unsafe fn finish_os_void_result(out: *mut u8) {
+    if out.is_null() {
+        return;
+    }
+    let mut error = OsErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { tyrus_os_take_error(&mut error) };
+    let value = OsVoidResult {
+        tag: 1,
+        payload: OsVoidResultPayload {
+            error: ManuallyDrop::new(OsErrorResult {
+                code: if error.code.is_null() {
+                    TyrusString::literal("ERR_OS_UNAVAILABLE")
+                } else {
+                    error.code
+                },
+                message: if error.message.is_null() {
+                    TyrusString::literal("operation is unavailable in this runtime")
+                } else {
+                    error.message
+                },
+            }),
+        },
+    };
+    unsafe { std::ptr::write(out.cast(), value) };
+}
 
 unsafe fn stream_unavailable() -> ! {
     unsafe {
@@ -853,6 +907,12 @@ pub extern "C" fn tyrus_os_allow_sleep() -> bool {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_allow_sleep_result(out: *mut u8) {
+    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "allowSleep");
+    unsafe { finish_os_void_result(out) };
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_arch() -> i32 {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "arch");
     0
@@ -944,6 +1004,12 @@ pub unsafe extern "C" fn tyrus_os_open_url(_url: TyrusString) -> bool {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_open_url_result(_url: TyrusString, out: *mut u8) {
+    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "openUrl");
+    unsafe { finish_os_void_result(out) };
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_platform() -> i32 {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "platform");
     0
@@ -953,6 +1019,12 @@ pub extern "C" fn tyrus_os_platform() -> i32 {
 pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "preventSleep");
     false
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_prevent_sleep_result(out: *mut u8) {
+    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "preventSleep");
+    unsafe { finish_os_void_result(out) };
 }
 
 #[unsafe(no_mangle)]
@@ -994,6 +1066,12 @@ pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
 pub unsafe extern "C" fn tyrus_os_trash(_path: TyrusString) -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "trash");
     false
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_trash_result(_path: TyrusString, out: *mut u8) {
+    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "trash");
+    unsafe { finish_os_void_result(out) };
 }
 
 #[unsafe(no_mangle)]

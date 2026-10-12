@@ -5,7 +5,7 @@ description: Escribe chunks binarios limitados progresivamente en un archivo.
 
 # writeFileStream
 
-`writeFileStream` crea o trunca un archivo y devuelve un `WritableStream<u8[]>` limitado. El backpressure impide que los productores mantengan toda la salida en memoria.
+`writeFileStream` crea o trunca un archivo y devuelve un `Result<WritableStream<u8[]>, FsError>` limitado. El backpressure impide que los productores mantengan toda la salida en memoria.
 
 ## Firma
 
@@ -17,4 +17,4 @@ La cola contiene como máximo 256 KiB. `await stream.close()` y `await source.pi
 
 <!-- @include: ../../../.fragments/modules/fs/write-file-stream/basic-usage.md -->
 
-Los fallos al abrir lanzan `FsError`. Los fallos de escritura o flush rechazan las operaciones del stream con `StreamError`.
+Los fallos al abrir devuelven `Err(FsError)`. Los fallos de escritura o flush rechazan las operaciones del stream con `StreamError`.

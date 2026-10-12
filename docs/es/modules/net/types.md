@@ -59,12 +59,12 @@ description: Tipos de handle, paquete, dirección y error exportados por tyrus:n
 
 ## Métodos de UdpSocket
 
-`UdpSocket` es devuelto por [`udpBind()`](./udp-bind.md). Ciérralo después de su operación final; las llamadas posteriores rechazan con `ERR_NET_CLOSED`.
+`UdpSocket` es devuelto por [`udpBind()`](./udp-bind.md). Ciérralo después de su operación final; las llamadas posteriores devuelven `Err(NetError)` con `ERR_NET_CLOSED`.
 
 | Método | Firma | Descripción |
 |--------|-------|-------------|
-| `sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise<u64>` | Envía un datagrama y devuelve la cantidad de bytes enviados. |
-| `receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise<UdpPacket>` | Recibe un datagrama y su dirección de origen. |
+| `sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise<Result<u64, NetError>>` | Envía un datagrama y devuelve la cantidad de bytes enviados. |
+| `receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise<Result<UdpPacket, NetError>>` | Recibe un datagrama y su dirección de origen. |
 | `setBroadcast` | `(enabled: boolean) => Promise<void>` | Habilita o deshabilita la transmisión broadcast. |
 | `setTtl` | `(ttl: u32) => Promise<void>` | Establece el TTL IP; los valores válidos son de `1` a `255`. |
 | `localAddress` | `() => string` | Devuelve la dirección local vinculada. |
@@ -78,12 +78,12 @@ description: Tipos de handle, paquete, dirección y error exportados por tyrus:n
 
 | Método | Firma | Descripción |
 |--------|-------|-------------|
-| `read` | `(maxBytes: u32, timeoutMs?: u64) => Promise<u8[]>` | Lee hasta `maxBytes`; EOF es un array vacío. |
-| `write` | `(data: u8[], timeoutMs?: u64) => Promise<u64>` | Escribe bytes y devuelve la cantidad escrita. |
-| `shutdown` | `() => Promise<void>` | Cierra el lado de escritura manteniendo el lado de lectura. |
+| `read` | `(maxBytes: u32, timeoutMs?: u64) => Promise<Result<u8[], NetError>>` | Lee hasta `maxBytes`; EOF es un array vacío. |
+| `write` | `(data: u8[], timeoutMs?: u64) => Promise<Result<u64, NetError>>` | Escribe bytes y devuelve la cantidad escrita. |
+| `shutdown` | `() => Promise<Result<void, NetError>>` | Cierra el lado de escritura manteniendo el lado de lectura. |
 | `localAddress` | `() => string` | Devuelve la dirección local del socket. |
 | `peerAddress` | `() => string` | Devuelve la dirección remota del socket. |
-| `stream` | `() => Promise<DuplexStream<u8[], u8[]>>` | Entrega la conexión a un duplex de bytes acotado; cerrar su lado de escritura cierra solo la dirección de escritura. Después, `read`, `write` y `shutdown` rechazan con `ERR_NET_STREAMED`. |
+| `stream` | `() => Promise<Result<DuplexStream<u8[], u8[]>, NetError>>` | Entrega la conexión a un duplex de bytes acotado; cerrar su lado de escritura cierra solo la dirección de escritura. Después, `read`, `write` y `shutdown` devuelven `Err(NetError)` con `ERR_NET_STREAMED`. |
 | `close` | `() => void` | Cierra el stream e interrumpe I/O pendiente. |
 
 <!-- @include: ../../../.fragments/modules/net/types/tcpstream-methods.md -->
@@ -94,7 +94,7 @@ description: Tipos de handle, paquete, dirección y error exportados por tyrus:n
 
 | Método | Firma | Descripción |
 |--------|-------|-------------|
-| `accept` | `(timeoutMs?: u64) => Promise<TcpStream>` | Acepta la siguiente conexión. |
+| `accept` | `(timeoutMs?: u64) => Promise<Result<TcpStream, NetError>>` | Acepta la siguiente conexión. |
 | `localAddress` | `() => string` | Devuelve la dirección local en escucha. |
 | `close` | `() => void` | Cierra el listener e interrumpe accepts pendientes. |
 

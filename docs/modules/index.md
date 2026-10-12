@@ -22,7 +22,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:http`](./http/) | HTTP server, route, response, status, and API-oriented helpers. |
 | [`tyrus:math`](./math/) | Mathematical constants and functions. |
 | [`tyrus:memory`](./memory/) | Explicit ownership, secure erasure, and compile-time layout queries. |
-| [`tyrus:net`](./net/) | Address parsing, name resolution, asynchronous TCP and UDP networking, and capability-gated probes. |
+| [`tyrus:net`](./net/) | Address parsing, `Result`-based name resolution, asynchronous TCP and UDP networking, and capability-gated probes. |
 | [`tyrus:os`](./os/) | Cross-platform operating system identification: platform, architecture, hostname, locale. |
 | [`tyrus:process`](./process/) | Shell-free subprocesses with bounded standard byte streams. |
 | [`tyrus:simd`](./simd/) | Vectorized addition of equal-length `f32[]` and `f64[]` arrays with recoverable `Result` errors. |

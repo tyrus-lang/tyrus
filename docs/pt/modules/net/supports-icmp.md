@@ -19,4 +19,4 @@ No Linux, o resultado verifica as duas capacidades de sondagem. Em plataformas n
 <!-- @include: ../../../.fragments/modules/net/supports-icmp/error-handling.md -->
 :::
 
-A verificação de capacidade não lança erros. As sondagens rejeitam com `ERR_NET_UNSUPPORTED` quando ela retorna `false`.
+A verificação de capacidade não lança erros. `ping` e `traceroute` cumprem com `Err(NetError)` usando `ERR_NET_UNSUPPORTED` quando ela retorna `false`.

@@ -7,7 +7,9 @@ description: Recursively removes a directory and all its contents.
 
 Recursively removes a directory and all of its contents. This is equivalent to `rm(path, { recursive: true })` but does not accept options.
 
-<SignatureBlock>removeAll(path: string): void throws FsError</SignatureBlock>
+<SignatureBlock>removeAll(path: string): Result<void, FsError></SignatureBlock>
+
+A operação retorna `Err(FsError)` quando falha; inspecione com `match` ou propague com `?`.
 
 ## Example
 

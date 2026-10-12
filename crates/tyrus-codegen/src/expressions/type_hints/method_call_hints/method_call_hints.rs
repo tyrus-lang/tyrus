@@ -711,16 +711,52 @@ impl Codegen<'_> {
                     };
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "TcpStream")
-                    && method == "stream"
                 {
-                    return Some(Type::Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Type::Apply {
+                    let result = match method.as_str() {
+                        "read" => Some(Type::Array(Box::new(Type::U8))),
+                        "write" => Some(Type::U64),
+                        "shutdown" => Some(Type::Void),
+                        "stream" => Some(Type::Apply {
                             name: "DuplexStream".to_string(),
                             args: vec![
                                 Type::Array(Box::new(Type::U8)),
                                 Type::Array(Box::new(Type::U8)),
                             ],
+                        }),
+                        _ => None,
+                    }?;
+                    return Some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Result {
+                            success: Box::new(result),
+                            error: Box::new(Type::Named("NetError".to_string())),
+                        }],
+                    });
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "TcpListener")
+                    && method == "accept"
+                {
+                    return Some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Result {
+                            success: Box::new(Type::Named("TcpStream".to_string())),
+                            error: Box::new(Type::Named("NetError".to_string())),
+                        }],
+                    });
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "UdpSocket")
+                {
+                    let result = match method.as_str() {
+                        "sendTo" => Some(Type::U64),
+                        "receiveFrom" => Some(Type::Named("UdpPacket".to_string())),
+                        "setBroadcast" | "setTtl" => Some(Type::Void),
+                        _ => None,
+                    }?;
+                    return Some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Result {
+                            success: Box::new(result),
+                            error: Box::new(Type::Named("NetError".to_string())),
                         }],
                     });
                 }

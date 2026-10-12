@@ -5,11 +5,11 @@ description: Mede uma ida e volta ICMP Echo.
 
 # ping
 
-`ping` envia uma requisição ICMP Echo e retorna o tempo de ida e volta em milissegundos.
+`ping` envia uma requisição ICMP Echo e retorna o tempo de ida e volta em milissegundos dentro de `Ok`; falhas recuperáveis da sondagem retornam como `Err(NetError)`.
 
-A função está disponível quando `supportsIcmp()` retorna true. Ela é implementada no Linux e rejeita de forma recuperável quando a plataforma ou sandbox não oferece a capacidade necessária.
+A função está disponível quando `supportsIcmp()` retorna true. Ela é implementada no Linux e retorna `Err(NetError)` quando a plataforma ou sandbox não oferece a capacidade necessária.
 
-<SignatureBlock>ping(address: string, timeoutMs?: u64): Promise&lt;u64&gt; throws NetError</SignatureBlock>
+<SignatureBlock>ping(address: string, timeoutMs?: u64): Promise&lt;Result&lt;u64, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/ping/ping.md -->
 

@@ -5,11 +5,11 @@ description: Bind an asynchronous TCP listener.
 
 # tcpListen
 
-`tcpListen` binds a TCP endpoint and returns a `TcpListener` handle.
+`tcpListen` binds a TCP endpoint and returns a `TcpListener` handle inside `Ok`; recoverable bind failures return `Err(NetError)`.
 
 Use `accept` to receive connections. The optional timeout applies to the bind operation and is expressed in milliseconds.
 
-<SignatureBlock>tcpListen(address: string, timeoutMs?: u64): Promise&lt;TcpListener&gt; throws NetError</SignatureBlock>
+<SignatureBlock>tcpListen(address: string, timeoutMs?: u64): Promise&lt;Result&lt;TcpListener, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/tcp-listen/tcplisten.md -->
 
@@ -19,4 +19,4 @@ Use `accept` to receive connections. The optional timeout applies to the bind op
 <!-- @include: ../../.fragments/modules/net/tcp-listen/error-handling.md -->
 :::
 
-Binding failures reject with `ERR_NET_INVALID_ADDRESS`, `ERR_NET_PERMISSION`, or another dedicated `ERR_NET_*` code.
+Binding failures fulfill with `Err(NetError)` using `ERR_NET_INVALID_ADDRESS`, `ERR_NET_PERMISSION`, or another dedicated `ERR_NET_*` code.

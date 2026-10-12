@@ -58,6 +58,7 @@ pub fn time_zone_enum() -> ResolvedEnum {
 #[cfg(test)]
 mod tests {
     use super::{temporal_builtins, time_zone_enum, time_zone_names};
+    use crate::ast::Type;
 
     #[test]
     fn exposes_the_full_checked_in_timezone_catalog() {
@@ -158,6 +159,17 @@ mod tests {
         assert!(builtins.contains_key("plainYearMonthAdd"));
         assert!(builtins.contains_key("plainMonthDayFrom"));
         assert!(builtins.contains_key("plainMonthDayToPlainDate"));
-        assert_eq!(builtins["timeZone"].throws.len(), 1);
+        let Type::Function { ret, .. } = &builtins["timeZone"].ty else {
+            panic!("timeZone must export a function");
+        };
+        assert!(matches!(ret.as_ref(), Type::Result { .. }));
+        assert!(builtins["timeZone"].throws.is_empty());
+        for name in ["instantFrom", "instantFromEpochMilliseconds"] {
+            let Type::Function { ret, .. } = &builtins[name].ty else {
+                panic!("{name} must export a function");
+            };
+            assert!(matches!(ret.as_ref(), Type::Result { .. }));
+            assert!(builtins[name].throws.is_empty());
+        }
     }
 }

@@ -2,9 +2,40 @@ use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
+use std::ffi::c_void;
 use std::ffi::{CStr, c_char};
+use std::mem::ManuallyDrop;
 use std::net::{IpAddr, ToSocketAddrs};
 use tyrus_string::TyrusString;
+
+#[repr(C)]
+struct NetErrorFfi {
+    code: TyrusString,
+    message: TyrusString,
+}
+
+#[repr(C)]
+struct NetResultFfi<T> {
+    tag: u8,
+    payload: NetResultPayload<T>,
+}
+
+#[repr(C)]
+union NetResultPayload<T> {
+    ok: ManuallyDrop<T>,
+    err: ManuallyDrop<NetErrorFfi>,
+    words: [u64; 4],
+}
+
+const RESULT_TAG_OK: u8 = 0;
+const RESULT_TAG_ERR: u8 = 1;
+
+const _: () = {
+    assert!(std::mem::size_of::<NetErrorFfi>() == 32);
+    assert!(std::mem::size_of::<NetResultFfi<TyrusArray>>() == 40);
+    assert!(std::mem::size_of::<NetResultFfi<TyrusString>>() == 40);
+    assert!(std::mem::offset_of!(NetResultFfi<TyrusArray>, payload) == 8);
+};
 
 unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration> {
     unsafe {
@@ -28,17 +59,6 @@ fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
         ),
         _ => ("ERR_NET", "the network operation failed"),
     }
-}
-
-fn promise_rejection(promise: *mut TyrusPromise, code: &'static str) {
-    let (code, message) = rejection_text(code);
-    unsafe {
-        crate::tyrus_promise_reject_pending_structured(
-            promise,
-            TyrusString::literal(code),
-            TyrusString::literal(message),
-        )
-    };
 }
 
 fn resolve_host(host: &str) -> Result<Vec<String>, &'static str> {
@@ -134,31 +154,166 @@ fn reverse_ip(_address: &str) -> Result<String, &'static str> {
     Err("ERR_NET_UNSUPPORTED")
 }
 
-unsafe fn fulfill_string_array(promise: *mut TyrusPromise, values: Vec<String>) {
+unsafe fn release_array(array: &mut TyrusArray) {
     unsafe {
-        let mut strings = Vec::<TyrusString>::with_capacity(values.len());
-        for value in values {
+        if array.data.is_null() {
+            return;
+        }
+        let strings =
+            std::slice::from_raw_parts_mut(array.data.cast::<TyrusString>(), array.length);
+        for string in strings {
+            std::mem::replace(string, TyrusString::null()).release();
+        }
+        libc::free(array.data.cast());
+        array.data = std::ptr::null_mut();
+        array.length = 0;
+        array.capacity = 0;
+    }
+}
+
+unsafe fn array_value(values: Vec<String>) -> Option<TyrusArray> {
+    unsafe {
+        let capacity = values.len().max(1);
+        let Some(bytes) = capacity.checked_mul(std::mem::size_of::<TyrusString>()) else {
+            return None;
+        };
+        let data = libc::malloc(bytes).cast::<TyrusString>();
+        if data.is_null() {
+            return None;
+        }
+        for (index, value) in values.iter().enumerate() {
+            let string = alloc_string(value);
+            if string.is_null() {
+                let mut array = TyrusArray {
+                    data: data.cast(),
+                    length: index,
+                    capacity,
+                };
+                release_array(&mut array);
+                return None;
+            }
+            std::ptr::write(data.add(index), string);
+        }
+        Some(TyrusArray {
+            data: data.cast(),
+            length: values.len(),
+            capacity,
+        })
+    }
+}
+
+fn error_value(code: &'static str) -> NetErrorFfi {
+    let (code, message) = rejection_text(code);
+    NetErrorFfi {
+        code: TyrusString::literal(code),
+        message: TyrusString::literal(message),
+    }
+}
+
+unsafe fn fulfill_array_result(
+    promise: *mut TyrusPromise,
+    outcome: Result<Vec<String>, &'static str>,
+) {
+    unsafe {
+        let mut value = match outcome
+            .and_then(|values| array_value(values).ok_or("ERR_NET_ALLOCATION_FAILED"))
+        {
+            Ok(array) => NetResultFfi {
+                tag: RESULT_TAG_OK,
+                payload: NetResultPayload {
+                    ok: ManuallyDrop::new(array),
+                },
+            },
+            Err(code) => NetResultFfi {
+                tag: RESULT_TAG_ERR,
+                payload: NetResultPayload {
+                    err: ManuallyDrop::new(error_value(code)),
+                },
+            },
+        };
+        let result = libc::malloc(std::mem::size_of::<NetResultFfi<TyrusArray>>())
+            .cast::<NetResultFfi<TyrusArray>>();
+        if result.is_null() {
+            if value.tag == RESULT_TAG_OK {
+                release_array(&mut *value.payload.ok);
+            }
+            crate::tyrus_promise_reject_pending_structured(
+                promise,
+                TyrusString::literal("ERR_NET_ALLOCATION_FAILED"),
+                TyrusString::literal("network memory allocation failed"),
+            );
+            return;
+        }
+        std::ptr::write(result, value);
+        crate::tyrus_promise_fulfill_owned(promise, result.cast(), Some(drop_array_result));
+    }
+}
+
+unsafe fn fulfill_string_result(promise: *mut TyrusPromise, outcome: Result<String, &'static str>) {
+    unsafe {
+        let outcome = outcome.and_then(|value| {
             let string = alloc_string(&value);
             if string.is_null() {
-                for previous in strings {
-                    previous.release();
-                }
-                promise_rejection(promise, "ERR_NET_ALLOCATION_FAILED");
-                return;
+                Err("ERR_NET_ALLOCATION_FAILED")
+            } else {
+                Ok(string)
             }
-            strings.push(string);
-        }
-        let array = Box::new(TyrusArray {
-            data: strings.as_mut_ptr().cast(),
-            length: strings.len(),
-            capacity: strings.capacity(),
         });
-        std::mem::forget(strings);
-        crate::tyrus_promise_fulfill_owned(
-            promise,
-            Box::into_raw(array).cast(),
-            Some(crate::async_payload::tyrus_drop_async_string_array),
-        );
+        let mut value = match outcome {
+            Ok(string) => NetResultFfi {
+                tag: RESULT_TAG_OK,
+                payload: NetResultPayload {
+                    ok: ManuallyDrop::new(string),
+                },
+            },
+            Err(code) => NetResultFfi {
+                tag: RESULT_TAG_ERR,
+                payload: NetResultPayload {
+                    err: ManuallyDrop::new(error_value(code)),
+                },
+            },
+        };
+        let result = libc::malloc(std::mem::size_of::<NetResultFfi<TyrusString>>())
+            .cast::<NetResultFfi<TyrusString>>();
+        if result.is_null() {
+            if value.tag == RESULT_TAG_OK {
+                std::mem::replace(&mut *value.payload.ok, TyrusString::null()).release();
+            }
+            crate::tyrus_promise_reject_pending_structured(
+                promise,
+                TyrusString::literal("ERR_NET_ALLOCATION_FAILED"),
+                TyrusString::literal("network memory allocation failed"),
+            );
+            return;
+        }
+        std::ptr::write(result, value);
+        crate::tyrus_promise_fulfill_owned(promise, result.cast(), Some(drop_string_result));
+    }
+}
+
+unsafe extern "C" fn drop_array_result(value: *mut c_void) {
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        let result = value.cast::<NetResultFfi<TyrusArray>>();
+        if (*result).tag == RESULT_TAG_OK {
+            release_array(&mut *(*result).payload.ok);
+        }
+        libc::free(value);
+    }
+}
+
+unsafe extern "C" fn drop_string_result(value: *mut c_void) {
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        let result = value.cast::<NetResultFfi<TyrusString>>();
+        if (*result).tag == RESULT_TAG_OK {
+            std::mem::replace(&mut *(*result).payload.ok, TyrusString::null()).release();
+        }
+        libc::free(value);
     }
 }
 
@@ -178,7 +333,7 @@ pub unsafe extern "C" fn tyrus_net_resolve(
             let address = promise as usize;
             executor().spawn(async move {
                 let promise = address as *mut TyrusPromise;
-                promise_rejection(promise, "ERR_NET_INVALID_HOST");
+                fulfill_array_result(promise, Err("ERR_NET_INVALID_HOST"));
                 crate::tyrus_promise_free(promise);
             });
             return promise;
@@ -188,33 +343,26 @@ pub unsafe extern "C" fn tyrus_net_resolve(
         let address = promise as usize;
         executor().spawn(async move {
             let lookup = tokio::task::spawn_blocking(move || resolve_host(&host));
-            let result = if let Some(timeout) = timeout {
+            let outcome = if let Some(timeout) = timeout {
                 match tokio::time::timeout(timeout, lookup).await {
-                    Ok(result) => result,
-                    Err(_) => {
-                        reject_and_free(address, "ERR_NET_TIMEOUT").await;
-                        return;
-                    }
+                    Ok(Ok(Ok(values))) => Ok(values),
+                    Ok(Ok(Err(code))) => Err(code),
+                    Ok(Err(_)) => Err("ERR_NET_RESOLVE"),
+                    Err(_) => Err("ERR_NET_TIMEOUT"),
                 }
             } else {
-                lookup.await
+                match lookup.await {
+                    Ok(Ok(values)) => Ok(values),
+                    Ok(Err(code)) => Err(code),
+                    Err(_) => Err("ERR_NET_RESOLVE"),
+                }
             };
             let promise = address as *mut TyrusPromise;
-            match result {
-                Ok(Ok(values)) => fulfill_string_array(promise, values),
-                Ok(Err(code)) => promise_rejection(promise, code),
-                Err(_) => promise_rejection(promise, "ERR_NET_RESOLVE"),
-            }
+            fulfill_array_result(promise, outcome);
             crate::tyrus_promise_free(promise);
         });
         promise
     }
-}
-
-async fn reject_and_free(address: usize, code: &'static str) {
-    let promise = address as *mut TyrusPromise;
-    promise_rejection(promise, code);
-    unsafe { crate::tyrus_promise_free(promise) };
 }
 
 #[unsafe(no_mangle)]
@@ -233,7 +381,7 @@ pub unsafe extern "C" fn tyrus_net_reverse_lookup(
             let address = promise as usize;
             executor().spawn(async move {
                 let promise = address as *mut TyrusPromise;
-                promise_rejection(promise, "ERR_NET_INVALID_ADDRESS");
+                fulfill_string_result(promise, Err("ERR_NET_INVALID_ADDRESS"));
                 crate::tyrus_promise_free(promise);
             });
             return promise;
@@ -243,31 +391,22 @@ pub unsafe extern "C" fn tyrus_net_reverse_lookup(
         let promise_address = promise as usize;
         executor().spawn(async move {
             let lookup = tokio::task::spawn_blocking(move || reverse_ip(&address));
-            let result = if let Some(timeout) = timeout {
+            let outcome = if let Some(timeout) = timeout {
                 match tokio::time::timeout(timeout, lookup).await {
-                    Ok(result) => result,
-                    Err(_) => {
-                        reject_and_free(promise_address, "ERR_NET_TIMEOUT").await;
-                        return;
-                    }
+                    Ok(Ok(Ok(name))) => Ok(name),
+                    Ok(Ok(Err(code))) => Err(code),
+                    Ok(Err(_)) => Err("ERR_NET_REVERSE_LOOKUP"),
+                    Err(_) => Err("ERR_NET_TIMEOUT"),
                 }
             } else {
-                lookup.await
+                match lookup.await {
+                    Ok(Ok(name)) => Ok(name),
+                    Ok(Err(code)) => Err(code),
+                    Err(_) => Err("ERR_NET_REVERSE_LOOKUP"),
+                }
             };
             let promise = promise_address as *mut TyrusPromise;
-            match result {
-                Ok(Ok(name)) => {
-                    let value = alloc_string(&name);
-                    let slot = Box::into_raw(Box::new(value));
-                    crate::tyrus_promise_fulfill_owned(
-                        promise,
-                        slot.cast(),
-                        Some(crate::async_payload::tyrus_drop_async_string),
-                    );
-                }
-                Ok(Err(code)) => promise_rejection(promise, code),
-                Err(_) => promise_rejection(promise, "ERR_NET_REVERSE_LOOKUP"),
-            }
+            fulfill_string_result(promise, outcome);
             crate::tyrus_promise_free(promise);
         });
         promise
@@ -276,11 +415,12 @@ pub unsafe extern "C" fn tyrus_net_reverse_lookup(
 
 #[cfg(test)]
 mod tests {
-    use super::tyrus_net_resolve;
+    use super::{NetResultFfi, RESULT_TAG_ERR, RESULT_TAG_OK, TyrusArray, tyrus_net_resolve};
     use crate::promise::{tyrus_promise_await, tyrus_promise_free};
+    use tyrus_string::TyrusString;
 
     #[test]
-    fn every_code_this_file_rejects_with_has_its_own_message() {
+    fn every_network_error_code_has_its_own_message() {
         let source = include_str!("net_resolve.rs");
         let mut unmapped = Vec::new();
         for (index, _) in source.match_indices("\"ERR_NET_") {
@@ -310,31 +450,33 @@ mod tests {
         );
     }
 
-    use tyrus_string::TyrusString;
-
     #[test]
-    fn resolves_localhost_without_blocking_the_calling_thread() {
+    fn resolves_localhost_into_a_result_without_blocking_the_calling_thread() {
         let host = TyrusString::literal("localhost");
         let promise = unsafe { tyrus_net_resolve(host.borrow(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(promise) };
-        let payload = unsafe { tyrus_promise_await(promise) };
+        let payload = unsafe { tyrus_promise_await(promise).cast::<NetResultFfi<TyrusArray>>() };
         assert!(!payload.is_null());
+        assert_eq!(unsafe { (*payload).tag }, RESULT_TAG_OK);
         unsafe { tyrus_promise_free(promise) };
     }
 
     #[test]
-    fn rejects_invalid_reverse_lookup_addresses() {
+    fn fulfills_invalid_reverse_lookup_addresses_with_net_error() {
         let address = TyrusString::literal("not-an-ip");
         let promise =
             unsafe { super::tyrus_net_reverse_lookup(address.borrow(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(promise) };
         assert_eq!(
             unsafe { crate::tyrus_promise_state(promise) },
-            crate::TYRUS_PROMISE_REJECTED
+            crate::TYRUS_PROMISE_FULFILLED
         );
-        let message = unsafe { crate::tyrus_promise_error_code(promise) };
-        let message = unsafe { message.as_str() };
-        assert_eq!(message, "ERR_NET_INVALID_ADDRESS");
+        let result = unsafe { tyrus_promise_await(promise).cast::<NetResultFfi<TyrusString>>() };
+        assert_eq!(unsafe { (*result).tag }, RESULT_TAG_ERR);
+        assert_eq!(
+            unsafe { (*(*result).payload.err).code.as_str() },
+            "ERR_NET_INVALID_ADDRESS"
+        );
         unsafe { crate::tyrus_promise_free(promise) };
     }
 }

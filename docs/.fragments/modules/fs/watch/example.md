@@ -1,7 +1,11 @@
 ```tyrus
-import { watch } from "tyrus:fs";
+import { FsError, watch } from "tyrus:fs";
 
-const watcher = watch("./logs");
-// ... file changes happen here ...
-watcher.close();
+match (watch("./logs")) {
+    Ok(watcher) => {
+        print("watching logs"); // watching logs
+        watcher.close();
+    }
+    Err(error) => { printError(error.code); } // ERR_FS_WATCH_FAILED
+}
 ```

@@ -7,7 +7,9 @@ description: Copies a file or directory.
 
 Copies a file or directory from `src` to `dest`. For directories, use `{ recursive: true }`.
 
-<SignatureBlock>cp(src: string, dest: string, options?: CpOptions): void throws FsError</SignatureBlock>
+<SignatureBlock>cp(src: string, dest: string, options?: CpOptions): Result<void, FsError></SignatureBlock>
+
+A operação retorna `Err(FsError)` quando falha; inspecione com `match` ou propague com `?`.
 
 ## Options
 

@@ -7,7 +7,9 @@ description: Moves (renames) a file or directory.
 
 Moves (renames) a file or directory from `src` to `dest`. This is a rename operation on the same filesystem; for cross-device moves, the file is copied and then deleted.
 
-<SignatureBlock>mv(src: string, dest: string): void throws FsError</SignatureBlock>
+<SignatureBlock>mv(src: string, dest: string): Result<void, FsError></SignatureBlock>
+
+La operación devuelve `Err(FsError)` si falla; inspecciónela con `match` o propáguela con `?`.
 
 ## Example
 

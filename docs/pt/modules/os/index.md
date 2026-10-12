@@ -60,8 +60,8 @@ description: Identificação multiplataforma do sistema operacional baseada no r
 | [`terminalSize`](./terminal-size.md) | `() => [u16, u16]?` | As colunas e linhas do terminal. |
 | [`isScreenLocked`](./is-screen-locked.md) | `() => boolean` | Se a proteção de tela/tela de bloqueio está ativa. |
 | [`isSessionLocked`](./is-session-locked.md) | `() => boolean` | Se a sessão do usuário atual está bloqueada. |
-| [`preventSleep`](./prevent-sleep.md) | `() => void throws OsError` | Inibe a suspensão automática do sistema/tela. |
-| [`allowSleep`](./allow-sleep.md) | `() => void throws OsError` | Reverte `preventSleep`. |
+| [`preventSleep`](./prevent-sleep.md) | `() => Result<void, OsError>` | Inibe a suspensão automática do sistema/tela. |
+| [`allowSleep`](./allow-sleep.md) | `() => Result<void, OsError>` | Reverte `preventSleep`. |
 
 `isScreenLocked`/`isSessionLocked` são de melhor esforço e, por enquanto, só Linux, `false` em outras plataformas, ou quando o serviço subjacente não pode ser alcançado.
 

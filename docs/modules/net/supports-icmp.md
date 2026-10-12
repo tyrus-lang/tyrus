@@ -19,4 +19,4 @@ On Linux, the result checks both probe capabilities. On unsupported platforms or
 <!-- @include: ../../.fragments/modules/net/supports-icmp/error-handling.md -->
 :::
 
-The capability check itself does not throw. Probe functions reject with `ERR_NET_UNSUPPORTED` when it returns `false`.
+The capability check itself does not throw. `ping` and `traceroute` fulfill with `Err(NetError)` using `ERR_NET_UNSUPPORTED` when it returns `false`.

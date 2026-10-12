@@ -531,6 +531,13 @@ impl TypeChecker {
             ));
         }
         if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "TcpStream") {
+            let net_promise = |success| Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Result {
+                    success: Box::new(success),
+                    error: Box::new(Type::Named("NetError".to_string())),
+                }],
+            };
             let expected = match method {
                 "read" => Some(vec![Type::U32, Type::Optional(Box::new(Type::U64))]),
                 "write" => Some(vec![
@@ -578,29 +585,17 @@ impl TypeChecker {
                 }
             }
             let result = match method {
-                "read" => Type::Apply {
-                    name: "Promise".to_string(),
-                    args: vec![Type::Array(Box::new(Type::U8))],
-                },
-                "write" => Type::Apply {
-                    name: "Promise".to_string(),
-                    args: vec![Type::U64],
-                },
-                "shutdown" => Type::Apply {
-                    name: "Promise".to_string(),
-                    args: vec![Type::Void],
-                },
+                "read" => net_promise(Type::Array(Box::new(Type::U8))),
+                "write" => net_promise(Type::U64),
+                "shutdown" => net_promise(Type::Void),
                 "localAddress" | "peerAddress" => Type::Str,
-                "stream" => Type::Apply {
-                    name: "Promise".to_string(),
-                    args: vec![Type::Apply {
-                        name: "DuplexStream".to_string(),
-                        args: vec![
-                            Type::Array(Box::new(Type::U8)),
-                            Type::Array(Box::new(Type::U8)),
-                        ],
-                    }],
-                },
+                "stream" => net_promise(Type::Apply {
+                    name: "DuplexStream".to_string(),
+                    args: vec![
+                        Type::Array(Box::new(Type::U8)),
+                        Type::Array(Box::new(Type::U8)),
+                    ],
+                }),
                 _ => Type::Void,
             };
             return Some(optional_value_type(
@@ -609,6 +604,13 @@ impl TypeChecker {
             ));
         }
         if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "TcpListener") {
+            let net_promise = |success| Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Result {
+                    success: Box::new(success),
+                    error: Box::new(Type::Named("NetError".to_string())),
+                }],
+            };
             let expected = match method {
                 "accept" => Some(vec![Type::Optional(Box::new(Type::U64))]),
                 "localAddress" => Some(Vec::<Type>::new()),
@@ -646,10 +648,7 @@ impl TypeChecker {
                 self.check_expr(arg);
             }
             let result = match method {
-                "accept" => Type::Apply {
-                    name: "Promise".to_string(),
-                    args: vec![Type::Named("TcpStream".to_string())],
-                },
+                "accept" => net_promise(Type::Named("TcpStream".to_string())),
                 "localAddress" => Type::Str,
                 _ => Type::Void,
             };
@@ -659,6 +658,13 @@ impl TypeChecker {
             ));
         }
         if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "UdpSocket") {
+            let net_promise = |success| Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Result {
+                    success: Box::new(success),
+                    error: Box::new(Type::Named("NetError".to_string())),
+                }],
+            };
             let expected = match method {
                 "sendTo" => Some(vec![
                     Type::Array(Box::new(Type::U8)),
@@ -706,18 +712,9 @@ impl TypeChecker {
                 }
             }
             let result = match method {
-                "sendTo" => Type::Apply {
-                    name: "Promise".to_string(),
-                    args: vec![Type::U64],
-                },
-                "receiveFrom" => Type::Apply {
-                    name: "Promise".to_string(),
-                    args: vec![Type::Named("UdpPacket".to_string())],
-                },
-                "setBroadcast" | "setTtl" => Type::Apply {
-                    name: "Promise".to_string(),
-                    args: vec![Type::Void],
-                },
+                "sendTo" => net_promise(Type::U64),
+                "receiveFrom" => net_promise(Type::Named("UdpPacket".to_string())),
+                "setBroadcast" | "setTtl" => net_promise(Type::Void),
                 "localAddress" => Type::Str,
                 _ => Type::Void,
             };

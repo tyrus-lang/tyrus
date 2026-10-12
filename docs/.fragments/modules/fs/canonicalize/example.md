@@ -1,6 +1,8 @@
 ```tyrus
-import { canonicalize } from "tyrus:fs";
+import { canonicalize, FsError } from "tyrus:fs";
 
-const abs = canonicalize("./file.txt");
-print(abs); // "/home/user/project/file.txt"
+match (canonicalize("./file.txt")) {
+    Ok(path) => { print(path); } // /home/user/project/file.txt
+    Err(error) => { printError(error.code); } // ERR_FS_CANONICALIZE_FAILED
+}
 ```

@@ -1,7 +1,60 @@
 use super::abi::{ColorFfi, NotifyOptionsFfi, OsErrorTaken, TyrusArray, UserInfo};
 use std::ffi::CString;
 use std::ffi::{CStr, c_char};
+use std::mem::ManuallyDrop;
 use tyrus_string::TyrusString;
+
+#[repr(C)]
+struct OsErrorResult {
+    code: TyrusString,
+    message: TyrusString,
+}
+
+#[repr(C)]
+union OsVoidResultPayload {
+    error: ManuallyDrop<OsErrorResult>,
+    words: [u64; 4],
+}
+
+#[repr(C)]
+struct OsVoidResult {
+    tag: u8,
+    payload: OsVoidResultPayload,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<OsErrorResult>() == 32);
+    assert!(std::mem::size_of::<OsVoidResult>() == 40);
+    assert!(std::mem::offset_of!(OsVoidResult, payload) == 8);
+};
+
+unsafe fn write_os_void_result(out: *mut OsVoidResult) {
+    if out.is_null() {
+        return;
+    }
+    let mut error = OsErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { tyrus_os_take_error(&mut error) };
+    let result = if error.code.is_null() {
+        OsVoidResult {
+            tag: 0,
+            payload: OsVoidResultPayload { words: [0; 4] },
+        }
+    } else {
+        OsVoidResult {
+            tag: 1,
+            payload: OsVoidResultPayload {
+                error: ManuallyDrop::new(OsErrorResult {
+                    code: error.code,
+                    message: error.message,
+                }),
+            },
+        }
+    };
+    unsafe { std::ptr::write(out, result) };
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_platform() -> i32 {
@@ -810,12 +863,48 @@ pub extern "C" fn tyrus_os_allow_sleep() -> bool {
     #[cfg(windows)]
     {
         const ES_CONTINUOUS: u32 = 0x8000_0000;
-        unsafe { SetThreadExecutionState(ES_CONTINUOUS) != 0 }
+        if unsafe { SetThreadExecutionState(ES_CONTINUOUS) } == 0 {
+            os_error!(
+                c"ERR_OS_SLEEP_ALLOW_FAILED",
+                c"SetThreadExecutionState failed",
+                false
+            )
+        } else {
+            true
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         true
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_open_url_result(url: TyrusString, out: *mut u8) {
+    tyrus_os_clear_error();
+    let _ = unsafe { tyrus_os_open_url(url) };
+    unsafe { write_os_void_result(out.cast()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_trash_result(path: TyrusString, out: *mut u8) {
+    tyrus_os_clear_error();
+    let _ = unsafe { tyrus_os_trash(path) };
+    unsafe { write_os_void_result(out.cast()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_prevent_sleep_result(out: *mut u8) {
+    tyrus_os_clear_error();
+    let _ = tyrus_os_prevent_sleep();
+    unsafe { write_os_void_result(out.cast()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_allow_sleep_result(out: *mut u8) {
+    tyrus_os_clear_error();
+    let _ = tyrus_os_allow_sleep();
+    unsafe { write_os_void_result(out.cast()) };
 }
 
 #[repr(C)]
@@ -1038,6 +1127,27 @@ mod tests {
     fn platform_and_arch_return_a_known_ordinal() {
         assert!((0..=3).contains(&tyrus_os_platform()));
         assert!((0..=4).contains(&tyrus_os_arch()));
+    }
+
+    #[test]
+    fn trash_result_contains_the_structured_error_variant() {
+        let mut out = std::mem::MaybeUninit::<OsVoidResult>::uninit();
+        unsafe {
+            tyrus_os_trash_result(
+                TyrusString::literal("/__tyrus_missing_trash_entry__"),
+                out.as_mut_ptr().cast(),
+            )
+        };
+        let result = unsafe { out.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe {
+            &*(&result.payload.error as *const ManuallyDrop<OsErrorResult> as *const OsErrorResult)
+        };
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_OS_TRASH_FAILED");
+        assert_eq!(
+            unsafe { error.message.as_str() },
+            "path does not exist, or the trash service is unavailable"
+        );
     }
 
     fn owned_string(value: TyrusString) -> String {

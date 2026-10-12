@@ -7,14 +7,14 @@ description: Escreve arquivos UTF-8 de forma síncrona pelo módulo nativo tyrus
 
 `writeFileSync` escreve dados em um arquivo. Se o arquivo não existir, é criado; se existir, é sobrescrito.
 
-<SignatureBlock>writeFileSync(path: string, data: string): void throws FsError</SignatureBlock>
+<SignatureBlock>writeFileSync(path: string, data: string): Result<void, FsError></SignatureBlock>
 
 
 
 <!-- @include: ../../../.fragments/modules/fs/write-file-sync/basic-usage.md -->
 ## Tratamento de erros
 
-Se o arquivo não puder ser escrito, `writeFileSync` lança um `FsError` com um campo `code` estável. Trate-o com `try`/`catch`:
+Se o arquivo não puder ser escrito, `writeFileSync` retorna `Err(FsError)` com um campo `code` estável. Inspecione o resultado com `match` ou propague com `?`:
 
 ::: danger error
 <!-- @include: ../../../.fragments/modules/fs/write-file-sync/error-handling.md -->

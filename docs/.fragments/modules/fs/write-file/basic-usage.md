@@ -1,5 +1,8 @@
 ```tyrus
-import { writeFile } from "tyrus:fs";
+import { writeFile, FsError } from "tyrus:fs";
 
-await writeFile("message.txt", "hello from tyrus");
+match (await writeFile("message.txt", "hello from tyrus")) {
+    Ok(_) => { print("write complete"); } // write complete
+    Err(error) => { printError(error.code); } // ERR_FS_WRITE_FAILED
+}
 ```

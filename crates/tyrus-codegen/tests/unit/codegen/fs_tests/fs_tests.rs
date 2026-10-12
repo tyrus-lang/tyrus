@@ -16,9 +16,8 @@ pub(super) fn emits_native_file_operations_for_node_compatible_fs_methods() {
     compile(&program, "fs_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    assert!(ir.contains("@tyrus_fs_read_file_sync"));
-    assert!(ir.contains("@tyrus_fs_write_file_sync"));
-    assert!(ir.contains("@tyrus_fs_take_error"));
+    assert!(ir.contains("@tyrus_fs_read_file_sync_result"));
+    assert!(ir.contains("@tyrus_fs_write_file_sync_result"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -34,7 +33,7 @@ pub(super) fn fs_read_file_sync_resolves_the_path_before_opening_and_frees_it_af
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call { ptr, i64 } @tyrus_fs_read_file_sync("),
+        ir.contains("call void @tyrus_fs_read_file_sync_result("),
         "expected the path to be resolved inside the runtime wrapper:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -111,7 +110,7 @@ pub(super) fn fs_readdir_with_options_passes_options_pointer() {
 }
 
 #[test]
-pub(super) fn fs_mkdir_emits_call_to_tyrus_fs_mkdir() {
+pub(super) fn fs_mkdir_emits_call_to_tyrus_fs_mkdir_result() {
     let source = r#"
         __tyrus_fs_mkdir("./test-dir");
     "#;
@@ -125,18 +124,14 @@ pub(super) fn fs_mkdir_emits_call_to_tyrus_fs_mkdir() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_mkdir("),
-        "expected call to tyrus_fs_mkdir:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_mkdir_result("),
+        "expected call to tyrus_fs_mkdir_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
-pub(super) fn fs_rm_emits_call_to_tyrus_fs_rm() {
+pub(super) fn fs_rm_emits_call_to_tyrus_fs_rm_result() {
     let source = r#"
         __tyrus_fs_rm("./test.txt");
     "#;
@@ -150,12 +145,8 @@ pub(super) fn fs_rm_emits_call_to_tyrus_fs_rm() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_rm("),
-        "expected call to tyrus_fs_rm:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_rm_result("),
+        "expected call to tyrus_fs_rm_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -175,14 +166,14 @@ pub(super) fn fs_rm_with_options_passes_options_pointer() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_rm("),
-        "expected call to tyrus_fs_rm:\n{ir}"
+        ir.contains("call void @tyrus_fs_rm_result("),
+        "expected call to tyrus_fs_rm_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
-pub(super) fn fs_cp_emits_call_to_tyrus_fs_cp() {
+pub(super) fn fs_cp_emits_call_to_tyrus_fs_cp_result() {
     let source = r#"
         __tyrus_fs_cp("./a.txt", "./b.txt");
     "#;
@@ -196,18 +187,14 @@ pub(super) fn fs_cp_emits_call_to_tyrus_fs_cp() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_cp("),
-        "expected call to tyrus_fs_cp:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_cp_result("),
+        "expected call to tyrus_fs_cp_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
-pub(super) fn fs_mv_emits_call_to_tyrus_fs_mv() {
+pub(super) fn fs_mv_emits_call_to_tyrus_fs_mv_result() {
     let source = r#"
         __tyrus_fs_mv("./a.txt", "./b.txt");
     "#;
@@ -221,18 +208,14 @@ pub(super) fn fs_mv_emits_call_to_tyrus_fs_mv() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_mv("),
-        "expected call to tyrus_fs_mv:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_mv_result("),
+        "expected call to tyrus_fs_mv_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
-pub(super) fn fs_remove_all_emits_call_to_tyrus_fs_removeall() {
+pub(super) fn fs_remove_all_emits_call_to_tyrus_fs_remove_all_result() {
     let source = r#"
         __tyrus_fs_removeAll("./test-dir");
     "#;
@@ -246,12 +229,8 @@ pub(super) fn fs_remove_all_emits_call_to_tyrus_fs_removeall() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_remove_all("),
-        "expected call to tyrus_fs_remove_all:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_remove_all_result("),
+        "expected call to tyrus_fs_remove_all_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }

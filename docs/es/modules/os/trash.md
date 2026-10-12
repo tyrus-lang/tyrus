@@ -7,12 +7,12 @@ description: Mueve una ruta a la papelera de la plataforma mediante el módulo n
 
 `trash` mueve `path` a la papelera de la plataforma, recuperable, a diferencia de eliminarlo directamente.
 
-<SignatureBlock>trash(path: string): void throws OsError</SignatureBlock>
+<SignatureBlock>trash(path: string): Result<void, OsError></SignatureBlock>
 
 
 
 <!-- @include: ../../../.fragments/modules/os/usage-trash.md -->
-Lanza `OsError` (`code: "ERR_OS_TRASH_FAILED"`) si `path` no existe o no se puede mover a la papelera.
+Devuelve `Err(OsError)` (`code: "ERR_OS_TRASH_FAILED"`) si `path` no existe o no se puede mover a la papelera.
 
 ### Campos de OsError
 

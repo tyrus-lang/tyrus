@@ -3,6 +3,20 @@ use crate::builtin_interfaces;
 use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
 
+fn net_result(value: Type) -> Type {
+    Type::Result {
+        success: Box::new(value),
+        error: Box::new(Named("NetError".to_string())),
+    }
+}
+
+fn net_promise(value: Type) -> Type {
+    Apply {
+        name: "Promise".to_string(),
+        args: vec![net_result(value)],
+    }
+}
+
 pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
     [
         (
@@ -11,16 +25,13 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_net_udpBind".to_string(),
                 ty: Function {
                     params: vec![Str],
-                    ret: Box::new(Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Named("UdpSocket".to_string())],
-                    }),
+                    ret: Box::new(net_promise(Named("UdpSocket".to_string()))),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Named("NetError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),
@@ -56,16 +67,13 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_net_ping".to_string(),
                 ty: Function {
                     params: vec![Str, Optional(Box::new(U64))],
-                    ret: Box::new(Apply {
-                        name: "Promise".to_string(),
-                        args: vec![U64],
-                    }),
+                    ret: Box::new(net_promise(U64)),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Named("NetError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),
@@ -75,16 +83,13 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_net_traceroute".to_string(),
                 ty: Function {
                     params: vec![Str, Optional(Box::new(U64))],
-                    ret: Box::new(Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Array(Box::new(Str))],
-                    }),
+                    ret: Box::new(net_promise(Array(Box::new(Str)))),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Named("NetError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),
@@ -110,16 +115,13 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_net_tcpListen".to_string(),
                 ty: Function {
                     params: vec![Str, Optional(Box::new(U64))],
-                    ret: Box::new(Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Named("TcpListener".to_string())],
-                    }),
+                    ret: Box::new(net_promise(Named("TcpListener".to_string()))),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Named("NetError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),
@@ -142,16 +144,13 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_net_tcpConnect".to_string(),
                 ty: Function {
                     params: vec![Str, Optional(Box::new(U64))],
-                    ret: Box::new(Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Named("TcpStream".to_string())],
-                    }),
+                    ret: Box::new(net_promise(Named("TcpStream".to_string()))),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Named("NetError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),
@@ -174,16 +173,13 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_net_resolve".to_string(),
                 ty: Function {
                     params: vec![Str, Optional(Box::new(U64))],
-                    ret: Box::new(Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Array(Box::new(Str))],
-                    }),
+                    ret: Box::new(net_promise(Array(Box::new(Str)))),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Named("NetError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),
@@ -193,16 +189,13 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_net_reverseLookup".to_string(),
                 ty: Function {
                     params: vec![Str, Optional(Box::new(U64))],
-                    ret: Box::new(Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Str],
-                    }),
+                    ret: Box::new(net_promise(Str)),
                 },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Named("NetError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),

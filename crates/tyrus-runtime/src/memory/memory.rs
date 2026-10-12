@@ -1,6 +1,7 @@
 use super::*;
 use std::cell::Cell;
 use std::ffi::CStr;
+use std::mem::ManuallyDrop;
 use tyrus_string::{TyrusString, ZeroizeError};
 
 unsafe extern "C" {
@@ -12,6 +13,24 @@ pub struct MemoryErrorTaken {
     pub code: TyrusString,
     pub message: TyrusString,
 }
+
+#[repr(C)]
+union MemoryVoidResultPayload {
+    error: ManuallyDrop<MemoryErrorTaken>,
+    words: [u64; 4],
+}
+
+#[repr(C)]
+pub struct MemoryVoidResult {
+    tag: u8,
+    payload: MemoryVoidResultPayload,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<MemoryErrorTaken>() == 32);
+    assert!(std::mem::size_of::<MemoryVoidResult>() == 40);
+    assert!(std::mem::offset_of!(MemoryVoidResult, payload) == 8);
+};
 
 thread_local! {
     static LAST_MEMORY_ERROR: Cell<Option<(&'static CStr, &'static CStr)>> = const { Cell::new(None) };
@@ -52,14 +71,16 @@ pub unsafe extern "C" fn tyrus_memory_take_error(out: *mut MemoryErrorTaken) {
 pub unsafe extern "C" fn tyrus_memory_zeroize_string(value: TyrusString) -> i32 {
     match unsafe { value.zeroize_and_release() } {
         Ok(()) => 0,
-        Err((ZeroizeError::NotOwned, _preserved)) => {
+        Err((ZeroizeError::NotOwned, preserved)) => {
+            unsafe { preserved.release() };
             set_memory_error(
                 c"ERR_MEMORY_NOT_OWNED",
                 c"zeroize requires an exclusively owned dynamic string",
             );
             -1
         }
-        Err((ZeroizeError::Shared, _preserved)) => {
+        Err((ZeroizeError::Shared, preserved)) => {
+            unsafe { preserved.release() };
             set_memory_error(
                 c"ERR_MEMORY_SHARED_VALUE",
                 c"zeroize cannot erase a string with shared references",
@@ -93,6 +114,60 @@ pub unsafe extern "C" fn tyrus_memory_zeroize_u8_array(array: *mut TyrusArray) -
     array.length = 0;
     array.capacity = 0;
     0
+}
+
+unsafe fn write_memory_void_result(out: *mut MemoryVoidResult, status: i32) {
+    if out.is_null() {
+        return;
+    }
+    if status == 0 {
+        unsafe {
+            std::ptr::write(
+                out,
+                MemoryVoidResult {
+                    tag: 0,
+                    payload: MemoryVoidResultPayload { words: [0; 4] },
+                },
+            )
+        };
+        return;
+    }
+    let mut error = MemoryErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { tyrus_memory_take_error(&mut error) };
+    unsafe {
+        std::ptr::write(
+            out,
+            MemoryVoidResult {
+                tag: 1,
+                payload: MemoryVoidResultPayload {
+                    error: ManuallyDrop::new(error),
+                },
+            },
+        )
+    };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_memory_zeroize_string_result(
+    value: TyrusString,
+    out: *mut MemoryVoidResult,
+) {
+    tyrus_memory_clear_error();
+    let status = unsafe { tyrus_memory_zeroize_string(value) };
+    unsafe { write_memory_void_result(out, status) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_memory_zeroize_u8_array_result(
+    array: *mut TyrusArray,
+    out: *mut MemoryVoidResult,
+) {
+    tyrus_memory_clear_error();
+    let status = unsafe { tyrus_memory_zeroize_u8_array(array) };
+    unsafe { write_memory_void_result(out, status) };
 }
 
 #[cfg(test)]

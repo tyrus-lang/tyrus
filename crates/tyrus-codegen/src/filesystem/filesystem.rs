@@ -1,5 +1,4 @@
 use super::*;
-use crate::statements::ThrownValue;
 
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_read_file_sync(
@@ -17,21 +16,30 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.readFileSync` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
+        let result_type = Type::Result {
+            success: Box::new(Type::Str),
+            error: Box::new(Type::Named("FsError".to_string())),
+        };
+        let result_llvm_type = self.llvm_type(&result_type);
+        let result_slot = self
+            .builder
+            .build_alloca(result_llvm_type, "fs.readFileSync.abi")
+            .map_err(|error| error.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
-            "tyrus_fs_read_file_sync",
-            &[self.string_abi_type()],
-            Some(self.string_abi_type()),
+            "tyrus_fs_read_file_sync_result",
+            &[self.string_abi_type(), pointer.into()],
+            None,
         );
+        self.builder
+            .build_call(fn_val, &[path.into(), result_slot.into()], "")
+            .map_err(|error| error.to_string())?;
         let result = self
             .builder
-            .build_call(fn_val, &[path.into()], "fs.readFileSync.result")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_struct_value();
-        self.guard_fs_runtime_error()?;
-        Ok(result.into())
+            .build_load(result_llvm_type, result_slot, "fs.readFileSync.result")
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
     }
 
     pub(super) fn emit_write_file_sync(
@@ -54,16 +62,34 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.writeFileSync` data must be a string".to_string());
         }
         let data = data_value.into_struct_value();
+        let result_type = Type::Result {
+            success: Box::new(Type::Void),
+            error: Box::new(Type::Named("FsError".to_string())),
+        };
+        let result_llvm_type = self.llvm_type(&result_type);
+        let result_slot = self
+            .builder
+            .build_alloca(result_llvm_type, "fs.writeFileSync.abi")
+            .map_err(|error| error.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
-            "tyrus_fs_write_file_sync",
-            &[self.string_abi_type(), self.string_abi_type()],
-            Some(self.context.i32_type().into()),
+            "tyrus_fs_write_file_sync_result",
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                pointer.into(),
+            ],
+            None,
         );
         self.builder
-            .build_call(fn_val, &[path.into(), data.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.i32_type().const_zero().into())
+            .build_call(fn_val, &[path.into(), data.into(), result_slot.into()], "")
+            .map_err(|error| error.to_string())?;
+        let result = self
+            .builder
+            .build_load(result_llvm_type, result_slot, "fs.writeFileSync.result")
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
     }
 
     pub(super) fn emit_fs_exists(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -125,7 +151,10 @@ impl<'ctx> Codegen<'ctx> {
             promise.into(),
             Type::Apply {
                 name: "Promise".to_string(),
-                args: vec![Type::Str],
+                args: vec![Type::Result {
+                    success: Box::new(Type::Str),
+                    error: Box::new(Type::Named("FsError".to_string())),
+                }],
             },
         );
         Ok(promise.into())
@@ -169,7 +198,10 @@ impl<'ctx> Codegen<'ctx> {
             promise.into(),
             Type::Apply {
                 name: "Promise".to_string(),
-                args: vec![Type::Void],
+                args: vec![Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("FsError".to_string())),
+                }],
             },
         );
         Ok(promise.into())
@@ -195,38 +227,30 @@ impl<'ctx> Codegen<'ctx> {
         if !path_value.is_struct_value() {
             return Err(format!("error: `fs.{function}` path must be a string"));
         }
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let symbol = if readable {
-            "tyrus_fs_read_file_stream"
-        } else {
-            "tyrus_fs_write_file_stream"
-        };
-        let constructor =
-            self.declare_libc_fn(symbol, &[self.string_abi_type()], Some(pointer.into()));
-        let stream = self
-            .builder
-            .build_call(
-                constructor,
-                &[path_value.into_struct_value().into()],
-                "fs.file_stream",
-            )
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        self.record_owned_native_result(
-            stream,
-            Type::Apply {
-                name: if readable {
-                    "ReadableStream".to_string()
-                } else {
-                    "WritableStream".to_string()
-                },
-                args: vec![Type::Array(Box::new(Type::U8))],
+        let stream_type = Type::Apply {
+            name: if readable {
+                "ReadableStream".to_string()
+            } else {
+                "WritableStream".to_string()
             },
-        );
-        Ok(stream)
+            args: vec![Type::Array(Box::new(Type::U8))],
+        };
+        let result_type = Type::Result {
+            success: Box::new(stream_type),
+            error: Box::new(Type::Named("FsError".to_string())),
+        };
+        let symbol = if readable {
+            "tyrus_fs_read_file_stream_result"
+        } else {
+            "tyrus_fs_write_file_stream_result"
+        };
+        self.emit_fs_result_call(
+            symbol,
+            &[self.string_abi_type().into()],
+            &[path_value.into_struct_value().into()],
+            result_type,
+            "fs.file_stream",
+        )
     }
 
     pub(super) fn emit_fs_append_file(
@@ -267,7 +291,10 @@ impl<'ctx> Codegen<'ctx> {
             promise.into(),
             Type::Apply {
                 name: "Promise".to_string(),
-                args: vec![Type::Void],
+                args: vec![Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("FsError".to_string())),
+                }],
             },
         );
         Ok(promise.into())
@@ -303,16 +330,6 @@ impl<'ctx> Codegen<'ctx> {
             None
         };
 
-        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::Named("DirEntry".to_string()))));
-        let out_slot = self
-            .builder
-            .build_alloca(array_ty, "fs.readdir.out")
-            .unwrap();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_readdir",
-            &[self.string_abi_type(), ptr_type.into(), ptr_type.into()],
-            None,
-        );
         let options_arg = match &options_ptr {
             Some(slot) => (*slot).into(),
             None => self
@@ -321,19 +338,17 @@ impl<'ctx> Codegen<'ctx> {
                 .const_null()
                 .into(),
         };
-        self.builder
-            .build_call(fn_val, &[path.into(), options_arg, out_slot.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        let result = self
-            .builder
-            .build_load(array_ty, out_slot, "fs.readdir.result")
-            .unwrap();
-        self.record_owned_native_result(
-            result,
-            Type::Array(Box::new(Type::Named("DirEntry".to_string()))),
-        );
-        Ok(result)
+        let result_type = Type::Result {
+            success: Box::new(Type::Array(Box::new(Type::Named("DirEntry".to_string())))),
+            error: Box::new(Type::Named("FsError".to_string())),
+        };
+        self.emit_fs_result_call(
+            "tyrus_fs_readdir_result",
+            &[self.string_abi_type().into(), ptr_type.into()],
+            &[path.into(), options_arg],
+            result_type,
+            "fs.readdir.result",
+        )
     }
 
     pub(super) fn emit_fs_mkdir(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -348,10 +363,30 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.mkdir` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
-        let fn_val = self.declare_libc_fn("tyrus_fs_mkdir", &[self.string_abi_type()], None);
-        self.builder.build_call(fn_val, &[path.into()], "").unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+        let result_type = Type::Result {
+            success: Box::new(Type::Void),
+            error: Box::new(Type::Named("FsError".to_string())),
+        };
+        let result_llvm_type = self.llvm_type(&result_type);
+        let result_slot = self
+            .builder
+            .build_alloca(result_llvm_type, "fs.mkdir.abi")
+            .map_err(|error| error.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let fn_val = self.declare_libc_fn(
+            "tyrus_fs_mkdir_result",
+            &[self.string_abi_type(), pointer.into()],
+            None,
+        );
+        self.builder
+            .build_call(fn_val, &[path.into(), result_slot.into()], "")
+            .map_err(|error| error.to_string())?;
+        let result = self
+            .builder
+            .build_load(result_llvm_type, result_slot, "fs.mkdir.result")
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
     }
 
     pub(super) fn emit_fs_rm(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -385,16 +420,12 @@ impl<'ctx> Codegen<'ctx> {
             Some(slot) => (*slot).into(),
             None => ptr_type.const_null().into(),
         };
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_rm",
-            &[self.string_abi_type(), ptr_type.into()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[path.into(), options_arg], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+        self.emit_fs_void_result_call(
+            "tyrus_fs_rm_result",
+            &[self.string_abi_type().into(), ptr_type.into()],
+            &[path.into(), options_arg],
+            "fs.rm",
+        )
     }
 
     pub(super) fn emit_fs_cp(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -433,20 +464,16 @@ impl<'ctx> Codegen<'ctx> {
             Some(slot) => (*slot).into(),
             None => ptr_type.const_null().into(),
         };
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_cp",
+        self.emit_fs_void_result_call(
+            "tyrus_fs_cp_result",
             &[
-                self.string_abi_type(),
-                self.string_abi_type(),
+                self.string_abi_type().into(),
+                self.string_abi_type().into(),
                 ptr_type.into(),
             ],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[src.into(), dest.into(), options_arg], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+            &[src.into(), dest.into(), options_arg],
+            "fs.cp",
+        )
     }
 
     pub(super) fn emit_fs_mv(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -466,16 +493,12 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.mv` dest must be a string".to_string());
         }
         let dest = dest_value.into_struct_value();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_mv",
-            &[self.string_abi_type(), self.string_abi_type()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[src.into(), dest.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+        self.emit_fs_void_result_call(
+            "tyrus_fs_mv_result",
+            &[self.string_abi_type().into(), self.string_abi_type().into()],
+            &[src.into(), dest.into()],
+            "fs.mv",
+        )
     }
 
     pub(super) fn emit_fs_remove_all(
@@ -493,10 +516,12 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.removeAll` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
-        let fn_val = self.declare_libc_fn("tyrus_fs_remove_all", &[self.string_abi_type()], None);
-        self.builder.build_call(fn_val, &[path.into()], "").unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+        self.emit_fs_void_result_call(
+            "tyrus_fs_remove_all_result",
+            &[self.string_abi_type().into()],
+            &[path.into()],
+            "fs.removeAll",
+        )
     }
 
     pub(super) fn emit_fs_stat(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -544,27 +569,16 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.metadata` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let metadata_ty = self.llvm_type(&Type::Named("Metadata".to_string()));
-        let out_slot = self
-            .builder
-            .build_alloca(metadata_ty, "fs.metadata.out")
-            .unwrap();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_metadata",
-            &[self.string_abi_type(), ptr_type.into()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[path.into(), out_slot.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        let result = self
-            .builder
-            .build_load(metadata_ty, out_slot, "fs.metadata.result")
-            .unwrap();
-        self.record_owned_native_result(result, Type::Named("Metadata".to_string()));
-        Ok(result)
+        self.emit_fs_result_call(
+            "tyrus_fs_metadata_result",
+            &[self.string_abi_type().into()],
+            &[path.into()],
+            Type::Result {
+                success: Box::new(Type::Named("Metadata".to_string())),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.metadata.result",
+        )
     }
 
     pub(super) fn emit_fs_disk_usage(
@@ -582,27 +596,17 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.diskUsage` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let usage_ty = self.llvm_type(&Type::Named("DiskUsage".to_string()));
-        let out_slot = self
-            .builder
-            .build_alloca(usage_ty, "fs.diskUsage.out")
-            .unwrap();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_disk_usage",
-            &[self.string_abi_type(), ptr_type.into()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[path.into(), out_slot.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        let result = self
-            .builder
-            .build_load(usage_ty, out_slot, "fs.diskUsage.result")
-            .unwrap();
-        self.record_owned_native_result(result, Type::Named("DiskUsage".to_string()));
-        Ok(result)
+        let result_type = Type::Result {
+            success: Box::new(Type::Named("DiskUsage".to_string())),
+            error: Box::new(Type::Named("FsError".to_string())),
+        };
+        self.emit_fs_result_call(
+            "tyrus_fs_disk_usage_result",
+            &[self.string_abi_type().into()],
+            &[path.into()],
+            result_type,
+            "fs.diskUsage.result",
+        )
     }
 
     pub(super) fn emit_fs_mime(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -651,16 +655,12 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_struct_value();
         let mode_value = self.emit_expr_as(&args[1], &Type::Named("FileMode".to_string()))?;
         let mode = mode_value.into_int_value();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_chmod",
+        self.emit_fs_void_result_call(
+            "tyrus_fs_chmod_result",
             &[self.string_abi_type(), self.context.i32_type().into()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[path.into(), mode.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+            &[path.into(), mode.into()],
+            "fs.chmod.result",
+        )
     }
 
     pub(super) fn emit_fs_chown(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -679,20 +679,16 @@ impl<'ctx> Codegen<'ctx> {
         let uid = uid_value.into_int_value();
         let gid_value = self.emit_expr_as(&args[2], &Type::U32)?;
         let gid = gid_value.into_int_value();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_chown",
+        self.emit_fs_void_result_call(
+            "tyrus_fs_chown_result",
             &[
                 self.string_abi_type(),
                 self.context.i32_type().into(),
                 self.context.i32_type().into(),
             ],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[path.into(), uid.into(), gid.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+            &[path.into(), uid.into(), gid.into()],
+            "fs.chown.result",
+        )
     }
 
     pub(super) fn emit_fs_readlink(
@@ -739,16 +735,12 @@ impl<'ctx> Codegen<'ctx> {
         }
         let original = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
         let link = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_symlink",
+        self.emit_fs_void_result_call(
+            "tyrus_fs_symlink_result",
             &[self.string_abi_type(), self.string_abi_type()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[original.into(), link.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+            &[original.into(), link.into()],
+            "fs.symlink.result",
+        )
     }
 
     pub(super) fn emit_fs_hard_link(
@@ -763,16 +755,12 @@ impl<'ctx> Codegen<'ctx> {
         }
         let original = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
         let link = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_hard_link",
+        self.emit_fs_void_result_call(
+            "tyrus_fs_hard_link_result",
             &[self.string_abi_type(), self.string_abi_type()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[original.into(), link.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+            &[original.into(), link.into()],
+            "fs.hardLink.result",
+        )
     }
 
     pub(super) fn emit_fs_canonicalize(
@@ -790,22 +778,16 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.canonicalize` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_canonicalize",
-            &[self.string_abi_type()],
-            Some(self.string_abi_type()),
-        );
-        let result = self
-            .builder
-            .build_call(fn_val, &[path.into()], "fs.canonicalize.result")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_struct_value();
-        self.guard_fs_runtime_error()?;
-        self.record_owned_native_result(result.into(), Type::Str);
-        Ok(result.into())
+        self.emit_fs_result_call(
+            "tyrus_fs_canonicalize_result",
+            &[self.string_abi_type().into()],
+            &[path.into()],
+            Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.canonicalize.result",
+        )
     }
 
     pub(super) fn emit_fs_glob(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -873,37 +855,20 @@ impl<'ctx> Codegen<'ctx> {
             None
         };
 
-        let array_ty = self.context.struct_type(
-            &[
-                ptr_type.into(),
-                self.usize_type().into(),
-                self.usize_type().into(),
-            ],
-            false,
-        );
-        let out_slot = self
-            .builder
-            .build_alloca(array_ty, "fs.search.out")
-            .unwrap();
         let options_arg = match &options_ptr {
             Some(slot) => (*slot).into(),
             None => ptr_type.const_null().into(),
         };
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_search",
-            &[self.string_abi_type(), ptr_type.into(), ptr_type.into()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[pattern.into(), options_arg, out_slot.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        let result = self
-            .builder
-            .build_load(array_ty, out_slot, "fs.search.result")
-            .unwrap();
-        self.record_owned_native_result(result, Type::Array(Box::new(Type::Str)));
-        Ok(result)
+        self.emit_fs_result_call(
+            "tyrus_fs_search_result",
+            &[self.string_abi_type().into(), ptr_type.into()],
+            &[pattern.into(), options_arg],
+            Type::Result {
+                success: Box::new(Type::Array(Box::new(Type::Str))),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.search.result",
+        )
     }
 
     pub(super) fn emit_fs_diff(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -915,32 +880,16 @@ impl<'ctx> Codegen<'ctx> {
         }
         let path1_value = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
         let path2_value = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let diff_ty = self.llvm_type(&Type::Named("DiffResult".to_string()));
-        let out_slot = self.builder.build_alloca(diff_ty, "fs.diff.out").unwrap();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_diff",
-            &[
-                self.string_abi_type(),
-                self.string_abi_type(),
-                ptr_type.into(),
-            ],
-            None,
-        );
-        self.builder
-            .build_call(
-                fn_val,
-                &[path1_value.into(), path2_value.into(), out_slot.into()],
-                "",
-            )
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        let result = self
-            .builder
-            .build_load(diff_ty, out_slot, "fs.diff.result")
-            .unwrap();
-        self.record_owned_native_result(result, Type::Named("DiffResult".to_string()));
-        Ok(result)
+        self.emit_fs_result_call(
+            "tyrus_fs_diff_result",
+            &[self.string_abi_type().into(), self.string_abi_type().into()],
+            &[path1_value.into(), path2_value.into()],
+            Type::Result {
+                success: Box::new(Type::Named("DiffResult".to_string())),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.diff.result",
+        )
     }
 
     pub(super) fn emit_fs_atomic_write(
@@ -963,16 +912,12 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.atomicWrite` data must be a string".to_string());
         }
         let data = data_value.into_struct_value();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_atomic_write",
+        self.emit_fs_void_result_call(
+            "tyrus_fs_atomic_write_result",
             &[self.string_abi_type(), self.string_abi_type()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[path.into(), data.into()], "")
-            .unwrap();
-        self.guard_fs_runtime_error()?;
-        Ok(self.context.bool_type().const_zero().into())
+            &[path.into(), data.into()],
+            "fs.atomicWrite.result",
+        )
     }
 
     pub(super) fn emit_fs_temp_dir(
@@ -1013,18 +958,16 @@ impl<'ctx> Codegen<'ctx> {
                 args.len()
             ));
         }
-        let fn_val = self.declare_libc_fn("tyrus_fs_temp_file", &[], Some(self.string_abi_type()));
-        let result = self
-            .builder
-            .build_call(fn_val, &[], "fs.tempFile.result")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_struct_value();
-        self.guard_fs_runtime_error()?;
-        self.record_owned_native_result(result.into(), Type::Str);
-        Ok(result.into())
+        self.emit_fs_result_call(
+            "tyrus_fs_temp_file_result",
+            &[],
+            &[],
+            Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.tempFile.result",
+        )
     }
 
     pub(super) fn emit_fs_watch(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
@@ -1039,29 +982,62 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.watch` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_watch",
-            &[self.string_abi_type(), ptr_type.into()],
-            Some(ptr_type.into()),
-        );
-        let result = self
-            .builder
-            .build_call(
-                fn_val,
-                &[path.into(), ptr_type.const_null().into()],
-                "fs.watch.result",
-            )
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
-        self.guard_fs_runtime_error()?;
-        Ok(result.into())
+        self.emit_fs_result_call(
+            "tyrus_fs_watch_result",
+            &[self.string_abi_type().into()],
+            &[path.into()],
+            Type::Result {
+                success: Box::new(Type::Named("FSWatcher".to_string())),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.watch.result",
+        )
     }
 
-    fn guard_fs_runtime_error(&mut self) -> Result<(), String> {
-        self.guard_module_runtime_error("fs", "FsError", ThrownValue::Coded("FsError"), true)
+    fn emit_fs_void_result_call(
+        &mut self,
+        symbol: &str,
+        parameter_types: &[inkwell::types::BasicTypeEnum<'ctx>],
+        arguments: &[inkwell::values::BasicMetadataValueEnum<'ctx>],
+        result_name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let result_type = Type::Result {
+            success: Box::new(Type::Void),
+            error: Box::new(Type::Named("FsError".to_string())),
+        };
+        self.emit_fs_result_call(symbol, parameter_types, arguments, result_type, result_name)
+    }
+
+    fn emit_fs_result_call(
+        &mut self,
+        symbol: &str,
+        parameter_types: &[inkwell::types::BasicTypeEnum<'ctx>],
+        arguments: &[inkwell::values::BasicMetadataValueEnum<'ctx>],
+        result_type: Type,
+        result_name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let result_llvm_type = self.llvm_type(&result_type);
+        let result_slot = self
+            .builder
+            .build_alloca(result_llvm_type, format!("{result_name}.abi").as_str())
+            .map_err(|error| error.to_string())?;
+        let mut call_types = parameter_types.to_vec();
+        call_types.push(
+            self.context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into(),
+        );
+        let function = self.declare_libc_fn(symbol, &call_types, None);
+        let mut call_arguments = arguments.to_vec();
+        call_arguments.push(result_slot.into());
+        self.builder
+            .build_call(function, &call_arguments, "")
+            .map_err(|error| error.to_string())?;
+        let result = self
+            .builder
+            .build_load(result_llvm_type, result_slot, result_name)
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
     }
 }

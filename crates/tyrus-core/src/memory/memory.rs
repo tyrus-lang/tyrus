@@ -16,7 +16,10 @@ pub fn zeroize_type() -> Type {
             constraint: None,
         }],
         params: vec![Type::Generic("T".to_string())],
-        ret: Box::new(Type::Void),
+        ret: Box::new(Type::Result {
+            success: Box::new(Type::Void),
+            error: Box::new(Type::Named("MemoryError".to_string())),
+        }),
     }
 }
 
@@ -162,7 +165,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                throws: vec![Type::Named("MemoryError".to_string())],
+                throws: Vec::new(),
                 db_model: None,
             },
         ),

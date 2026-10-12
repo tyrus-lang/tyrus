@@ -4708,9 +4708,13 @@ impl TypeChecker {
                     _ if arm_index == 0 => success,
                     _ => error,
                 };
-                match self.resolve_object_type(variant) {
-                    Some(fields) => ValueType::Object(fields),
-                    None => ValueType::Known((**variant).clone()),
+                if crate::native_handles::is_handle_type(variant) {
+                    ValueType::Known((**variant).clone())
+                } else {
+                    match self.resolve_object_type(variant) {
+                        Some(fields) => ValueType::Object(fields),
+                        None => ValueType::Known((**variant).clone()),
+                    }
                 }
             }
             ValueType::Known(Type::Named(name)) => match self.type_aliases.get(name) {

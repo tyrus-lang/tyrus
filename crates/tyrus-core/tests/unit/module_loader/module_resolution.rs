@@ -14,11 +14,9 @@ fn resolves_local_and_native_named_imports() {
         root.join("main.tyr"),
         r#"
             import { add as sum } from "./math";
-            import { FsError, readFileSync } from "tyrus:fs";
+            import { readFileSync } from "tyrus:fs";
             const result: i32 = sum(20, 22);
-            try {
-                const text: string = readFileSync("message.txt");
-            } catch (e: FsError) {}
+            const text = readFileSync("message.txt");
         "#,
     )
     .unwrap();
@@ -42,16 +40,9 @@ fn resolves_local_and_native_named_imports() {
         Some(Expr { kind: ExprKind::FnCall { callee, .. }, .. }) if callee.starts_with("__tyrus_module_") && callee.ends_with("_add")
     ));
     let Item::Stmt(Stmt {
-        kind: StmtKind::TryCatch { try_body, .. },
-        ..
-    }) = &program.items[2]
-    else {
-        panic!("expected try-catch block for native function call");
-    };
-    let Stmt {
         kind: StmtKind::VarDecl { value, .. },
         ..
-    } = &try_body[0]
+    }) = &program.items[2]
     else {
         panic!("expected native function call inside try block");
     };
@@ -335,13 +326,69 @@ fn exposes_tyrus_net_address_and_error_types() {
     assert!(fields.is_none());
     assert!(alias.is_none());
     let (ty, fields, alias) = native_export_info("tyrus:net", "resolve").unwrap();
-    assert!(matches!(ty, Type::Function { .. }));
+    let Type::Function { ret, .. } = ty else {
+        panic!("resolve must be a function");
+    };
+    let Type::Apply { name, args } = *ret else {
+        panic!("resolve must return a promise");
+    };
+    assert_eq!(name, "Promise");
+    assert!(
+        matches!(args.as_slice(), [Type::Result { success, error }] if **success == Type::Array(Box::new(Type::Str)) && **error == Type::Named("NetError".to_string()))
+    );
     assert!(fields.is_none());
     assert!(alias.is_none());
-    let (ty, fields, alias) = native_export_info("tyrus:net", "tcpListen").unwrap();
-    assert!(matches!(ty, Type::Function { .. }));
+    let (ty, fields, alias) = native_export_info("tyrus:net", "reverseLookup").unwrap();
+    let Type::Function { ret, .. } = ty else {
+        panic!("reverseLookup must be a function");
+    };
+    let Type::Apply { name, args } = *ret else {
+        panic!("reverseLookup must return a promise");
+    };
+    assert_eq!(name, "Promise");
+    assert!(
+        matches!(args.as_slice(), [Type::Result { success, error }] if **success == Type::Str && **error == Type::Named("NetError".to_string()))
+    );
     assert!(fields.is_none());
     assert!(alias.is_none());
+    for (export, success_type) in [
+        ("ping", Type::U64),
+        ("traceroute", Type::Array(Box::new(Type::Str))),
+    ] {
+        let (ty, fields, alias) = native_export_info("tyrus:net", export)
+            .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
+        let Type::Function { ret, .. } = ty else {
+            panic!("{export} must be a function");
+        };
+        let Type::Apply { name, args } = *ret else {
+            panic!("{export} must return a promise");
+        };
+        assert_eq!(name, "Promise");
+        assert!(
+            matches!(args.as_slice(), [Type::Result { success, error }] if **success == success_type && **error == Type::Named("NetError".to_string()))
+        );
+        assert!(fields.is_none());
+        assert!(alias.is_none());
+    }
+    for (export, success_type) in [
+        ("tcpConnect", Type::Named("TcpStream".to_string())),
+        ("tcpListen", Type::Named("TcpListener".to_string())),
+    ] {
+        let (ty, fields, alias) = native_export_info("tyrus:net", export)
+            .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
+        let Type::Function { ret, .. } = ty else {
+            panic!("{export} must be a function");
+        };
+        let Type::Apply { name, args } = *ret else {
+            panic!("{export} must return a promise");
+        };
+        assert_eq!(name, "Promise");
+        assert!(
+            matches!(args.as_slice(), [Type::Result { success, error }] if **success == success_type && **error == Type::Named("NetError".to_string()))
+        );
+        assert!(fields.is_none());
+        assert!(alias.is_none());
+    }
     for export in ["udpBind", "ping", "traceroute", "supportsIcmp"] {
         let (ty, fields, alias) = native_export_info("tyrus:net", export)
             .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));

@@ -5,9 +5,9 @@ description: Erase and release sensitive strings and bytes.
 
 # zeroize
 
-<SignatureBlock>zeroize(value: string): void throws MemoryError</SignatureBlock>
+<SignatureBlock>zeroize(value: string): Result<void, MemoryError></SignatureBlock>
 
-<SignatureBlock>zeroize(value: u8[]): void throws MemoryError</SignatureBlock>
+<SignatureBlock>zeroize(value: u8[]): Result<void, MemoryError></SignatureBlock>
 
 `zeroize(value)` consumes a local `string` or `u8[]`. It overwrites the allocation with zeroes through volatile writes, places a compiler fence after the writes, and releases the allocation. The binding cannot be used afterward.
 

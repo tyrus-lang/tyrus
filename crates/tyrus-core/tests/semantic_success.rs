@@ -18,6 +18,32 @@ fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
     );
 }
 
+#[test]
+fn preserves_native_handle_types_in_result_match_bindings() {
+    assert_well_typed(
+        r#"
+            interface TcpStream {}
+            interface TcpListener {}
+            interface NetError {
+                code: string;
+                message: string;
+            }
+            function useStream(result: Result<TcpStream, NetError>): void {
+                match (result) {
+                    Ok(stream) => { stream.close(); }
+                    Err(error) => { console.error(error.code); }
+                }
+            }
+            function useListener(result: Result<TcpListener, NetError>): void {
+                match (result) {
+                    Ok(listener) => { listener.localAddress(); }
+                    Err(error) => { console.error(error.code); }
+                }
+            }
+        "#,
+    );
+}
+
 fn assert_well_typed(source: &str) {
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();

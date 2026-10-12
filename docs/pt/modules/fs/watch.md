@@ -13,7 +13,7 @@ O tipo `FSWatcher` tem um único método:
 
 - `close(): void`, para de observar e libera todos os recursos.
 
-<SignatureBlock>watch(path: string): FSWatcher throws FsError</SignatureBlock>
+<SignatureBlock>watch(path: string): Result&lt;FSWatcher, FsError&gt;</SignatureBlock>
 
 ## Exemplo
 

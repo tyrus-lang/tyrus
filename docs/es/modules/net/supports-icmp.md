@@ -19,4 +19,4 @@ En Linux, el resultado verifica ambas capacidades de sondeo. En plataformas no c
 <!-- @include: ../../../.fragments/modules/net/supports-icmp/error-handling.md -->
 :::
 
-La comprobación de capacidad no lanza errores. Las sondas rechazan con `ERR_NET_UNSUPPORTED` cuando devuelve `false`.
+La comprobación de capacidad no lanza errores. `ping` y `traceroute` cumplen con `Err(NetError)` usando `ERR_NET_UNSUPPORTED` cuando devuelve `false`.

@@ -7,9 +7,9 @@ description: Resolve a textual address back to a host name.
 
 `reverseLookup` performs a reverse name lookup for an address.
 
-The lookup runs asynchronously and accepts an optional timeout in milliseconds. Failures reject with a structured `NetError`.
+The lookup runs asynchronously and accepts an optional timeout in milliseconds. Network failures fulfill the promise with `Err(NetError)`.
 
-<SignatureBlock>reverseLookup(address: string, timeoutMs?: u64): Promise&lt;string&gt; throws NetError</SignatureBlock>
+<SignatureBlock>reverseLookup(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/reverse-lookup/reverselookup.md -->
 

@@ -7,7 +7,7 @@ description: Inibe a suspensão automática do sistema/tela através do módulo 
 
 `preventSleep` inibe a suspensão automática do sistema/tela até que [`allowSleep`](./allow-sleep.md) seja chamado.
 
-<SignatureBlock>preventSleep(): void throws OsError</SignatureBlock>
+<SignatureBlock>preventSleep(): Result<void, OsError></SignatureBlock>
 
 
 
@@ -20,7 +20,7 @@ Implementado por plataforma:
 - **macOS**, inicia `caffeinate -dims`.
 - **Windows**, chama `SetThreadExecutionState` com `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; nenhum processo filho envolvido.
 
-Lança `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) se o mecanismo da plataforma não estiver disponível, por exemplo, `systemd-inhibit` ausente numa distribuição Linux sem systemd.
+Retorna `Err(OsError)` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) se o mecanismo da plataforma não estiver disponível, por exemplo, `systemd-inhibit` ausente numa distribuição Linux sem systemd.
 
 ### Campos de OsError
 

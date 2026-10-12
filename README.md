@@ -394,12 +394,12 @@ A static library written in Rust that provides the runtime services the generate
 - **Archives**, `tyrus:archive` module (`pack`, `list`, `unpack`, `packStream`, `unpackStream`) creates ZIP, TAR, and TAR.GZ archives with the format taken from the lowercase destination extension, detects the format of existing archives from their content, streams data through bounded buffers on a blocking pool, and extracts safely by default: entries confined to the destination even past pre-existing links, links and special files refused, case and Unicode collisions rejected, entry, size, compression-ratio (per ZIP entry and across a whole TAR.GZ stream), free-space, and time limits enforced, and rollback of everything the call created; every function resolves with `Result<T, ArchiveError>` (`code`, `message`, and the offending `entry`) instead of rejecting
 - **Compression**, `tyrus:compress` module (`compress`, `decompress`, `compressionStream`, `decompressionStream`) compresses and decompresses byte buffers and byte streams with constant memory as Gzip, Deflate (zlib), raw Deflate, and Brotli on a blocking pool, detects Gzip and zlib from their signatures, reads multi-member Gzip, verifies checksums, and stops decompression bombs with output and ratio limits enforced while producing; every function resolves with `Result<u8[], CompressError>` instead of rejecting
 - **Operating system**, `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
-- **Networking**, `tyrus:net` module: validated IP and socket addresses, system name resolution with timeouts, asynchronous TCP and UDP sockets with broadcast and TTL options, Linux ICMP `ping` and UDP/ICMP `traceroute`, and capability-gated probe errors for unavailable platforms or denied socket access
+- **Networking**, `tyrus:net` module: validated IP and socket addresses; `resolve`, `reverseLookup`, `ping`, `traceroute`, and all TCP and UDP operations that can fail recoverably return `Promise<Result<T, NetError>>`; asynchronous TCP and UDP sockets with broadcast and TTL options; Linux ICMP probes; and capability-gated errors for unavailable platforms or denied socket access
 - **Interactive prompts**, `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities**, `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography**, `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
 - **Encoding**, `tyrus:encoding` provides explicit UTF-8, UTF-16, canonical lowercase hexadecimal, Base64, URL-safe Base64, Base32, and radix-in-bases-2/8/10/16 conversion without changing the native UTF-8 representation of `string`
-- **Temporal values**, `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, ISO 8601 UTC JSON serialization for `Instant`, and typed `TemporalError` failures
+- **Temporal values**, `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, ISO 8601 UTC JSON serialization for `Instant`, and typed `TemporalError` failures; `timeZone`, `instantFrom`, and `instantFromEpochMilliseconds` return `Result` for recoverable parse errors
 - **String operations**, native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **SIMD array operations**, `tyrus:simd` provides `simdAdd`, `simdSub`, `simdMul`, and `simdDiv` for equal-length `i8[]`, `i16[]`, `i32[]`, `i64[]`, `u8[]`, `u16[]`, `u32[]`, `u64[]`, `f32[]`, and `f64[]`; it returns `Result<T[], SimdError>`, uses wrapping arithmetic by default for integer add/subtract/multiply lanes (so `i8` `120 + 120` is `-16` and `u8` `255 + 1` is `0`), checks integer literals against their declared element types at compile time, and reports dynamic length mismatches or allocation failure without panicking; accepts dynamic arrays and fixed-size arrays such as `[i32; 8]` directly, with a compile-time error for unequal fixed lengths; integer division by zero and signed minimum divided by `-1` return `SimdError`, while floating-point division follows IEEE behavior
@@ -1556,42 +1556,90 @@ Finalizers of the same kind run in LIFO order. On an error exit, `errdefer` fina
 UTF-8 file operations use the same method names as Node.js, with both synchronous and asynchronous variants:
 
 ```typescript
-import { readFile, readFileStream, readFileSync, writeFile, writeFileStream, writeFileSync, exists, appendFile } from "tyrus:fs";
+import { FsError, readFile, readFileStream, readFileSync, writeFile, writeFileStream, writeFileSync, exists, appendFile } from "tyrus:fs";
 
-writeFileSync("message.txt", "hello from tyrus");
-const message: string = readFileSync("message.txt");
-console.log(message);
+const written = writeFileSync("message.txt", "hello from tyrus");
+match (written) {
+    Ok(_) => { print("file written"); // file written
+    }
+    Err(error) => { printError(error.code); // ERR_FS_WRITE_FAILED
+    }
+}
+match (readFileSync("message.txt")) {
+    Ok(message) => { print(message); // hello from tyrus
+    }
+    Err(error) => { printError(error.code); // ERR_FS_READ_FAILED
+    }
+}
 
 const ok: boolean = exists("message.txt");
-appendFile("message.txt", "\nappended text");
+match (await appendFile("message.txt", "\nappended text")) {
+    Ok(_) => { print("text appended"); // text appended
+    }
+    Err(error) => { printError(error.code); // ERR_FS_APPEND_FAILED
+    }
+}
 
-await writeFile("output.txt", "hello from tyrus");
-const data: string = await readFile("output.txt");
-console.log(data);
+match (await writeFile("output.txt", "hello from tyrus")) {
+    Ok(_) => { print("file written"); // file written
+    }
+    Err(error) => { printError(error.code); // ERR_FS_WRITE_FAILED
+    }
+}
+match (await readFile("output.txt")) {
+    Ok(data) => { print(data); // hello from tyrus
+    }
+    Err(error) => { printError(error.code); // ERR_FS_READ_FAILED
+    }
+}
 ```
 
 Directory and path manipulation:
 
 ```typescript
-import { mkdir, readdir, rm, cp, mv, removeAll } from "tyrus:fs";
+import { FsError, mkdir, readdir, rm, cp, mv, removeAll } from "tyrus:fs";
 
-mkdir("./test-dir");
-await readdir("./"); // DirEntry[]
-rm("./test.txt");
-cp("./a.txt", "./b.txt", { recursive: true, force: true });
-mv("./a.txt", "./b.txt");
-removeAll("./test-dir");
+match (mkdir("./test-dir")) {
+    Ok(_) => { print("directory created"); // directory created
+    }
+    Err(error) => { printError(error.code); // ERR_FS_MKDIR_FAILED
+    }
+}
+match (readdir("./")) {
+    Ok(entries) => { print(entries.length); // 4
+    }
+    Err(error) => { printError(error.code); // ERR_FS_READ_FAILED
+    }
+}
+match (rm("./test.txt")) {
+    Ok(_) => {}
+    Err(error) => { printError(error.code); // ERR_FS_RM_FAILED
+    }
+}
+match (cp("./a.txt", "./b.txt", { recursive: true, force: true })) {
+    Ok(_) => {}
+    Err(error) => { printError(error.code); // ERR_FS_CP_FAILED
+    }
+}
+match (mv("./a.txt", "./b.txt")) {
+    Ok(_) => {}
+    Err(error) => { printError(error.code); // ERR_FS_MV_FAILED
+    }
+}
+match (removeAll("./test-dir")) {
+    Ok(_) => {}
+    Err(error) => { printError(error.code); // ERR_FS_REMOVE_FAILED
+    }
+}
 ```
 
-Functions that can fail recoverably (`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `appendFile`) throw an `FsError` with a stable `code` field (e.g. `ERR_FS_NOT_FOUND`, `ERR_FS_PERMISSION_DENIED`) and a human-readable `message`. Wrap them in `try`/`catch` or declare `throws FsError`:
+Every recoverable `tyrus:fs` operation returns `Result<T, FsError>`. Asynchronous file operations return `Promise<Result<T, FsError>>`, and opening a file stream returns `Result<ReadableStream<u8[]>, FsError>` or `Result<WritableStream<u8[]>, FsError>`. Errors have stable codes and readable messages; inspect them with `match` or propagate them with `?`.
 
 ```typescript
-import { readFile, type FsError } from "tyrus:fs";
+import { FsError, readFileSync } from "tyrus:fs";
 
-function loadConfig(path: string): string
-    throws FsError
-{
-    return readFile(path);
+function loadConfig(path: string): Result<string, FsError> {
+    return readFileSync(path);
 }
 ```
 
@@ -1656,15 +1704,17 @@ notify("Build failed", "3 tests failed.", options);
 requestAttention(false); // rings the terminal bell, Tyrus has no GUI window of its own
 revealInFolder("./report.txt"); // opens the file manager at the containing directory
 
-try {
-  openUrl("https://example.com");
-  trash("./stale-report.txt"); // moves to the trash/recycle bin, not a permanent delete
-} catch (error: OsError) {
-  console.log(`${error.code}: ${error.message}`);
+match (openUrl("https://example.com")) {
+  Ok() => print("URL opened"); // URL opened
+  Err(error) => printError(`${error.code}: ${error.message}`); // ERR_OS_SLEEP_ALLOW_FAILED: platform sleep prevention could not be released // ERR_OS_SLEEP_INHIBIT_FAILED: platform sleep prevention is unavailable // ERR_OS_TRASH_FAILED: path does not exist, or the trash service is unavailable // ERR_OS_NO_HANDLER: no application is registered to open this URL
+}
+match (trash("./stale-report.txt")) { // moves to the trash/recycle bin, not a permanent delete
+  Ok() => print("File moved to trash"); // File moved to trash
+  Err(error) => console.error(`${error.code}: ${error.message}`);
 }
 ```
 
-`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency`, `Low`/`Normal`/`Critical`, `timeout?: u32` in milliseconds), a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory, best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`) on failure, `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
+`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency`, `Low`/`Normal`/`Critical`, `timeout?: u32` in milliseconds), a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory, best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` return `Result<void, OsError>` (`code: string`, `message: string`); match `Ok()` or `Err(error)` to handle them, with `openUrl` returning `ERR_OS_NO_HANDLER` when no application is registered for `url` and `trash` returning `ERR_OS_TRASH_FAILED` when `path` does not exist or cannot be moved.
 
 `tyrus:os` also exposes the system clipboard:
 
@@ -1693,16 +1743,18 @@ if (size) {
 
 const locked: boolean = isScreenLocked() || isSessionLocked();
 
-try {
-  preventSleep(); // e.g. during a long build
-  // ... long-running work ...
-  allowSleep();
-} catch (error: OsError) {
-  console.log(`${error.code}: ${error.message}`);
+match (preventSleep()) { // e.g. during a long build
+  Ok() => print("Sleep prevention enabled"); // Sleep prevention enabled
+  Err(error) => console.error(`${error.code}: ${error.message}`);
+}
+// ... long-running work ...
+match (allowSleep()) {
+  Ok() => print("Sleep prevention disabled"); // Sleep prevention disabled
+  Err(error) => console.error(`${error.code}: ${error.message}`);
 }
 ```
 
-`isDarkMode()` returns whether the desktop is in dark mode, best effort, `false` when no queryable setting is reachable (headless, unsupported desktop). `terminalSize()` returns `[columns, rows]` as `[u16, u16]?`, absent when stdout is not attached to a terminal. `isScreenLocked()`/`isSessionLocked()` report the screensaver/lock-screen and session-lock state respectively; both are Linux-only for now (via the freedesktop screensaver D-Bus interface and `systemd-logind`'s session state) and fall back to `false` on other platforms or when the underlying service cannot be reached. `preventSleep()`/`allowSleep()` inhibit and re-allow automatic system/display sleep, idempotent (calling either again while already in that state is a no-op success) and implemented per platform (`systemd-inhibit` on Linux, `caffeinate` on macOS, `SetThreadExecutionState` on Windows); both throw `OsError` if the platform's mechanism is unavailable.
+`isDarkMode()` returns whether the desktop is in dark mode, best effort, `false` when no queryable setting is reachable (headless, unsupported desktop). `terminalSize()` returns `[columns, rows]` as `[u16, u16]?`, absent when stdout is not attached to a terminal. `isScreenLocked()`/`isSessionLocked()` report the screensaver/lock-screen and session-lock state respectively; both are Linux-only for now (via the freedesktop screensaver D-Bus interface and `systemd-logind`'s session state) and fall back to `false` on other platforms or when the underlying service cannot be reached. `preventSleep()`/`allowSleep()` inhibit and re-allow automatic system/display sleep, idempotent (calling either again while already in that state is a no-op success) and implemented per platform (`systemd-inhibit` on Linux, `caffeinate` on macOS, `SetThreadExecutionState` on Windows); both return `Result<void, OsError>` and report an unavailable platform mechanism as `Err`.
 
 `tyrus:os` also exposes system fonts and a color-contrast check:
 
@@ -2078,17 +2130,27 @@ const main = async (): Promise<void> => {
 ```typescript
 import { CompressError, CompressFormat, compressionStream } from "tyrus:compress";
 import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
-import { TransformStream } from "tyrus:stream";
+import { StreamError, TransformStream } from "tyrus:stream";
 
 const main = async (): Promise<void> => {
     try {
         const gzip: TransformStream<u8[], u8[]> = compressionStream(CompressFormat.Gzip);
-        const feeding = readFileStream("./app.log").pipeTo(gzip.writable);
-        const draining = gzip.readable.pipeTo(writeFileStream("./app.log.gz"));
-        await feeding;
-        await draining;
-        print("compressed"); // compressed
-    } catch (error: FsError | CompressError) {
+        match (readFileStream("./app.log")) {
+            Ok(source) => {
+                match (writeFileStream("./app.log.gz")) {
+                    Ok(destination) => {
+                        await source.pipeTo(gzip.writable);
+                        await gzip.readable.pipeTo(destination);
+                        print("compressed"); // compressed
+                    }
+                    Err(error) => { printError(error.code); // ERR_FS_WRITE_FAILED
+                    }
+                }
+            }
+            Err(error) => { printError(error.code); // ERR_FS_READ_FAILED
+            }
+        }
+    } catch (error: StreamError | CompressError) {
         printError(error.code);
     }
 };
@@ -2104,7 +2166,7 @@ const main = async (): Promise<void> => {
 
 ### Memory (`tyrus:memory`)
 
-`drop` releases a local `string`, array, collection, or native handle before scope exit. `swap` exchanges two distinct mutable bindings of the same `Copy` type or `string`. `replace` stores a new `Copy` value or moves a `string` from a mutable source binding, then returns the previous value. `sizeOf<T>()` and `alignOf<T>()` provide compile-time layout information for primitive types. `zeroize` consumes an exclusively owned dynamic `string` or `u8[]`, overwrites its allocation with non-elidable zero writes, and releases it. It throws `MemoryError` for static, borrowed, shared, or invalid values, and the consumed binding cannot be used afterwards.
+`drop` releases a local `string`, array, collection, or native handle before scope exit. `swap` exchanges two distinct mutable bindings of the same `Copy` type or `string`. `replace` stores a new `Copy` value or moves a `string` from a mutable source binding, then returns the previous value. `sizeOf<T>()` and `alignOf<T>()` provide compile-time layout information for primitive types. `zeroize` consumes an exclusively owned dynamic `string` or `u8[]`, overwrites its allocation with non-elidable zero writes, and releases it. It returns `Result<void, MemoryError>` for static, borrowed, shared, or invalid values, and the consumed binding cannot be used afterwards.
 
 AES encryption uses 32-byte keys, a fresh CSPRNG nonce, authenticated optional AAD, and a versioned native envelope. Use `decryptText` only for UTF-8 plaintext and `decryptBytes` for arbitrary binary data. Authentication is completed before plaintext is returned. Inputs are limited to 64 MiB and `randomBytes` is limited to 16 MiB.
 

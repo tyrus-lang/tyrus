@@ -1,11 +1,8 @@
 ```tyrus
-import { readFile, type FsError } from "tyrus:fs";
+import { readFile, FsError } from "tyrus:fs";
 
-try {
-    const readme: string = await readFile("README.md");
-    print(readme);
-} catch (e: FsError) {
-    printError(e.code);     // "ERR_FS_READ_FAILED"
-    printError(e.message);  // "failed to read file"
+match (await readFile("README.md")) {
+    Ok(readme) => { print(readme); } // # project
+    Err(error) => { printError(error.code); } // ERR_FS_READ_FAILED
 }
 ```

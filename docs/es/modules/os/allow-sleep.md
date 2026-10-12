@@ -7,12 +7,12 @@ description: Revierte preventSleep mediante el módulo nativo tyrus:os.
 
 `allowSleep` revierte [`preventSleep`](./prevent-sleep.md), dejando que el sistema vuelva a suspenderse normalmente.
 
-<SignatureBlock>allowSleep(): void throws OsError</SignatureBlock>
+<SignatureBlock>allowSleep(): Result<void, OsError></SignatureBlock>
 
 
 
 <!-- @include: ../../../.fragments/modules/os/usage-allow-sleep.md -->
-Idempotente: llamar a esto sin nada inhibido es un éxito sin efecto, en el mismo espíritu que la idempotencia de `preventSleep`.
+Idempotente: llamar a esto sin nada inhibido es un éxito sin efecto, en el mismo espíritu que la idempotencia de `preventSleep`. Devuelve `Err(OsError)` con el código `ERR_OS_SLEEP_ALLOW_FAILED` si la API de la plataforma no puede restaurar el comportamiento normal de suspensión.
 
 ### Campos de OsError
 

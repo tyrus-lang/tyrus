@@ -5,10 +5,9 @@ description: Changes file permissions.
 
 # chmod
 
-Changes the permissions of a file or directory. The `mode` parameter is a
-`FileMode` enum value.
+Changes the permissions of a file or directory. The `mode` parameter is a `FileMode` enum value.
 
-<SignatureBlock>chmod(path: string, mode: FileMode): void throws FsError</SignatureBlock>
+<SignatureBlock>chmod(path: string, mode: FileMode): Result&lt;void, FsError&gt;</SignatureBlock>
 
 ## FileMode members
 

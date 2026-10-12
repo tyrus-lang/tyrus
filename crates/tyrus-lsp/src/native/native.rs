@@ -163,7 +163,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         }),
         ("tyrus:os", "openUrl" | "trash") => Some(Type::Function {
             params: vec![Type::Str],
-            ret: Box::new(Type::Void),
+            ret: Box::new(Type::Result {
+                success: Box::new(Type::Void),
+                error: Box::new(Type::Named("OsError".to_string())),
+            }),
         }),
         ("tyrus:os", "clipboardWrite") => Some(Type::Function {
             params: vec![Type::Str],
@@ -186,7 +189,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         }),
         ("tyrus:os", "preventSleep" | "allowSleep") => Some(Type::Function {
             params: Vec::new(),
-            ret: Box::new(Type::Void),
+            ret: Box::new(Type::Result {
+                success: Box::new(Type::Void),
+                error: Box::new(Type::Named("OsError".to_string())),
+            }),
         }),
         ("tyrus:os", "FontInfo") => Some(Type::Named("FontInfo".to_string())),
         ("tyrus:os", "systemFonts") => Some(Type::Function {
@@ -842,16 +848,16 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "NotifyUrgency") => Some("enum NotifyUrgency"),
         ("tyrus:os", "requestAttention") => Some("(critical: boolean) => void"),
         ("tyrus:os", "revealInFolder") => Some("(path: string) => void"),
-        ("tyrus:os", "openUrl") => Some("(url: string) => void throws OsError"),
-        ("tyrus:os", "trash") => Some("(path: string) => void throws OsError"),
+        ("tyrus:os", "openUrl") => Some("(url: string) => Result<void, OsError>"),
+        ("tyrus:os", "trash") => Some("(path: string) => Result<void, OsError>"),
         ("tyrus:os", "clipboardWrite") => Some("(text: string) => void"),
         ("tyrus:os", "clipboardRead") => Some("() => string?"),
         ("tyrus:os", "isDarkMode") => Some("() => boolean"),
         ("tyrus:os", "terminalSize") => Some("() => [u16, u16]?"),
         ("tyrus:os", "isScreenLocked") => Some("() => boolean"),
         ("tyrus:os", "isSessionLocked") => Some("() => boolean"),
-        ("tyrus:os", "preventSleep") => Some("() => void throws OsError"),
-        ("tyrus:os", "allowSleep") => Some("() => void throws OsError"),
+        ("tyrus:os", "preventSleep") => Some("() => Result<void, OsError>"),
+        ("tyrus:os", "allowSleep") => Some("() => Result<void, OsError>"),
         ("tyrus:os", "FontInfo") => Some("{ name: string, style: string, path: string }"),
         ("tyrus:os", "systemFonts") => Some("() => FontInfo[]"),
         ("tyrus:os", "Color") => Some("{ r: u8, g: u8, b: u8 }"),

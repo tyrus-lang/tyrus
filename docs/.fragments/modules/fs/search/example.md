@@ -1,5 +1,8 @@
 ```tyrus
-import { search } from "tyrus:fs";
+import { FsError, search } from "tyrus:fs";
 
-const matches = search("*.txt", { recursive: true, maxResults: 100 });
+match (search("*.txt", { recursive: true, maxResults: 100 })) {
+    Ok(matches) => { print(matches.length); } // 2
+    Err(error) => { printError(error.code); } // ERR_FS_INVALID_PATH
+}
 ```

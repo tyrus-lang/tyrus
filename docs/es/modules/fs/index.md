@@ -15,40 +15,40 @@ description: APIs nativas de filesystem con soporte async, respaldadas por el ru
 
 | Función | Firma | Finalidad |
 |---------|-------|-----------|
-| [`readFile`](./read-file.md) | `(path: string) => Promise<string>` | Lee un archivo UTF-8 de forma asíncrona. |
-| [`readFileStream`](./read-file-stream.md) | `(path: string) => ReadableStream<u8[]>` | Lee chunks binarios limitados progresivamente. |
-| [`readFileSync`](./read-file-sync.md) | `(path: string) => string` | Lee un archivo UTF-8 de forma síncrona. |
-| [`writeFile`](./write-file.md) | `(path: string, data: string) => Promise<void>` | Escribe una string en un archivo de forma asíncrona. |
-| [`writeFileStream`](./write-file-stream.md) | `(path: string) => WritableStream<u8[]>` | Escribe chunks binarios limitados progresivamente. |
-| [`writeFileSync`](./write-file-sync.md) | `(path: string, data: string) => void` | Escribe una string en un archivo de forma síncrona. |
+| [`readFile`](./read-file.md) | `(path: string) => Promise<Result<string, FsError>>` | Lee un archivo UTF-8 de forma asíncrona. |
+| [`readFileStream`](./read-file-stream.md) | `(path: string) => Result<ReadableStream<u8[]>, FsError>` | Lee chunks binarios limitados progresivamente. |
+| [`readFileSync`](./read-file-sync.md) | `(path: string) => Result<string, FsError>` | Lee un archivo UTF-8 de forma síncrona. |
+| [`writeFile`](./write-file.md) | `(path: string, data: string) => Promise<Result<void, FsError>>` | Escribe una string en un archivo de forma asíncrona. |
+| [`writeFileStream`](./write-file-stream.md) | `(path: string) => Result<WritableStream<u8[]>, FsError>` | Escribe chunks binarios limitados progresivamente. |
+| [`writeFileSync`](./write-file-sync.md) | `(path: string, data: string) => Result<void, FsError>` | Escribe una string en un archivo de forma síncrona. |
 | [`exists`](./exists.md) | `(path: string) => boolean` | Verifica si una ruta existe. |
-| [`appendFile`](./append-file.md) | `(path: string, data: string) => Promise<void>` | Añade datos a un archivo de forma asíncrona. |
-| [`readdir`](./readdir.md) | `(path: string, options?: ReaddirOptions) => DirEntry[]` | Lee entradas de un directorio. |
-| [`mkdir`](./mkdir.md) | `(path: string) => void` | Crea un directorio. |
-| [`rm`](./rm.md) | `(path: string, options?: RmOptions) => void` | Elimina un archivo o directorio. |
-| [`cp`](./cp.md) | `(src: string, dest: string, options?: CpOptions) => void` | Copia un archivo o directorio. |
-| [`mv`](./mv.md) | `(src: string, dest: string) => void` | Mueve un archivo o directorio. |
-| [`removeAll`](./remove-all.md) | `(path: string) => void` | Elimina recursivamente un directorio. |
+| [`appendFile`](./append-file.md) | `(path: string, data: string) => Promise<Result<void, FsError>>` | Añade datos a un archivo de forma asíncrona. |
+| [`readdir`](./readdir.md) | `(path: string, options?: ReaddirOptions) => Result<DirEntry[], FsError>` | Lee entradas de un directorio. |
+| [`mkdir`](./mkdir.md) | `(path: string) => Result<void, FsError>` | Crea un directorio. |
+| [`rm`](./rm.md) | (path: string, options?: RmOptions) => Result<void, FsError> | Elimina un archivo o directorio. |
+| [`cp`](./cp.md) | (src: string, dest: string, options?: CpOptions) => Result<void, FsError> | Copia un archivo o directorio. |
+| [`mv`](./mv.md) | (src: string, dest: string) => Result<void, FsError> | Mueve un archivo o directorio. |
+| [`removeAll`](./remove-all.md) | (path: string) => Result<void, FsError> | Elimina recursivamente un directorio. |
 | [`stat`](./stat.md) | `(path: string) => FileStats` | Obtiene estadísticas del archivo. |
-| [`metadata`](./metadata.md) | `(path: string) => Metadata` | Obtiene metadatos detallados. |
-| [`diskUsage`](./disk-usage.md) | `(path: string) => DiskUsage` | Obtiene información de uso de disco. |
+| [`metadata`](./metadata.md) | `(path: string) => Result<Metadata, FsError>` | Obtiene metadatos detallados. |
+| [`diskUsage`](./disk-usage.md) | `(path: string) => Result<DiskUsage, FsError>` | Obtiene información de uso de disco. |
 | [`mime`](./mime.md) | `(path: string) => string?` | Obtiene el tipo MIME de la extensión. |
-| [`chmod`](./chmod.md) | `(path: string, mode: FileMode) => void` | Cambia permisos del archivo. |
-| [`chown`](./chown.md) | `(path: string, uid: u32, gid: u32) => void` | Cambia la propiedad del archivo. |
-| [`readlink`](./readlink.md) | `(path: string) => string` | Lee el objetivo de un enlace simbólico. |
-| [`symlink`](./symlink.md) | `(original: string, link: string) => void` | Crea un enlace simbólico. |
-| [`hardLink`](./hard-link.md) | `(original: string, link: string) => void` | Crea un enlace duro. |
-| [`canonicalize`](./canonicalize.md) | `(path: string) => string` | Resuelve a una ruta absoluta. |
-| [`glob`](./glob.md) | `(pattern: string) => string[]` | Encuentra archivos por patrón glob. |
-| [`search`](./search.md) | `(pattern: string, options?: SearchOptions) => string[]` | Busca archivos por patrón. |
-| [`diff`](./diff.md) | `(path1: string, path2: string) => DiffResult` | Compara dos archivos o directorios. |
-| [`atomicWrite`](./atomic-write.md) | `(path: string, data: string) => void` | Escribe de forma atómica. |
+| [`chmod`](./chmod.md) | `(path: string, mode: FileMode) => Result<void, FsError>` | Cambia permisos del archivo. |
+| [`chown`](./chown.md) | `(path: string, uid: u32, gid: u32) => Result<void, FsError>` | Cambia la propiedad del archivo. |
+| [`readlink`](./readlink.md) | `(path: string) => Result<string, FsError>` | Lee el objetivo de un enlace simbólico. |
+| [`symlink`](./symlink.md) | `(original: string, link: string) => Result<void, FsError>` | Crea un enlace simbólico. |
+| [`hardLink`](./hard-link.md) | `(original: string, link: string) => Result<void, FsError>` | Crea un enlace duro. |
+| [`canonicalize`](./canonicalize.md) | `(path: string) => Result<string, FsError>` | Resuelve a una ruta absoluta. |
+| [`glob`](./glob.md) | `(pattern: string) => Result<string[], FsError>` | Encuentra archivos por patrón glob. |
+| [`search`](./search.md) | `(pattern: string, options?: SearchOptions) => Result<string[], FsError>` | Busca archivos por patrón. |
+| [`diff`](./diff.md) | `(path1: string, path2: string) => Result<DiffResult, FsError>` | Compara dos archivos o directorios. |
+| [`atomicWrite`](./atomic-write.md) | `(path: string, data: string) => Result<void, FsError>` | Escribe de forma atómica. |
 | [`tempDir`](./temp-dir.md) | `() => TempDir` | Devuelve el directorio temporal. |
-| [`tempFile`](./temp-file.md) | `() => string` | Crea un archivo temporal. |
-| [`watch`](./watch.md) | `(path: string) => FSWatcher` | Comienza a observar un archivo o directorio. |
+| [`tempFile`](./temp-file.md) | `() => Result<string, FsError>` | Crea un archivo temporal. |
+| [`watch`](./watch.md) | `(path: string) => Result<FSWatcher, FsError>` | Comienza a observar un archivo o directorio. |
 
 ::: warning Errores recuperables
-`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `metadata`, `diskUsage`, `chmod`, `chown`, `canonicalize`, `search`, `diff`, `atomicWrite`, `tempFile` y `watch` lanzan un `FsError` en caso de fallo. El error tiene un campo `code` estable (ej: `ERR_FS_NOT_FOUND`) y un `message` legible. Trátelos con `try`/`catch` o declare `throws FsError` en la función que los contiene.
+Todas las operaciones recuperables del sistema de archivos devuelven `Result<T, FsError>`. Las llamadas síncronas devuelven `Result<T, FsError>` directamente, mientras que las operaciones asíncronas de archivos devuelven `Promise<Result<T, FsError>>`; los constructores de streams devuelven `Result<ReadableStream<u8[]>, FsError>` o `Result<WritableStream<u8[]>, FsError>`. Usa `match` para tratar el resultado o propágalo con `?`. El error tiene un campo `code` estable (p. ej., `ERR_FS_NOT_FOUND`) y un `message` legible.
 :::
 
 ## Rutas multiplataforma

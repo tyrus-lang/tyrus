@@ -395,6 +395,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus" => {
                 (8, 8)
             }
+            Type::Apply { .. } if tyrus_core::native_handles::is_handle_type(ty) => (8, 8),
             Type::Apply { .. } | Type::KeyOf(_) | Type::Conditional { .. } | Type::InferVar(_) => {
                 unreachable!("unresolved utility type reached codegen layout")
             }

@@ -12,8 +12,8 @@ Quando o Tyrus serializa um `Instant` como JSON, usa a string ISO 8601 em UTC re
 ## API
 
 - `instantNow(): Instant` lê o relógio nativo atual.
-- `instantFrom(value: string): Instant` analisa um instante ISO.
-- `instantFromEpochMilliseconds(milliseconds: i64): Instant` cria um instante a partir de milissegundos desde o Unix Epoch.
+- `instantFrom(value: string): Result<Instant, TemporalError>` analisa um instante ISO.
+- `instantFromEpochMilliseconds(milliseconds: i64): Result<Instant, TemporalError>` cria um instante a partir de milissegundos desde o Unix Epoch.
 - `instantToEpochMilliseconds(value: Instant): i64` converte um instante para milissegundos desde o epoch.
 - `instantToString(value: Instant): string` formata um instante como texto ISO UTC.
 - `instantAddDuration` e `instantSubtractDuration` aplicam durações de tamanho fixo; unidades de calendário são rejeitadas.

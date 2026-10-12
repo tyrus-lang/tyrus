@@ -8966,14 +8966,25 @@ fn encoding_guards_only_throwing_targets_and_bounds_uncaught_messages() {
 #[test]
 fn uncaught_native_errors_print_their_code_or_message() {
     let source = r#"
-        import { OsError, trash } from "tyrus:os";
+        import { OsError, allowSleep, openUrl, preventSleep, trash } from "tyrus:os";
         import { rand } from "tyrus:crypto";
         import { FsError, readFileSync } from "tyrus:fs";
         function main(): void {
-            try {
-                trash("/tmp/tyrus-missing-trash-target");
-            } catch (error: OsError) {
-                console.log(error.code);
+            match (openUrl("https://example.com")) {
+                Ok() => {}
+                Err(error) => { console.log(error.code); }
+            }
+            match (trash("/tmp/tyrus-missing-trash-target")) {
+                Ok() => { console.log("unexpected success"); }
+                Err(error) => { console.log(error.code); }
+            }
+            match (preventSleep()) {
+                Ok() => {}
+                Err(error) => { console.log(error.code); }
+            }
+            match (allowSleep()) {
+                Ok() => {}
+                Err(error) => { console.log(error.code); }
             }
             try {
                 const bytes: u8[] = rand.randomBytes(4);
@@ -8981,11 +8992,9 @@ fn uncaught_native_errors_print_their_code_or_message() {
             } catch (error: Error) {
                 console.log(error.message);
             }
-            try {
-                const text: string = readFileSync("missing.txt");
-                console.log(text);
-            } catch (error: FsError) {
-                console.log(error.code);
+            match (readFileSync("missing.txt")) {
+                Ok(text) => { console.log(text); }
+                Err(error) => { console.log(error.code); }
             }
         }
     "#;
@@ -9007,8 +9016,11 @@ fn uncaught_native_errors_print_their_code_or_message() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        ir.contains("tyrus_os_trash_result"),
+        "OS errors must be returned as Result values:\n{ir}"
+    );
     for line in [
-        "uncaught exception: OsError (%.*s): %.*s",
         "uncaught exception: FsError (%.*s): %.*s",
         "uncaught exception: Error: %.*s",
     ] {

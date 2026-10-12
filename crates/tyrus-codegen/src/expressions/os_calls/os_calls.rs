@@ -350,20 +350,34 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 let target = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                 let c_fn_name = if callee == "__tyrus_os_openUrl" {
-                    "tyrus_os_open_url"
+                    "tyrus_os_open_url_result"
                 } else {
-                    "tyrus_os_trash"
+                    "tyrus_os_trash_result"
                 };
+                let result_type = Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("OsError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let result_slot = self
+                    .builder
+                    .build_alloca(result_llvm_type, "os.result")
+                    .unwrap();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let fn_val = self.declare_libc_fn(
                     c_fn_name,
-                    &[self.string_abi_type()],
-                    Some(self.context.bool_type().into()),
+                    &[self.string_abi_type(), pointer.into()],
+                    None,
                 );
                 self.builder
-                    .build_call(fn_val, &[target.into()], "os.result")
+                    .build_call(fn_val, &[target.into(), result_slot.into()], "")
                     .unwrap();
-                self.guard_os_runtime_error()?;
-                return Ok(Some(self.context.i32_type().const_zero().into()));
+                let result = self
+                    .builder
+                    .build_load(result_llvm_type, result_slot, "os.result.value")
+                    .unwrap();
+                self.record_owned_native_result(result, result_type);
+                return Ok(Some(result));
             }
             "__tyrus_os_isDarkMode"
             | "__tyrus_os_isScreenLocked"
@@ -403,15 +417,30 @@ impl<'ctx> Codegen<'ctx> {
             }
             "__tyrus_os_preventSleep" | "__tyrus_os_allowSleep" => {
                 let c_fn_name = if callee == "__tyrus_os_preventSleep" {
-                    "tyrus_os_prevent_sleep"
+                    "tyrus_os_prevent_sleep_result"
                 } else {
-                    "tyrus_os_allow_sleep"
+                    "tyrus_os_allow_sleep_result"
                 };
-                let fn_val =
-                    self.declare_libc_fn(c_fn_name, &[], Some(self.context.bool_type().into()));
-                self.builder.build_call(fn_val, &[], "os.result").unwrap();
-                self.guard_os_runtime_error()?;
-                return Ok(Some(self.context.i32_type().const_zero().into()));
+                let result_type = Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("OsError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let result_slot = self
+                    .builder
+                    .build_alloca(result_llvm_type, "os.result")
+                    .unwrap();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let fn_val = self.declare_libc_fn(c_fn_name, &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[result_slot.into()], "")
+                    .unwrap();
+                let result = self
+                    .builder
+                    .build_load(result_llvm_type, result_slot, "os.result.value")
+                    .unwrap();
+                self.record_owned_native_result(result, result_type);
+                return Ok(Some(result));
             }
             "__tyrus_os_systemFonts" => {
                 let array_ty =

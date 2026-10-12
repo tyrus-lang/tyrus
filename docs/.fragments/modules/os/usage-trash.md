@@ -1,9 +1,8 @@
 ```tyrus
 import { OsError, trash } from "tyrus:os";
 
-try {
-    trash("./stale-report.txt");
-} catch (error: OsError) {
-    print(`${error.code}: ${error.message}`);
+match (trash("./stale-report.txt")) {
+    Ok() => print("File moved to trash"); // File moved to trash
+    Err(error) => printError(`${error.code}: ${error.message}`); // ERR_OS_TRASH_FAILED: path does not exist, or the trash service is unavailable
 }
 ```

@@ -1,5 +1,8 @@
 ```tyrus
-import { appendFile } from "tyrus:fs";
+import { appendFile, FsError } from "tyrus:fs";
 
-await appendFile("log.txt", "new entry\n");
+match (await appendFile("log.txt", "new entry\n")) {
+    Ok(_) => { print("append complete"); } // append complete
+    Err(error) => { printError(error.code); } // ERR_FS_APPEND_FAILED
+}
 ```

@@ -1,6 +1,8 @@
 ```tyrus
-import { TimeZone, timeZone } from "tyrus:temporal";
+import { TemporalError, TimeZone, timeZone } from "tyrus:temporal";
 
-const paris: TimeZone = timeZone("Europe/Paris");
-const saoPaulo: TimeZone = timeZone("America/Sao_Paulo");
+export const example = (): void => {
+    const paris: TimeZone = match timeZone("Europe/Paris") { Ok(value) => value, Err(error) => { printError(error.code); return; } };
+    const saoPaulo: TimeZone = match timeZone("America/Sao_Paulo") { Ok(value) => value, Err(error) => { printError(error.code); return; } };
+};
 ```

@@ -7,8 +7,8 @@ description: Fallos recuperables de borrado seguro.
 
 <SignatureBlock>interface MemoryError { readonly code: string; readonly message: string; }</SignatureBlock>
 
-`MemoryError` es un `Error`: un `catch (error)` sin anotación lo recibe, y `error is MemoryError` estrecha el binding a él, con todos los campos de `MemoryError`.
+`MemoryError` se devuelve en la variante `Err` de `Result<void, MemoryError>` y puede inspeccionarse con `match` o propagarse con `?`.
 
-`MemoryError` tiene los campos estables `code` y `message` legible. `zeroize` puede lanzar `ERR_MEMORY_NOT_OWNED`, `ERR_MEMORY_SHARED_VALUE` o `ERR_MEMORY_INVALID_VALUE`.
+`MemoryError` tiene los campos estables `code` y `message` legible. `zeroize` puede devolver `ERR_MEMORY_NOT_OWNED`, `ERR_MEMORY_SHARED_VALUE` o `ERR_MEMORY_INVALID_VALUE`.
 
 <!-- @include: ../../../.fragments/modules/memory/errors/memoryerror.md -->

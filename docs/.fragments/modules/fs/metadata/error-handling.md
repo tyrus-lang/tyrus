@@ -1,11 +1,8 @@
 ```tyrus
-import { metadata, type FsError } from "tyrus:fs";
+import { FsError, metadata } from "tyrus:fs";
 
-try {
-    const info = metadata("/nonexistent");
-    print(info.size);
-} catch (e: FsError) {
-    print(e.code); // "ERR_FS_METADATA_FAILED"
-    print(e.message);
+match (metadata("/nonexistent")) {
+    Ok(info) => { print(info.size); }
+    Err(error) => { printError(error.code); } // ERR_FS_METADATA_FAILED
 }
 ```

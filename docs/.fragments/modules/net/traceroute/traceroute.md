@@ -1,10 +1,13 @@
 ```tyrus
 import { NetError, supportsIcmp, traceroute } from "tyrus:net";
 
-async function trace(): Promise<void> throws NetError {
+async function trace(): Promise<void> {
     if (supportsIcmp()) {
-        const hops: string[] = await traceroute("127.0.0.1", 1000);
-        print(hops.length); // 1
+        const result: Result<string[], NetError> = await traceroute("127.0.0.1", 1000);
+        match (result) {
+            Ok(hops) => { print(hops.length); } // 1
+            Err(error) => { printError(error.code); } // ERR_NET_TIMEOUT
+        }
     }
 }
 ```

@@ -10,6 +10,7 @@ use jiff::{
     tz::TimeZone,
 };
 use std::ffi::CStr;
+use std::mem::ManuallyDrop;
 use tyrus_string::TyrusString;
 
 #[repr(C)]
@@ -93,6 +94,86 @@ fn set_temporal_error(code: &'static CStr, message: &'static CStr) {
 pub struct TemporalErrorTaken {
     pub code: TyrusString,
     pub message: TyrusString,
+}
+
+#[repr(C)]
+pub struct TemporalResultFfi<T> {
+    pub tag: u8,
+    pub payload: TemporalResultPayload<T>,
+}
+
+#[repr(C)]
+pub union TemporalResultPayload<T> {
+    pub ok: ManuallyDrop<T>,
+    pub err: ManuallyDrop<TemporalErrorTaken>,
+    words: [u64; 4],
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<TemporalErrorTaken>() == 32);
+    assert!(std::mem::size_of::<TemporalResultFfi<Instant>>() == 40);
+    assert!(std::mem::size_of::<TemporalResultFfi<i32>>() == 40);
+    assert!(std::mem::offset_of!(TemporalResultFfi<Instant>, payload) == 8);
+};
+
+fn begin_temporal_result() {
+    LAST_TEMPORAL_ERROR.with(|slot| slot.set(None));
+}
+
+unsafe fn write_temporal_result<T: Copy>(out: *mut TemporalResultFfi<T>, value: T) {
+    let error = LAST_TEMPORAL_ERROR.with(std::cell::Cell::take);
+    if out.is_null() {
+        return;
+    }
+    let result = if let Some((code, message)) = error {
+        TemporalResultFfi {
+            tag: 1,
+            payload: TemporalResultPayload {
+                err: ManuallyDrop::new(TemporalErrorTaken {
+                    code: TyrusString::literal(code.to_str().expect("static UTF-8 code")),
+                    message: TyrusString::literal(message.to_str().expect("static UTF-8 message")),
+                }),
+            },
+        }
+    } else {
+        TemporalResultFfi {
+            tag: 0,
+            payload: TemporalResultPayload {
+                ok: ManuallyDrop::new(value),
+            },
+        }
+    };
+    unsafe { out.write(result) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_timezone_from_result(
+    name: TyrusString,
+    out: *mut TemporalResultFfi<i32>,
+) {
+    begin_temporal_result();
+    let value = tyrus_temporal_timezone_from(name);
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_instant_from_result(
+    input: TyrusString,
+    out: *mut TemporalResultFfi<Instant>,
+) {
+    begin_temporal_result();
+    let value = tyrus_temporal_instant_from(input);
+    unsafe { write_temporal_result(out, value) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_temporal_instant_from_epoch_milliseconds_result(
+    milliseconds: i64,
+    out: *mut TemporalResultFfi<Instant>,
+) {
+    begin_temporal_result();
+    let value = tyrus_temporal_instant_from_epoch_milliseconds(milliseconds);
+    unsafe { write_temporal_result(out, value) };
 }
 
 #[unsafe(no_mangle)]
@@ -2423,8 +2504,8 @@ pub extern "C" fn tyrus_temporal_plain_time_add_duration(
 #[cfg(test)]
 mod tests {
     use super::{
-        Duration, tyrus_temporal_duration_from_fields, tyrus_temporal_duration_total,
-        tyrus_temporal_instant_from_epoch_milliseconds,
+        Duration, Instant, TemporalResultFfi, tyrus_temporal_duration_from_fields,
+        tyrus_temporal_duration_total, tyrus_temporal_instant_from_epoch_milliseconds,
         tyrus_temporal_instant_to_epoch_milliseconds, tyrus_temporal_instant_to_string,
         tyrus_temporal_instant_to_zoned_date_time, tyrus_temporal_plain_date_add_days,
         tyrus_temporal_plain_date_add_duration, tyrus_temporal_plain_date_add_months,
@@ -2447,6 +2528,60 @@ mod tests {
         tyrus_temporal_zoned_date_time_until,
     };
     use tyrus_string::TyrusString;
+
+    #[test]
+    fn temporal_result_constructors_return_ok_and_err_payloads() {
+        let zone_name = TyrusString::literal("Europe/Paris");
+        let mut zone = std::mem::MaybeUninit::<TemporalResultFfi<i32>>::uninit();
+        unsafe { super::tyrus_temporal_timezone_from_result(zone_name, zone.as_mut_ptr()) };
+        let zone = unsafe { zone.assume_init() };
+        assert_eq!(zone.tag, 0);
+        assert_ne!(unsafe { *zone.payload.ok }, 0);
+
+        let invalid_name = TyrusString::literal("Not/A_Real_Zone");
+        let mut invalid_zone = std::mem::MaybeUninit::<TemporalResultFfi<i32>>::uninit();
+        unsafe {
+            super::tyrus_temporal_timezone_from_result(invalid_name, invalid_zone.as_mut_ptr())
+        };
+        let invalid_zone = unsafe { invalid_zone.assume_init() };
+        assert_eq!(invalid_zone.tag, 1);
+        let error = unsafe { std::mem::ManuallyDrop::into_inner(invalid_zone.payload.err) };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_TEMPORAL_INVALID_TIME_ZONE"
+        );
+        unsafe {
+            error.code.release();
+            error.message.release();
+        }
+
+        let mut epoch = std::mem::MaybeUninit::<TemporalResultFfi<Instant>>::uninit();
+        unsafe {
+            super::tyrus_temporal_instant_from_epoch_milliseconds_result(0, epoch.as_mut_ptr())
+        };
+        let epoch = unsafe { epoch.assume_init() };
+        assert_eq!(epoch.tag, 0);
+        assert_eq!(unsafe { (*epoch.payload.ok).seconds }, 0);
+
+        let mut invalid_epoch = std::mem::MaybeUninit::<TemporalResultFfi<Instant>>::uninit();
+        unsafe {
+            super::tyrus_temporal_instant_from_epoch_milliseconds_result(
+                i64::MAX,
+                invalid_epoch.as_mut_ptr(),
+            )
+        };
+        let invalid_epoch = unsafe { invalid_epoch.assume_init() };
+        assert_eq!(invalid_epoch.tag, 1);
+        let error = unsafe { std::mem::ManuallyDrop::into_inner(invalid_epoch.payload.err) };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_TEMPORAL_INVALID_INSTANT"
+        );
+        unsafe {
+            error.code.release();
+            error.message.release();
+        }
+    }
 
     #[test]
     fn exposes_paris_from_the_shared_catalog() {

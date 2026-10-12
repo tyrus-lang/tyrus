@@ -15,4 +15,4 @@ description: Operaciones explícitas de ciclo de vida para valores sensibles.
 - [sizeOf](./size-of): el tamaño en bytes, en tiempo de compilación, de un tipo primitivo.
 - [alignOf](./align-of): la alineación en bytes, en tiempo de compilación, de un tipo primitivo.
 - [zeroize](./zeroize): borra y libera un `string` o `u8[]` de propiedad exclusiva.
-- [MemoryError](./errors): el error lanzado cuando un valor es estático, prestado, compartido o no válido para borrado seguro.
+- [MemoryError](./errors): el error devuelto cuando un valor es estático, prestado, compartido o no válido para borrado seguro.

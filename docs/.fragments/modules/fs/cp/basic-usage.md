@@ -1,6 +1,9 @@
 ```tyrus
-import { cp } from "tyrus:fs";
+import { cp, type FsError } from "tyrus:fs";
 
-cp("source.txt", "dest.txt");
-cp("srcdir", "destdir", { recursive: true });
+match (cp("source.txt", "dest.txt")) {
+    Ok(_) => {}
+    Err(error) => { printError(error.code); // ERR_FS_CP_FAILED
+    }
+}
 ```

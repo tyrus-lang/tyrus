@@ -1,11 +1,8 @@
 ```tyrus
-import { readdir, type FsError } from "tyrus:fs";
+import { FsError, readdir } from "tyrus:fs";
 
-try {
-    const entries = readdir("/nonexistent");
-    print(entries);
-} catch (e: FsError) {
-    print(e.code); // "ERR_FS_READDIR_FAILED"
-    print(e.message); // "failed to read directory"
+match (readdir("/nonexistent")) {
+    Ok(entries) => { print(entries.length); }
+    Err(error) => { printError(error.code); } // ERR_FS_READ_FAILED
 }
 ```

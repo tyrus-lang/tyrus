@@ -5,8 +5,7 @@ description: Gets file statistics.
 
 # stat
 
-Returns statistics about a file or directory. If the path does not exist or
-cannot be accessed, a zeroed `FileStats` struct is returned (no error thrown).
+Returns statistics about a file or directory. If the path does not exist or cannot be accessed, a zeroed `FileStats` struct is returned (no error thrown).
 
 <SignatureBlock>stat(path: string): FileStats</SignatureBlock>
 

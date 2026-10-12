@@ -124,7 +124,7 @@ Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`
 
 ## OsError
 
-`OsError` is thrown by [`openUrl()`](./open-url.md) and [`trash()`](./trash.md) when the underlying operation fails, a stable, structured `code` alongside a human-readable `message`.
+`OsError` is returned in the `Err` variant by [`openUrl()`](./open-url.md), [`trash()`](./trash.md), [`preventSleep()`](./prevent-sleep.md) and [`allowSleep()`](./allow-sleep.md) when an operation fails, with a stable, structured `code` and a human-readable `message`.
 
 `OsError` is an `Error`: a `catch (error)` without an annotation receives it, and `error is OsError` narrows the binding to it, with every field of `OsError`.
 

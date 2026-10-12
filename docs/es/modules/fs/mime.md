@@ -5,9 +5,7 @@ description: Gets MIME type from file extension.
 
 # mime
 
-Returns the MIME type for a file based on its extension. Returns `null` if
-the extension is unknown or the path has no extension. Unlike most other `fs`
-functions, this does not throw.
+Devuelve el tipo MIME de un archivo según su extensión. No devuelve un valor cuando la extensión es desconocida o la ruta no tiene extensión. A diferencia de las operaciones que devuelven `Result`, `mime` no tiene fallos recuperables.
 
 <SignatureBlock>mime(path: string): string?</SignatureBlock>
 

@@ -3,6 +3,7 @@ use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -35,6 +36,37 @@ pub struct TcpListenerHandle {
     closed: AtomicBool,
     close_signal: watch::Sender<()>,
 }
+
+#[repr(C)]
+struct TcpErrorFfi {
+    code: TyrusString,
+    message: TyrusString,
+}
+
+#[repr(C)]
+struct TcpResultFfi<T> {
+    tag: u8,
+    payload: TcpResultPayload<T>,
+}
+
+#[repr(C)]
+union TcpResultPayload<T> {
+    ok: ManuallyDrop<T>,
+    err: ManuallyDrop<TcpErrorFfi>,
+    words: [u64; 4],
+}
+
+const RESULT_TAG_OK: u8 = 0;
+const RESULT_TAG_ERR: u8 = 1;
+
+const _: () = {
+    assert!(std::mem::size_of::<TcpErrorFfi>() == 32);
+    assert!(std::mem::size_of::<TcpResultFfi<*mut c_void>>() == 40);
+    assert!(std::mem::size_of::<TcpResultFfi<TyrusArray>>() == 40);
+    assert!(std::mem::size_of::<TcpResultFfi<u64>>() == 40);
+    assert!(std::mem::size_of::<TcpResultFfi<()>>() == 40);
+    assert!(std::mem::offset_of!(TcpResultFfi<*mut c_void>, payload) == 8);
+};
 
 fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
     match code {
@@ -90,6 +122,157 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
     };
 }
 
+fn error_value(code: &'static str) -> TcpErrorFfi {
+    let (code, message) = rejection_text(code);
+    TcpErrorFfi {
+        code: TyrusString::literal(code),
+        message: TyrusString::literal(message),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TcpResultKind {
+    Stream,
+    Listener,
+    Bytes,
+    Count,
+    Unit,
+    Duplex,
+}
+
+impl TcpResultKind {
+    unsafe fn release(self, value: *mut c_void) {
+        unsafe {
+            let result = value.cast::<TcpResultFfi<*mut c_void>>();
+            if (*result).tag == RESULT_TAG_ERR {
+                let error = &mut *(*result).payload.err;
+                std::mem::replace(&mut error.code, TyrusString::null()).release();
+                std::mem::replace(&mut error.message, TyrusString::null()).release();
+            } else {
+                match self {
+                    Self::Stream => {
+                        let handle = *(*result).payload.ok;
+                        if !handle.is_null() {
+                            drop(Box::from_raw(handle.cast::<TcpStreamHandle>()));
+                        }
+                    }
+                    Self::Listener => {
+                        let handle = *(*result).payload.ok;
+                        if !handle.is_null() {
+                            drop(Box::from_raw(handle.cast::<TcpListenerHandle>()));
+                        }
+                    }
+                    Self::Bytes => {
+                        let result = value.cast::<TcpResultFfi<TyrusArray>>();
+                        let array = &mut *(*result).payload.ok;
+                        if !array.data.is_null() {
+                            libc::free(array.data.cast());
+                            array.data = std::ptr::null_mut();
+                            array.length = 0;
+                            array.capacity = 0;
+                        }
+                    }
+                    Self::Duplex => {
+                        let result = value.cast::<TcpResultFfi<*mut c_void>>();
+                        let stream = *(*result).payload.ok;
+                        if !stream.is_null() {
+                            crate::stream::tyrus_duplex_stream_free(stream.cast());
+                        }
+                    }
+                    Self::Count | Self::Unit => {}
+                }
+            }
+        }
+    }
+
+    fn drop_callback(self) -> unsafe extern "C" fn(*mut c_void) {
+        match self {
+            Self::Stream => drop_tcp_stream_result,
+            Self::Listener => drop_tcp_listener_result,
+            Self::Bytes => drop_tcp_bytes_result,
+            Self::Count => drop_tcp_count_result,
+            Self::Unit => drop_tcp_unit_result,
+            Self::Duplex => drop_tcp_duplex_result,
+        }
+    }
+}
+
+unsafe extern "C" fn drop_tcp_stream_result(value: *mut c_void) {
+    unsafe { drop_tcp_result(value, TcpResultKind::Stream) }
+}
+
+unsafe extern "C" fn drop_tcp_listener_result(value: *mut c_void) {
+    unsafe { drop_tcp_result(value, TcpResultKind::Listener) }
+}
+
+unsafe extern "C" fn drop_tcp_bytes_result(value: *mut c_void) {
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        TcpResultKind::Bytes.release(value);
+        libc::free(value);
+    }
+}
+
+unsafe extern "C" fn drop_tcp_count_result(value: *mut c_void) {
+    unsafe {
+        if !value.is_null() {
+            TcpResultKind::Count.release(value);
+            libc::free(value);
+        }
+    }
+}
+
+unsafe extern "C" fn drop_tcp_unit_result(value: *mut c_void) {
+    unsafe { drop_tcp_result(value, TcpResultKind::Unit) }
+}
+
+unsafe extern "C" fn drop_tcp_duplex_result(value: *mut c_void) {
+    unsafe { drop_tcp_result(value, TcpResultKind::Duplex) }
+}
+
+unsafe fn drop_tcp_result(value: *mut c_void, kind: TcpResultKind) {
+    unsafe {
+        if !value.is_null() {
+            kind.release(value);
+            libc::free(value);
+        }
+    }
+}
+
+unsafe fn fulfill_tcp_result<T>(
+    promise: *mut TyrusPromise,
+    outcome: Result<T, &'static str>,
+    kind: TcpResultKind,
+) {
+    unsafe {
+        let value = match outcome {
+            Ok(value) => TcpResultFfi {
+                tag: RESULT_TAG_OK,
+                payload: TcpResultPayload {
+                    ok: ManuallyDrop::new(value),
+                },
+            },
+            Err(code) => TcpResultFfi {
+                tag: RESULT_TAG_ERR,
+                payload: TcpResultPayload {
+                    err: ManuallyDrop::new(error_value(code)),
+                },
+            },
+        };
+        let result = libc::malloc(std::mem::size_of::<TcpResultFfi<T>>()).cast::<TcpResultFfi<T>>();
+        if result.is_null() {
+            let mut value = value;
+            kind.release(std::ptr::addr_of_mut!(value).cast());
+            reject(promise, "ERR_NET_ALLOCATION_FAILED");
+            return;
+        }
+        std::ptr::write(result, value);
+        crate::tyrus_promise_fulfill_owned(promise, result.cast(), Some(kind.drop_callback()));
+    }
+}
+
 unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration> {
     unsafe {
         timeout_ms
@@ -98,83 +281,35 @@ unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration
     }
 }
 
-unsafe extern "C" fn drop_tcp_stream_payload(value: *mut c_void) {
-    unsafe {
-        if value.is_null() {
-            return;
+fn tcp_byte_array(bytes: Vec<u8>) -> Result<TyrusArray, &'static str> {
+    let data = if bytes.is_empty() {
+        std::ptr::null_mut()
+    } else {
+        let allocation = unsafe { libc::malloc(bytes.len()).cast::<u8>() };
+        if allocation.is_null() {
+            return Err("ERR_NET_ALLOCATION_FAILED");
         }
-        let slot = Box::from_raw(value.cast::<*mut TcpStreamHandle>());
-        if !slot.is_null() {
-            drop(Box::from_raw(*slot));
-        }
-    }
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), allocation, bytes.len()) };
+        allocation
+    };
+    Ok(TyrusArray {
+        data,
+        length: bytes.len(),
+        capacity: bytes.len(),
+    })
 }
 
-unsafe extern "C" fn drop_tcp_listener_payload(value: *mut c_void) {
-    unsafe {
-        if value.is_null() {
-            return;
-        }
-        let slot = Box::from_raw(value.cast::<*mut TcpListenerHandle>());
-        if !slot.is_null() {
-            drop(Box::from_raw(*slot));
-        }
-    }
-}
-
-unsafe extern "C" fn drop_u8_array_payload(value: *mut c_void) {
-    unsafe {
-        crate::async_payload::tyrus_drop_async_copy_array(value);
-    }
-}
-
-unsafe extern "C" fn drop_u64_payload(value: *mut c_void) {
-    unsafe {
-        crate::async_payload::tyrus_drop_async_box(value);
-    }
-}
-
-unsafe fn fulfill_u8_array(promise: *mut TyrusPromise, bytes: Vec<u8>) {
-    unsafe {
-        let data = if bytes.is_empty() {
-            std::ptr::null_mut()
-        } else {
-            let allocation = libc::malloc(bytes.len()).cast::<u8>();
-            if allocation.is_null() {
-                reject(promise, "ERR_NET_ALLOCATION_FAILED");
-                return;
-            }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), allocation, bytes.len());
-            allocation
-        };
-        let array = Box::new(TyrusArray {
-            data,
-            length: bytes.len(),
-            capacity: bytes.len(),
-        });
-        crate::tyrus_promise_fulfill_owned(
-            promise,
-            Box::into_raw(array).cast(),
-            Some(drop_u8_array_payload),
-        );
-    }
-}
-
-unsafe fn fulfill_tcp_stream(promise: *mut TyrusPromise, stream: TcpStream) {
-    unsafe {
-        let (close_signal, _) = watch::channel(());
-        let local_address = stream.local_addr().ok().map(|address| address.to_string());
-        let peer_address = stream.peer_addr().ok().map(|address| address.to_string());
-        let handle = Box::into_raw(Box::new(TcpStreamHandle {
-            stream: Arc::new(Mutex::new(Some(stream))),
-            local_address,
-            peer_address,
-            closed: AtomicBool::new(false),
-            close_signal,
-        }));
-        let payload = Box::into_raw(Box::new(handle));
-        crate::tyrus_promise_fulfill_owned(promise, payload.cast(), Some(drop_tcp_stream_payload));
-    }
+fn tcp_stream_handle(stream: TcpStream) -> *mut TcpStreamHandle {
+    let (close_signal, _) = watch::channel(());
+    let local_address = stream.local_addr().ok().map(|address| address.to_string());
+    let peer_address = stream.peer_addr().ok().map(|address| address.to_string());
+    Box::into_raw(Box::new(TcpStreamHandle {
+        stream: Arc::new(Mutex::new(Some(stream))),
+        local_address,
+        peer_address,
+        closed: AtomicBool::new(false),
+        close_signal,
+    }))
 }
 
 #[unsafe(no_mangle)]
@@ -189,7 +324,11 @@ pub unsafe extern "C" fn tyrus_net_tcp_listen(
         } else {
             Ok(address.as_str().to_owned())
         }) else {
-            reject(promise, "ERR_NET_INVALID_ADDRESS");
+            fulfill_tcp_result::<*mut c_void>(
+                promise,
+                Err("ERR_NET_INVALID_ADDRESS"),
+                TcpResultKind::Listener,
+            );
             return promise;
         };
         let timeout = timeout_duration(timeout_ms);
@@ -215,20 +354,24 @@ pub unsafe extern "C" fn tyrus_net_tcp_listen(
                         closed: AtomicBool::new(false),
                         close_signal,
                     }));
-                    let payload = Box::into_raw(Box::new(handle));
-                    crate::tyrus_promise_fulfill_owned(
+                    fulfill_tcp_result::<*mut c_void>(
                         promise_address as *mut TyrusPromise,
-                        payload.cast(),
-                        Some(drop_tcp_listener_payload),
+                        Ok(handle.cast()),
+                        TcpResultKind::Listener,
                     );
                 }
                 Err(error) => {
                     let code = match error.kind() {
                         std::io::ErrorKind::AddrInUse => "ERR_NET_ADDRESS_IN_USE",
                         std::io::ErrorKind::PermissionDenied => "ERR_NET_PERMISSION",
+                        std::io::ErrorKind::TimedOut => "ERR_NET_TIMEOUT",
                         _ => "ERR_NET_BIND",
                     };
-                    reject(promise_address as *mut TyrusPromise, code);
+                    fulfill_tcp_result::<*mut c_void>(
+                        promise_address as *mut TyrusPromise,
+                        Err(code),
+                        TcpResultKind::Listener,
+                    );
                 }
             }
             crate::tyrus_promise_free(promise_address as *mut TyrusPromise);
@@ -249,13 +392,11 @@ pub unsafe extern "C" fn tyrus_net_tcp_connect(
         } else {
             Ok(address.as_str().to_owned())
         }) else {
-            crate::tyrus_promise_retain(promise);
-            let promise_address = promise as usize;
-            executor().spawn(async move {
-                let promise = promise_address as *mut TyrusPromise;
-                reject(promise, "ERR_NET_INVALID_ADDRESS");
-                crate::tyrus_promise_free(promise);
-            });
+            fulfill_tcp_result::<*mut c_void>(
+                promise,
+                Err("ERR_NET_INVALID_ADDRESS"),
+                TcpResultKind::Stream,
+            );
             return promise;
         };
         let timeout = timeout_duration(timeout_ms);
@@ -276,15 +417,21 @@ pub unsafe extern "C" fn tyrus_net_tcp_connect(
             let promise = promise_address as *mut TyrusPromise;
             match result {
                 Ok(stream) => {
-                    fulfill_tcp_stream(promise, stream);
+                    let handle = tcp_stream_handle(stream);
+                    fulfill_tcp_result::<*mut c_void>(
+                        promise,
+                        Ok(handle.cast()),
+                        TcpResultKind::Stream,
+                    );
                 }
                 Err(error) => {
                     let code = match error.kind() {
                         std::io::ErrorKind::ConnectionRefused => "ERR_NET_CONNECTION_REFUSED",
+                        std::io::ErrorKind::PermissionDenied => "ERR_NET_PERMISSION",
                         std::io::ErrorKind::TimedOut => "ERR_NET_TIMEOUT",
                         _ => "ERR_NET_CONNECT",
                     };
-                    reject(promise, code);
+                    fulfill_tcp_result::<*mut c_void>(promise, Err(code), TcpResultKind::Stream);
                 }
             }
             {
@@ -304,11 +451,11 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_read(
     unsafe {
         let promise = crate::tyrus_promise_pending();
         let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() else {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<TyrusArray>(promise, Err("ERR_NET_CLOSED"), TcpResultKind::Bytes);
             return promise;
         };
         if handle.closed.load(Ordering::Acquire) {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<TyrusArray>(promise, Err("ERR_NET_CLOSED"), TcpResultKind::Bytes);
             return promise;
         }
         let stream = Arc::clone(&handle.stream);
@@ -348,17 +495,38 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_read(
             match result {
                 Ok(length) => {
                     buffer.truncate(length);
-                    {
-                        fulfill_u8_array(promise, buffer)
-                    };
+                    fulfill_tcp_result::<TyrusArray>(
+                        promise,
+                        tcp_byte_array(buffer),
+                        TcpResultKind::Bytes,
+                    );
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                    reject(promise, "ERR_NET_TIMEOUT");
+                    fulfill_tcp_result::<TyrusArray>(
+                        promise,
+                        Err("ERR_NET_TIMEOUT"),
+                        TcpResultKind::Bytes,
+                    );
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotConnected => {
-                    reject(promise, "ERR_NET_STREAMED");
+                    fulfill_tcp_result::<TyrusArray>(
+                        promise,
+                        Err("ERR_NET_STREAMED"),
+                        TcpResultKind::Bytes,
+                    );
                 }
-                Err(_) => reject(promise, "ERR_NET_READ"),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    fulfill_tcp_result::<TyrusArray>(
+                        promise,
+                        Err("ERR_NET_CLOSED"),
+                        TcpResultKind::Bytes,
+                    );
+                }
+                Err(_) => fulfill_tcp_result::<TyrusArray>(
+                    promise,
+                    Err("ERR_NET_READ"),
+                    TcpResultKind::Bytes,
+                ),
             }
             {
                 crate::tyrus_promise_free(promise)
@@ -377,22 +545,26 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_write(
     unsafe {
         let promise = crate::tyrus_promise_pending();
         let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() else {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<u64>(promise, Err("ERR_NET_CLOSED"), TcpResultKind::Count);
             return promise;
         };
         let Some(data) = data.as_ref() else {
-            reject(promise, "ERR_NET_INVALID_DATA");
+            fulfill_tcp_result::<u64>(promise, Err("ERR_NET_INVALID_DATA"), TcpResultKind::Count);
             return promise;
         };
         if handle.closed.load(Ordering::Acquire) {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<u64>(promise, Err("ERR_NET_CLOSED"), TcpResultKind::Count);
             return promise;
         }
         if data.length > 0 && data.data.is_null() {
-            reject(promise, "ERR_NET_INVALID_DATA");
+            fulfill_tcp_result::<u64>(promise, Err("ERR_NET_INVALID_DATA"), TcpResultKind::Count);
             return promise;
         }
-        let bytes = std::slice::from_raw_parts(data.data, data.length).to_vec();
+        let bytes = if data.length == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(data.data, data.length).to_vec()
+        };
         let stream = Arc::clone(&handle.stream);
         let mut close_signal = handle.close_signal.subscribe();
         let timeout = timeout_duration(timeout_ms);
@@ -428,17 +600,28 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_write(
             let promise = promise_address as *mut TyrusPromise;
             match result {
                 Ok(written) => {
-                    let value = Box::into_raw(Box::new(written as u64));
-                    crate::tyrus_promise_fulfill_owned(
+                    fulfill_tcp_result::<u64>(promise, Ok(written as u64), TcpResultKind::Count);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                    fulfill_tcp_result::<u64>(
                         promise,
-                        value.cast(),
-                        Some(drop_u64_payload),
+                        Err("ERR_NET_TIMEOUT"),
+                        TcpResultKind::Count,
                     );
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotConnected => {
-                    reject(promise, "ERR_NET_STREAMED");
+                    fulfill_tcp_result::<u64>(
+                        promise,
+                        Err("ERR_NET_STREAMED"),
+                        TcpResultKind::Count,
+                    );
                 }
-                Err(_) => reject(promise, "ERR_NET_WRITE"),
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                    fulfill_tcp_result::<u64>(promise, Err("ERR_NET_CLOSED"), TcpResultKind::Count);
+                }
+                Err(_) => {
+                    fulfill_tcp_result::<u64>(promise, Err("ERR_NET_WRITE"), TcpResultKind::Count)
+                }
             }
             crate::tyrus_promise_free(promise);
         });
@@ -451,11 +634,11 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_shutdown(handle: *mut c_void) -> *
     unsafe {
         let promise = crate::tyrus_promise_pending();
         let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() else {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<()>(promise, Err("ERR_NET_CLOSED"), TcpResultKind::Unit);
             return promise;
         };
         if handle.closed.load(Ordering::Acquire) {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<()>(promise, Err("ERR_NET_CLOSED"), TcpResultKind::Unit);
             return promise;
         }
         let stream = Arc::clone(&handle.stream);
@@ -468,14 +651,15 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_shutdown(handle: *mut c_void) -> *
             };
             let promise = promise_address as *mut TyrusPromise;
             match result {
-                Ok(()) => {
-                    crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+                Ok(()) => fulfill_tcp_result::<()>(promise, Ok(()), TcpResultKind::Unit),
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                    fulfill_tcp_result::<()>(promise, Err("ERR_NET_TIMEOUT"), TcpResultKind::Unit);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotConnected => {
-                    reject(promise, "ERR_NET_STREAMED");
+                    fulfill_tcp_result::<()>(promise, Err("ERR_NET_STREAMED"), TcpResultKind::Unit);
                 }
                 Err(_) => {
-                    reject(promise, "ERR_NET_SHUTDOWN");
+                    fulfill_tcp_result::<()>(promise, Err("ERR_NET_SHUTDOWN"), TcpResultKind::Unit)
                 }
             }
             crate::tyrus_promise_free(promise);
@@ -498,37 +682,43 @@ unsafe fn tcp_stream_address(handle: *mut c_void, peer: bool) -> TyrusString {
     }
 }
 
-unsafe extern "C" fn drop_duplex_stream_payload(value: *mut c_void) {
-    unsafe {
-        if value.is_null() {
-            return;
-        }
-        let stream = *Box::from_raw(value.cast::<*const crate::stream::TyrusDuplexStream>());
-        crate::stream::tyrus_duplex_stream_free(stream);
-    }
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_tcp_stream_duplex(handle: *mut c_void) -> *mut TyrusPromise {
     unsafe {
         let promise = crate::tyrus_promise_pending();
         let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() else {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<*mut c_void>(
+                promise,
+                Err("ERR_NET_CLOSED"),
+                TcpResultKind::Duplex,
+            );
             return promise;
         };
         if handle.closed.load(Ordering::Acquire) {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<*mut c_void>(
+                promise,
+                Err("ERR_NET_CLOSED"),
+                TcpResultKind::Duplex,
+            );
             return promise;
         }
         let taken = match handle.stream.try_lock() {
             Ok(mut stream) => stream.take(),
             Err(_) => {
-                reject(promise, "ERR_NET_BUSY");
+                fulfill_tcp_result::<*mut c_void>(
+                    promise,
+                    Err("ERR_NET_BUSY"),
+                    TcpResultKind::Duplex,
+                );
                 return promise;
             }
         };
         let Some(socket) = taken else {
-            reject(promise, "ERR_NET_STREAMED");
+            fulfill_tcp_result::<*mut c_void>(
+                promise,
+                Err("ERR_NET_STREAMED"),
+                TcpResultKind::Duplex,
+            );
             return promise;
         };
         let (mut read_half, mut write_half) = socket.into_split();
@@ -578,11 +768,10 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_duplex(handle: *mut c_void) -> *mu
         let duplex = crate::stream::tyrus_duplex_stream_new(readable, writable);
         crate::stream::tyrus_readable_stream_free(readable);
         crate::stream::tyrus_writable_stream_free(writable);
-        let payload = Box::into_raw(Box::new(duplex));
-        crate::tyrus_promise_fulfill_owned(
+        fulfill_tcp_result::<*mut c_void>(
             promise,
-            payload.cast(),
-            Some(drop_duplex_stream_payload),
+            Ok(duplex.cast_mut().cast()),
+            TcpResultKind::Duplex,
         );
         promise
     }
@@ -625,11 +814,19 @@ pub unsafe extern "C" fn tyrus_net_tcp_listener_accept(
     unsafe {
         let promise = crate::tyrus_promise_pending();
         let Some(handle) = handle.cast::<TcpListenerHandle>().as_ref() else {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<*mut c_void>(
+                promise,
+                Err("ERR_NET_CLOSED"),
+                TcpResultKind::Stream,
+            );
             return promise;
         };
         if handle.closed.load(Ordering::Acquire) {
-            reject(promise, "ERR_NET_CLOSED");
+            fulfill_tcp_result::<*mut c_void>(
+                promise,
+                Err("ERR_NET_CLOSED"),
+                TcpResultKind::Stream,
+            );
             return promise;
         }
         let listener = Arc::clone(&handle.listener);
@@ -663,8 +860,33 @@ pub unsafe extern "C" fn tyrus_net_tcp_listener_accept(
             };
             let promise = promise_address as *mut TyrusPromise;
             match result {
-                Ok((stream, _)) => fulfill_tcp_stream(promise, stream),
-                Err(_) => reject(promise, "ERR_NET_ACCEPT"),
+                Ok((stream, _)) => {
+                    let handle = tcp_stream_handle(stream);
+                    fulfill_tcp_result::<*mut c_void>(
+                        promise,
+                        Ok(handle.cast()),
+                        TcpResultKind::Stream,
+                    );
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                    fulfill_tcp_result::<*mut c_void>(
+                        promise,
+                        Err("ERR_NET_TIMEOUT"),
+                        TcpResultKind::Stream,
+                    );
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    fulfill_tcp_result::<*mut c_void>(
+                        promise,
+                        Err("ERR_NET_CLOSED"),
+                        TcpResultKind::Stream,
+                    );
+                }
+                Err(_) => fulfill_tcp_result::<*mut c_void>(
+                    promise,
+                    Err("ERR_NET_ACCEPT"),
+                    TcpResultKind::Stream,
+                ),
             }
             crate::tyrus_promise_free(promise);
         });
@@ -717,6 +939,34 @@ mod tests {
     use std::thread;
     use tyrus_string::TyrusString;
 
+    unsafe fn fulfilled_handle(promise: *mut TyrusPromise) -> *mut c_void {
+        unsafe {
+            let result = crate::tyrus_promise_await(promise).cast::<TcpResultFfi<*mut c_void>>();
+            assert_eq!((*result).tag, RESULT_TAG_OK);
+            *(*result).payload.ok
+        }
+    }
+
+    unsafe fn fulfilled_bytes(promise: *mut TyrusPromise) -> *const TyrusArray {
+        unsafe {
+            let result = crate::tyrus_promise_await(promise).cast::<TcpResultFfi<TyrusArray>>();
+            assert_eq!((*result).tag, RESULT_TAG_OK);
+            std::ptr::addr_of!((*result).payload.ok).cast::<TyrusArray>()
+        }
+    }
+
+    unsafe fn assert_error_result(promise: *mut TyrusPromise, expected_code: &str) {
+        unsafe {
+            assert_eq!(
+                crate::tyrus_promise_state(promise),
+                crate::TYRUS_PROMISE_FULFILLED
+            );
+            let result = crate::tyrus_promise_await(promise).cast::<TcpResultFfi<*mut c_void>>();
+            assert_eq!((*result).tag, RESULT_TAG_ERR);
+            assert_eq!((*(*result).payload.err).code.as_str(), expected_code);
+        }
+    }
+
     #[test]
     fn every_code_this_file_rejects_with_has_its_own_message() {
         let source = include_str!("net_tcp.rs");
@@ -763,9 +1013,8 @@ mod tests {
         let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
         unsafe { address.release() };
         unsafe { crate::wait_until_settled(connect) };
-        let payload = unsafe { crate::tyrus_promise_await(connect) };
-        assert!(!payload.is_null());
-        let handle = unsafe { *(payload.cast::<*mut TcpStreamHandle>()) };
+        let handle = unsafe { fulfilled_handle(connect).cast::<TcpStreamHandle>() };
+        assert!(!handle.is_null());
 
         let mut input = *b"ping";
         let data = TyrusArray {
@@ -775,22 +1024,23 @@ mod tests {
         };
         let write = unsafe { tyrus_net_tcp_stream_write(handle.cast(), &data, std::ptr::null()) };
         unsafe { crate::wait_until_settled(write) };
-        let written = unsafe { crate::tyrus_promise_await(write).cast::<u64>().read() };
+        let written_result =
+            unsafe { crate::tyrus_promise_await(write).cast::<TcpResultFfi<u64>>() };
+        assert_eq!(unsafe { (*written_result).tag }, RESULT_TAG_OK);
+        let written = unsafe { *(*written_result).payload.ok };
         assert_eq!(written, 4);
         unsafe { crate::tyrus_promise_free(write) };
 
         let read = unsafe { tyrus_net_tcp_stream_read(handle.cast(), 4, std::ptr::null()) };
         unsafe { crate::wait_until_settled(read) };
-        let read_payload = unsafe { crate::tyrus_promise_await(read) };
-        let output = unsafe { &*read_payload.cast::<TyrusArray>() };
+        let output = unsafe { &*fulfilled_bytes(read) };
         let bytes = unsafe { std::slice::from_raw_parts(output.data, output.length) };
         assert_eq!(bytes, b"pong");
         unsafe { crate::tyrus_promise_free(read) };
         server.join().unwrap();
         let eof = unsafe { tyrus_net_tcp_stream_read(handle.cast(), 4, std::ptr::null()) };
         unsafe { crate::wait_until_settled(eof) };
-        let eof_payload = unsafe { crate::tyrus_promise_await(eof) };
-        let eof_array = unsafe { &*eof_payload.cast::<TyrusArray>() };
+        let eof_array = unsafe { &*fulfilled_bytes(eof) };
         assert_eq!(eof_array.length, 0);
         unsafe { crate::tyrus_promise_free(eof) };
         unsafe { tyrus_net_tcp_stream_close(handle.cast()) };
@@ -815,14 +1065,15 @@ mod tests {
         let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
         unsafe { address.release() };
         unsafe { crate::wait_until_settled(connect) };
-        let payload = unsafe { crate::tyrus_promise_await(connect) };
-        assert!(!payload.is_null());
-        let handle = unsafe { *(payload.cast::<*mut TcpStreamHandle>()) };
+        let handle = unsafe { fulfilled_handle(connect).cast::<TcpStreamHandle>() };
+        assert!(!handle.is_null());
         let duplex_promise = unsafe { tyrus_net_tcp_stream_duplex(handle.cast()) };
         unsafe { crate::wait_until_settled(duplex_promise) };
-        let duplex_payload = unsafe { crate::tyrus_promise_await(duplex_promise) };
-        assert!(!duplex_payload.is_null());
-        let duplex = unsafe { *(duplex_payload.cast::<*const crate::stream::TyrusDuplexStream>()) };
+        let duplex_result = unsafe {
+            crate::tyrus_promise_await(duplex_promise).cast::<TcpResultFfi<*mut c_void>>()
+        };
+        assert_eq!(unsafe { (*duplex_result).tag }, RESULT_TAG_OK);
+        let duplex = unsafe { *(*duplex_result).payload.ok }.cast();
 
         let readable = unsafe { crate::stream::tyrus_duplex_stream_readable(duplex) };
         let writable = unsafe { crate::stream::tyrus_duplex_stream_writable(duplex) };
@@ -854,9 +1105,8 @@ mod tests {
         let address = TyrusString::literal("127.0.0.1:0");
         let listen = unsafe { tyrus_net_tcp_listen(address.borrow(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(listen) };
-        let payload = unsafe { crate::tyrus_promise_await(listen) };
-        assert!(!payload.is_null());
-        let handle = unsafe { *(payload.cast::<*mut TcpListenerHandle>()) };
+        let handle = unsafe { fulfilled_handle(listen).cast::<TcpListenerHandle>() };
+        assert!(!handle.is_null());
         let local = unsafe { tyrus_net_tcp_listener_local_address(handle.cast()) };
         assert!(!local.is_null());
         let local = unsafe {
@@ -871,13 +1121,10 @@ mod tests {
         });
         let accepted = unsafe { tyrus_net_tcp_listener_accept(handle.cast(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(accepted) };
-        let accepted_payload = unsafe { crate::tyrus_promise_await(accepted) };
-        assert!(!accepted_payload.is_null());
-        let stream = unsafe { *(accepted_payload.cast::<*mut TcpStreamHandle>()) };
+        let stream = unsafe { fulfilled_handle(accepted).cast::<TcpStreamHandle>() };
         let read = unsafe { tyrus_net_tcp_stream_read(stream.cast(), 4, std::ptr::null()) };
         unsafe { crate::wait_until_settled(read) };
-        let read_payload = unsafe { crate::tyrus_promise_await(read) };
-        let output = unsafe { &*read_payload.cast::<TyrusArray>() };
+        let output = unsafe { &*fulfilled_bytes(read) };
         let bytes = unsafe { std::slice::from_raw_parts(output.data, output.length) };
         assert_eq!(bytes, b"ping");
         unsafe { crate::tyrus_promise_free(read) };
@@ -890,7 +1137,9 @@ mod tests {
         }
         let shutdown = unsafe { tyrus_net_tcp_stream_shutdown(stream.cast()) };
         unsafe { crate::wait_until_settled(shutdown) };
-        assert!(unsafe { crate::tyrus_promise_await(shutdown) }.is_null());
+        let shutdown_result =
+            unsafe { crate::tyrus_promise_await(shutdown).cast::<TcpResultFfi<()>>() };
+        assert_eq!(unsafe { (*shutdown_result).tag }, RESULT_TAG_OK);
         unsafe { crate::tyrus_promise_free(shutdown) };
         unsafe { crate::tyrus_promise_free(accepted) };
         unsafe { tyrus_net_tcp_listener_close(handle.cast()) };
@@ -907,15 +1156,11 @@ mod tests {
             unsafe { crate::tyrus_promise_free(listen) };
             return;
         }
-        let payload = unsafe { crate::tyrus_promise_await(listen) };
-        let handle = unsafe { *(payload.cast::<*mut TcpListenerHandle>()) };
+        let handle = unsafe { fulfilled_handle(listen).cast::<TcpListenerHandle>() };
         let accept = unsafe { tyrus_net_tcp_listener_accept(handle.cast(), std::ptr::null()) };
         unsafe { tyrus_net_tcp_listener_close(handle.cast()) };
         unsafe { crate::wait_until_settled(accept) };
-        assert_eq!(
-            unsafe { crate::tyrus_promise_state(accept) },
-            crate::TYRUS_PROMISE_REJECTED
-        );
+        unsafe { assert_error_result(accept, "ERR_NET_CLOSED") };
         unsafe { crate::tyrus_promise_free(accept) };
         unsafe { crate::tyrus_promise_free(listen) };
     }
@@ -932,22 +1177,31 @@ mod tests {
         let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
         unsafe { address.release() };
         unsafe { crate::wait_until_settled(connect) };
-        let payload = unsafe { crate::tyrus_promise_await(connect) };
-        let handle = unsafe { *(payload.cast::<*mut TcpStreamHandle>()) };
+        let handle = unsafe { fulfilled_handle(connect).cast::<TcpStreamHandle>() };
         let read = unsafe { tyrus_net_tcp_stream_read(handle.cast(), 16, std::ptr::null()) };
         unsafe { tyrus_net_tcp_stream_close(handle.cast()) };
         unsafe { crate::wait_until_settled(read) };
-        assert_eq!(
-            unsafe { crate::tyrus_promise_state(read) },
-            crate::TYRUS_PROMISE_REJECTED
-        );
+        unsafe { assert_error_result(read, "ERR_NET_CLOSED") };
         unsafe { crate::tyrus_promise_free(read) };
         unsafe { crate::tyrus_promise_free(connect) };
         server.join().unwrap();
     }
 
     #[test]
-    fn read_timeout_rejects_without_blocking_the_executor() {
+    fn connection_and_listener_failures_are_fulfilled_as_net_error_results() {
+        let invalid_address = TyrusString::literal("");
+        let connect = unsafe { tyrus_net_tcp_connect(invalid_address.borrow(), std::ptr::null()) };
+        let listen = unsafe { tyrus_net_tcp_listen(invalid_address.borrow(), std::ptr::null()) };
+        unsafe { assert_error_result(connect, "ERR_NET_CONNECT") };
+        unsafe { assert_error_result(listen, "ERR_NET_BIND") };
+        unsafe {
+            crate::tyrus_promise_free(connect);
+            crate::tyrus_promise_free(listen);
+        }
+    }
+
+    #[test]
+    fn read_timeout_returns_error_result_without_blocking_the_executor() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
@@ -958,17 +1212,11 @@ mod tests {
         let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
         unsafe { address.release() };
         unsafe { crate::wait_until_settled(connect) };
-        let payload = unsafe { crate::tyrus_promise_await(connect) };
-        let handle = unsafe { *(payload.cast::<*mut TcpStreamHandle>()) };
+        let handle = unsafe { fulfilled_handle(connect).cast::<TcpStreamHandle>() };
         let timeout_ms = 5_u64;
         let read = unsafe { tyrus_net_tcp_stream_read(handle.cast(), 16, &timeout_ms) };
         unsafe { crate::wait_until_settled(read) };
-        assert_eq!(
-            unsafe { crate::tyrus_promise_state(read) },
-            crate::TYRUS_PROMISE_REJECTED
-        );
-        let message = unsafe { crate::tyrus_promise_error_code(read) };
-        assert_eq!(unsafe { message.as_str() }, "ERR_NET_TIMEOUT");
+        unsafe { assert_error_result(read, "ERR_NET_TIMEOUT") };
         unsafe { crate::tyrus_promise_free(read) };
         unsafe { tyrus_net_tcp_stream_close(handle.cast()) };
         unsafe { crate::tyrus_promise_free(connect) };

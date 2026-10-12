@@ -5,7 +5,7 @@ description: Lee un archivo progresivamente como chunks binarios limitados.
 
 # readFileStream
 
-`readFileStream` abre un archivo y devuelve un `ReadableStream<u8[]>` limitado. El runtime lee chunks progresivamente, por lo que el uso de memoria no crece con el tamaño completo del archivo.
+`readFileStream` abre un archivo y devuelve un `Result<ReadableStream<u8[]>, FsError>` limitado. El runtime lee chunks progresivamente, por lo que el uso de memoria no crece con el tamaño completo del archivo.
 
 ## Firma
 
@@ -17,4 +17,4 @@ El tamaño predeterminado del chunk es 64 KiB y la cola limitada contiene como m
 
 <!-- @include: ../../../.fragments/modules/fs/read-file-stream/basic-usage.md -->
 
-Los fallos al abrir lanzan `FsError`. Los fallos posteriores a la apertura del archivo rechazan las operaciones del stream con `StreamError`.
+Los fallos al abrir devuelven `Err(FsError)`. Los fallos posteriores a la apertura del archivo rechazan las operaciones del stream con `StreamError`.

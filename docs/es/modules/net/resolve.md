@@ -7,9 +7,9 @@ description: Resuelve un nombre de host mediante el resolvedor del sistema.
 
 `resolve` resuelve un nombre de host o una dirección en direcciones textuales.
 
-La resolución es asíncrona y acepta un timeout opcional en milisegundos. Los fallos rechazan con un `NetError` estructurado.
+La resolución es asíncrona y acepta un timeout opcional en milisegundos. Los fallos de red cumplen la promesa con `Err(NetError)`.
 
-<SignatureBlock>resolve(host: string, timeoutMs?: u64): Promise&lt;string[]&gt; throws NetError</SignatureBlock>
+<SignatureBlock>resolve(host: string, timeoutMs?: u64): Promise&lt;Result&lt;string[], NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/resolve/resolve.md -->
 

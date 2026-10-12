@@ -1,5 +1,9 @@
 ```tyrus
-import { mv } from "tyrus:fs";
+import { mv, type FsError } from "tyrus:fs";
 
-mv("old.txt", "new.txt");
+match (mv("old.txt", "new.txt")) {
+    Ok(_) => {}
+    Err(error) => { printError(error.code); // ERR_FS_MV_FAILED
+    }
+}
 ```

@@ -13,6 +13,9 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(result) = self.emit_temporal_zoned_call(callee, args)? {
             return Ok(Some(result));
         }
+        if let Some(result) = self.emit_temporal_constructor_result(callee, args)? {
+            return Ok(Some(result));
+        }
         match callee {
             "__tyrus_temporal_timezone_from" => {
                 if args.len() != 1 {
@@ -420,5 +423,68 @@ impl<'ctx> Codegen<'ctx> {
             _ => {}
         }
         Ok(None)
+    }
+
+    fn emit_temporal_constructor_result(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let (symbol, name, input_ty) = match callee {
+            "__tyrus_temporal_timezone_from_result" => {
+                ("tyrus_temporal_timezone_from_result", "timeZone", Type::Str)
+            }
+            "__tyrus_temporal_instant_from_result" => (
+                "tyrus_temporal_instant_from_result",
+                "instantFrom",
+                Type::Str,
+            ),
+            "__tyrus_temporal_instant_fromEpochMilliseconds_result" => (
+                "tyrus_temporal_instant_from_epoch_milliseconds_result",
+                "instantFromEpochMilliseconds",
+                Type::I64,
+            ),
+            _ => return Ok(None),
+        };
+        if args.len() != 1 {
+            return Err(format!(
+                "error: `{name}` expects 1 argument, found {}",
+                args.len()
+            ));
+        }
+        let value = self.emit_expr_as(&args[0], &input_ty)?;
+        let success_ty = if name == "timeZone" {
+            Type::Named("TimeZone".to_string())
+        } else {
+            Type::Named("Instant".to_string())
+        };
+        let result_ty = Type::Result {
+            success: Box::new(success_ty),
+            error: Box::new(Type::Named("TemporalError".to_string())),
+        };
+        let result_llvm_ty = self.llvm_type(&result_ty);
+        let slot = self
+            .builder
+            .build_alloca(result_llvm_ty, "temporal.result")
+            .map_err(|error| error.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function =
+            self.declare_libc_fn(symbol, &[self.llvm_type(&input_ty), pointer.into()], None);
+        self.builder
+            .build_call(
+                function,
+                &[value.into(), slot.into()],
+                "temporal.result.call",
+            )
+            .map_err(|error| error.to_string())?;
+        if input_ty == Type::Str {
+            self.emit_native_string_argument_release(value.into_struct_value(), &args[0])?;
+        }
+        let result = self
+            .builder
+            .build_load(result_llvm_ty, slot, "temporal.result.value")
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_ty);
+        Ok(Some(result))
     }
 }

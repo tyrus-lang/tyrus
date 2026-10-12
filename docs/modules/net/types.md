@@ -59,12 +59,12 @@ description: Handle, packet, address, and error types exported by tyrus:net.
 
 ## UdpSocket methods
 
-`UdpSocket` is returned by [`udpBind()`](./udp-bind.md). Close it after its final operation; later calls reject with `ERR_NET_CLOSED`.
+`UdpSocket` is returned by [`udpBind()`](./udp-bind.md). Close it after its final operation; later calls return `Err(NetError)` with `ERR_NET_CLOSED`.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise<u64>` | Sends one datagram and returns the number of bytes sent. |
-| `receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise<UdpPacket>` | Receives one datagram and its sender address. |
+| `sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise<Result<u64, NetError>>` | Sends one datagram and returns the number of bytes sent. |
+| `receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise<Result<UdpPacket, NetError>>` | Receives one datagram and its sender address. |
 | `setBroadcast` | `(enabled: boolean) => Promise<void>` | Enables or disables broadcast transmission. |
 | `setTtl` | `(ttl: u32) => Promise<void>` | Sets IP TTL; valid values are `1` through `255`. |
 | `localAddress` | `() => string` | Returns the bound local address. |
@@ -78,12 +78,12 @@ description: Handle, packet, address, and error types exported by tyrus:net.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `read` | `(maxBytes: u32, timeoutMs?: u64) => Promise<u8[]>` | Reads up to `maxBytes`; EOF is an empty array. |
-| `write` | `(data: u8[], timeoutMs?: u64) => Promise<u64>` | Writes bytes and returns the number written. |
-| `shutdown` | `() => Promise<void>` | Closes the write side while retaining the read side. |
+| `read` | `(maxBytes: u32, timeoutMs?: u64) => Promise<Result<u8[], NetError>>` | Reads up to `maxBytes`; EOF is an empty array. |
+| `write` | `(data: u8[], timeoutMs?: u64) => Promise<Result<u64, NetError>>` | Writes bytes and returns the number written. |
+| `shutdown` | `() => Promise<Result<void, NetError>>` | Closes the write side while retaining the read side. |
 | `localAddress` | `() => string` | Returns the local socket address. |
 | `peerAddress` | `() => string` | Returns the remote socket address. |
-| `stream` | `() => Promise<DuplexStream<u8[], u8[]>>` | Hands the connection to a bounded byte duplex; closing its writable side shuts down only the write direction. Afterwards `read`, `write` and `shutdown` reject with `ERR_NET_STREAMED`. |
+| `stream` | `() => Promise<Result<DuplexStream<u8[], u8[]>, NetError>>` | Hands the connection to a bounded byte duplex; closing its writable side shuts down only the write direction. Afterwards `read`, `write` and `shutdown` return `Err(NetError)` with `ERR_NET_STREAMED`. |
 | `close` | `() => void` | Closes the stream and interrupts pending I/O. |
 
 <!-- @include: ../../.fragments/modules/net/types/tcpstream-methods.md -->
@@ -94,7 +94,7 @@ description: Handle, packet, address, and error types exported by tyrus:net.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `accept` | `(timeoutMs?: u64) => Promise<TcpStream>` | Accepts the next connection. |
+| `accept` | `(timeoutMs?: u64) => Promise<Result<TcpStream, NetError>>` | Accepts the next connection. |
 | `localAddress` | `() => string` | Returns the bound listening address. |
 | `close` | `() => void` | Closes the listener and interrupts pending accepts. |
 

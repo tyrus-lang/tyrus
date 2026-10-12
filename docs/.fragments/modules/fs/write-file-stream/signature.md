@@ -1,3 +1,3 @@
 ```tyrus
-function writeFileStream(path: string): WritableStream<u8[]> throws FsError
+function writeFileStream(path: string): Result<WritableStream<u8[]>, FsError>
 ```
