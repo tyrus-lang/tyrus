@@ -1898,10 +1898,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
-            return Some(result);
-        }
-
         None
     }
 
