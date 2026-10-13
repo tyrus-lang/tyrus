@@ -5447,19 +5447,18 @@ fn an_async_function_owns_strings_from_read_file_sync_and_array_join() {
         r#"import { FsError, readFileSync, writeFileSync } from "tyrus:fs";
 import { sleepAsync } from "tyrus:task";
 
-async function readAndPrint(): Promise<Result<void, FsError>> {
-    writeFileSync("target/async-owned-string.txt", "hello")?;
-    const text: string = readFileSync("target/async-owned-string.txt")?;
+async function main(): Promise<void> {
+    match (writeFileSync("target/async-owned-string.txt", "hello")) {
+        Ok() => {}
+        Err(error) => { console.log("fs error", error.code); return; }
+    }
+    let text: string = "";
+    match (readFileSync("target/async-owned-string.txt")) {
+        Ok(value) => { text = value; }
+        Err(error) => { console.log("fs error", error.code); return; }
+    }
     await sleepAsync(1);
     console.log(text, text.length);
-    return Ok();
-}
-
-async function main(): Promise<void> {
-    match await readAndPrint() {
-        Ok() => {}
-        Err(error) => { console.log("fs error", error.code); }
-    }
     let parts: string[] = [];
     parts.push("a");
     parts.push("b");
@@ -5671,11 +5670,11 @@ fn zeroize_in_an_async_function_returns_memory_error_before_a_later_await() {
 export async function main(): Promise<void> {
     let token: string = "async-token".slice(0);
     let bytes: u8[] = [1, 2, 3];
-    match zeroize(token) {
+    match (zeroize(token)) {
         Ok() => {}
         Err(error) => { console.log(error.code); }
     }
-    match zeroize(bytes) {
+    match (zeroize(bytes)) {
         Ok() => { console.log("erased"); }
         Err(error) => { console.log(error.code); }
     }
@@ -5683,7 +5682,7 @@ export async function main(): Promise<void> {
     await Promise.resolve<void>();
 
     const literal = "static-token";
-    match zeroize(literal) {
+    match (zeroize(literal)) {
         Ok() => {}
         Err(error) => { console.log(error.code); }
     }
@@ -6477,7 +6476,7 @@ async function inspect(): Promise<Result<void, NetError>> {
 }
 
 async function main(): Promise<void> {
-    match await inspect() {
+    match (await inspect()) {
         Ok() => {}
         Err(error) => { console.log(error.code); }
     }
@@ -6899,7 +6898,7 @@ async function run(): Promise<Result<void, NetError>> {
     } catch (error: StreamError) {
         console.log("stream", error.code);
     }
-    match await client.read(4) {
+    match (await client.read(4)) {
         Ok(bytes) => { console.log("unreachable", bytes.length); }
         Err(error) => { console.log("direct", error.code); }
     }
@@ -6908,7 +6907,7 @@ async function run(): Promise<Result<void, NetError>> {
 }
 
 export async function main(): Promise<void> {
-    match await run() {
+    match (await run()) {
         Ok() => {}
         Err(error) => { console.log("net", error.code); }
     }
