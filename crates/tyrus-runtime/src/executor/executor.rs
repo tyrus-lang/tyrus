@@ -445,8 +445,12 @@ unsafe extern "C" fn tyrus_async_task_cancel_requested(context: *mut c_void) {
                 );
             }
             tyrus_promise_free(dependency);
+        } else {
+            // A pending dependency schedules this task when its cancellation
+            // settles. Polling before that would return READY without settling
+            // the task's own promise.
+            schedule(Arc::as_ptr(&task).cast_mut());
         }
-        schedule(Arc::as_ptr(&task).cast_mut());
     }
 }
 
