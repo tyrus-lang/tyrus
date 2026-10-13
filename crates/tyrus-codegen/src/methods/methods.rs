@@ -1114,42 +1114,8 @@ impl<'ctx> Codegen<'ctx> {
             return result;
         }
 
-        if let Some(ty) = self.expr_type_hint(object) {
-            let is_algorithm = matches!(
-                transparent_codegen_type(&ty),
-                Type::BinaryHeap(_)
-                    | Type::BinomialHeap(_)
-                    | Type::UnionFind(_)
-                    | Type::Counter(_)
-                    | Type::Deque(_)
-                    | Type::FenwickTree
-                    | Type::BubbleSort
-                    | Type::SegmentTree
-                    | Type::SparseTable
-                    | Type::SegmentTreeLazy
-                    | Type::BitSet
-                    | Type::Trie
-                    | Type::BloomFilter
-                    | Type::SuffixTree
-                    | Type::Lca
-                    | Type::Hld
-                    | Type::Centroid
-                    | Type::LinkedList(_)
-                    | Type::DoubleLinkedList(_)
-                    | Type::AvlTree(_)
-                    | Type::RedBlackTree(_)
-                    | Type::SplayTree(_)
-                    | Type::Treap(_)
-                    | Type::SortedSet(_)
-                    | Type::SkipList(_)
-                    | Type::SortedMap(_, _)
-                    | Type::Graph(_, _)
-            );
-            if is_algorithm {
-                if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
-                    return result;
-                }
-            }
+        if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
+            return result;
         }
 
         if let Some((params, ret)) = self.method_field_signature(object, method) {
@@ -1158,8 +1124,16 @@ impl<'ctx> Codegen<'ctx> {
                 field: method.to_string(),
             }))?;
             let mut arg_values = Vec::with_capacity(args.len());
-            for arg in args {
-                arg_values.push(self.emit_expr(arg)?);
+            for (index, arg) in args.iter().enumerate() {
+                let value = match params.get(index) {
+                    Some(parameter_type)
+                        if !matches!(parameter_type, Type::Unknown | Type::Infer) =>
+                    {
+                        self.emit_expr_as(arg, parameter_type)?
+                    }
+                    _ => self.emit_expr(arg)?,
+                };
+                arg_values.push(value);
             }
             let result = self.emit_closure_call(closure, &params, &ret, &arg_values)?;
             return Ok(result.unwrap_or_else(|| self.context.i32_type().const_zero().into()));

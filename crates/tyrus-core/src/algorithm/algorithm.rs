@@ -1921,37 +1921,41 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
     }
 }
 
-pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
-    matches!(
-        name,
-        "UnionFind"
-            | "BinaryHeap"
-            | "BinomialHeap"
-            | "Counter"
-            | "Deque"
-            | "FenwickTree"
-            | "BubbleSort"
-            | "SegmentTree"
-            | "SparseTable"
-            | "SegmentTreeLazy"
-            | "BitSet"
-            | "LinkedList"
-            | "DoubleLinkedList"
-            | "AvlTree"
-            | "RedBlackTree"
-            | "SplayTree"
-            | "Treap"
-            | "SortedSet"
-            | "SkipList"
-            | "SortedMap"
-            | "Graph"
-            | "Trie"
-            | "BloomFilter"
-            | "SuffixTree"
-            | "Lca"
-            | "Hld"
-            | "Centroid"
-    )
+pub fn is_algorithm_type_name(name: &str) -> bool {
+    algorithm_handle_free_symbol(name).is_some()
+}
+
+pub fn algorithm_handle_free_symbol(name: &str) -> Option<&'static str> {
+    match name {
+        "UnionFind" => Some("tyrus_union_find_free"),
+        "BinaryHeap" => Some("tyrus_binary_heap_free"),
+        "BinomialHeap" => Some("tyrus_binomial_heap_free"),
+        "Counter" => Some("tyrus_counter_free"),
+        "Deque" => Some("tyrus_deque_free"),
+        "FenwickTree" => Some("tyrus_fenwick_tree_free"),
+        "BubbleSort" => Some("tyrus_bubble_sort_free"),
+        "SegmentTree" => Some("tyrus_segment_tree_free"),
+        "SparseTable" => Some("tyrus_sparse_table_free"),
+        "SegmentTreeLazy" => Some("tyrus_segment_tree_lazy_free"),
+        "BitSet" => Some("tyrus_bit_set_free"),
+        "LinkedList" => Some("tyrus_linked_list_free"),
+        "DoubleLinkedList" => Some("tyrus_double_linked_list_free"),
+        "AvlTree" => Some("tyrus_avl_tree_free"),
+        "RedBlackTree" => Some("tyrus_red_black_tree_free"),
+        "SplayTree" => Some("tyrus_splay_tree_free"),
+        "Treap" => Some("tyrus_treap_free"),
+        "SortedSet" => Some("tyrus_sorted_set_free"),
+        "SkipList" => Some("tyrus_skip_list_free"),
+        "SortedMap" => Some("tyrus_sorted_map_free"),
+        "Graph" => Some("tyrus_graph_free"),
+        "Trie" => Some("tyrus_trie_free"),
+        "BloomFilter" => Some("tyrus_bloom_filter_free"),
+        "SuffixTree" => Some("tyrus_suffix_tree_free"),
+        "Lca" => Some("tyrus_lca_free"),
+        "Hld" => Some("tyrus_hld_free"),
+        "Centroid" => Some("tyrus_centroid_free"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

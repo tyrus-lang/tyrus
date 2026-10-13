@@ -2201,6 +2201,7 @@ impl<'ctx> Codegen<'ctx> {
         let ty = self.resolve_type(ty);
         match transparent_codegen_type(&ty) {
             Type::Void => true,
+            Type::Named(name) if tyrus_core::algorithm::is_algorithm_type_name(name) => false,
             Type::Named(name) if name == "DigestStream" => false,
             Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,

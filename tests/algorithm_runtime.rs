@@ -3256,7 +3256,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
