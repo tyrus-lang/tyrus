@@ -307,12 +307,7 @@ pub unsafe extern "C" fn tyrus_http_fetch(
             let promise = held.0 as *mut TyrusPromise;
             fulfill_response_result(promise, outcome);
         });
-        crate::tyrus_promise_on_cancel_request(
-            promise,
-            abort_request,
-            Box::into_raw(Box::new(running.abort_handle())).cast(),
-            Some(drop_abort_handle),
-        );
+        register_request_cancellation(promise, running);
         promise
     }
 }
@@ -340,25 +335,56 @@ pub unsafe extern "C" fn tyrus_http_fetch_stream(
             let promise = held.0 as *mut TyrusPromise;
             fulfill_stream_response_result(promise, outcome);
         });
-        crate::tyrus_promise_on_cancel_request(
-            promise,
-            abort_request,
-            Box::into_raw(Box::new(running.abort_handle())).cast(),
-            Some(drop_abort_handle),
-        );
+        register_request_cancellation(promise, running);
         promise
     }
 }
 
-unsafe extern "C" fn abort_request(context: *mut c_void) {
-    unsafe {
-        (*context.cast::<tokio::task::AbortHandle>()).abort();
+struct RequestCancellation {
+    promise: usize,
+    running: Option<tokio::task::JoinHandle<()>>,
+}
+
+unsafe fn register_request_cancellation(
+    promise: *mut TyrusPromise,
+    running: tokio::task::JoinHandle<()>,
+) {
+    let context = Box::into_raw(Box::new(RequestCancellation {
+        promise: promise as usize,
+        running: Some(running),
+    }));
+    if unsafe {
+        crate::tyrus_promise_on_cancel_request(
+            promise,
+            abort_request,
+            context.cast(),
+            Some(drop_abort_handle),
+        )
+    } == 0
+    {
+        unsafe { drop_abort_handle(context.cast()) };
     }
+}
+
+unsafe extern "C" fn abort_request(context: *mut c_void) {
+    let context = unsafe { &mut *context.cast::<RequestCancellation>() };
+    let Some(running) = context.running.take() else {
+        return;
+    };
+    let promise = context.promise as *mut TyrusPromise;
+    unsafe { crate::tyrus_promise_retain(promise) };
+    running.abort();
+    let held = PromiseReference(context.promise);
+    crate::executor::executor().spawn(async move {
+        let _ = running.await;
+        let promise = held.0 as *mut TyrusPromise;
+        unsafe { crate::tyrus_promise_fulfill_owned(promise, std::ptr::null_mut(), None) };
+    });
 }
 
 unsafe extern "C" fn drop_abort_handle(context: *mut c_void) {
     unsafe {
-        drop(Box::from_raw(context.cast::<tokio::task::AbortHandle>()));
+        drop(Box::from_raw(context.cast::<RequestCancellation>()));
     }
 }
 
