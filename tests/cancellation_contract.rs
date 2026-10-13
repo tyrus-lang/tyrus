@@ -412,16 +412,15 @@ fn cancelling_a_task_stops_the_transfer_it_was_waiting_on() {
 
     let (output, _) = Project::new(&format!(
         r#"
-import {{ fetch, HttpError }} from "tyrus:http";
+import {{ fetch, HttpClientResponse, HttpError }} from "tyrus:http";
 import {{ cancel, sleepAsync }} from "tyrus:task";
 
 const download = async (): Promise<void> => {{
-    try {{
-        const response = await fetch.get("http://127.0.0.1:{port}/slow");
-        console.log(`read ${{response.text().length}}`);
-    }} catch (error: HttpError) {{
+    const response: HttpClientResponse = await fetch.get("http://127.0.0.1:{port}/slow") onfail {{
         console.log("download ended");
-    }}
+        return;
+    }};
+    console.log(`read ${{response.text().length}}`);
 }};
 
 const main = async (): Promise<void> => {{
