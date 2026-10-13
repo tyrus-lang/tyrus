@@ -348,24 +348,26 @@ fn fetch_sends_a_readable_stream_body_without_buffering_it() {
             r#"
 import {{ fetch, FetchOptions, HttpClientResponse, HttpError }} from "tyrus:http";
 import {{ FsError, readFileStream }} from "tyrus:fs";
-import {{ ReadableStream, WritableStream }} from "tyrus:stream";
+import {{ ReadableStream }} from "tyrus:stream";
 
 async function main(): Promise<void> {{
-    let source: ReadableStream<u8[]>;
-    try {{
-        source = readFileStream("upload-source.bin");
-    }} catch (error: FsError) {{
-        console.log(error.code);
+    const source: ReadableStream<u8[]> = readFileStream("upload-source.bin") onfail {{
+        console.log(source.code);
         return;
+    }};
+    const result = await upload(source);
+    match (result) {{
+        Ok() => {{}}
+        Err(error) => {{ console.log(error.code); }}
     }}
-    try {{
-        const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/relay", {{ bodyStream: source }});
-        const body: u8[] = response.bytes();
-        console.log(body.length as i32, body[0] as i32, body[1] as i32, body[2] as i32);
-        response.close();
-    }} catch (error: HttpError) {{
-        console.log(error.code);
-    }}
+}}
+
+async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpError>> {{
+    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/relay", {{ bodyStream: source }})?;
+    const body: u8[] = response.bytes();
+    console.log(body.length as i32, body[0] as i32, body[1] as i32, body[2] as i32);
+    response.close();
+    return Ok();
 }}
 "#
         ),
@@ -424,22 +426,29 @@ fn generated_client_copies_a_progressive_http_response() {
             r#"
 import {{ fetch, HttpClientStreamResponse, HttpError }} from "tyrus:http";
 import {{ FsError, writeFileStream }} from "tyrus:fs";
-import {{ ReadableStream, WritableStream, StreamError }} from "tyrus:stream";
+import {{ ReadableStream, StreamError, WritableStream }} from "tyrus:stream";
 
-async function transfer(): Promise<void> throws HttpError | FsError | StreamError {{
-    const response: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:{origin_port}/source");
+async function transfer(response: HttpClientStreamResponse): Promise<Result<void, FsError>> throws StreamError {{
     const body: ReadableStream<u8[]> = await response.stream();
-    const destination: WritableStream<u8[]> = writeFileStream("proxy-output.bin");
+    const destination: WritableStream<u8[]> = writeFileStream("proxy-output.bin")?;
     await body.pipeTo(destination);
     await destination.close();
     response.close();
+    return Ok();
 }}
 
 async function main(): Promise<void> {{
+    const response: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:{origin_port}/source") onfail {{
+        console.log("unexpected", response.code);
+        return;
+    }};
     try {{
-        await transfer();
-        console.log("copied");
-    }} catch (error: HttpError | FsError | StreamError) {{
+        const result = await transfer(response);
+        match (result) {{
+            Ok() => {{ console.log("copied"); }}
+            Err(error) => {{ console.log("unexpected", error.code); }}
+        }}
+    }} catch (error: StreamError) {{
         console.log("unexpected", error.code);
     }}
 }}
@@ -533,18 +542,26 @@ fn a_streamed_upload_preserves_the_redirect_response() {
         &format!(
             r#"
 import {{ fetch, FetchOptions, HttpClientResponse, HttpError }} from "tyrus:http";
-import {{ ReadableStream }} from "tyrus:stream";
 import {{ FsError, readFileStream }} from "tyrus:fs";
+import {{ ReadableStream }} from "tyrus:stream";
 
 async function main(): Promise<void> {{
-    try {{
-        const source: ReadableStream<u8[]> = readFileStream("upload-source.bin");
-        const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/upload", {{ bodyStream: source }});
-        console.log(response.status(), response.header("location") ?? "missing");
-        response.close();
-    }} catch (error: HttpError | FsError) {{
-        console.log("unexpected", error.code);
+    const source: ReadableStream<u8[]> = readFileStream("upload-source.bin") onfail {{
+        console.log("unexpected", source.code);
+        return;
+    }};
+    const result = await upload(source);
+    match (result) {{
+        Ok() => {{}}
+        Err(error) => {{ console.log("unexpected", error.code); }}
     }}
+}}
+
+async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpError>> {{
+    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/upload", {{ bodyStream: source }})?;
+    console.log(response.status(), response.header("location") ?? "missing");
+    response.close();
+    return Ok();
 }}
 "#
         ),

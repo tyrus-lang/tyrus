@@ -9250,10 +9250,11 @@ fn emits_stream_adapters_and_methods_through_import_aliases() {
         import { FsError, readFileStream as openInput, writeFileStream as openOutput } from "tyrus:fs";
         import { ReadableStream as InputStream, WritableStream as OutputStream } from "tyrus:stream";
 
-        async function copy(sourcePath: string, destinationPath: string): Promise<void> throws FsError {
-            const source: InputStream<u8[]> = openInput(sourcePath);
-            const destination: OutputStream<u8[]> = openOutput(destinationPath);
+        async function copy(sourcePath: string, destinationPath: string): Promise<Result<void, FsError>> {
+            const source: InputStream<u8[]> = openInput(sourcePath)?;
+            const destination: OutputStream<u8[]> = openOutput(destinationPath)?;
             await source.pipeTo(destination);
+            return Ok();
         }
 
         function main(): void {}
@@ -9313,10 +9314,11 @@ fn emits_stream_adapters_through_a_native_module_namespace() {
         import * as fs from "tyrus:fs";
         import { ReadableStream, WritableStream } from "tyrus:stream";
 
-        async function copy(sourcePath: string, destinationPath: string): Promise<void> throws FsError {
-            const source: ReadableStream<u8[]> = fs.readFileStream(sourcePath);
-            const destination: WritableStream<u8[]> = fs.writeFileStream(destinationPath);
+        async function copy(sourcePath: string, destinationPath: string): Promise<Result<void, FsError>> {
+            const source: ReadableStream<u8[]> = fs.readFileStream(sourcePath)?;
+            const destination: WritableStream<u8[]> = fs.writeFileStream(destinationPath)?;
             await source.pipeTo(destination);
+            return Ok();
         }
 
         function main(): void {}

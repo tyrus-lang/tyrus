@@ -281,13 +281,13 @@ const main = async (): Promise<void> => {
 fn files_compress_and_decompress_through_streams() {
     let project = CompressProject::new(
         r#"import { CompressError, CompressFormat, CompressOptions, DecompressOptions, compressionStream, decompressionStream } from "tyrus:compress";
-import { readFileStream, writeFileStream } from "tyrus:fs";
+import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
 import { ReadableStream, StreamError, TransformStream, WritableStream } from "tyrus:stream";
 
-const pipeThrough = async (source: string, destination: string, transform: TransformStream<u8[], u8[]>): Promise<void> => {
+const pipeThrough = async (source: string, destination: string, transform: TransformStream<u8[], u8[]>): Promise<Result<void, FsError>> => {
+    const input: ReadableStream<u8[]> = readFileStream(source)?;
+    const output: WritableStream<u8[]> = writeFileStream(destination)?;
     try {
-        const input: ReadableStream<u8[]> = readFileStream(source);
-        const output: WritableStream<u8[]> = writeFileStream(destination);
         const feeding = input.pipeTo(transform.writable);
         const draining = transform.readable.pipeTo(output);
         await feeding;
@@ -295,6 +295,15 @@ const pipeThrough = async (source: string, destination: string, transform: Trans
         print("done", destination);
     } catch (error: Error) {
         print("failed", destination, error.message);
+    }
+    return Ok();
+};
+
+const reportPipe = async (source: string, destination: string, transform: TransformStream<u8[], u8[]>): Promise<void> => {
+    const result = await pipeThrough(source, destination, transform);
+    match (result) {
+        Ok() => {}
+        Err(error) => { print("failed", destination, error.message); }
     }
 };
 
@@ -308,12 +317,12 @@ const readFirst = async (transform: TransformStream<u8[], u8[]>): Promise<void> 
 };
 
 const main = async (): Promise<void> => {
-    await pipeThrough("./input.txt", "./input.txt.gz", compressionStream(CompressFormat.Gzip, { level: 9 }));
-    await pipeThrough("./input.txt.gz", "./restored.txt", decompressionStream());
+    await reportPipe("./input.txt", "./input.txt.gz", compressionStream(CompressFormat.Gzip, { level: 9 }));
+    await reportPipe("./input.txt.gz", "./restored.txt", decompressionStream());
     const brotli: DecompressOptions = { format: CompressFormat.Brotli };
-    await pipeThrough("./input.txt", "./input.txt.br", compressionStream(CompressFormat.Brotli));
-    await pipeThrough("./input.txt.br", "./restored-br.txt", decompressionStream(brotli));
-    await pipeThrough("./input.txt", "./refused.txt", decompressionStream());
+    await reportPipe("./input.txt", "./input.txt.br", compressionStream(CompressFormat.Brotli));
+    await reportPipe("./input.txt.br", "./restored-br.txt", decompressionStream(brotli));
+    await reportPipe("./input.txt", "./refused.txt", decompressionStream());
     const level: i32 = 12;
     await readFirst(compressionStream(CompressFormat.Brotli, { level: level }));
 };

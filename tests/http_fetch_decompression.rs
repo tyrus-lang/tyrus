@@ -150,32 +150,50 @@ import { FsError, writeFileStream } from "tyrus:fs";
 import { ReadableStream } from "tyrus:stream";
 
 async function main(): Promise<void> {
-    try {
-        const decoded: HttpClientResponse = await fetch("http://127.0.0.1:PORT/big");
-        console.log(decoded.text().length as i32, decoded.header("content-encoding") ?? "decoded");
-        decoded.close();
+    const decoded: HttpClientResponse = await fetch("http://127.0.0.1:PORT/big") onfail {
+        console.log("unexpected", decoded.code, decoded.message);
+        return;
+    };
+    console.log(decoded.text().length as i32, decoded.header("content-encoding") ?? "decoded");
+    decoded.close();
 
-        const raw: HttpClientResponse = await fetch("http://127.0.0.1:PORT/big", {
-            headers: [{ name: "accept-encoding", value: "gzip" }],
-            decompress: false,
-        });
-        const bytes: u8[] = raw.bytes();
-        console.log(bytes.length < 12000, bytes[0] as i32, bytes[1] as i32, raw.header("content-encoding") ?? "none");
-        raw.close();
+    const raw: HttpClientResponse = await fetch("http://127.0.0.1:PORT/big", {
+        headers: [{ name: "accept-encoding", value: "gzip" }],
+        decompress: false,
+    }) onfail {
+        console.log("unexpected", raw.code, raw.message);
+        return;
+    };
+    const bytes: u8[] = raw.bytes();
+    console.log(bytes.length < 12000, bytes[0] as i32, bytes[1] as i32, raw.header("content-encoding") ?? "none");
+    raw.close();
 
-        const brotli: HttpClientResponse = await fetch("http://127.0.0.1:PORT/big", {
-            headers: [{ name: "accept-encoding", value: "br" }],
-        });
-        console.log(brotli.text().length as i32);
-        brotli.close();
+    const brotli: HttpClientResponse = await fetch("http://127.0.0.1:PORT/big", {
+        headers: [{ name: "accept-encoding", value: "br" }],
+    }) onfail {
+        console.log("unexpected", brotli.code, brotli.message);
+        return;
+    };
+    console.log(brotli.text().length as i32);
+    brotli.close();
 
-        const streamed: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:PORT/big");
-        const body: ReadableStream<u8[]> = await streamed.stream();
-        streamed.close();
-        await body.pipeTo(writeFileStream("./streamed.txt"));
-    } catch (error: HttpError | FsError) {
-        console.log("unexpected", error.code, error.message);
+    const streamed: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:PORT/big") onfail {
+        console.log("unexpected", streamed.code, streamed.message);
+        return;
+    };
+    const body: ReadableStream<u8[]> = await streamed.stream();
+    streamed.close();
+    const saved = await saveStream(body);
+    match (saved) {
+        Ok() => {}
+        Err(error) => { console.log("unexpected", error.code, error.message); }
     }
+}
+
+async function saveStream(body: ReadableStream<u8[]>): Promise<Result<void, FsError>> {
+    const destination = writeFileStream("./streamed.txt")?;
+    await body.pipeTo(destination);
+    return Ok();
 }
 "#
         .replace("PORT", &port.to_string()),

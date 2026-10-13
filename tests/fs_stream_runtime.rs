@@ -47,15 +47,16 @@ fn filesystem_stream_constructors_reach_the_native_runtime() {
     fs::write(
         root.join("src/main.tyr"),
         r#"import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
-import { ReadableStream, WritableStream } from "tyrus:stream";
 
 function main(): void {
-    try {
-        const source: ReadableStream<u8[]> = readFileStream("input.bin");
-        const destination: WritableStream<u8[]> = writeFileStream("output.bin");
-        console.log("opened");
-    } catch (error: FsError) {
-        console.error(error.code);
+    match (readFileStream("input.bin")) {
+        Ok(source) => {
+            match (writeFileStream("output.bin")) {
+                Ok(destination) => { console.log("opened"); }
+                Err(error) => { console.error(error.code); }
+            }
+        }
+        Err(error) => { console.error(error.code); }
     }
 }
 "#,

@@ -51,19 +51,20 @@ fn process_streams_reach_the_generated_native_program() {
 import { ReadableStream, WritableStream } from "tyrus:stream";
 
 async function main(): Promise<void> {
-    match exec("sh", ["-c", "printf stream; exit 3"]) {
-        Ok(child) => {
-            const input: WritableStream<u8[]> = child.stdin;
-            const output: ReadableStream<u8[]> = child.stdout;
-            await input.close();
-            const chunk: u8[]? = await output.read();
-            console.log("length", chunk?.length ?? 0);
-            console.log("assert:", 6);
-            const code: i32 = await child.wait();
-            console.log("exit", code);
-            console.log("assert:", 3);
-        },
-        Err(error) => console.error(error.code),
+    const child: ChildProcess = exec("sh", ["-c", "printf stream; exit 3"]) onfail {
+        console.error(child.code);
+        return;
+    }
+    const input: WritableStream<u8[]> = child.stdin;
+    const output: ReadableStream<u8[]> = child.stdout;
+    await input.close();
+    const chunk: u8[]? = await output.read();
+    console.log("length", chunk?.length ?? 0);
+    console.log("assert:", 6);
+    const wait: Result<i32, ProcessError> = await child.wait();
+    match (wait) {
+        Ok(code) => { console.log("exit", code); console.log("assert:", 3); }
+        Err(error) => { console.error(error.code); }
     }
 }
 "#,
@@ -144,14 +145,16 @@ async function ignore(child: ChildProcess): Promise<void> {
 }
 
 async function main(): Promise<void> {
-    match exec("sh", ["-c", "exit 4"]) {
-        Ok(child) => {
-            await inspect(child);
-            await ignore(child);
-            const code: i32 = await child.wait();
-            console.log("exit", code);
-        },
-        Err(error) => console.log("error", error.code),
+    const child: ChildProcess = exec("sh", ["-c", "exit 4"]) onfail {
+        console.log("error", child.code);
+        return;
+    };
+    await inspect(child);
+    await ignore(child);
+    const wait: Result<i32, ProcessError> = await child.wait();
+    match (wait) {
+        Ok(code) => { console.log("exit", code); }
+        Err(error) => { console.log("error", error.code); }
     }
 }
 "#,
@@ -228,9 +231,9 @@ fn promise_all_over_pipe_to_relays_a_file_through_a_child_process() {
 import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
 import { ReadableStream, StreamError, WritableStream } from "tyrus:stream";
 
-async function relay(child: ChildProcess): Promise<void> throws FsError {
-    const source: ReadableStream<u8[]> = readFileStream("input.bin");
-    const destination: WritableStream<u8[]> = writeFileStream("output.bin");
+async function relay(child: ChildProcess): Promise<Result<void, FsError>> {
+    const source: ReadableStream<u8[]> = readFileStream("input.bin")?;
+    const destination: WritableStream<u8[]> = writeFileStream("output.bin")?;
     const input: WritableStream<u8[]> = child.stdin;
     const output: ReadableStream<u8[]> = child.stdout;
     try {
@@ -238,23 +241,27 @@ async function relay(child: ChildProcess): Promise<void> throws FsError {
     } catch (error: StreamError) {
         console.log("stream", error.code);
     }
+    return Ok();
 }
 
 async function relayChild(child: ChildProcess): Promise<void> {
-    try {
-        await relay(child);
-    } catch (error: FsError) {
-        console.log("fs", error.code);
+    match (await relay(child)) {
+        Ok() => {}
+        Err(error) => { console.log("fs", error.code); }
     }
-    const code: i32 = await child.wait();
-    console.log("exit", code);
+    const wait = await child.wait();
+    match (wait) {
+        Ok(code) => { console.log("exit", code); }
+        Err(error) => { console.log("process", error.code); }
+    }
 }
 
 async function main(): Promise<void> {
-    match exec("cat") {
-        Ok(child) => await relayChild(child),
-        Err(error) => console.log("process", error.code),
-    }
+    const child = exec("cat") onfail {
+        console.log("process", child.code);
+        return;
+    };
+    await relayChild(child);
 }
 "#,
     )
@@ -407,7 +414,7 @@ function openDescriptors(): usize throws FsError {
 
 async function runOnce(): Promise<Result<void, ProcessError>> {
     const child: ChildProcess = exec("true")?;
-    const code: i32 = await child.wait();
+    const code: i32 = await child.wait()?;
     if (code !== 0) {
         console.log("exit", code);
     }

@@ -280,47 +280,62 @@ fn archives_are_written_into_and_extracted_from_streams() {
     let project = ArchiveProject::new(
         r#"import { ArchiveError, ArchiveFormat, ArchiveSummary, PackOptions, UnpackOptions, packStream, unpackStream } from "tyrus:archive";
 import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
-import { ReadableStream, StreamError, WritableStream } from "tyrus:stream";
+import { ReadableStream, WritableStream } from "tyrus:stream";
 
-const save = async (format: ArchiveFormat, destination: string): Promise<void> => {
+const save = async (format: ArchiveFormat, destination: string): Promise<Result<void, FsError>> => {
     try {
         const archive: ReadableStream<u8[]> = packStream("./site", format, { reproducible: true });
-        const sink: WritableStream<u8[]> = writeFileStream(destination);
+        const sink: WritableStream<u8[]> = writeFileStream(destination)?;
         await archive.pipeTo(sink);
         print("packed", destination);
-    } catch (error: ArchiveError | FsError) {
+        return Ok();
+    } catch (error: ArchiveError) {
         print("failed", error.code);
+        return Ok();
     }
 };
 
-const restore = async (source: string, destination: string): Promise<void> => {
+const restore = async (source: string, destination: string): Promise<Result<void, FsError>> => {
+    const input: ReadableStream<u8[]> = readFileStream(source)?;
+    const result = await unpackStream(input, destination, { stripComponents: 0 });
+    match (result) {
+        Ok(summary) => { print("restored", summary.entries, summary.bytes); }
+        Err(error) => { print(error.code, error.entry ?? "none"); }
+    }
+    return Ok();
+};
+
+const saveAbsent = async (): Promise<Result<void, FsError>> => {
     try {
-        const input: ReadableStream<u8[]> = readFileStream(source);
-        match (await unpackStream(input, destination, { stripComponents: 0 })) {
-            Ok(summary) => { print("restored", summary.entries, summary.bytes); }
-            Err(error) => { print(error.code, error.entry ?? "none"); }
-        }
-    } catch (error: FsError) {
-        print(error.code);
+        const absent: ReadableStream<u8[]> = packStream("./absent", ArchiveFormat.Tar);
+        const sink: WritableStream<u8[]> = writeFileStream("./absent.tar")?;
+        await absent.pipeTo(sink);
+        return Ok();
+    } catch (error: ArchiveError) {
+        print("absent", error.code);
+        return Ok();
     }
 };
 
 const main = async (): Promise<void> => {
-    await save(ArchiveFormat.TarGz, "./site.tgz");
-    await save(ArchiveFormat.Tar, "./site.tar");
-    await save(ArchiveFormat.Zip, "./site.zip");
-    await restore("./site.tgz", "./out-tgz");
-    await restore("./site.tar", "./out-tar");
-    await restore("./site.zip", "./out-zip");
-    await restore("./evil.tar", "./out-evil");
-    await save(ArchiveFormat.TarGz, "./missing/site.tgz");
-    try {
-        const absent: ReadableStream<u8[]> = packStream("./absent", ArchiveFormat.Tar);
-        const sink: WritableStream<u8[]> = writeFileStream("./absent.tar");
-        await absent.pipeTo(sink);
-    } catch (error: ArchiveError | FsError) {
-        print("absent", error.code);
-    }
+    const tgz = await save(ArchiveFormat.TarGz, "./site.tgz");
+    match (tgz) { Ok() => {} Err(error) => { print("failed", error.code); } }
+    const tar = await save(ArchiveFormat.Tar, "./site.tar");
+    match (tar) { Ok() => {} Err(error) => { print("failed", error.code); } }
+    const zip = await save(ArchiveFormat.Zip, "./site.zip");
+    match (zip) { Ok() => {} Err(error) => { print("failed", error.code); } }
+    const tgzRestore = await restore("./site.tgz", "./out-tgz");
+    match (tgzRestore) { Ok() => {} Err(error) => { print(error.code); } }
+    const tarRestore = await restore("./site.tar", "./out-tar");
+    match (tarRestore) { Ok() => {} Err(error) => { print(error.code); } }
+    const zipRestore = await restore("./site.zip", "./out-zip");
+    match (zipRestore) { Ok() => {} Err(error) => { print(error.code); } }
+    const evilRestore = await restore("./evil.tar", "./out-evil");
+    match (evilRestore) { Ok() => {} Err(error) => { print(error.code); } }
+    const missingSave = await save(ArchiveFormat.TarGz, "./missing/site.tgz");
+    match (missingSave) { Ok() => {} Err(error) => { print("failed", error.code); } }
+    const absentResult = await saveAbsent();
+    match (absentResult) { Ok() => {} Err(error) => { print("absent", error.code); } }
 };
 "#,
     );
