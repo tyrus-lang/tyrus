@@ -5437,12 +5437,10 @@ async function main(): Promise<void> {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "30\n");
 }
 
-/// `readFileSync` and an array's `join` both hand back a fresh string the
-/// synchronous side already claims, but the frame's shape predicate recognized
-/// neither: a `string` local initialized by one of them made the whole `async`
-/// function refuse to compile with "async frame storage for non-Copy local".
+/// Keep the file result intact across suspension, then consume its string
+/// payload in the match arm. The array's joined string also survives an await.
 #[test]
-fn an_async_function_owns_strings_from_read_file_sync_and_array_join() {
+fn an_async_function_owns_read_file_result_and_array_join_string() {
     let project = AsyncProject::new(
         r#"import { FsError, readFileSync, writeFileSync } from "tyrus:fs";
 import { sleepAsync } from "tyrus:task";
@@ -5452,13 +5450,12 @@ async function main(): Promise<void> {
         Ok() => {}
         Err(error) => { console.log("fs error", error.code); return; }
     }
-    let text: string = "";
-    match (readFileSync("target/async-owned-string.txt")) {
-        Ok(value) => { text = value; }
+    const readResult: Result<string, FsError> = readFileSync("target/async-owned-string.txt");
+    await sleepAsync(1);
+    match (readResult) {
+        Ok(text) => { console.log(text, text.length); }
         Err(error) => { console.log("fs error", error.code); return; }
     }
-    await sleepAsync(1);
-    console.log(text, text.length);
     let parts: string[] = [];
     parts.push("a");
     parts.push("b");
