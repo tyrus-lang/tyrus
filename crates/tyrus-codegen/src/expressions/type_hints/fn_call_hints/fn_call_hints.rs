@@ -11,6 +11,15 @@ impl Codegen<'_> {
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| {
+                    (callee == tyrus_core::memory::ZEROIZE_TARGET
+                        || callee == "zeroize"
+                        || tyrus_core::module_loader::original_global_name(callee) == "zeroize")
+                        .then_some(Type::Result {
+                            success: Box::new(Type::Void),
+                            error: Box::new(Type::Named("MemoryError".to_string())),
+                        })
+                })
+                .or_else(|| {
                     (callee == tyrus_core::crypto::DIGEST_CREATE_TARGET).then_some(Type::Result {
                         success: Box::new(Type::Named("DigestStream".to_string())),
                         error: Box::new(Type::Named("CryptoError".to_string())),

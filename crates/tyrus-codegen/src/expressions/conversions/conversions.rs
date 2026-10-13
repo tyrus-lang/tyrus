@@ -265,6 +265,25 @@ impl<'ctx> Codegen<'ctx> {
         }
         if let Type::Result { success, error } = transparent_codegen_type(expected) {
             let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
+            let returns_native_result = match expr.kind() {
+                ExprKind::FnCall { callee, .. } => {
+                    callee == tyrus_core::memory::ZEROIZE_TARGET
+                        || callee == "zeroize"
+                        || tyrus_core::module_loader::original_global_name(callee) == "zeroize"
+                }
+                ExprKind::MethodCall { object, method, .. }
+                | ExprKind::OptionalMethodCall { object, method, .. } => match object.kind() {
+                    ExprKind::Ident(namespace) => {
+                        tyrus_core::encoding::encoding_method_target(namespace, method)
+                            .is_some_and(tyrus_core::encoding::encoding_target_returns_result)
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            if returns_native_result {
+                return self.emit_expr(expr);
+            }
             if let ExprKind::FnCall { callee, args, .. } = expr.kind() {
                 if callee == "Ok" && args.is_empty() && matches!(success.as_ref(), Type::Void) {
                     let union_ty = self.union_llvm_type(&variants);

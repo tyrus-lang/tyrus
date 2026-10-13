@@ -280,7 +280,7 @@ fn archives_are_written_into_and_extracted_from_streams() {
     let project = ArchiveProject::new(
         r#"import { ArchiveError, ArchiveFormat, ArchiveSummary, PackOptions, UnpackOptions, packStream, unpackStream } from "tyrus:archive";
 import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
-import { ReadableStream, WritableStream } from "tyrus:stream";
+import { ReadableStream, StreamError, WritableStream } from "tyrus:stream";
 
 const save = async (format: ArchiveFormat, destination: string): Promise<Result<void, FsError>> => {
     try {
@@ -289,7 +289,7 @@ const save = async (format: ArchiveFormat, destination: string): Promise<Result<
         await archive.pipeTo(sink);
         print("packed", destination);
         return Ok();
-    } catch (error: ArchiveError) {
+    } catch (error: ArchiveError | StreamError) {
         print("failed", error.code);
         return Ok();
     }
@@ -311,7 +311,7 @@ const saveAbsent = async (): Promise<Result<void, FsError>> => {
         const sink: WritableStream<u8[]> = writeFileStream("./absent.tar")?;
         await absent.pipeTo(sink);
         return Ok();
-    } catch (error: ArchiveError) {
+    } catch (error: ArchiveError | StreamError) {
         print("absent", error.code);
         return Ok();
     }

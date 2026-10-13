@@ -35,6 +35,22 @@ impl Codegen<'_> {
                     {
                         return Some(self.resolve_type(&returned));
                     }
+                    if let Some(returned) =
+                        tyrus_core::encoding::encoding_namespace_interface_fields()
+                            .into_iter()
+                            .find(|(namespace, _)| namespace == &name)
+                            .and_then(|(_, fields)| {
+                                fields.into_iter().find(|field| field.name == *method)
+                            })
+                            .and_then(|field| match field.ty {
+                                Type::Function { ret, .. } | Type::GenericFunction { ret, .. } => {
+                                    Some(*ret)
+                                }
+                                _ => None,
+                            })
+                    {
+                        return Some(self.resolve_type(&returned));
+                    }
                 }
                 if method == "findOne" {
                     if let ExprKind::Ident(model_name) = object.kind() {

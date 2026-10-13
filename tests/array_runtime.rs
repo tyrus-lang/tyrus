@@ -732,19 +732,22 @@ fn zeroize_releases_dynamic_values_and_reports_static_strings() {
 const main = (): void => {
     let token: string = "runtime-token".slice(0);
     let bytes: u8[] = [7, 8, 9];
-    try {
-        zeroize(token);
-        zeroize(bytes);
-        console.log("erased");
-    } catch (error: MemoryError) {
-        console.log(error.code);
+    const tokenResult: Result<void, MemoryError> = zeroize(token);
+    match (tokenResult) {
+        Ok() => {}
+        Err(error) => { console.log(error.code); }
+    }
+    const bytesResult: Result<void, MemoryError> = zeroize(bytes);
+    match (bytesResult) {
+        Ok() => { console.log("erased"); }
+        Err(error) => { console.log(error.code); }
     }
 
     const literal = "static-token";
-    try {
-        zeroize(literal);
-    } catch (error: MemoryError) {
-        console.log(error.code);
+    const literalResult: Result<void, MemoryError> = zeroize(literal);
+    match (literalResult) {
+        Ok() => {}
+        Err(error) => { console.log(error.code); }
     }
 
 };
@@ -851,14 +854,22 @@ const main = (): void => {
     console.log(base64.encode([0xde, 0xad, 0xbe, 0xef]));
     console.log(base64Url.encode([0xde, 0xad, 0xbe, 0xef]));
     console.log(base32.encode([0xde, 0xad, 0xbe, 0xef]));
-    try {
-        console.log(utf8.decode([65, 66, 67]));
-        console.log(utf16.decode([65, 0x20ac, 66]));
-        console.log(hex.encode([]));
-        console.log(hex.encode([0xde; 4]));
-        console.log(utf16.decode([0x20ac; 2]));
-    } catch (error: EncodingError) {
-        console.log(error.code);
+    const decodedUtf8: Result<string, EncodingError> = utf8.decode([65, 66, 67]);
+    match (decodedUtf8) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error.code); }
+    }
+    const decodedUtf16: Result<string, EncodingError> = utf16.decode([65, 0x20ac, 66]);
+    match (decodedUtf16) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error.code); }
+    }
+    console.log(hex.encode([]));
+    console.log(hex.encode([0xde; 4]));
+    const repeatedUtf16: Result<string, EncodingError> = utf16.decode([0x20ac; 2]);
+    match (repeatedUtf16) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error.code); }
     }
 };
 "#,
