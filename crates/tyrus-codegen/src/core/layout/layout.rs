@@ -47,9 +47,6 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Object(fields) => self.aggregate_weight(&fields.clone(), seen),
             Type::Named(name) => {
-                if tyrus_core::algorithm::is_algorithm_type_name(name) {
-                    return pointer;
-                }
                 if !seen.insert(name.clone()) {
                     return pointer;
                 }
@@ -153,9 +150,7 @@ impl<'ctx> Codegen<'ctx> {
                 if name == "ObjectId" {
                     return self.llvm_type(&Type::Str);
                 }
-                if tyrus_core::native_handles::is_opaque_handle_name(name)
-                    || tyrus_core::algorithm::is_algorithm_type_name(name)
-                {
+                if tyrus_core::native_handles::is_opaque_handle_name(name) {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -366,11 +361,7 @@ impl<'ctx> Codegen<'ctx> {
                     .iter(),
             ),
             Type::Named(name) => {
-                if name == "HttpRouter"
-                    || name == "HttpServer"
-                    || name == "DigestStream"
-                    || tyrus_core::algorithm::is_algorithm_type_name(name)
-                {
+                if name == "HttpRouter" || name == "HttpServer" || name == "DigestStream" {
                     return (8, 8);
                 }
                 let Some(fields) = self.interfaces.get(name) else {

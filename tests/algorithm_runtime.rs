@@ -445,13 +445,13 @@ const main = (): void => {
 fn shortest_path_info_results_support_arrays_and_graphs() {
     let project = AlgorithmProject::new(
         r#"import { Graph, AlgorithmError, ShortestPathInfo, DijkstraInfo, AStarInfo, BellmanFordInfo, SpfaInfo, JohnsonInfo, FloydWarshallInfo, dijkstraInfo, aStarInfo, bellmanFordInfo, spfaInfo, johnsonInfo, floydWarshallInfo } from "tyrus:algorithm";
-const run = (): void throws AlgorithmError => {
+const run = (): Result<void, AlgorithmError> => {
     const adjacency: [usize, i32][][] = [[[1, 4], [2, 1]], [[3, 1]], [[1, 2], [3, 5]], []];
     const dijkstra: DijkstraInfo = dijkstraInfo(adjacency, 0, 3);
     const star: AStarInfo = aStarInfo(adjacency, 0, 3, [3, 1, 2, 0]);
     const bellman: BellmanFordInfo = bellmanFordInfo(adjacency, 0);
-    const queue: SpfaInfo = spfaInfo(adjacency, 0);
-    const johnson: JohnsonInfo = johnsonInfo(adjacency);
+    const queue: SpfaInfo = spfaInfo(adjacency, 0)?;
+    const johnson: JohnsonInfo = johnsonInfo(adjacency)?;
     const graph = Graph<i32, i32>();
     graph.addEdge(0, 1, 4);
     graph.addEdge(0, 2, 1);
@@ -474,12 +474,12 @@ const run = (): void throws AlgorithmError => {
     if (cycleEdge) {
         console.log(cycleEdge[0], cycleEdge[1], cycleEdge[2]);
     }
+    return Ok();
 };
 const main = (): void => {
-    try {
-        run();
-    } catch (error: AlgorithmError) {
-        console.log(error.code);
+    match (run()) {
+        Ok() => {}
+        Err(error) => { console.log(error.code); }
     }
 };
 "#,
@@ -592,24 +592,31 @@ function runChecks(): void {
     let negative = Graph<i32, i32>();
     negative.addEdge(0, 1, 2);
     negative.addEdge(1, 2, -1);
-    try {
-        let bellman: [Array<i32>, Array<usize?>] = bellmanFord(negative, 0);
-        console.log(bellman[0][2]);
-        console.log("assert:", 1);
-        let spfaResult: [Array<i32>, Array<usize?>] = spfa(negative, 0);
-        console.log(spfaResult[0][2]);
-        console.log("assert:", 1);
-    } catch (error: AlgorithmError) {
-        console.log(error.code);
-        console.log("assert:", "ERR_ALGORITHM_NEGATIVE_CYCLE");
+    match (bellmanFord(negative, 0)) {
+        Ok(bellman) => {
+            console.log(bellman[0][2]);
+            console.log("assert:", 1);
+        }
+        Err(error) => { console.log(error.code); }
+    }
+    match (spfa(negative, 0)) {
+        Ok(spfaResult) => {
+            console.log(spfaResult[0][2]);
+            console.log("assert:", 1);
+        }
+        Err(error) => { console.log(error.code); }
     }
 
     let allPairs: Array<Array<i32?>> = floydWarshall(weighted);
     console.log(allPairs[0][3] ?? -1, allPairs[3][0] ?? -1);
     console.log("assert:", 3, -1);
-    let johnsonResult: Array<Array<i32?>> = johnson(weighted);
-    console.log(johnsonResult[0][3] ?? -1);
-    console.log("assert:", 3);
+    match (johnson(weighted)) {
+        Ok(johnsonResult) => {
+            console.log(johnsonResult[0][3] ?? -1);
+            console.log("assert:", 3);
+        }
+        Err(error) => { console.log(error.code); }
+    }
 
     let graphPath: [usize[], i32]? = dijkstra(weighted, 0, 3);
     if (graphPath) {
@@ -7323,13 +7330,13 @@ fn path_algorithms_read_a_graph_literal_written_in_the_call_with_the_declared_la
         r#"import { AlgorithmError, bellmanFord, floydWarshall } from "tyrus:algorithm";
 
 const main = (): void => {
-    try {
-        const shortest = bellmanFord([[[1, 2]], [[2, -1]], []], 0);
-        console.log(shortest[0]);
-        const cycle = bellmanFord([[[1, 1]], [[0, -3]]], 0);
-        console.log(cycle[0]);
-    } catch (error: AlgorithmError) {
-        console.log(error.code);
+    match (bellmanFord([[[1, 2]], [[2, -1]], []], 0)) {
+        Ok(shortest) => { console.log(shortest[0]); }
+        Err(error) => { console.log(error.code); }
+    }
+    match (bellmanFord([[[1, 1]], [[0, -3]]], 0)) {
+        Ok(cycle) => { console.log(cycle[0]); }
+        Err(error) => { console.log(error.code); }
     }
     const distances = floydWarshall([[0, 4], [1, 0]]);
     console.log(distances[0][1] ?? -1);

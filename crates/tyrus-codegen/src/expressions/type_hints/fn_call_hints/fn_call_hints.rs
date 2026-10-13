@@ -203,8 +203,13 @@ impl Codegen<'_> {
                     (callee == tyrus_core::task::SEMAPHORE_TARGET)
                         .then_some(Type::Named("Semaphore".to_string()))
                 })
-                .or_else(|| tyrus_core::algorithm::algorithm_target_return_type(callee))
-                .or_else(|| self.algorithm_constructor_type(callee, type_args))
+                .or_else(|| {
+                    let exported = tyrus_core::algorithm::algorithm_target_return_type(callee);
+                    match exported {
+                        Some(Type::Result { .. }) => exported,
+                        other => self.algorithm_constructor_type(callee, type_args).or(other),
+                    }
+                })
                 .or_else(|| {
                     (callee == "__tyrus_net_resolve").then_some(Type::Apply {
                         name: "Promise".to_string(),

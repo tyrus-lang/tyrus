@@ -748,15 +748,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        if let Type::Named(name) = transparent_codegen_type(ty) {
-            if let Some(symbol) = tyrus_core::algorithm::algorithm_handle_free_symbol(name) {
-                let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
-                self.builder
-                    .build_call(free, &[value.into()], "algorithm.handle.drop")
-                    .unwrap();
-                return;
-            }
-        }
         let object_fields = match transparent_codegen_type(ty) {
             Type::Named(name) if name != "DigestStream" => self.interfaces.get(name).cloned(),
             Type::Object(fields) => Some(fields.clone()),

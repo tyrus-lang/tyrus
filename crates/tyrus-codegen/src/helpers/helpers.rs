@@ -71,37 +71,36 @@ pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
 }
 
 pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
-    matches!(transparent_codegen_type(ty), Type::Named(name) if tyrus_core::algorithm::is_algorithm_type_name(name))
-        || matches!(
-            transparent_codegen_type(ty),
-            Type::BinaryHeap(_)
-                | Type::BinomialHeap(_)
-                | Type::UnionFind(_)
-                | Type::Counter(_)
-                | Type::Deque(_)
-                | Type::FenwickTree
-                | Type::BubbleSort
-                | Type::SegmentTree
-                | Type::SparseTable
-                | Type::SegmentTreeLazy
-                | Type::BitSet
-                | Type::Trie
-                | Type::BloomFilter
-                | Type::SuffixTree
-                | Type::Lca
-                | Type::Hld
-                | Type::Centroid
-                | Type::LinkedList(_)
-                | Type::DoubleLinkedList(_)
-                | Type::AvlTree(_)
-                | Type::RedBlackTree(_)
-                | Type::SplayTree(_)
-                | Type::Treap(_)
-                | Type::SortedSet(_)
-                | Type::SkipList(_)
-                | Type::SortedMap(_, _)
-                | Type::Graph(_, _)
-        )
+    matches!(
+        transparent_codegen_type(ty),
+        Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SparseTable
+            | Type::SegmentTreeLazy
+            | Type::BitSet
+            | Type::Trie
+            | Type::BloomFilter
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SkipList(_)
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _)
+    )
 }
 
 pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
@@ -405,7 +404,6 @@ pub(super) fn is_functional_array_method(method: &str) -> bool {
 pub(super) fn native_collection_handle(ty: &Type) -> bool {
     match ty {
         Type::Throws { function, .. } => native_collection_handle(function),
-        Type::Named(name) => tyrus_core::algorithm::is_algorithm_type_name(name),
         Type::Map(_, _)
         | Type::Set(_)
         | Type::BinaryHeap(_)
@@ -457,6 +455,7 @@ pub(super) fn native_collection_handle(ty: &Type) -> bool {
         | Type::Regex
         | Type::Str
         | Type::Void
+        | Type::Named(_)
         | Type::Generic(_)
         | Type::Array(_)
         | Type::Tuple(_)
