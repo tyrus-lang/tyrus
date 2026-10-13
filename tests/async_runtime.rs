@@ -5447,14 +5447,18 @@ fn an_async_function_owns_strings_from_read_file_sync_and_array_join() {
         r#"import { FsError, readFileSync, writeFileSync } from "tyrus:fs";
 import { sleepAsync } from "tyrus:task";
 
+async function readAndPrint(): Promise<Result<void, FsError>> {
+    writeFileSync("target/async-owned-string.txt", "hello")?;
+    const text: string = readFileSync("target/async-owned-string.txt")?;
+    await sleepAsync(1);
+    console.log(text, text.length);
+    return Ok();
+}
+
 async function main(): Promise<void> {
-    try {
-        writeFileSync("target/async-owned-string.txt", "hello");
-        const text: string = readFileSync("target/async-owned-string.txt");
-        await sleepAsync(1);
-        console.log(text, text.length);
-    } catch (error: FsError) {
-        console.log("fs error", error.code);
+    match await readAndPrint() {
+        Ok() => {}
+        Err(error) => { console.log("fs error", error.code); }
     }
     let parts: string[] = [];
     parts.push("a");
@@ -5660,28 +5664,28 @@ fn an_async_loop_rebinding_an_owned_array_frees_it_exactly_once() {
 }
 
 #[test]
-fn zeroize_in_an_async_function_erases_before_a_later_await_and_throws_memory_error() {
+fn zeroize_in_an_async_function_returns_memory_error_before_a_later_await() {
     let project = AsyncProject::new(
         r#"import { MemoryError, zeroize } from "tyrus:memory";
 
 export async function main(): Promise<void> {
     let token: string = "async-token".slice(0);
     let bytes: u8[] = [1, 2, 3];
-    try {
-        zeroize(token);
-        zeroize(bytes);
-        console.log("erased");
-    } catch (error: MemoryError) {
-        console.log(error.code);
+    match zeroize(token) {
+        Ok() => {}
+        Err(error) => { console.log(error.code); }
+    }
+    match zeroize(bytes) {
+        Ok() => { console.log("erased"); }
+        Err(error) => { console.log(error.code); }
     }
 
     await Promise.resolve<void>();
 
     const literal = "static-token";
-    try {
-        zeroize(literal);
-    } catch (error: MemoryError) {
-        console.log(error.code);
+    match zeroize(literal) {
+        Ok() => {}
+        Err(error) => { console.log(error.code); }
     }
 }
 "#,
@@ -6463,19 +6467,19 @@ async function seven(): Promise<i32> {
     return 7;
 }
 
-async function inspect(): Promise<void> throws NetError {
-    const listener: TcpListener = await tcpListen("127.0.0.1:0");
+async function inspect(): Promise<Result<void, NetError>> {
+    const listener: TcpListener = await tcpListen("127.0.0.1:0")?;
     const address: string = listener.localAddress();
     const value: i32 = await seven();
     console.log(address.startsWith("127.0.0.1:"), value);
     listener.close();
+    return Ok();
 }
 
 async function main(): Promise<void> {
-    try {
-        await inspect();
-    } catch (error: NetError) {
-        console.log(error.code);
+    match await inspect() {
+        Ok() => {}
+        Err(error) => { console.log(error.code); }
     }
 }
 "#,
@@ -6861,7 +6865,7 @@ async function main(): Promise<void> {}
 /// A TCP connection handed to `stream()` is a bounded byte duplex: closing the
 /// writable side shuts down only the write direction, so the peer reads
 /// end-of-file while this side can still read the answer, and the direct
-/// `read`/`write` of the `TcpStream` reject with `ERR_NET_STREAMED` afterwards.
+/// `read`/`write` of the `TcpStream` return `ERR_NET_STREAMED` afterwards.
 #[test]
 fn a_tcp_stream_becomes_a_half_closable_byte_duplex() {
     let project = AsyncProject::new(
@@ -6882,29 +6886,31 @@ async function exchange(client: DuplexStream<u8[], u8[]>, server: DuplexStream<u
     return "done";
 }
 
-export async function main(): Promise<void> {
+async function run(): Promise<Result<void, NetError>> {
+    const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000)?;
+    const address: string = listener.localAddress();
+    const client: TcpStream = await tcpConnect(address, 1000)?;
+    const server: TcpStream = await listener.accept(1000)?;
+    const clientStream: DuplexStream<u8[], u8[]> = await client.stream()?;
+    const serverStream: DuplexStream<u8[], u8[]> = await server.stream()?;
     try {
-        const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000);
-        const address: string = listener.localAddress();
-        const client: TcpStream = await tcpConnect(address, 1000);
-        const server: TcpStream = await listener.accept(1000);
-        const clientStream: DuplexStream<u8[], u8[]> = await client.stream();
-        const serverStream: DuplexStream<u8[], u8[]> = await server.stream();
-        try {
-            const result: string = await exchange(clientStream, serverStream);
-            console.log(result);
-        } catch (error: StreamError) {
-            console.log("stream", error.code);
-        }
-        try {
-            const bytes: u8[] = await client.read(4);
-            console.log("unreachable", bytes.length);
-        } catch (error: NetError) {
-            console.log("direct", error.code);
-        }
-        listener.close();
-    } catch (error: NetError) {
-        console.log("net", error.code);
+        const result: string = await exchange(clientStream, serverStream);
+        console.log(result);
+    } catch (error: StreamError) {
+        console.log("stream", error.code);
+    }
+    match await client.read(4) {
+        Ok(bytes) => { console.log("unreachable", bytes.length); }
+        Err(error) => { console.log("direct", error.code); }
+    }
+    listener.close();
+    return Ok();
+}
+
+export async function main(): Promise<void> {
+    match await run() {
+        Ok() => {}
+        Err(error) => { console.log("net", error.code); }
     }
 }
 "#,
