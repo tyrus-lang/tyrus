@@ -126,21 +126,21 @@ pub fn digest_stream_methods() -> Vec<Field> {
             "update",
             Type::Function {
                 params: vec![str_or_bytes_type()],
-                ret: Box::new(Type::Named("DigestStream".to_string())),
+                ret: Box::new(crypto_result(Type::Named("DigestStream".to_string()))),
             },
         ),
         crypto_field(
             "digest",
             Type::Function {
                 params: vec![],
-                ret: Box::new(u8_array_type()),
+                ret: Box::new(crypto_result(u8_array_type())),
             },
         ),
         crypto_field(
             "reset",
             Type::Function {
                 params: vec![],
-                ret: Box::new(Type::Named("DigestStream".to_string())),
+                ret: Box::new(crypto_result(Type::Named("DigestStream".to_string()))),
             },
         ),
         crypto_field(
@@ -226,7 +226,7 @@ pub fn digest_namespace_fields() -> Vec<Field> {
             "create",
             Type::Function {
                 params: vec![Type::Str],
-                ret: Box::new(Type::Named("DigestStream".to_string())),
+                ret: Box::new(crypto_result(Type::Named("DigestStream".to_string()))),
             },
         ),
         crypto_field(
@@ -444,7 +444,7 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
                     Type::Str,
                     Type::Optional(Box::new(jwks_fetch_options_type())),
                 ],
-                ret: Box::new(promise_type(Type::Str)),
+                ret: Box::new(promise_type(crypto_result(Type::Str))),
             },
         ),
         crypto_field(
@@ -678,14 +678,13 @@ pub fn method_returns_owned_claims(target: &str) -> bool {
     )
 }
 
-pub fn crypto_method_throws(namespace_type: &str, method: &str) -> bool {
+pub fn crypto_method_throws(namespace_type: &str, _method: &str) -> bool {
     match namespace_type {
-        "DigestNamespace" => method == "create",
-        "DigestStream" => matches!(method, "update" | "digest"),
+        "DigestNamespace" | "DigestStream" => false,
         "RandNamespace" => false,
         "CipherAesNamespace" => false,
         "Argon2Namespace" => false,
-        "JwtNamespace" => method == "fetchJwks",
+        "JwtNamespace" => false,
         _ => false,
     }
 }
@@ -797,6 +796,32 @@ mod tests {
                     && matches!(error.as_ref(), Type::Named(type_name) if type_name == "CryptoError")
         ));
         assert!(!crypto_method_throws("JwtNamespace", "sign"));
+
+        let create = digest_namespace_fields()
+            .into_iter()
+            .find(|field| field.name == "create")
+            .unwrap();
+        assert!(matches!(
+            create.ty,
+            Type::Function { ret, .. }
+                if matches!(ret.as_ref(), Type::Result { success, error }
+                    if matches!(success.as_ref(), Type::Named(name) if name == "DigestStream")
+                        && matches!(error.as_ref(), Type::Named(name) if name == "CryptoError"))
+        ));
+        assert!(!crypto_method_throws("DigestNamespace", "create"));
+        for method in ["update", "digest", "reset"] {
+            let field = digest_stream_methods()
+                .into_iter()
+                .find(|field| field.name == method)
+                .unwrap();
+            assert!(matches!(
+                field.ty,
+                Type::Function { ret, .. }
+                    if matches!(ret.as_ref(), Type::Result { error, .. }
+                        if matches!(error.as_ref(), Type::Named(name) if name == "CryptoError"))
+            ));
+            assert!(!crypto_method_throws("DigestStream", method));
+        }
 
         for name in ["verify", "verifyWithJwks", "decodeUnverified"] {
             let field = jwt_namespace_fields()

@@ -11,6 +11,8 @@ description: Generate and configure API documentation with OpenAPI and Swagger U
 
 Call `app.docs(options)` on the router. The default page is `/docs`, and the OpenAPI document is available at `/docs/openapi.json`. Set `path` to use another base path. Routes registered before or after this call are included.
 
+`app.docs(options)` returns `Result<void, HttpError>` because the runtime can reject an invalid documentation configuration. Propagate the result with `?` during router setup or handle it with `match`.
+
 | Option | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `path` | `string` | `"/docs"` | Base path for the Swagger UI, OpenAPI document and bundled assets. It must start with `/`. |

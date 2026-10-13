@@ -164,11 +164,17 @@ impl TypeChecker {
             let return_type = match method {
                 "wait" => Type::Apply {
                     name: "Promise".to_string(),
-                    args: vec![Type::I32],
+                    args: vec![Type::Result {
+                        success: Box::new(Type::I32),
+                        error: Box::new(Type::Named("ProcessError".to_string())),
+                    }],
                 },
                 "kill" => Type::Apply {
                     name: "Promise".to_string(),
-                    args: vec![Type::Void],
+                    args: vec![Type::Result {
+                        success: Box::new(Type::Void),
+                        error: Box::new(Type::Named("ProcessError".to_string())),
+                    }],
                 },
                 _ => {
                     self.error(
@@ -198,6 +204,25 @@ impl TypeChecker {
             return Some(ValueType::Known(return_type));
         }
         if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "HttpRouter") {
+            if method == "fallback" {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "method `fallback` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return Some(ValueType::Known(Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("HttpError".to_string())),
+                }));
+            }
             let is_route = matches!(
                 method,
                 "get"
@@ -213,15 +238,24 @@ impl TypeChecker {
             );
             if is_route {
                 self.check_http_route_options(method, args);
-                return Some(ValueType::Known(Type::Void));
+                return Some(ValueType::Known(Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("HttpError".to_string())),
+                }));
             }
             if method == "ws" {
                 self.check_http_websocket_route(args);
-                return Some(ValueType::Known(Type::Void));
+                return Some(ValueType::Known(Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("HttpError".to_string())),
+                }));
             }
             if method == "docs" {
                 self.check_http_docs(args);
-                return Some(ValueType::Known(Type::Void));
+                return Some(ValueType::Known(Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("HttpError".to_string())),
+                }));
             }
             if method == "onResponse" {
                 if !self.interfaces.contains_key("HttpAccessLog") {
@@ -269,7 +303,10 @@ impl TypeChecker {
                         Some("onResponse"),
                     );
                 }
-                return Some(ValueType::Known(Type::Void));
+                return Some(ValueType::Known(Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("HttpError".to_string())),
+                }));
             }
             if method == "cors" && !self.interfaces.contains_key("CorsOptions") {
                 self.error(
@@ -309,7 +346,10 @@ impl TypeChecker {
                     return Some(ValueType::Known(Type::Void));
                 }
                 self.check_http_rate_limit(&args[0], "server");
-                return Some(ValueType::Known(Type::Void));
+                return Some(ValueType::Known(Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("HttpError".to_string())),
+                }));
             }
             if method == "listen" {
                 self.check_http_listen(args);
@@ -396,7 +436,16 @@ impl TypeChecker {
                     self.require_assignable(expected, &actual, method, "E0308");
                 }
             }
-            return Some(ValueType::Known(Type::Void));
+            return Some(ValueType::Known(
+                if matches!(method, "cors" | "csrf" | "fetchPolicy" | "trustedProxies") {
+                    Type::Result {
+                        success: Box::new(Type::Void),
+                        error: Box::new(Type::Named("HttpError".to_string())),
+                    }
+                } else {
+                    Type::Void
+                },
+            ));
         }
         if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "FSWatcher") {
             let expected: Option<Vec<Type>> = match method {

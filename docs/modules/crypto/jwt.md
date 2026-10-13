@@ -17,7 +17,7 @@ The `jwt` namespace provides JWT signing, verification, and JWKS key management.
 | `jwt.verify<T>` | `<T>(string, string, options?) => Result<T, CryptoError>` |
 | `jwt.verifyWithJwks<T>` | `<T>(string, string, options?) => Result<T, CryptoError>` |
 | `jwt.decodeUnverified<T>` | `<T>(string) => Result<T, CryptoError>` |
-| `jwt.fetchJwks` | `(string, options?) => Promise<string>` |
+| `jwt.fetchJwks` | `(string, options?) => Promise<Result<string, CryptoError>>` |
 
 ### jwt.sign
 

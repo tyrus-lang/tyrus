@@ -11,6 +11,8 @@ description: Gere e configure a documentação da API com OpenAPI e Swagger UI.
 
 Chame `app.docs(options)` no router. A página padrão é `/docs`, e o documento OpenAPI fica disponível em `/docs/openapi.json`. Defina `path` para usar outro caminho base. As rotas registradas antes ou depois dessa chamada são incluídas.
 
+`app.docs(options)` retorna `Result<void, HttpError>` porque o runtime pode recusar uma configuração de documentação inválida. Propague o resultado com `?` durante a configuração do router ou trate-o com `match`.
+
 | Opção | Tipo | Padrão | Finalidade |
 | --- | --- | --- | --- |
 | `path` | `string` | `"/docs"` | Caminho base da Swagger UI, do documento OpenAPI e dos recursos incluídos. Deve começar com `/`. |

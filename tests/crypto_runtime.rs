@@ -115,7 +115,7 @@ function exerciseRepeatedCleanup(input: u8[]): void throws Error {
     }
 }
 
-function runChecks(): void throws Error {
+function runChecks(): Result<void, CryptoError> {
     const text: string = "cryptographic ✓";
     const encoded: u8[] = utf8.encode(text);
     try {
@@ -155,15 +155,15 @@ function runChecks(): void throws Error {
     const shortB: u8[] = [1, 2];
     check(!timingSafeEqual(shortA, shortB));
 
-    const stream: DigestStream = digest.create("sha256");
-    stream.update("crypto");
+    const stream: DigestStream = digest.create("sha256")?;
+    stream.update("crypto")?;
     const streamSuffix: u8[] = utf8.encode(" stream");
-    stream.update(streamSuffix);
-    const streamed: u8[] = stream.digest();
+    stream.update(streamSuffix)?;
+    const streamed: u8[] = stream.digest()?;
     check(streamed.length === 32);
-    stream.reset();
-    stream.update("crypto stream");
-    const streamedAgain: u8[] = stream.digest();
+    stream.reset()?;
+    stream.update("crypto stream")?;
+    const streamedAgain: u8[] = stream.digest()?;
     check(timingSafeEqual(streamed, streamedAgain));
     stream.dispose();
 
@@ -241,6 +241,7 @@ function runChecks(): void throws Error {
         Ok(wrongClaims) => { console.log(wrongClaims.count); check(false); }
         Err(error) => { check(timingSafeEqual(error.code, "ERR_CRYPTO_JWT_INVALID_CLAIMS")); }
     }
+    return Ok();
 }
 
 interface RuntimeClaims {
@@ -252,10 +253,9 @@ interface NumericRuntimeClaims {
 }
 
 function main(): void {
-    try {
-        runChecks();
-    } catch (error: Error) {
-        console.log(error.message);
+    match (runChecks()) {
+        Ok() => {}
+        Err(error) => { printError(error.code); }
     }
 }"#,
     );

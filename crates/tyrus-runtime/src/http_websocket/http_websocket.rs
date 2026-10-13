@@ -994,7 +994,11 @@ unsafe fn string_list(values: *const TyrusStringArray, field: &str) -> Option<Ve
         return Some(Vec::new());
     };
     if values.length > values.capacity || (values.length > 0 && values.data.is_null()) {
-        eprintln!("error: WebSocket `{field}` has an invalid native layout");
+        let _ = field;
+        crate::http::set_http_error(
+            "ERR_HTTP_WS_ROUTE_CONFIG",
+            "WebSocket list has an invalid layout",
+        );
         return None;
     }
     if values.length == 0 {
@@ -1004,7 +1008,11 @@ unsafe fn string_list(values: *const TyrusStringArray, field: &str) -> Option<Ve
     let mut list = Vec::with_capacity(items.len());
     for item in items {
         let Ok(item) = text(item) else {
-            eprintln!("error: WebSocket `{field}` contains invalid UTF-8");
+            let _ = field;
+            crate::http::set_http_error(
+                "ERR_HTTP_WS_ROUTE_CONFIG",
+                "WebSocket list contains invalid text",
+            );
             return None;
         };
         list.push(item);
@@ -1175,10 +1183,17 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
     let (Some(router), Some(handler), Ok(path)) =
         (unsafe { router.as_mut() }, handler, text(&path))
     else {
+        crate::http::set_http_error(
+            "ERR_HTTP_WS_ROUTE_CONFIG",
+            "router, handler, or path is invalid",
+        );
         return -1;
     };
     if !path.starts_with('/') {
-        eprintln!("error: WebSocket route `{path}` must start with `/`");
+        crate::http::set_http_error(
+            "ERR_HTTP_WS_ROUTE_CONFIG",
+            "WebSocket path must start with `/`",
+        );
         return -1;
     }
     let (Some(origins), Some(protocols)) = (unsafe { string_list(origins, "origins") }, unsafe {

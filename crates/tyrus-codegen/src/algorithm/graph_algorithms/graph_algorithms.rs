@@ -1,6 +1,133 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    fn emit_algorithm_result(
+        &mut self,
+        success_type: Type,
+        success_value: BasicValueEnum<'ctx>,
+        label: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let error_type = Type::Named("AlgorithmError".to_string());
+        let result_type = Type::Result {
+            success: Box::new(success_type.clone()),
+            error: Box::new(error_type.clone()),
+        };
+        let variants = vec![success_type, error_type.clone()];
+        let union_type = self.union_llvm_type(&variants);
+        let result_slot = self.entry_alloca(union_type, &format!("{label}.result"))?;
+        self.builder
+            .build_store(result_slot, union_type.const_zero())
+            .map_err(|error| error.to_string())?;
+
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let string_type = self.string_abi_type();
+        let taken_type = self
+            .context
+            .struct_type(&[string_type.into(), string_type.into()], false);
+        let taken_slot = self.entry_alloca(taken_type, &format!("{label}.error"))?;
+        self.builder
+            .build_store(taken_slot, taken_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        let take_error =
+            self.declare_libc_fn("tyrus_algorithm_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take_error, &[taken_slot.into()], "")
+            .map_err(|error| error.to_string())?;
+        let code_ptr = self
+            .builder
+            .build_struct_gep(
+                taken_type,
+                taken_slot,
+                0,
+                &format!("{label}.error.code.ptr"),
+            )
+            .map_err(|error| error.to_string())?;
+        let code = self
+            .builder
+            .build_load(string_type, code_ptr, &format!("{label}.error.code"))
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let failed = self
+            .builder
+            .build_not(self.string_is_null(code)?, &format!("{label}.failed"))
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: algorithm Result emitted outside a function")?;
+        let error_block = self
+            .context
+            .append_basic_block(function, &format!("{label}.error.variant"));
+        let success_block = self
+            .context
+            .append_basic_block(function, &format!("{label}.ok.variant"));
+        let done = self
+            .context
+            .append_basic_block(function, &format!("{label}.done"));
+        self.builder
+            .build_conditional_branch(failed, error_block, success_block)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(success_block);
+        self.store_union_variant(&variants, result_slot, 0, success_value)?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(error_block);
+        let fields = self
+            .declared_fields_with_index(&error_type)
+            .ok_or("internal: AlgorithmError interface is unavailable")?;
+        let mut error_value = self.llvm_type(&error_type).into_struct_type().const_zero();
+        for (index, field) in fields {
+            let source_index = match field.name.as_str() {
+                "code" => 0,
+                "message" => 1,
+                _ => continue,
+            };
+            let source_ptr = self
+                .builder
+                .build_struct_gep(
+                    taken_type,
+                    taken_slot,
+                    source_index,
+                    &format!("{label}.error.{}.ptr", field.name),
+                )
+                .map_err(|error| error.to_string())?;
+            let value = self
+                .builder
+                .build_load(
+                    string_type,
+                    source_ptr,
+                    &format!("{label}.error.{}", field.name),
+                )
+                .map_err(|error| error.to_string())?;
+            error_value = self
+                .builder
+                .build_insert_value(
+                    error_value,
+                    value,
+                    index,
+                    &format!("{label}.error.value.{}", field.name),
+                )
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        self.store_union_variant(&variants, result_slot, 1, error_value.into())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        let result = self
+            .builder
+            .build_load(union_type, result_slot, &format!("{label}.result.value"))
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
+    }
+
     pub(super) fn emit_path_array_argument(
         &mut self,
         expr: &Expr,
@@ -994,17 +1121,17 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_call(function, &metadata_args, "path.study")
                 .map_err(|error| error.to_string())?;
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&result_ty), output, "path.study.result")
+                .map_err(|error| error.to_string())?;
             if matches!(
                 target,
                 tyrus_core::algorithm::SPFA_INFO_TARGET
                     | tyrus_core::algorithm::JOHNSON_INFO_TARGET
             ) {
-                self.emit_algorithm_error_guard()?;
+                return self.emit_algorithm_result(result_ty, value, "path.study");
             }
-            let value = self
-                .builder
-                .build_load(self.llvm_type(&result_ty), output, "path.study.result")
-                .map_err(|error| error.to_string())?;
             self.record_owned_native_result(value, result_ty);
             return Ok(value);
         }
@@ -1240,7 +1367,6 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_call(fn_val, &metadata_args, "path.single_source")
                 .map_err(|e| e.to_string())?;
-            self.emit_algorithm_error_guard()?;
             let distance_value = self
                 .builder
                 .build_load(
@@ -1271,8 +1397,8 @@ impl<'ctx> Codegen<'ctx> {
                 .build_insert_value(tuple, previous_value, 1, "path.single_source.previous")
                 .map_err(|e| e.to_string())?
                 .into_struct_value();
-            self.record_owned_native_result(tuple.into(), result_ty);
-            return Ok(tuple.into());
+            let tuple: BasicValueEnum<'ctx> = tuple.into();
+            return self.emit_algorithm_result(result_ty, tuple, "path.single_source");
         }
 
         let output = self
@@ -1335,18 +1461,13 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_call(fn_val, &metadata_args, "path.algorithm")
             .map_err(|e| e.to_string())?;
-        if matches!(
-            target,
-            tyrus_core::algorithm::BELLMAN_FORD_TARGET
-                | tyrus_core::algorithm::SPFA_TARGET
-                | tyrus_core::algorithm::JOHNSON_TARGET
-        ) {
-            self.emit_algorithm_error_guard()?;
-        }
         let value = self
             .builder
             .build_load(self.llvm_type(&result_ty), output, "path.result")
             .map_err(|e| e.to_string())?;
+        if target == tyrus_core::algorithm::JOHNSON_TARGET {
+            return self.emit_algorithm_result(result_ty, value, "path.johnson");
+        }
         self.record_owned_native_result(value, result_ty);
         Ok(value)
     }

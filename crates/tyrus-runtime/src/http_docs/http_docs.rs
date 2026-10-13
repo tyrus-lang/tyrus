@@ -538,6 +538,7 @@ pub unsafe extern "C" fn tyrus_http_router_docs(
 ) -> i32 {
     let (Some(router), Some(options)) = (unsafe { router.as_mut() }, unsafe { options.as_ref() })
     else {
+        crate::http::set_http_error("ERR_HTTP_DOCS_CONFIG", "router or docs options are invalid");
         return -1;
     };
     let (Ok(base), Ok(title), Ok(version), Ok(description), Ok(auth), Ok(css)) = (
@@ -548,7 +549,7 @@ pub unsafe extern "C" fn tyrus_http_router_docs(
         text_or(&options.auth, ""),
         text_or(&options.css, ""),
     ) else {
-        eprintln!("error: `app.docs` options must be valid UTF-8");
+        crate::http::set_http_error("ERR_HTTP_DOCS_CONFIG", "docs options contain invalid text");
         return -1;
     };
     let auth = if auth.is_empty() {
@@ -557,14 +558,17 @@ pub unsafe extern "C" fn tyrus_http_router_docs(
         match serde_json::from_str::<Value>(&auth) {
             Ok(auth) => Some(auth),
             Err(_) => {
-                eprintln!("error: `app.docs` auth description is not valid JSON");
+                crate::http::set_http_error(
+                    "ERR_HTTP_DOCS_CONFIG",
+                    "docs auth description is invalid JSON",
+                );
                 return -1;
             }
         }
     };
     let base = base.trim_end_matches('/').to_string();
     if !base.starts_with('/') {
-        eprintln!("error: `app.docs` path `{base}` must start with `/`");
+        crate::http::set_http_error("ERR_HTTP_DOCS_CONFIG", "docs path must start with `/`");
         return -1;
     }
     let route = Arc::new(DocsRoute {

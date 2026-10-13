@@ -11,6 +11,12 @@ impl Codegen<'_> {
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| {
+                    (callee == tyrus_core::crypto::DIGEST_CREATE_TARGET).then_some(Type::Result {
+                        success: Box::new(Type::Named("DigestStream".to_string())),
+                        error: Box::new(Type::Named("CryptoError".to_string())),
+                    })
+                })
+                .or_else(|| {
                     (callee == tyrus_core::db::QUERY_TARGET)
                         .then(|| self.db_query_result_type(type_args, args))
                         .flatten()
@@ -197,8 +203,8 @@ impl Codegen<'_> {
                     (callee == tyrus_core::task::SEMAPHORE_TARGET)
                         .then_some(Type::Named("Semaphore".to_string()))
                 })
-                .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 .or_else(|| tyrus_core::algorithm::algorithm_target_return_type(callee))
+                .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 .or_else(|| {
                     (callee == "__tyrus_net_resolve").then_some(Type::Apply {
                         name: "Promise".to_string(),

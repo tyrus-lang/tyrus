@@ -294,7 +294,7 @@ fn resolves_public_process_imports_and_child_streams() {
                 const stdout: ReadableStream<u8[]> = child.stdout;
                 const stderr: ReadableStream<u8[]> = child.stderr;
                 await stdin.close();
-                return Ok(await child.wait());
+                return await child.wait();
             }
         "#,
     )

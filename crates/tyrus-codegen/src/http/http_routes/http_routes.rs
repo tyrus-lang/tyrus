@@ -1,6 +1,14 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    pub(crate) fn emit_http_clear_error(&self) -> Result<(), String> {
+        let function = self.declare_libc_fn("tyrus_http_clear_error", &[], None);
+        self.builder
+            .build_call(function, &[], "")
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     fn emit_http_listen_result(
         &mut self,
         handle: inkwell::values::PointerValue<'ctx>,
@@ -107,6 +115,114 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
+    pub(crate) fn emit_http_status_result(
+        &mut self,
+        status: inkwell::values::IntValue<'ctx>,
+        label: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let result_type = Type::Result {
+            success: Box::new(Type::Void),
+            error: Box::new(Type::Named("HttpError".to_string())),
+        };
+        let variants = vec![Type::Void, Type::Named("HttpError".to_string())];
+        let union_type = self.union_llvm_type(&variants);
+        let slot = self.entry_alloca(union_type, &format!("{label}.result"))?;
+        self.builder
+            .build_store(slot, union_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: HTTP result emitted outside a function")?;
+        let failed = self
+            .context
+            .append_basic_block(function, &format!("{label}.failed"));
+        let succeeded = self
+            .context
+            .append_basic_block(function, &format!("{label}.succeeded"));
+        let done = self
+            .context
+            .append_basic_block(function, &format!("{label}.done"));
+        let is_failure = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLT,
+                status,
+                self.context.i32_type().const_zero(),
+                &format!("{label}.is_failure"),
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_failure, failed, succeeded)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(succeeded);
+        self.store_union_variant_tag(union_type, slot, 0)?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(failed);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let string = self.string_abi_type();
+        let taken_type = self
+            .context
+            .struct_type(&[string.into(), string.into()], false);
+        let taken_slot = self.entry_alloca(taken_type, &format!("{label}.error"))?;
+        self.builder
+            .build_store(taken_slot, taken_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        let take_error = self.declare_libc_fn("tyrus_http_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take_error, &[taken_slot.into()], "")
+            .map_err(|error| error.to_string())?;
+        let fields = self
+            .declared_fields_with_index(&Type::Named("HttpError".to_string()))
+            .ok_or("internal: HttpError interface is unavailable")?;
+        let mut error = self
+            .llvm_type(&Type::Named("HttpError".to_string()))
+            .into_struct_type()
+            .const_zero();
+        for (index, field) in fields {
+            let source_index = match field.name.as_str() {
+                "code" => 0,
+                "message" => 1,
+                _ => continue,
+            };
+            let value_ptr = self
+                .builder
+                .build_struct_gep(
+                    taken_type,
+                    taken_slot,
+                    source_index,
+                    &format!("{label}.error.field"),
+                )
+                .map_err(|error| error.to_string())?;
+            let value = self
+                .builder
+                .build_load(string, value_ptr, &format!("{label}.error.value"))
+                .map_err(|error| error.to_string())?;
+            error = self
+                .builder
+                .build_insert_value(error, value, index, &format!("{label}.error.object"))
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        self.store_union_variant(&variants, slot, 1, error.into())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        let result = self
+            .builder
+            .build_load(union_type, slot, &format!("{label}.result.value"))
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, result_type);
+        Ok(result)
+    }
+
     pub(crate) fn emit_http_router_new(
         &mut self,
         args: &[Expr],
@@ -165,6 +281,7 @@ impl<'ctx> Codegen<'ctx> {
                 &[pointer.into(), pointer.into()],
                 Some(i32_type.into()),
             );
+            self.emit_http_clear_error()?;
             let status = self
                 .builder
                 .build_call(
@@ -180,8 +297,7 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .ok_or("internal: onResponse did not return a status")?
                 .into_int_value();
-            self.emit_http_exit_if_negative(status, "http.on_response")?;
-            return Ok(status.into());
+            return self.emit_http_status_result(status, "http.on_response");
         }
         if method == "cors" {
             let options_type = Type::Named("CorsOptions".to_string());
@@ -196,6 +312,7 @@ impl<'ctx> Codegen<'ctx> {
                 &[pointer.into(), pointer.into()],
                 Some(i32_type.into()),
             );
+            self.emit_http_clear_error()?;
             let status = self
                 .builder
                 .build_call(function, &[router.into(), options_slot.into()], "http_cors")
@@ -204,8 +321,7 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap()
                 .into_int_value();
-            self.emit_http_exit_if_negative(status, "http.cors")?;
-            return Ok(status.into());
+            return self.emit_http_status_result(status, "http.cors");
         }
         if method == "csrf" {
             let options_type = Type::Named("CsrfOptions".to_string());
@@ -222,6 +338,7 @@ impl<'ctx> Codegen<'ctx> {
                 &[pointer.into(), pointer.into()],
                 Some(i32_type.into()),
             );
+            self.emit_http_clear_error()?;
             let status = self
                 .builder
                 .build_call(function, &[router.into(), options_slot.into()], "http_csrf")
@@ -230,8 +347,7 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .ok_or("internal: csrf did not return a status")?
                 .into_int_value();
-            self.emit_http_exit_if_negative(status, "http.csrf")?;
-            return Ok(status.into());
+            return self.emit_http_status_result(status, "http.csrf");
         }
         if method == "fetchPolicy" {
             let options_type = Type::Named("FetchPolicyOptions".to_string());
@@ -248,6 +364,7 @@ impl<'ctx> Codegen<'ctx> {
                 &[pointer.into(), pointer.into()],
                 Some(i32_type.into()),
             );
+            self.emit_http_clear_error()?;
             let status = self
                 .builder
                 .build_call(
@@ -260,8 +377,7 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .ok_or("internal: fetchPolicy did not return a status")?
                 .into_int_value();
-            self.emit_http_exit_if_negative(status, "http.fetch_policy")?;
-            return Ok(status.into());
+            return self.emit_http_status_result(status, "http.fetch_policy");
         }
         if method == "rateLimit" {
             let ExprKind::ObjectLit(fields) = args[0].kind() else {
@@ -342,6 +458,7 @@ impl<'ctx> Codegen<'ctx> {
                 ],
                 Some(i32_type.into()),
             );
+            self.emit_http_clear_error()?;
             let status = self
                 .builder
                 .build_call(
@@ -377,8 +494,7 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .ok_or("internal: rateLimit did not return a status")?
                 .into_int_value();
-            self.emit_http_exit_if_negative(status, "http.rate_limit")?;
-            return Ok(status.into());
+            return self.emit_http_status_result(status, "http.rate_limit");
         }
         if method == "trustedProxies" {
             let proxies_type = Type::Array(Box::new(Type::Str));
@@ -413,6 +529,7 @@ impl<'ctx> Codegen<'ctx> {
                 &[pointer.into(), pointer.into(), pointer.into()],
                 Some(i32_type.into()),
             );
+            self.emit_http_clear_error()?;
             let status = self
                 .builder
                 .build_call(
@@ -430,8 +547,7 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .ok_or("internal: trustedProxies did not return a status")?
                 .into_int_value();
-            self.emit_http_exit_if_negative(status, "http.trusted_proxies")?;
-            return Ok(status.into());
+            return self.emit_http_status_result(status, "http.trusted_proxies");
         }
         if method == "listen" {
             let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
@@ -579,19 +695,53 @@ impl<'ctx> Codegen<'ctx> {
             values.push(pre_handlers_ptr.into());
             values.push(usize_type.const_int(pre_handlers_len as u64, false).into());
         }
+        self.emit_http_clear_error()?;
         let status = self
             .builder
             .build_call(function, &values, "http_route")
-            .unwrap()
+            .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()
-            .unwrap();
+            .ok_or("internal: HTTP route registration returned nothing")?
+            .into_int_value();
+        let result = self.emit_http_status_result(status, "http.route")?;
         if let (Some(ExprKind::StrLit(route_path)), Some(_)) =
             (args.first().map(tyrus_core::ast::Expr::kind), path)
         {
+            let tag = self
+                .builder
+                .build_extract_value(result.into_struct_value(), 0, "http.route.result.tag")
+                .map_err(|error| error.to_string())?
+                .into_int_value();
+            let registered = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_zero(),
+                    "http.route.registered",
+                )
+                .map_err(|error| error.to_string())?;
+            let function = self
+                .builder
+                .get_insert_block()
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
+                .ok_or("internal: HTTP route description emitted outside a function")?;
+            let describe = self
+                .context
+                .append_basic_block(function, "http.route.describe");
+            let done = self.context.append_basic_block(function, "http.route.done");
+            self.builder
+                .build_conditional_branch(registered, describe, done)
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(describe);
             self.emit_http_route_description(router, method, route_path, &route.contract)?;
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(done);
         }
-        Ok(status)
+        Ok(result)
     }
 
     pub(super) fn emit_http_route_description(
@@ -976,6 +1126,7 @@ impl<'ctx> Codegen<'ctx> {
             ],
             Some(i32_type.into()),
         );
+        self.emit_http_clear_error()?;
         let status = self
             .builder
             .build_call(
@@ -1002,7 +1153,7 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .ok_or("internal: ws did not return a status")?
             .into_int_value();
-        self.emit_http_exit_if_negative(status, "http.ws")?;
+        let result = self.emit_http_status_result(status, "http.ws")?;
         for (name, value) in [
             ("origins", origins_value),
             ("subprotocols", protocols_value),
@@ -1029,7 +1180,7 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|error| error.to_string())?;
         }
-        Ok(status.into())
+        Ok(result)
     }
 
     pub(super) fn http_websocket_named_handler(

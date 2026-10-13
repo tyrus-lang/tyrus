@@ -1,34 +1,25 @@
 ```tyrus
-import { CorsOptions, createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
 
-interface HealthResponse {
-    ok: boolean;
-}
+export function buildRouter(): Result<HttpRouter, HttpError> {
+    const app: HttpRouter = createRouter();
+    const cors: CorsOptions = {
+        origin: ["https://example.com"],
+        methods: ["GET"],
+        allowedHeaders: [],
+        exposedHeaders: [],
+        credentials: false,
+        maxAge: 0,
+    };
 
-const app: HttpRouter = createRouter();
-const cors: CorsOptions = {
-    origin: ["https://example.com"],
-    methods: ["GET"],
-    allowedHeaders: [],
-    exposedHeaders: [],
-    credentials: false,
-    maxAge: 0,
-};
+    app.cors(cors)?;
+    app.get("/health", {
+        response: { 200: string },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        }
+    })?;
 
-app.cors(cors);
-
-app.get("/health", {
-    response: {
-        200: HealthResponse
-    },
-    handler: (request, reply) => {
-        reply.status(HttpStatus.Ok).send({ ok: true });
-    }
-});
-
-try {
-    app.listen(3333);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
+    return Ok(app);
 }
 ```

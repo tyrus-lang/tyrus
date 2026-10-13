@@ -397,7 +397,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             JOHNSON_TARGET,
             vec![path_input(weighted_adjacency())],
             weight_matrix(),
-            false,
+            true,
         ),
     );
     builtins.insert(

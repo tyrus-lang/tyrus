@@ -5,7 +5,7 @@ description: Native cryptographic primitives with explicit limits and authentica
 
 # Crypto
 
-Import cryptographic utilities from `tyrus:crypto`. AES methods, one-shot digest and HMAC methods, and recoverable random APIs return typed `Result` values; some other synchronous crypto APIs still use the legacy catchable `Error` contract, and asynchronous operations may reject their `Promise`. An uncaught failure is written to stderr and terminates the process with a non-zero status.
+Import cryptographic utilities from `tyrus:crypto`. Recoverable failures from crypto APIs return typed `Result` values; asynchronous operations fulfill `Promise<Result<T, CryptoError>>` rather than rejecting for those failures. User-defined `throws` functions remain available independently. An uncaught user throw is written to stderr and terminates the process with a non-zero status.
 
 ## Bytes and limits
 
@@ -19,7 +19,7 @@ Use `tyrus:encoding` for UTF-8 and UTF-16 conversion. General crypto inputs are 
 
 `hmac.sha256`, `hmac.sha384`, and `hmac.sha512` accept `string | u8[]` for data and key and return `Result<u8[], CryptoError>`. Temporary key copies made by the runtime are zeroized after use.
 
-`digest.create("sha256" | "sha384" | "sha512")` returns a `DigestStream`. Call `update(data)`, `digest()`, and `reset()` as needed. The native handle is released automatically at the end of its lexical scope; `dispose()` permits deterministic early release and must be called at most once. Unknown algorithms are rejected with `ERR_CRYPTO_DIGEST_ALGORITHM`.
+`digest.create("sha256" | "sha384" | "sha512")` returns `Result<DigestStream, CryptoError>`. The `update(data)`, `digest()`, and `reset()` methods also return `Result` values. Handle them with `match` or propagate them with `?`. The native handle is released automatically at the end of its lexical scope; `dispose()` permits deterministic early release and must be called at most once. Unknown algorithms return `Err` with `ERR_CRYPTO_DIGEST_ALGORITHM`.
 
 ## Constant-time comparison
 
@@ -47,7 +47,7 @@ The default profile measured 127.93–145.24 ms in an optimized Criterion baseli
 
 `jwt.verify<T>(token, key, options?): Result<T, CryptoError>` accepts a symmetric secret, a public PEM key, or an asymmetric public JWK encoded as JSON; symmetric `oct` JWK values are rejected so secrets cannot be smuggled through the public-key path. The required explicit type argument makes the expected claim layout unambiguous; the runtime parses the payload once, validates every declared field and numeric range, ignores additional registered claims, and returns `Err(CryptoError)` with `ERR_CRYPTO_JWT_INVALID_CLAIMS` for missing, mismatched, or out-of-range fields. The default allowlist contains only HS256; applications using another algorithm must pass `algorithms`, and the token algorithm, key family, JWK `alg`, `use`, and `key_ops` must agree. Verification enforces `exp` and `nbf` when present. Options also constrain `audience`, `issuer`, `subject`, `clockTolerance`, and `maxAge`; a configured audience, issuer, or subject requires the corresponding claim to be present and match, and `clockTolerance` applies to registered time claims. A JOSE `crit` header is rejected because the runtime does not implement critical header extensions.
 
-`jwt.fetchJwks(url, options?): Promise<string>` retrieves a bounded JWKS document over HTTPS port 443. It rejects credentials, fragments, IP-literal and non-public destinations, pins validated DNS results to prevent rebinding, disables proxies and redirects, applies connect/total timeouts, limits the body to 256 KiB and the set to 64 uniquely identified asymmetric public verification keys, and uses a ten-minute cache limited to 32 entries with single-flight request coalescing. Pass `{ forceRefresh: true }` after a controlled key-rotation signal to bypass a still-valid cached entry. `jwt.verifyWithJwks<T>(token, jwksJson, options?): Result<T, CryptoError>` requires exactly one compatible asymmetric public key matching the header `kid`.
+`jwt.fetchJwks(url, options?): Promise<Result<string, CryptoError>>` retrieves a bounded JWKS document over HTTPS port 443. It fulfills with `Err(CryptoError)` for recoverable URL, DNS, network, HTTP, size, document, and cache failures; its URL policy disallows credentials, fragments, IP-literal and non-public destinations, pins validated DNS results to prevent rebinding, disables proxies and redirects, applies connect/total timeouts, limits the body to 256 KiB and the set to 64 uniquely identified asymmetric public verification keys, and uses a ten-minute cache limited to 32 entries with single-flight request coalescing. Pass `{ forceRefresh: true }` after a controlled key-rotation signal to bypass a still-valid cached entry. `jwt.verifyWithJwks<T>(token, jwksJson, options?): Result<T, CryptoError>` requires exactly one compatible asymmetric public key matching the header `kid`.
 
 `jwt.decodeUnverified<T>(token): Result<T, CryptoError>` parses and type-checks claims without authenticating them. Handle the result with `match` or propagate it with `?`; its successful value is attacker-controlled and must never authorize access, establish identity, or make a security decision.
 

@@ -118,7 +118,7 @@ Origins are checked while they are still literals. A browser sends `Origin: <sch
 
 An empty `origin` list is refused too: it matches no origin at all, which refuses every cross-origin request, and a router that wanted that would simply not call `cors`.
 
-The same rules are enforced again at startup for values that are not literals. A configuration the runtime refuses ends the process rather than throwing, because serving with no CORS layer is not a state the caller can choose.
+The same rules are enforced again at startup for values that are not literals. Router registration methods `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, `trace`, `fallback`, `ws` and `docs`, plus `onResponse`, `cors`, `csrf`, `fetchPolicy`, `rateLimit` and `trustedProxies`, return `Result<void, HttpError>` when the runtime refuses a route or configuration. Setup can propagate these failures with `?` or handle them with `match` before listening.
 
 ## Outgoing requests
 

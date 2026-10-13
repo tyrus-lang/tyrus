@@ -496,12 +496,23 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        if let Some(path) = args.first() {
+        let Some(options) = args.get(1) else {
+            return;
+        };
+        self.check_http_route_options_inner(method, args.first(), options);
+    }
+
+    fn check_http_route_options_inner(
+        &mut self,
+        method: &str,
+        path: Option<&Expr>,
+        options: &Expr,
+    ) {
+        if let Some(path) = path {
             let actual = self.check_expr(path);
             self.require_assignable(&Type::Str, &actual, method, "E0308");
         }
-        let path_params = args
-            .first()
+        let path_params = path
             .and_then(|path| match path {
                 Expr {
                     kind: ExprKind::StrLit(path),
@@ -510,9 +521,6 @@ impl TypeChecker {
                 _ => None,
             })
             .unwrap_or_default();
-        let Some(options) = args.get(1) else {
-            return;
-        };
         let Expr {
             kind: ExprKind::ObjectLit(fields),
             ..

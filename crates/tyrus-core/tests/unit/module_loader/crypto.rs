@@ -49,11 +49,25 @@ fn exposes_only_the_final_crypto_surface() {
         assert!(matches!(params[2], Type::Optional(_)));
     }
     let fetch_jwks = jwt.iter().find(|field| field.name == "fetchJwks").unwrap();
-    let Type::Function { params, .. } = &fetch_jwks.ty else {
+    let Type::Function { params, ret } = &fetch_jwks.ty else {
         panic!("jwt.fetchJwks must be a function");
     };
     assert_eq!(params.len(), 2);
     assert!(matches!(params[1], Type::Optional(_)));
+    assert_eq!(
+        **ret,
+        Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("CryptoError".to_string())),
+            }],
+        }
+    );
+    assert!(!crate::crypto::crypto_method_throws(
+        "JwtNamespace",
+        "fetchJwks"
+    ));
     let argon2 = crate::crypto::argon2_namespace_fields();
     let hash = argon2.iter().find(|field| field.name == "hash").unwrap();
     let Type::Function { params, .. } = &hash.ty else {

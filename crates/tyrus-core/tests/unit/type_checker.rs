@@ -2895,6 +2895,24 @@ fn process_exec_accepts_a_call_without_its_optional_argument_list_as_result() {
 }
 
 #[test]
+fn child_process_wait_and_kill_return_process_results() {
+    let source = r#"
+        import { ChildProcess, ProcessError } from "tyrus:process";
+        async function waitChild(child: ChildProcess): Promise<Result<i32, ProcessError>> {
+            return await child.wait();
+        }
+        async function killChild(child: ChildProcess): Promise<Result<void, ProcessError>> {
+            return await child.kill();
+        }
+    "#;
+    let errors = diagnostics(source);
+    assert!(
+        errors.is_empty(),
+        "unexpected child process result diagnostic: {errors:#?}"
+    );
+}
+
+#[test]
 fn an_outer_catch_that_names_the_effect_handles_a_synchronous_call() {
     let source = r#"
         interface ReadError { code: string; message: string; }
@@ -3172,6 +3190,34 @@ fn docs_options_are_checked_and_an_unknown_one_is_refused() {
         "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ title: 1 });",
         "E0308",
     );
+}
+
+#[test]
+fn fallback_registration_returns_result_without_corrupting_route_types() {
+    let source = r#"
+        interface HttpReply<T> {}
+        interface HttpRouter {}
+        interface HttpError {}
+        interface HealthResponse { ok: boolean; }
+        enum HttpStatus { Ok = 200 }
+        const app: HttpRouter = __tyrus_http_createRouter();
+        const routeResult: Result<void, HttpError> = app.fallback({});
+        const route: Result<void, HttpError> = app.get("/health", {
+            response: { 200: HealthResponse },
+            handler: (request, reply): void => {}
+        });
+    "#;
+    let found = diagnostics(source);
+    assert!(
+        found.iter().all(|diagnostic| diagnostic.code != "E0500"),
+        "fallback registration must not corrupt the following route's response types: {found:#?}"
+    );
+}
+
+#[test]
+fn fallback_registration_checks_its_argument_expression() {
+    let source = "interface HttpRouter {}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.fallback(missingHandler);";
+    assert_error(source, "E0425");
 }
 
 #[test]

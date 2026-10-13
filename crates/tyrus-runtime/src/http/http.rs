@@ -859,7 +859,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-fn set_http_error(code: &'static str, message: &'static str) {
+pub(crate) fn set_http_error(code: &'static str, message: &'static str) {
     LAST_HTTP_ERROR.with(|slot| slot.set(Some((code, message))));
 }
 
@@ -883,12 +883,13 @@ pub extern "C" fn tyrus_http_clear_error() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_take_error(out: *mut crate::abi::HttpErrorTaken) {
     LAST_HTTP_ERROR.with(|slot| {
-        if let Some((code, message)) = slot.take() {
-            if !out.is_null() {
-                unsafe {
-                    (*out).code = TyrusString::literal(code);
-                    (*out).message = TyrusString::literal(message);
-                }
+        let (code, message) = slot
+            .take()
+            .unwrap_or(("ERR_HTTP_CONFIGURATION", "HTTP configuration was rejected"));
+        if !out.is_null() {
+            unsafe {
+                (*out).code = TyrusString::literal(code);
+                (*out).message = TyrusString::literal(message);
             }
         }
     });
@@ -2231,6 +2232,10 @@ pub unsafe extern "C" fn tyrus_http_router_on_response(
 ) -> i32 {
     unsafe {
         let (Some(router), Some(hook)) = (router.as_mut(), hook) else {
+            set_http_error(
+                "ERR_HTTP_RESPONSE_HOOK",
+                "router or response hook is invalid",
+            );
             return -1;
         };
         let mut hooks = match router.response_hooks.lock() {
@@ -2279,17 +2284,22 @@ unsafe fn add_route(
     unsafe {
         let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(&path))
         else {
+            set_http_error(
+                "ERR_HTTP_ROUTE_CONFIG",
+                "router, handler, or route path is invalid",
+            );
             return -1;
         };
         if !path.starts_with('/') {
-            eprintln!("error: HTTP route `{path}` must start with `/`");
+            set_http_error("ERR_HTTP_ROUTE_CONFIG", "route path must start with `/`");
             return -1;
         }
         const KNOWN_ROUTE_FLAGS: i64 =
             ROUTE_EXPECTS_JSON_BODY | ROUTE_EXPECTS_MULTIPART_BODY | ROUTE_EXPECTS_STREAM_BODY;
         if route_flags & !KNOWN_ROUTE_FLAGS != 0 {
-            eprintln!(
-                "error: HTTP route `{path}` was registered with unknown body flags `{route_flags}`"
+            set_http_error(
+                "ERR_HTTP_ROUTE_CONFIG",
+                "route body configuration is invalid",
             );
             return -1;
         }
@@ -2364,7 +2374,10 @@ unsafe fn add_route(
                 Method::OPTIONS => current.route(&axum_path, options(service)),
                 Method::CONNECT => current.route(&axum_path, connect(service)),
                 Method::TRACE => current.route(&axum_path, trace(service)),
-                _ => return -1,
+                _ => {
+                    set_http_error("ERR_HTTP_ROUTE_CONFIG", "route method is unsupported");
+                    return -1;
+                }
             }
         };
         0
@@ -2388,7 +2401,7 @@ macro_rules! route_function {
             pre_handlers: *const HttpPreHandler,
             pre_handlers_len: usize,
         ) -> i32 {
-            unsafe {
+            let status = unsafe {
                 add_route(
                     router,
                     path,
@@ -2404,7 +2417,11 @@ macro_rules! route_function {
                     pre_handlers_len,
                     $method,
                 )
+            };
+            if status < 0 {
+                set_http_error("ERR_HTTP_ROUTE_CONFIG", "route registration was rejected");
             }
+            status
         }
     };
 }
@@ -2431,6 +2448,7 @@ pub unsafe extern "C" fn tyrus_http_router_rate_limit(
 ) -> i32 {
     unsafe {
         let Some(router) = router.as_mut() else {
+            set_http_error("ERR_HTTP_RATE_LIMIT_CONFIG", "router is unavailable");
             return -1;
         };
         if max <= 0
@@ -2440,6 +2458,10 @@ pub unsafe extern "C" fn tyrus_http_router_rate_limit(
             || ban < -1
             || (ban >= 0 && ban_window_millis != -1 && ban_window_millis <= 0)
         {
+            set_http_error(
+                "ERR_HTTP_RATE_LIMIT_CONFIG",
+                "rate limit configuration is invalid",
+            );
             return -1;
         }
         let mut config = match router.config.write() {
@@ -2465,11 +2487,18 @@ pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
 ) -> i32 {
     unsafe {
         let (Some(router), Some(proxies)) = (router.as_mut(), proxies.as_ref()) else {
+            set_http_error(
+                "ERR_HTTP_TRUSTED_PROXIES",
+                "router or proxy list is invalid",
+            );
             return -1;
         };
         let length = proxies.length;
         if length > proxies.capacity || (length > 0 && proxies.data.is_null()) {
-            eprintln!("error: trustedProxies array has an invalid native layout");
+            set_http_error(
+                "ERR_HTTP_TRUSTED_PROXIES",
+                "proxy list has an invalid layout",
+            );
             return -1;
         }
         let values = if length == 0 {
@@ -2480,13 +2509,14 @@ pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
         let mut parsed = Vec::with_capacity(values.len());
         for value in values {
             let Ok(value) = text(value) else {
-                eprintln!("error: trustedProxies contains invalid UTF-8");
+                set_http_error(
+                    "ERR_HTTP_TRUSTED_PROXIES",
+                    "proxy list contains invalid text",
+                );
                 return -1;
             };
             let Some(proxy) = TrustedProxy::parse(&value) else {
-                eprintln!(
-                    "error: `{value}` is not a valid trusted proxy; use an address like `10.0.0.1` or a network like `10.0.0.0/8`"
-                );
+                set_http_error("ERR_HTTP_TRUSTED_PROXIES", "proxy entry is invalid");
                 return -1;
             };
             parsed.push(proxy);
@@ -2496,11 +2526,17 @@ pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
             Some(value) if value.is_null() => None,
             Some(value) => {
                 let Ok(value) = text(value) else {
-                    eprintln!("error: trustedProxies identity header contains invalid UTF-8");
+                    set_http_error(
+                        "ERR_HTTP_TRUSTED_PROXIES",
+                        "identity header is invalid text",
+                    );
                     return -1;
                 };
                 if axum::http::header::HeaderName::from_bytes(value.as_bytes()).is_err() {
-                    eprintln!("error: `{value}` is not a valid HTTP header name");
+                    set_http_error(
+                        "ERR_HTTP_TRUSTED_PROXIES",
+                        "identity header name is invalid",
+                    );
                     return -1;
                 }
                 Some(value.to_ascii_lowercase())
@@ -2528,15 +2564,22 @@ pub unsafe extern "C" fn tyrus_http_router_csrf(
 ) -> i32 {
     unsafe {
         let (Some(router), Some(options)) = (router.as_mut(), options.as_ref()) else {
+            set_http_error("ERR_HTTP_CSRF_CONFIG", "router or CSRF options are invalid");
             return -1;
         };
         let (Ok(cookie), Ok(header)) = (text(&options.cookie), text(&options.header)) else {
+            set_http_error(
+                "ERR_HTTP_CSRF_CONFIG",
+                "CSRF cookie or header is invalid text",
+            );
             return -1;
         };
         let Ok(header) = axum::http::HeaderName::from_bytes(header.as_bytes()) else {
+            set_http_error("ERR_HTTP_CSRF_CONFIG", "CSRF header name is invalid");
             return -1;
         };
         if !valid_cookie_name(&cookie) {
+            set_http_error("ERR_HTTP_CSRF_CONFIG", "CSRF cookie name is invalid");
             return -1;
         }
         match router.config.write() {
@@ -2556,6 +2599,10 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
 ) -> i32 {
     unsafe {
         let (Some(router), Some(handler)) = (router.as_mut(), handler) else {
+            set_http_error(
+                "ERR_HTTP_ROUTE_CONFIG",
+                "router or fallback handler is invalid",
+            );
             return -1;
         };
         let current = std::mem::take(&mut router.router);

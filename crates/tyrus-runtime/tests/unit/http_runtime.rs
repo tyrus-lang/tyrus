@@ -46,6 +46,24 @@ fn response_observation_is_opt_in() {
     ));
 }
 
+#[test]
+fn rejected_http_router_configuration_returns_a_structured_error() {
+    crate::http::tyrus_http_clear_error();
+    let status = unsafe { crate::http::tyrus_http_router_on_response(ptr::null_mut(), None) };
+    assert_eq!(status, -1);
+
+    let mut error = crate::abi::HttpErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { crate::http::tyrus_http_take_error(&mut error) };
+    assert_eq!(unsafe { error.code.as_str() }, "ERR_HTTP_RESPONSE_HOOK");
+    assert_eq!(
+        unsafe { error.message.as_str() },
+        "router or response hook is invalid"
+    );
+}
+
 unsafe extern "C" fn health_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,

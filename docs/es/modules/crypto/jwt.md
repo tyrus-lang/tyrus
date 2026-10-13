@@ -17,7 +17,7 @@ El namespace `jwt` proporciona firma, verificación y gestión de claves JWKS de
 | `jwt.verify<T>` | `<T>(string, string, options?) => Result<T, CryptoError>` |
 | `jwt.verifyWithJwks<T>` | `<T>(string, string, options?) => Result<T, CryptoError>` |
 | `jwt.decodeUnverified<T>` | `<T>(string) => Result<T, CryptoError>` |
-| `jwt.fetchJwks` | `(string, options?) => Promise<string>` |
+| `jwt.fetchJwks` | `(string, options?) => Promise<Result<string, CryptoError>>` |
 
 ### jwt.sign
 
@@ -29,7 +29,7 @@ Acepta un secreto simétrico, una clave pública PEM o una JWK pública asimétr
 
 ### jwt.fetchJwks
 
-Obtiene un documento JWKS limitado mediante HTTPS en el puerto 443. Rechaza credenciales, fragments, destinos por IP literal y no públicos, fija resultados DNS validados para impedir rebinding, deshabilita proxies y redirecciones, aplica timeouts de conexión y total, limita el cuerpo a 256 KiB y el conjunto a 64 claves públicas asimétricas de verificación con identificadores únicos, y usa una caché de diez minutos limitada a 32 entradas con coalescencia single-flight. Pase `{ forceRefresh: true }` después de una señal controlada de rotación de claves para omitir una entrada de caché aún válida.
+Devuelve `Promise<Result<string, CryptoError>>`, que se cumple con el documento JWKS limitado o `Err(CryptoError)` ante fallos de política de URL, DNS, red, estado HTTP, tamaño de respuesta, documento no válido o capacidad de caché. Exige HTTPS en el puerto 443, rechaza credenciales, fragments, destinos por IP literal y no públicos, fija resultados DNS validados para impedir rebinding, deshabilita proxies y redirecciones, aplica timeouts de conexión y total, limita el cuerpo a 256 KiB y el conjunto a 64 claves públicas asimétricas de verificación con identificadores únicos, y usa una caché de diez minutos limitada a 32 entradas con coalescencia single-flight. Pase `{ forceRefresh: true }` después de una señal controlada de rotación de claves para omitir una entrada de caché aún válida.
 
 ### jwt.verifyWithJwks
 

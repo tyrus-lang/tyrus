@@ -98,6 +98,10 @@ pub unsafe extern "C" fn tyrus_http_router_cors(
 ) -> i32 {
     unsafe {
         let (Some(router), Some(options)) = (router.as_mut(), options.as_ref()) else {
+            crate::http::set_http_error(
+                "ERR_HTTP_CORS_CONFIG",
+                "router or CORS options are invalid",
+            );
             return -1;
         };
         match cors_layer(options) {
@@ -105,8 +109,11 @@ pub unsafe extern "C" fn tyrus_http_router_cors(
                 router.cors = Some(layer);
                 0
             }
-            Err(error) => {
-                eprintln!("error: {error}");
+            Err(_) => {
+                crate::http::set_http_error(
+                    "ERR_HTTP_CORS_CONFIG",
+                    "CORS configuration is invalid",
+                );
                 -1
             }
         }

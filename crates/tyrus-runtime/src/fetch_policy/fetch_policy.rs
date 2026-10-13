@@ -150,14 +150,22 @@ pub unsafe extern "C" fn tyrus_http_router_fetch_policy(
 ) -> i32 {
     unsafe {
         if router.is_null() {
+            crate::http::set_http_error("ERR_HTTP_FETCH_POLICY_CONFIG", "router is unavailable");
             return -1;
         }
         let Some(options) = options.as_ref() else {
+            crate::http::set_http_error(
+                "ERR_HTTP_FETCH_POLICY_CONFIG",
+                "fetch policy options are invalid",
+            );
             return -1;
         };
         let allow = &options.allow;
         if allow.length > allow.capacity || (allow.length > 0 && allow.data.is_null()) {
-            eprintln!("error: fetchPolicy allow array has an invalid native layout");
+            crate::http::set_http_error(
+                "ERR_HTTP_FETCH_POLICY_CONFIG",
+                "allow list has an invalid layout",
+            );
             return -1;
         }
         let entries = if allow.length == 0 {
@@ -168,7 +176,10 @@ pub unsafe extern "C" fn tyrus_http_router_fetch_policy(
         let mut hosts = HashSet::with_capacity(entries.len());
         for entry in entries {
             let Ok(host) = std::str::from_utf8(entry.as_bytes()) else {
-                eprintln!("error: fetchPolicy allow contains invalid UTF-8");
+                crate::http::set_http_error(
+                    "ERR_HTTP_FETCH_POLICY_CONFIG",
+                    "allow list contains invalid text",
+                );
                 return -1;
             };
             hosts.insert(host.to_ascii_lowercase());

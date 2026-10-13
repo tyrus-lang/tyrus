@@ -1660,17 +1660,20 @@ fn path_algorithm_export(target: &str, params: Vec<Type>, ret: Type, throws: boo
         target: target.to_string(),
         ty: Type::Function {
             params,
-            ret: Box::new(ret),
+            ret: Box::new(if throws {
+                Type::Result {
+                    success: Box::new(ret),
+                    error: Box::new(algorithm_error()),
+                }
+            } else {
+                ret
+            }),
         },
         interface_fields: None,
         behavior_info: None,
         type_alias_ty: None,
         enum_info: None,
-        throws: if throws {
-            vec![algorithm_error()]
-        } else {
-            vec![]
-        },
+        throws: vec![],
         db_model: None,
     }
 }
@@ -1949,4 +1952,23 @@ pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
             | "Hld"
             | "Centroid"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_cycle_path_algorithms_return_result_without_throws() {
+        for name in ["bellmanFord", "spfa", "spfaInfo", "johnson", "johnsonInfo"] {
+            let export = algorithm_builtins_cached()
+                .get(name)
+                .unwrap_or_else(|| panic!("missing `tyrus:algorithm` export `{name}`"));
+            assert!(export.throws.is_empty(), "`{name}` must not declare throws");
+            assert!(
+                matches!(&export.ty, Type::Function { ret, .. } if matches!(ret.as_ref(), Type::Result { error, .. } if error.as_ref() == &algorithm_error())),
+                "`{name}` must return Result with AlgorithmError"
+            );
+        }
+    }
 }

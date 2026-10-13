@@ -41,10 +41,25 @@ pub struct ProcessExecResultFfi {
     payload: ProcessExecPayload,
 }
 
+#[repr(C)]
+union ProcessAsyncResultPayload {
+    code: ManuallyDrop<i32>,
+    error: ManuallyDrop<ProcessErrorFfi>,
+    words: [u64; 4],
+}
+
+#[repr(C)]
+struct ProcessAsyncResultFfi {
+    tag: u8,
+    payload: ProcessAsyncResultPayload,
+}
+
 const _: () = {
     assert!(std::mem::size_of::<ProcessErrorFfi>() == 32);
     assert!(std::mem::size_of::<ProcessExecResultFfi>() == 40);
     assert!(std::mem::offset_of!(ProcessExecResultFfi, payload) == 8);
+    assert!(std::mem::size_of::<ProcessAsyncResultFfi>() == 40);
+    assert!(std::mem::offset_of!(ProcessAsyncResultFfi, payload) == 8);
 };
 
 struct ProcessKillRequest {
@@ -91,17 +106,40 @@ fn set_process_error(code: &'static CStr, message: &'static CStr) {
     LAST_PROCESS_ERROR.with(|slot| slot.set(Some((code, message))));
 }
 
-fn reject_process_promise(
+fn fulfill_process_error(
     promise: *mut crate::TyrusPromise,
     code: &'static str,
     message: &'static str,
 ) {
+    let result = Box::new(ProcessAsyncResultFfi {
+        tag: 1,
+        payload: ProcessAsyncResultPayload {
+            error: ManuallyDrop::new(ProcessErrorFfi {
+                code: TyrusString::literal(code),
+                message: TyrusString::literal(message),
+            }),
+        },
+    });
     unsafe {
-        crate::tyrus_promise_reject_pending_structured(
+        crate::tyrus_promise_fulfill_owned(
             promise,
-            TyrusString::literal(code),
-            TyrusString::literal(message),
+            Box::into_raw(result).cast(),
+            Some(drop_process_async_result),
         );
+    }
+}
+
+unsafe extern "C" fn drop_process_async_result(value: *mut std::ffi::c_void) {
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        let result = Box::from_raw(value.cast::<ProcessAsyncResultFfi>());
+        if result.tag == 1 {
+            let error = ManuallyDrop::into_inner(result.payload.error);
+            error.code.release();
+            error.message.release();
+        }
     }
 }
 
@@ -377,7 +415,7 @@ pub unsafe extern "C" fn tyrus_child_process_wait(
 ) -> *mut crate::TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     if child.is_null() {
-        reject_process_promise(promise, "ERR_PROCESS_CLOSED", "process handle is closed");
+        fulfill_process_error(promise, "ERR_PROCESS_CLOSED", "process handle is closed");
         return promise;
     }
     let child = std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(child) });
@@ -397,13 +435,19 @@ pub unsafe extern "C" fn tyrus_child_process_wait(
         let promise = promise_address as *mut crate::TyrusPromise;
         match result {
             Ok(code) => unsafe {
+                let result = Box::new(ProcessAsyncResultFfi {
+                    tag: 0,
+                    payload: ProcessAsyncResultPayload {
+                        code: ManuallyDrop::new(code),
+                    },
+                });
                 crate::tyrus_promise_fulfill_owned(
                     promise,
-                    Box::into_raw(Box::new(code)).cast(),
-                    Some(crate::async_payload::tyrus_drop_async_box),
+                    Box::into_raw(result).cast(),
+                    Some(drop_process_async_result),
                 );
             },
-            Err(()) => reject_process_promise(
+            Err(()) => fulfill_process_error(
                 promise,
                 "ERR_PROCESS_WAIT_FAILED",
                 "failed to wait for process",
@@ -420,7 +464,7 @@ pub unsafe extern "C" fn tyrus_child_process_kill(
 ) -> *mut crate::TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     if child.is_null() {
-        reject_process_promise(promise, "ERR_PROCESS_CLOSED", "process handle is closed");
+        fulfill_process_error(promise, "ERR_PROCESS_CLOSED", "process handle is closed");
         return promise;
     }
     let child = std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(child) });
@@ -434,7 +478,7 @@ pub unsafe extern "C" fn tyrus_child_process_kill(
         })
         .is_err()
     {
-        reject_process_promise(promise, "ERR_PROCESS_CLOSED", "process handle is closed");
+        fulfill_process_error(promise, "ERR_PROCESS_CLOSED", "process handle is closed");
         return promise;
     }
     unsafe { crate::tyrus_promise_retain(promise) };
@@ -444,9 +488,17 @@ pub unsafe extern "C" fn tyrus_child_process_kill(
         let promise = promise_address as *mut crate::TyrusPromise;
         match result {
             Ok(()) => unsafe {
-                crate::tyrus_promise_fulfill_owned(promise, std::ptr::null_mut(), None);
+                let result = Box::new(ProcessAsyncResultFfi {
+                    tag: 0,
+                    payload: ProcessAsyncResultPayload { words: [0; 4] },
+                });
+                crate::tyrus_promise_fulfill_owned(
+                    promise,
+                    Box::into_raw(result).cast(),
+                    Some(drop_process_async_result),
+                );
             },
-            Err(()) => reject_process_promise(
+            Err(()) => fulfill_process_error(
                 promise,
                 "ERR_PROCESS_KILL_FAILED",
                 "failed to terminate process",
@@ -658,6 +710,29 @@ mod tests {
         .cast()
     }
 
+    unsafe fn settled_wait_code(promise: *mut crate::TyrusPromise) -> i32 {
+        assert_eq!(unsafe { crate::promise::wait_until_settled(promise) }, 1);
+        let result = unsafe { crate::tyrus_promise_await(promise).cast::<ProcessAsyncResultFfi>() };
+        assert_eq!(unsafe { (*result).tag }, 0);
+        unsafe { *(*result).payload.code }
+    }
+
+    unsafe fn assert_settled_kill_ok(promise: *mut crate::TyrusPromise) {
+        assert_eq!(unsafe { crate::promise::wait_until_settled(promise) }, 1);
+        let result = unsafe { crate::tyrus_promise_await(promise).cast::<ProcessAsyncResultFfi>() };
+        assert_eq!(unsafe { (*result).tag }, 0);
+    }
+
+    unsafe fn assert_process_result_error(promise: *mut crate::TyrusPromise, expected_code: &str) {
+        assert_eq!(unsafe { crate::promise::wait_until_settled(promise) }, 1);
+        let result = unsafe { crate::tyrus_promise_await(promise).cast::<ProcessAsyncResultFfi>() };
+        assert_eq!(unsafe { (*result).tag }, 1);
+        let error = unsafe { &(*result).payload.error };
+        assert_eq!(unsafe { error.code.as_str() }, expected_code);
+        assert!(!unsafe { error.message.as_str() }.is_empty());
+        unsafe { crate::tyrus_promise_free(promise) };
+    }
+
     #[test]
     fn pid_is_this_process_own_id() {
         assert_eq!(tyrus_process_pid(), std::process::id());
@@ -734,9 +809,7 @@ mod tests {
         }
         let wait = unsafe { tyrus_child_process_wait(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(wait), 1);
-            let code = crate::tyrus_promise_await(wait).cast::<i32>();
-            assert_eq!(*code, 7);
+            assert_eq!(settled_wait_code(wait), 7);
             crate::tyrus_promise_free(wait);
             crate::stream::tyrus_readable_stream_free(stdout);
             tyrus_child_process_free(child);
@@ -765,14 +838,13 @@ mod tests {
         assert!(!child.is_null());
         let kill = unsafe { tyrus_child_process_kill(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(kill), 1);
+            assert_settled_kill_ok(kill);
             crate::tyrus_promise_free(kill);
         }
         let wait = unsafe { tyrus_child_process_wait(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(wait), 1);
-            let code = crate::tyrus_promise_await(wait).cast::<i32>();
-            assert!(*code <= 0, "terminated process must not report success");
+            let code = settled_wait_code(wait);
+            assert!(code <= 0, "terminated process must not report success");
             crate::tyrus_promise_free(wait);
             tyrus_child_process_free(child);
         }
@@ -801,6 +873,15 @@ mod tests {
         unsafe { tyrus_process_take_error(&mut error) };
         assert_eq!(unsafe { error.code.as_str() }, "ERR_PROCESS_SPAWN_FAILED");
         assert_eq!(unsafe { error.message.as_str() }, "failed to start process");
+    }
+
+    #[tokio::test]
+    async fn child_process_wait_and_kill_fulfill_with_process_errors_for_null_handles() {
+        let wait = unsafe { tyrus_child_process_wait(std::ptr::null()) };
+        unsafe { assert_process_result_error(wait, "ERR_PROCESS_CLOSED") };
+
+        let kill = unsafe { tyrus_child_process_kill(std::ptr::null()) };
+        unsafe { assert_process_result_error(kill, "ERR_PROCESS_CLOSED") };
     }
 
     #[test]
@@ -922,8 +1003,7 @@ mod tests {
         }
         let wait = unsafe { tyrus_child_process_wait(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(wait), 1);
-            assert_eq!(*crate::tyrus_promise_await(wait).cast::<i32>(), 0);
+            assert_eq!(settled_wait_code(wait), 0);
             crate::tyrus_promise_free(wait);
             crate::stream::tyrus_writable_stream_free(stdin);
             crate::stream::tyrus_readable_stream_free(stdout);
@@ -998,8 +1078,7 @@ mod tests {
         }
         let wait = unsafe { tyrus_child_process_wait(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(wait), 1);
-            assert_eq!(*crate::tyrus_promise_await(wait).cast::<i32>(), 0);
+            assert_eq!(settled_wait_code(wait), 0);
             crate::tyrus_promise_free(wait);
             crate::stream::tyrus_readable_stream_free(stdout);
             tyrus_child_process_free(child);
@@ -1046,12 +1125,12 @@ mod tests {
 
         let kill = unsafe { tyrus_child_process_kill(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(kill), 1);
+            assert_settled_kill_ok(kill);
             crate::tyrus_promise_free(kill);
         }
         let wait = unsafe { tyrus_child_process_wait(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(wait), 1);
+            assert_eq!(settled_wait_code(wait), 0);
             crate::tyrus_promise_free(wait);
             crate::stream::tyrus_readable_stream_free(stdout);
             tyrus_child_process_free(child);
@@ -1119,7 +1198,7 @@ mod tests {
 
         let kill = unsafe { tyrus_child_process_kill(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(kill), 1);
+            assert_settled_kill_ok(kill);
             crate::tyrus_promise_free(kill);
             crate::stream::tyrus_writable_stream_free(stdin);
             tyrus_child_process_free(child);
@@ -1150,8 +1229,7 @@ mod tests {
 
         let wait = unsafe { tyrus_child_process_wait(child) };
         unsafe {
-            assert_eq!(crate::promise::wait_until_settled(wait), 1);
-            assert_ne!(*crate::tyrus_promise_await(wait).cast::<i32>(), 0);
+            assert_ne!(settled_wait_code(wait), 0);
             crate::tyrus_promise_free(wait);
             crate::stream::tyrus_readable_stream_free(stdout);
             tyrus_child_process_free(child);

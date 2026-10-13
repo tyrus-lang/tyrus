@@ -5,11 +5,11 @@ description: "Rutas más cortas de Bellman-Ford de tyrus:algorithm."
 
 # Bellman-Ford
 
-`bellmanFord(graph, start)` devuelve distancias y predecesores y admite pesos negativos. Un ciclo negativo lanza `AlgorithmError` con el código `ERR_ALGORITHM_NEGATIVE_CYCLE`.
+`bellmanFord(graph, start)` devuelve distancias y predecesores y admite pesos negativos. Un ciclo negativo devuelve `Err(AlgorithmError)` con el código `ERR_ALGORITHM_NEGATIVE_CYCLE`; propágalo con `?` o manéjalo con `match`.
 
 | Firma | Devuelve | Complejidad |
 |-------|----------|-------------|
-| `bellmanFord(adj: [usize, i32][][], start: usize)` | `[i32[], usize?[]]` | tiempo O(VE), memoria O(V) |
+| `bellmanFord(adj: [usize, i32][][], start: usize)` | `Result<[i32[], usize?[]], AlgorithmError>` | tiempo O(VE), memoria O(V) |
 
 <!-- @include: ../../../.fragments/modules/algorithm/bellman-ford/bellman-ford.md -->
 

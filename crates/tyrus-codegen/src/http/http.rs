@@ -1564,6 +1564,7 @@ impl<'ctx> Codegen<'ctx> {
             ],
             Some(i32_type.into()),
         );
+        self.emit_http_clear_error()?;
         let status = self
             .builder
             .build_call(
@@ -1581,13 +1582,13 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .ok_or("internal: docs did not return a status")?
             .into_int_value();
-        self.emit_http_exit_if_negative(status, "http.docs")?;
+        let result = self.emit_http_status_result(status, "http.docs")?;
         for (value, expression) in strings {
             if let Some(expression) = expression {
                 self.emit_native_string_argument_release(value, expression)?;
             }
         }
-        Ok(status.into())
+        Ok(result)
     }
 
     fn emit_http_response_hook_wrapper(
@@ -2069,40 +2070,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_unreachable().unwrap();
 
-        self.builder.position_at_end(continue_block);
-        Ok(())
-    }
-
-    fn emit_http_exit_if_negative(
-        &self,
-        status: IntValue<'ctx>,
-        label: &str,
-    ) -> Result<(), String> {
-        let current_function = self
-            .builder
-            .get_insert_block()
-            .and_then(inkwell::basic_block::BasicBlock::get_parent)
-            .ok_or("internal: HTTP status check outside function")?;
-        let failed_block = self
-            .context
-            .append_basic_block(current_function, &format!("{label}.failed"));
-        let continue_block = self
-            .context
-            .append_basic_block(current_function, &format!("{label}.ok"));
-        let failed = self
-            .builder
-            .build_int_compare(
-                IntPredicate::SLT,
-                status,
-                self.context.i32_type().const_zero(),
-                &format!("{label}.is_failure"),
-            )
-            .map_err(|error| error.to_string())?;
-        self.builder
-            .build_conditional_branch(failed, failed_block, continue_block)
-            .map_err(|error| error.to_string())?;
-        self.builder.position_at_end(failed_block);
-        self.emit_exit_failure();
         self.builder.position_at_end(continue_block);
         Ok(())
     }

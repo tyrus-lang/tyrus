@@ -39,14 +39,14 @@ pub(super) fn materializes_structured_net_error_bindings_in_async_catches() {
 #[test]
 pub(super) fn automatically_drops_digest_streams_stored_across_async_suspension() {
     let source = r#"
-        import { argon2, digest } from "tyrus:crypto";
+        import { CryptoError, argon2, digest } from "tyrus:crypto";
 
-        async function hashWithStream(password: string): Promise<u8[]> throws Error {
-            const stream: DigestStream = digest.create("sha256");
-            stream.update("prefix");
-            await argon2.hash(password);
-            stream.update("suffix");
-            return stream.digest();
+        async function hashWithStream(password: string): Promise<Result<u8[], CryptoError>> {
+            const stream: DigestStream = digest.create("sha256")?;
+            stream.update("prefix")?;
+            await argon2.hash(password)?;
+            stream.update("suffix")?;
+            return Ok(stream.digest()?);
         }
     "#;
     let root =

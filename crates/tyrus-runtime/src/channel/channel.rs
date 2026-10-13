@@ -23,8 +23,7 @@ impl Drop for ChannelMessage {
     fn drop(&mut self) {
         // A message dropped without being received (the channel was closed
         // and discarded with pending values) still owns its payload and must
-        // release it, the same way an unawaited rejected Promise's boxed
-        // error would leak otherwise.
+        // release it when the receiver has disappeared.
         if !self.value.is_null() {
             if let Some(drop_value) = self.drop_value {
                 unsafe { drop_value(self.value) };

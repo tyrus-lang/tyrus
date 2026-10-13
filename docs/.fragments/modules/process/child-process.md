@@ -1,8 +1,8 @@
 ```tyrus
-async function stop(child: ChildProcess): Promise<i32> {
+async function stop(child: ChildProcess): Promise<Result<i32, ProcessError>> {
     const output: ReadableStream<u8[]> = child.stdout;
     await child.stdin.close();
-    await child.kill();
+    await child.kill()?;
     return await child.wait();
 }
 ```

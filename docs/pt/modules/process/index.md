@@ -23,7 +23,7 @@ description: Inicie programas externos e transporte seus streams padrão progres
 
 ## Ciclo de vida do filho
 
-`child.wait()` resolve com o código de saída do programa. Um código diferente de zero é um resultado normal, não um `ProcessError`. `child.kill()` retorna `Promise<void>` após solicitar o encerramento; os streams de saída continuam legíveis para drenar bytes já aceitos.
+`child.wait()` retorna `Promise<Result<i32, ProcessError>>`. Um código de saída diferente de zero é um valor `Ok` normal, enquanto uma falha ao aguardar é retornada como `Err`. `child.kill()` retorna `Promise<Result<void, ProcessError>>`; após uma solicitação bem-sucedida, os streams de saída continuam legíveis para drenar bytes já aceitos.
 
 `stdin.close()` envia EOF somente para a entrada padrão. `stdout` e `stderr` são valores independentes de `ReadableStream<u8[]>` e preservam todos os bytes, inclusive bytes zero.
 
@@ -35,7 +35,7 @@ Cada descritor usa um buffer limitado de 256 KiB e produz chunks de no máximo 6
 
 ## Erros
 
-`ProcessError` possui os campos estáveis `code` e `message` legível. `exec` o retorna em `Err` para falhas recuperáveis ao iniciar, como comando inválido, pipe indisponível ou falha ao criar o processo. Saída em `stderr`, saída parcial e código diferente de zero não são valores `ProcessError`.
+`ProcessError` possui os campos estáveis `code` e `message` legível. `exec`, `wait()` e `kill()` o retornam em `Err` para falhas recuperáveis ao iniciar, aguardar e encerrar processos. Saída em `stderr`, saída parcial e código diferente de zero não são valores `ProcessError`.
 
 ::: warning Disponibilidade no playground
 `tyrus:process` exige acesso a processos do sistema operacional e não está disponível em builds sandboxed.

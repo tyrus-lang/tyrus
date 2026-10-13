@@ -9,6 +9,6 @@ async function run(command: string, args?: string[]): Promise<Result<i32, Proces
     const diagnostics: ReadableStream<u8[]> = child.stderr;
 
     await input.close();
-    return Ok(await child.wait());
+    return await child.wait();
 }
 ```

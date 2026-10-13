@@ -1310,7 +1310,7 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
         Err(error) => { printError(error.code); return []; }
     }
 }
-        function main(): void {
+        function main(): Result<void, CryptoError> {
             try {
                 const bytes: u8[] = [0, 1, 2, 0, 255];
                 const key: u8[] = [
@@ -1334,10 +1334,10 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
                 const mac: u8[] = cryptoBytes(hmac.sha256(bytes, key));
                 const mac384: u8[] = cryptoBytes(hmac.sha384(bytes, key));
                 const mac512: u8[] = cryptoBytes(hmac.sha512(bytes, key));
-                const stream: DigestStream = digest.create("sha256");
-                stream.update(bytes);
-                const streamed: u8[] = stream.digest();
-                stream.reset();
+                const stream: DigestStream = digest.create("sha256")?;
+                stream.update(bytes)?;
+                const streamed: u8[] = stream.digest()?;
+                stream.reset()?;
                 stream.dispose();
                 match (cipher.aes.encrypt(bytes, key)) {
                     Ok(encrypted) => {
@@ -1355,22 +1355,32 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
                 const uuid4: string = rand.uuidv4();
                 const uuid7: string = rand.uuidv7();
                 match (rand.ulid()) { Ok(_) => {}, Err(_) => {} }
-                const migrate: boolean = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+                match (argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")) {
+                    Ok(migrate) => { const needsMigration: boolean = migrate; }
+                    Err(_) => {}
+                }
             } catch (error: Error) {
                 console.error(error.message);
             }
+            return Ok();
         }
         async function passwordFlow(): Promise<void> {
             const pepper: u8[] = [1, 2, 3, 4];
-            const hash: string = await argon2.hash("password", {
+            match (await argon2.hash("password", {
                 memoryCost: 65536,
                 parallelism: 1,
                 secret: pepper,
                 timeCost: 3,
                 type: "argon2id",
-            });
-            const valid: boolean = await argon2.verify(hash, "password", { secret: pepper });
-            console.log(valid);
+            })) {
+                Ok(hash) => {
+                    match (await argon2.verify(hash, "password", { secret: pepper })) {
+                        Ok(valid) => { console.log(valid); }
+                        Err(_) => {}
+                    }
+                }
+                Err(_) => {}
+            }
             return;
         }
     "#;
@@ -1384,9 +1394,10 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.split("\n\n").any(|block| {
-            block.starts_with("crypto.error") && block.contains("call void @free(")
+            block.starts_with("result.error")
+                && block.contains("call void @tyrus_crypto_digest_stream_free")
         }),
-        "recoverable crypto failures must release values owned by the abandoned try scope:\n{ir}"
+        "propagating a stream Result must release the handle owned by the abandoned scope:\n{ir}"
     );
     for symbol in [
         "tyrus_encoding_utf8_encode",
@@ -1398,10 +1409,10 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
         "tyrus_crypto_hmac_sha256_result",
         "tyrus_crypto_hmac_sha384_result",
         "tyrus_crypto_hmac_sha512_result",
-        "tyrus_crypto_digest_create",
-        "tyrus_crypto_digest_stream_update",
-        "tyrus_crypto_digest_stream_digest",
-        "tyrus_crypto_digest_stream_reset",
+        "tyrus_crypto_digest_create_result",
+        "tyrus_crypto_digest_stream_update_result",
+        "tyrus_crypto_digest_stream_digest_result",
+        "tyrus_crypto_digest_stream_reset_result",
         "tyrus_crypto_digest_stream_free",
         "tyrus_crypto_rand_random_bytes",
         "tyrus_crypto_rand_random_int",
@@ -1432,6 +1443,32 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn jwt_sign_claim_serialization_failure_is_returned_as_result() {
+    let source = r#"
+        import { CryptoError, jwt } from "tyrus:crypto";
+        interface Claims { sub: string; }
+        const createToken = (): Result<string, CryptoError> => {
+            const claims: Claims = { sub: "user-42" };
+            return jwt.sign<Claims>(claims, "0123456789abcdef0123456789abcdef");
+        };
+        const main = (): void => {
+            match (createToken()) {
+                Ok(_) => {}
+                Err(error) => { printError(error.code); }
+            }
+        };
+    "#;
+    let ir = compile_module_to_ir(source, "jwt-sign-result");
+    assert!(ir.contains("crypto.jwt.sign.done"));
+    assert!(ir.contains("call void @tyrus_crypto_take_error_result"));
+    assert!(ir.contains("call void @tyrus_crypto_jwt_sign_result"));
+    assert!(
+        !ir.contains("call void @tyrus_throw"),
+        "JWT claim serialization failures must populate the Result instead of throwing"
+    );
 }
 
 #[test]
@@ -1691,8 +1728,11 @@ function cryptoString(result: Result<string, CryptoError>): string {
         }
 
         async function loadKeys(): Promise<void> {
-            const keys: string = await jwt.fetchJwks("https://issuer.example/.well-known/jwks.json", { forceRefresh: true });
-            console.log(keys);
+            const keys: Result<string, CryptoError> = await jwt.fetchJwks("https://issuer.example/.well-known/jwks.json", { forceRefresh: true });
+            match (keys) {
+                Ok(document) => { console.log(document); }
+                Err(error) => { console.error(error.code); }
+            }
         }
     "#;
     let root = std::env::temp_dir().join(format!("tyrus-jwt-source-{}", std::process::id()));
@@ -1760,15 +1800,17 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
 #[test]
 fn automatically_drops_digest_streams_and_disarms_explicit_dispose() {
     let source = r#"
-        import { digest } from "tyrus:crypto";
+        import { CryptoError, digest } from "tyrus:crypto";
 
-        function automatic(): void throws Error {
-            const stream: DigestStream = digest.create("sha256");
-            stream.update("data");
+        function automatic(): Result<void, CryptoError> {
+            const stream: DigestStream = digest.create("sha256")?;
+            stream.update("data")?;
+            return Ok();
         }
-        function explicit(): void throws Error {
-            const stream: DigestStream = digest.create("sha256");
+        function explicit(): Result<void, CryptoError> {
+            const stream: DigestStream = digest.create("sha256")?;
             stream.dispose();
+            return Ok();
         }
     "#;
     let root =
@@ -9234,14 +9276,14 @@ fn emits_child_process_result_and_lifecycle_through_the_native_abi() {
         import { ChildProcess, exec, ProcessError } from "tyrus:process";
         import { ReadableStream, WritableStream } from "tyrus:stream";
 
-        async function run(): Promise<Result<i32, ProcessError>> {
+        async function run(): Promise<Result<Result<i32, ProcessError>, ProcessError>> {
             const child: ChildProcess = exec("tool", ["--version"])?;
             const input: WritableStream<u8[]> = child.stdin;
             const output: ReadableStream<u8[]> = child.stdout;
             const errors: ReadableStream<u8[]> = child.stderr;
             await input.close();
-            const code: i32 = await child.wait();
-            return Ok(code);
+            const result: Result<i32, ProcessError> = await child.wait();
+            return Ok(result);
         }
 
         function main(): void {}

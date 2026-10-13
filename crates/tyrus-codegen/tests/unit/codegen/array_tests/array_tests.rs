@@ -2161,7 +2161,7 @@ pub(super) fn emits_an_empty_argument_array_for_an_absent_process_argument_list(
         r#"
         import { ChildProcess, exec, ProcessError } from "tyrus:process";
 
-        async function run(args?: string[]): Promise<Result<i32, ProcessError>> {
+        async function run(args?: string[]): Promise<Result<Result<i32, ProcessError>, ProcessError>> {
             const child: ChildProcess = exec("tool", args)?;
             return Ok(await child.wait());
         }

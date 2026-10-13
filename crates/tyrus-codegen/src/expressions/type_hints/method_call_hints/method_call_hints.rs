@@ -16,6 +16,26 @@ impl Codegen<'_> {
                 args,
                 ..
             } => {
+                if let Some(Type::Named(name)) = self.expr_type_hint(object) {
+                    let fields = if name == "DigestStream" {
+                        Some(tyrus_core::crypto::digest_stream_methods())
+                    } else {
+                        tyrus_core::crypto::crypto_namespace_interface_fields()
+                            .into_iter()
+                            .find(|(namespace, _)| namespace == &name)
+                            .map(|(_, fields)| fields)
+                    };
+                    if let Some(returned) = fields
+                        .and_then(|fields| fields.into_iter().find(|field| field.name == *method))
+                        .and_then(|field| match field.ty {
+                            Type::Function { ret, .. } => Some(*ret),
+                            Type::GenericFunction { ret, .. } => Some(*ret),
+                            _ => None,
+                        })
+                    {
+                        return Some(self.resolve_type(&returned));
+                    }
+                }
                 if method == "findOne" {
                     if let ExprKind::Ident(model_name) = object.kind() {
                         let model_name = self
@@ -655,12 +675,40 @@ impl Codegen<'_> {
                     }
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "HttpRouter")
-                    && method == "listen"
                 {
-                    return Some(Type::Result {
-                        success: Box::new(Type::Named("HttpServer".to_string())),
-                        error: Box::new(Type::Named("HttpError".to_string())),
-                    });
+                    if method == "listen" {
+                        return Some(Type::Result {
+                            success: Box::new(Type::Named("HttpServer".to_string())),
+                            error: Box::new(Type::Named("HttpError".to_string())),
+                        });
+                    }
+                    if matches!(
+                        method.as_str(),
+                        "onResponse"
+                            | "cors"
+                            | "csrf"
+                            | "fetchPolicy"
+                            | "rateLimit"
+                            | "trustedProxies"
+                            | "get"
+                            | "post"
+                            | "put"
+                            | "patch"
+                            | "delete"
+                            | "head"
+                            | "options"
+                            | "connect"
+                            | "query"
+                            | "trace"
+                            | "fallback"
+                            | "ws"
+                            | "docs"
+                    ) {
+                        return Some(Type::Result {
+                            success: Box::new(Type::Void),
+                            error: Box::new(Type::Named("HttpError".to_string())),
+                        });
+                    }
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "HttpServer")
                 {
@@ -701,11 +749,17 @@ impl Codegen<'_> {
                     return match method.as_str() {
                         "wait" => Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![Type::I32],
+                            args: vec![Type::Result {
+                                success: Box::new(Type::I32),
+                                error: Box::new(Type::Named("ProcessError".to_string())),
+                            }],
                         }),
                         "kill" => Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![Type::Void],
+                            args: vec![Type::Result {
+                                success: Box::new(Type::Void),
+                                error: Box::new(Type::Named("ProcessError".to_string())),
+                            }],
                         }),
                         _ => None,
                     };

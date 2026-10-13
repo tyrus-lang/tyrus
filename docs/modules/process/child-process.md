@@ -17,8 +17,8 @@ description: Control a child process and transport its standard streams.
 | `stdin` | `WritableStream<u8[]>` | Sends bytes to standard input. |
 | `stdout` | `ReadableStream<u8[]>` | Receives standard output bytes. |
 | `stderr` | `ReadableStream<u8[]>` | Receives standard error bytes. |
-| `wait` | `() => Promise<i32>` | Resolves with the exit code. |
-| `kill` | `() => Promise<void>` | Requests termination of a running child. |
+| `wait` | `() => Promise<Result<i32, ProcessError>>` | Resolves with the exit code or a recoverable process error. |
+| `kill` | `() => Promise<Result<void, ProcessError>>` | Requests termination of a running child and reports recoverable failures. |
 
 ## Usage and errors
 

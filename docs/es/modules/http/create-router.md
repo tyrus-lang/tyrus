@@ -118,7 +118,7 @@ Los orígenes se comprueban mientras siguen siendo literales. El navegador enví
 
 Una lista `origin` vacía también se rechaza: no coincide con ningún origen, lo que rechaza toda petición cross-origin, y un router que quisiera eso sencillamente no llamaría a `cors`.
 
-Las mismas reglas se aplican de nuevo al arrancar, para valores que no son literales. Una configuración que el runtime rechaza termina el proceso en vez de lanzar, porque servir sin capa de CORS no es un estado que quien llama pueda elegir.
+Las mismas reglas se aplican de nuevo al arrancar, para valores que no son literales. Los métodos de registro de rutas `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, `trace`, `fallback`, `ws` y `docs`, además de `onResponse`, `cors`, `csrf`, `fetchPolicy`, `rateLimit` y `trustedProxies`, devuelven `Result<void, HttpError>` cuando el runtime rechaza una ruta o configuración. La inicialización puede propagar estos fallos con `?` o manejarlos con `match` antes de empezar a escuchar.
 
 ## Peticiones salientes
 
