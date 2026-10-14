@@ -54,7 +54,7 @@ async function main(): Promise<void> {
     const child: ChildProcess = exec("sh", ["-c", "printf stream; exit 3"]) onfail {
         console.error(child.code);
         return;
-    }
+    };
     const input: WritableStream<u8[]> = child.stdin;
     const output: ReadableStream<u8[]> = child.stdout;
     await input.close();
@@ -334,9 +334,9 @@ async function start(): Promise<Result<u32, ProcessError>> {
 }
 
 async function main(): Promise<void> {
-    match await start() {
-        Ok(pid) => console.log("unreachable", pid),
-        Err(error) => console.log("caught", error.code.startsWith("ERR_PROCESS_")),
+    match (await start()) {
+        Ok(pid) => { console.log("unreachable", pid); }
+        Err(error) => { console.log("caught", error.code.startsWith("ERR_PROCESS_")); }
     }
 }
 "#,
@@ -407,9 +407,9 @@ fn a_generated_program_releases_the_descriptors_of_finished_children() {
         r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
 import { DirEntry, FsError, readdir } from "tyrus:fs";
 
-function openDescriptors(): usize throws FsError {
-    const entries: DirEntry[] = readdir("/proc/self/fd");
-    return entries.length;
+function openDescriptors(): Result<usize, FsError> {
+    const entries: DirEntry[] = readdir("/proc/self/fd")?;
+    return Ok(entries.length);
 }
 
 async function runOnce(): Promise<Result<void, ProcessError>> {
@@ -433,25 +433,22 @@ async function runMany(count: i32): Promise<Result<void, ProcessError>> {
 async function main(): Promise<void> {
     // One child first, so whatever the runtime opens once for the first child
     // (its worker threads, its signal pipe) is already counted in `before`.
-    match await runMany(1) {
-        Ok() => {},
-        Err(error) => console.error(error.code),
+    match (await runMany(1)) {
+        Ok() => {}
+        Err(error) => { console.error(error.code); }
     }
     let before: usize = 0;
-    try {
-        before = openDescriptors();
-    } catch (error: FsError) {
-        console.error(error.code);
+    match (openDescriptors()) {
+        Ok(count) => { before = count; }
+        Err(error) => { console.error(error.code); }
     }
-    match await runMany(40) {
-        Ok() => {},
-        Err(error) => console.error(error.code),
+    match (await runMany(40)) {
+        Ok() => {}
+        Err(error) => { console.error(error.code); }
     }
-    try {
-        const after: usize = openDescriptors();
-        console.log("grew", after as i64 - before as i64);
-    } catch (error: FsError) {
-        console.error(error.code);
+    match (openDescriptors()) {
+        Ok(after) => { console.log("grew", after as i64 - before as i64); }
+        Err(error) => { console.error(error.code); }
     }
 }
 "#,
