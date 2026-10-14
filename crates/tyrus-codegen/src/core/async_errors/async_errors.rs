@@ -489,17 +489,6 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                 }
             }
-            if let Some(storage) = kept_subtypes.as_ref().filter(|_| {
-                matches!(
-                    statement.kind(),
-                    StmtKind::Return(_)
-                        | StmtKind::Throw(_)
-                        | StmtKind::Break(_)
-                        | StmtKind::Continue
-                )
-            }) {
-                self.emit_error_subtype_storage_release(poll, storage, Some(entry.owned_slot))?;
-            }
             self.emit_stmt(statement, poll)?;
         }
         if let Some(storage) = kept_subtypes.as_ref() {
@@ -2918,6 +2907,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {
+        if self.current_block_terminated() {
+            return;
+        }
         match cleanup {
             AsyncErrorCleanup::Message(message) => {
                 self.emit_string_release(*message)

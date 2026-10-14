@@ -363,7 +363,7 @@ async function main(): Promise<void> {{
 }}
 
 async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpError>> {{
-    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/relay", {{ bodyStream: source }})?;
+    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/relay", {{ bodyStream: source }});
     const body: u8[] = response.bytes();
     console.log(body.length as i32, body[0] as i32, body[1] as i32, body[2] as i32);
     response.close();
@@ -558,7 +558,7 @@ async function main(): Promise<void> {{
 }}
 
 async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpError>> {{
-    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/upload", {{ bodyStream: source }})?;
+    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/upload", {{ bodyStream: source }});
     console.log(response.status(), response.header("location") ?? "missing");
     response.close();
     return Ok();
