@@ -48,6 +48,42 @@ impl CatchProject {
         )
         .unwrap();
         fs::write(root.join(".env"), "").unwrap();
+        // These fixtures exercise language `throws` and `catch`; adapt filesystem `Result` errors into an explicit user-function throw.
+        let source = source
+            .replace("readFileSync(", "__catchReadFileSync(")
+            .replace("readFile(", "__catchReadFile(");
+        let source = if source.contains("__catchReadFileSync(")
+            || source.contains("__catchReadFile(")
+        {
+            let error_import = if source.contains("FsError,") || source.contains("FsError }") {
+                ""
+            } else {
+                "import { FsError } from \"tyrus:fs\";\n"
+            };
+            format!(
+                r#"{error_import}import {{ readFileSync as __nativeReadFileSync, readFile as __nativeReadFile }} from "tyrus:fs";
+
+function __catchReadFileSync(path: string): string throws FsError {{
+    const outcome = __nativeReadFileSync(path);
+    match (outcome) {{
+        Ok(contents) => {{ return contents; }}
+        Err(error) => {{ throw error; }}
+    }}
+}}
+
+async function __catchReadFile(path: string): Promise<string> throws FsError {{
+    const outcome = await __nativeReadFile(path);
+    match (outcome) {{
+        Ok(contents) => {{ return contents; }}
+        Err(error) => {{ throw error; }}
+    }}
+}}
+
+{source}"#
+            )
+        } else {
+            source
+        };
         fs::write(root.join("src/main.tyr"), source).unwrap();
         Self { root, name }
     }
@@ -1069,37 +1105,33 @@ import { ProcessError, exec } from "tyrus:process";
 import { TemporalError, zonedDateTimeFrom } from "tyrus:temporal";
 
 function checkEncoding(): void {
-    try {
-        const invalid: u8[] = [255];
-        console.log(utf8.decode(invalid));
-    } catch (error) {
-        console.log("encoding", error is EncodingError, error.code.startsWith("ERR_ENCODING_"));
+    const invalid: u8[] = [255];
+    match (utf8.decode(invalid)) {
+        Ok(_decoded) => { console.log("encoding", false, false); }
+        Err(error) => { console.log("encoding", error is EncodingError, error.code.startsWith("ERR_ENCODING_")); }
     }
 }
 
 function checkMemory(): void {
-    try {
-        const literal = "api-key";
-        zeroize(literal);
-    } catch (error) {
-        console.log("memory", error is MemoryError, error.code.startsWith("ERR_MEMORY_"));
+    const literal = "api-key";
+    match (zeroize(literal)) {
+        Ok() => { console.log("memory", false, false); }
+        Err(error) => { console.log("memory", error is MemoryError, error.code.startsWith("ERR_MEMORY_")); }
     }
 }
 
 function checkAlgorithm(): void {
-    try {
-        const graph: [usize, i32][][] = [[[1, 1]], [[0, -3]]];
-        const result = bellmanFord(graph, 0);
-        console.log(result[0]);
-    } catch (error) {
-        console.log("algorithm", error is AlgorithmError, error.code.startsWith("ERR_ALGORITHM_"));
+    const graph: [usize, i32][][] = [[[1, 1]], [[0, -3]]];
+    match (bellmanFord(graph, 0)) {
+        Ok(_result) => { console.log("algorithm", false, false); }
+        Err(error) => { console.log("algorithm", error is AlgorithmError, error.code.startsWith("ERR_ALGORITHM_")); }
     }
 }
 
 function checkProcess(): void {
-    match exec("tyrus-program-that-does-not-exist") {
-        Ok(_child) => console.log("process", false, false),
-        Err(error) => console.log("process", error is ProcessError, error.code.startsWith("ERR_PROCESS_")),
+    match (exec("tyrus-program-that-does-not-exist")) {
+        Ok(_child) => { console.log("process", false, false); }
+        Err(error) => { console.log("process", error is ProcessError, error.code.startsWith("ERR_PROCESS_")); }
     }
 }
 
@@ -1111,10 +1143,9 @@ function checkOs(): void {
 }
 
 function checkTemporal(): void {
-    try {
-        zonedDateTimeFrom("not-a-date");
-    } catch (error) {
-        console.log("temporal", error is TemporalError, error.code.startsWith("ERR_TEMPORAL_"));
+    match (zonedDateTimeFrom("not-a-date")) {
+        Ok(_date) => { console.log("temporal", false, false); }
+        Err(error) => { console.log("temporal", error is TemporalError, error.code.startsWith("ERR_TEMPORAL_")); }
     }
 }
 
@@ -1138,11 +1169,11 @@ const main = (): void => {
 
 #[test]
 fn an_awaiting_catch_that_cannot_hold_a_native_rejection_passes_it_on() {
-    // `Mismatch` is not shaped like a module error, so the `NetError` a refused
-    // connection rejects with is not its to take: it leaves `connect`, which
-    // declares it, and the caller's `catch` reads its code.
+    // `onfail` rethrows the `NetError` Result from a refused connection. The
+    // inner `Mismatch` catch cannot take it, so it leaves `connect` and reaches
+    // the caller's typed catch.
     let project = CatchProject::new(
-        r#"import { NetError, tcpConnect } from "tyrus:net";
+        r#"import { NetError, TcpStream, tcpConnect } from "tyrus:net";
 
 interface Mismatch {
     code: string;
@@ -1151,7 +1182,7 @@ interface Mismatch {
 
 async function connect(): Promise<void> throws NetError {
     try {
-        const stream = await tcpConnect("127.0.0.1:1", 1);
+        const stream: TcpStream = await tcpConnect("127.0.0.1:1", 1) onfail { throw stream; };
         stream.close();
     } catch (error: Mismatch) {
         console.log("wrong catch", error.code);
@@ -1452,7 +1483,7 @@ async function checkHttp(): Promise<void> {
 
 async function checkNet(): Promise<void> {
     try {
-        const stream = await tcpConnect("127.0.0.1:1", 1000);
+        const stream: TcpStream = await tcpConnect("127.0.0.1:1", 1000) onfail { throw stream; };
         stream.close();
     } catch (error) {
         console.log("net", error is NetError, error is HttpError, error.code);
@@ -1461,12 +1492,12 @@ async function checkNet(): Promise<void> {
 
 async function checkStream(): Promise<void> {
     try {
-        const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000);
-        const client: TcpStream = await tcpConnect(listener.localAddress(), 1000);
-        const server: TcpStream = await listener.accept(1000);
-        const duplex: DuplexStream<u8[], u8[]> = await client.stream();
-        await duplex.writable.close();
-        await duplex.writable.write([1, 2]);
+        const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000) onfail { throw listener; };
+        const client: TcpStream = await tcpConnect(listener.localAddress(), 1000) onfail { throw client; };
+        const server: TcpStream = await listener.accept(1000) onfail { throw server; };
+        const duplex: DuplexStream<u8[], u8[]> = await client.stream() onfail { throw duplex; };
+        const closed: void = await duplex.writable.close() onfail { throw closed; };
+        const written: void = await duplex.writable.write([1, 2]) onfail { throw written; };
         console.log("stream wrote after close");
         server.close();
         listener.close();
