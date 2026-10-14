@@ -1101,12 +1101,12 @@ fn every_native_module_error_has_a_typed_recoverable_contract() {
 import { EncodingError, utf8 } from "tyrus:encoding";
 import { MemoryError, zeroize } from "tyrus:memory";
 import { OsError, trash } from "tyrus:os";
-import { ProcessError, exec } from "tyrus:process";
-import { TemporalError, zonedDateTimeFrom } from "tyrus:temporal";
+import { ChildProcess, ProcessError, exec } from "tyrus:process";
+import { TemporalError, ZonedDateTime, zonedDateTimeFrom } from "tyrus:temporal";
 
 function checkEncoding(): void {
     const invalid: u8[] = [255];
-    const outcome = utf8.decode(invalid);
+    const outcome: Result<string, EncodingError> = utf8.decode(invalid);
     match (outcome) {
         Ok(_decoded) => { console.log("encoding", false, false); }
         Err(error) => { console.log("encoding", error is EncodingError, error.code.startsWith("ERR_ENCODING_")); }
@@ -1115,7 +1115,7 @@ function checkEncoding(): void {
 
 function checkMemory(): void {
     const literal = "api-key";
-    const outcome = zeroize(literal);
+    const outcome: Result<void, MemoryError> = zeroize(literal);
     match (outcome) {
         Ok() => { console.log("memory", false, false); }
         Err(error) => { console.log("memory", error is MemoryError, error.code.startsWith("ERR_MEMORY_")); }
@@ -1124,7 +1124,7 @@ function checkMemory(): void {
 
 function checkAlgorithm(): void {
     const graph: [usize, i32][][] = [[[1, 1]], [[0, -3]]];
-    const outcome = bellmanFord(graph, 0);
+    const outcome: Result<(i32[], usize?[]), AlgorithmError> = bellmanFord(graph, 0);
     match (outcome) {
         Ok(_result) => { console.log("algorithm", false, false); }
         Err(error) => { console.log("algorithm", error is AlgorithmError, error.code.startsWith("ERR_ALGORITHM_")); }
@@ -1132,7 +1132,7 @@ function checkAlgorithm(): void {
 }
 
 function checkProcess(): void {
-    const outcome = exec("tyrus-program-that-does-not-exist");
+    const outcome: Result<ChildProcess, ProcessError> = exec("tyrus-program-that-does-not-exist");
     match (outcome) {
         Ok(_child) => { console.log("process", false, false); }
         Err(error) => { console.log("process", error is ProcessError, error.code.startsWith("ERR_PROCESS_")); }
@@ -1140,7 +1140,7 @@ function checkProcess(): void {
 }
 
 function checkOs(): void {
-    const outcome = trash("./tyrus-file-that-does-not-exist.txt");
+    const outcome: Result<void, OsError> = trash("./tyrus-file-that-does-not-exist.txt");
     match (outcome) {
         Ok() => { console.log("os", false, false); }
         Err(error) => { console.log("os", error is OsError, error.code.startsWith("ERR_OS_")); }
@@ -1148,7 +1148,7 @@ function checkOs(): void {
 }
 
 function checkTemporal(): void {
-    const outcome = zonedDateTimeFrom("not-a-date");
+    const outcome: Result<ZonedDateTime, TemporalError> = zonedDateTimeFrom("not-a-date");
     match (outcome) {
         Ok(_date) => { console.log("temporal", false, false); }
         Err(error) => { console.log("temporal", error is TemporalError, error.code.startsWith("ERR_TEMPORAL_")); }
