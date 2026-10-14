@@ -2920,9 +2920,16 @@ fn process_diagnostics(source: &str) -> Vec<CheckDiagnostic> {
     let program = Parser::new(tokens).parse_program().unwrap();
     let imports = [(
         "exec".to_string(),
-        crate::module_loader::native_builtins("tyrus:process").unwrap()["exec"]
-            .ty
-            .clone(),
+        Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+            ],
+            ret: Box::new(Type::Result {
+                success: Box::new(Type::Named("ChildProcess".to_string())),
+                error: Box::new(Type::Named("ProcessError".to_string())),
+            }),
+        },
     )]
     .into_iter()
     .collect();
