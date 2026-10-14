@@ -279,7 +279,7 @@ function main(): void {
             String::from_utf8_lossy(&output.stderr)
         );
         let stdout = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(stdout.lines().count(), 52, "unexpected stdout:\n{stdout}");
+        assert_eq!(stdout.lines().count(), 54, "unexpected stdout:\n{stdout}");
         assert!(
             stdout
                 .lines()
