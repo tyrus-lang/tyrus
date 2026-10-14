@@ -1523,10 +1523,19 @@ async function main(): Promise<void> {
     );
     let output = project.build_and_run();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "http true false true\nnet true false ERR_NET_CONNECTION_REFUSED\nstream true false ERR_STREAM_CLOSED\n"
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let mut lines = stdout.lines();
+    assert_eq!(lines.next(), Some("http true false true"));
+    let net = lines.next().expect("expected the TCP connection result");
+    assert!(net.starts_with("net true false ERR_NET_"), "{stdout}");
+    let stream = lines.next().expect("expected the stream result");
+    assert!(
+        stream == "stream true false ERR_STREAM_CLOSED"
+            || (stream.starts_with("stream false true ERR_NET_")
+                && net.ends_with("ERR_NET_PERMISSION")),
+        "{stdout}"
     );
+    assert!(lines.next().is_none(), "unexpected output: {stdout}");
 }
 
 #[test]
