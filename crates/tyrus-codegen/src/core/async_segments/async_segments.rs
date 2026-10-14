@@ -2385,7 +2385,8 @@ impl<'ctx> Codegen<'ctx> {
             } = statement.kind()
             {
                 self.async_prescan_types
-                    .insert(catch_binding.clone(), catch_type.clone());
+                    .entry(catch_binding.clone())
+                    .or_insert_with(|| catch_type.clone());
             }
         }
         let await_sites = self.collect_async_await_sites(body);

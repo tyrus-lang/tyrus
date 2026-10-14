@@ -684,12 +684,13 @@ impl<'ctx> Codegen<'ctx> {
                     onfail,
                     ..
                 } => {
-                    if let Some(value) = value {
-                        if let Ok(resolved) =
-                            self.resolve_onfail_binding_type(ty, value, onfail.is_some())
-                        {
-                            self.async_prescan_types.insert(name.clone(), resolved);
-                        }
+                    let resolved = if let Some(value) = value {
+                        self.resolve_onfail_binding_type(ty, value, onfail.is_some())
+                    } else {
+                        self.resolve_binding_type(ty, None)
+                    };
+                    if let Ok(resolved) = resolved {
+                        self.async_prescan_types.insert(name.clone(), resolved);
                     }
                 }
                 StmtKind::ArrayDestructure {
