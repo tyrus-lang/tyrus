@@ -657,9 +657,10 @@ fn fulfill_response(
 ) {
     match outcome {
         Ok(response) => unsafe {
+            let handle = Box::into_raw(Box::new(response));
             crate::tyrus_promise_fulfill_owned(
                 promise,
-                Box::into_raw(Box::new(response)).cast(),
+                Box::into_raw(Box::new(handle)).cast(),
                 Some(drop_response_handle),
             );
         },
@@ -679,9 +680,10 @@ fn fulfill_stream_response(
 ) {
     match outcome {
         Ok(response) => unsafe {
+            let handle = Box::into_raw(Box::new(response));
             crate::tyrus_promise_fulfill_owned(
                 promise,
-                Box::into_raw(Box::new(response)).cast(),
+                Box::into_raw(Box::new(handle)).cast(),
                 Some(drop_stream_response_handle),
             );
         },
@@ -698,7 +700,10 @@ fn fulfill_stream_response(
 unsafe extern "C" fn drop_response_handle(value: *mut c_void) {
     unsafe {
         if !value.is_null() {
-            drop(Box::from_raw(value.cast::<HttpClientResponse>()));
+            let handle = *Box::from_raw(value.cast::<*mut HttpClientResponse>());
+            if !handle.is_null() {
+                drop(Box::from_raw(handle));
+            }
         }
     }
 }
@@ -706,7 +711,10 @@ unsafe extern "C" fn drop_response_handle(value: *mut c_void) {
 unsafe extern "C" fn drop_stream_response_handle(value: *mut c_void) {
     unsafe {
         if !value.is_null() {
-            drop(Box::from_raw(value.cast::<HttpClientStreamResponse>()));
+            let handle = *Box::from_raw(value.cast::<*mut HttpClientStreamResponse>());
+            if !handle.is_null() {
+                drop(Box::from_raw(handle));
+            }
         }
     }
 }
@@ -922,29 +930,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn invalid_fetch_url_is_fulfilled_as_http_error_result() {
+    fn invalid_fetch_url_rejects_with_http_error() {
         let promise = unsafe { tyrus_http_fetch(TyrusString::null(), std::ptr::null()) };
         assert_eq!(
             unsafe { crate::tyrus_promise_state(promise) },
-            crate::TYRUS_PROMISE_FULFILLED
+            crate::TYRUS_PROMISE_REJECTED
         );
-        let result =
-            unsafe { crate::tyrus_promise_await(promise).cast::<HttpResultFfi<*mut c_void>>() };
-        assert_eq!(unsafe { (*result).tag }, HTTP_RESULT_TAG_ERR);
-        assert_eq!(
-            unsafe { (*(*result).payload.err).code.as_str() },
-            "ERR_HTTP_FETCH_URL"
-        );
+        let code = unsafe { crate::tyrus_promise_error_code(promise) };
+        assert_eq!(unsafe { code.as_str() }, "ERR_HTTP_FETCH_URL");
+        unsafe { code.release() };
         unsafe { crate::tyrus_promise_free(promise) };
 
         let promise = unsafe { tyrus_http_fetch_stream(TyrusString::null(), std::ptr::null()) };
-        let result =
-            unsafe { crate::tyrus_promise_await(promise).cast::<HttpResultFfi<*mut c_void>>() };
-        assert_eq!(unsafe { (*result).tag }, HTTP_RESULT_TAG_ERR);
         assert_eq!(
-            unsafe { (*(*result).payload.err).code.as_str() },
-            "ERR_HTTP_FETCH_URL"
+            unsafe { crate::tyrus_promise_state(promise) },
+            crate::TYRUS_PROMISE_REJECTED
         );
+        let code = unsafe { crate::tyrus_promise_error_code(promise) };
+        assert_eq!(unsafe { code.as_str() }, "ERR_HTTP_FETCH_URL");
+        unsafe { code.release() };
         unsafe { crate::tyrus_promise_free(promise) };
     }
 
