@@ -11,6 +11,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         || module == "tyrus:math"
         || module == "tyrus:net"
         || module == "tyrus:process"
+        || module == "tyrus:temporal"
         || module == "tyrus:test"
     {
         return tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
@@ -702,7 +703,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
         ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
         ("tyrus:net", "ping") => {
-            Some("(address: string, timeoutMs?: u64) => Promise<u64> throws NetError")
+            Some("(address: string, timeoutMs?: u64) => Promise<Result<u64, NetError>>")
         }
         ("tyrus:net", "traceroute") => {
             Some("(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError")
@@ -922,7 +923,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(instant: Instant, duration: Duration) => Instant throws TemporalError")
         }
         ("tyrus:temporal", "plainDateFrom") => {
-            Some("(value: string) => PlainDate throws TemporalError")
+            Some("(value: string) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainDateFromFields") => {
             Some("(fields: PlainDate) => PlainDate throws TemporalError")
@@ -946,10 +947,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(left: PlainDate, right: PlainDate) => boolean")
         }
         ("tyrus:temporal", "plainDateAddDays") => {
-            Some("(date: PlainDate, days: i64) => PlainDate throws TemporalError")
+            Some("(date: PlainDate, days: i64) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainDateDayOfWeek") => {
-            Some("(date: PlainDate) => u32 throws TemporalError")
+            Some("(date: PlainDate) => Result<u32, TemporalError>")
         }
         ("tyrus:temporal", "plainDateDayOfYear") => {
             Some("(date: PlainDate) => u32 throws TemporalError")
@@ -961,10 +962,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(date: PlainDate, years: i64) => PlainDate throws TemporalError")
         }
         ("tyrus:temporal", "plainDateDaysUntil") => {
-            Some("(start: PlainDate, end: PlainDate) => i64 throws TemporalError")
+            Some("(start: PlainDate, end: PlainDate) => Result<i64, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeFrom") => {
-            Some("(value: string) => PlainTime throws TemporalError")
+            Some("(value: string) => Result<PlainTime, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeFromFields") => {
             Some("(fields: PlainTime) => PlainTime throws TemporalError")
@@ -988,10 +989,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(time: PlainTime, seconds: i64) => PlainTime throws TemporalError")
         }
         ("tyrus:temporal", "plainTimeSecondsUntil") => {
-            Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")
+            Some("(start: PlainTime, end: PlainTime) => Result<i64, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeAddNanoseconds") => {
-            Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError")
+            Some("(time: PlainTime, nanoseconds: i64) => Result<PlainTime, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeNanosecondsUntil") => {
             Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")

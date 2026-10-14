@@ -592,7 +592,13 @@ pub(super) fn crypto_jwt_completion_uses_compiler_metadata_for_jwks_methods() {
         );
     }
     let fetch = items.iter().find(|item| item.label == "fetchJwks").unwrap();
-    assert!(fetch.detail.as_deref().unwrap().contains("Promise<string>"));
+    assert!(
+        fetch
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("Promise<Result<string, CryptoError>>")
+    );
     let Some(Documentation::String(documentation)) = &fetch.documentation else {
         panic!("expected JWKS fetch documentation");
     };

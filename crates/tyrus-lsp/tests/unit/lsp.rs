@@ -2085,7 +2085,7 @@ fn exposes_native_module_signatures() {
     assert!(native_import_detail("tyrus:http", "serve").is_none());
     assert_eq!(
         native_import_type("tyrus:net", "ping").unwrap().to_string(),
-        "(string, u64?) => Promise<u64>"
+        "(string, u64?) => Promise<Result<u64, NetError>>"
     );
     assert_eq!(
         native_import_detail("tyrus:net", "UdpSocket"),
@@ -2093,7 +2093,7 @@ fn exposes_native_module_signatures() {
     );
     assert_eq!(
         native_import_detail("tyrus:net", "ping"),
-        Some("(address: string, timeoutMs?: u64) => Promise<u64> throws NetError")
+        Some("(address: string, timeoutMs?: u64) => Promise<Result<u64, NetError>>")
     );
     assert_eq!(
         crate::native::native_parameter_names("tyrus:net", "ping"),
@@ -2113,21 +2113,21 @@ fn exposes_native_module_signatures() {
     );
     assert_eq!(
         native_import_detail("tyrus:temporal", "plainDateFrom"),
-        Some("(value: string) => PlainDate throws TemporalError")
+        Some("(value: string) => Result<PlainDate, TemporalError>")
     );
     assert_eq!(
         native_import_type("tyrus:temporal", "plainDateAddDays")
             .unwrap()
             .to_string(),
-        "(PlainDate, i64) => PlainDate"
+        "(PlainDate, i64) => Result<PlainDate, TemporalError>"
     );
     assert_eq!(
         native_import_detail("tyrus:temporal", "plainDateDaysUntil"),
-        Some("(start: PlainDate, end: PlainDate) => i64 throws TemporalError")
+        Some("(start: PlainDate, end: PlainDate) => Result<i64, TemporalError>")
     );
     assert_eq!(
         native_import_detail("tyrus:temporal", "plainDateDayOfWeek"),
-        Some("(date: PlainDate) => u32 throws TemporalError")
+        Some("(date: PlainDate) => Result<u32, TemporalError>")
     );
     assert_eq!(
         native_import_type("tyrus:temporal", "PlainTime")
@@ -2137,15 +2137,15 @@ fn exposes_native_module_signatures() {
     );
     assert_eq!(
         native_import_detail("tyrus:temporal", "plainTimeFrom"),
-        Some("(value: string) => PlainTime throws TemporalError")
+        Some("(value: string) => Result<PlainTime, TemporalError>")
     );
     assert_eq!(
         native_import_detail("tyrus:temporal", "plainTimeSecondsUntil"),
-        Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")
+        Some("(start: PlainTime, end: PlainTime) => Result<i64, TemporalError>")
     );
     assert_eq!(
         native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds"),
-        Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError")
+        Some("(time: PlainTime, nanoseconds: i64) => Result<PlainTime, TemporalError>")
     );
     assert!(
         native_enum_member_names("tyrus:temporal", "TimeZone")
@@ -3212,7 +3212,8 @@ fn crypto_method_signature_help_preserves_aliases_and_parameter_names() {
 interface Claims { sub: string; }
 const key: string = "0123456789abcdef0123456789abcdef";
 const claims: Claims = { sub: "user-42" };
-const token: string = tokens.sign(claims, key);
+import { CryptoError } from "tyrus:crypto";
+const token: Result<string, CryptoError> = tokens.sign(claims, key);
 "#;
     let analysis = analyze(source);
     let sign = crate::backend::native_crypto_call_signature(&analysis, "tokens.sign").unwrap();
@@ -3221,7 +3222,12 @@ const token: string = tokens.sign(claims, key);
     let fetch =
         crate::backend::native_crypto_call_signature(&analysis, "tokens.fetchJwks").unwrap();
     assert_eq!(fetch.parameters, ["url", "options"]);
-    assert!(fetch.detail.unwrap().contains("Promise<string>"));
+    assert!(
+        fetch
+            .detail
+            .unwrap()
+            .contains("Promise<Result<string, CryptoError>>")
+    );
 }
 
 #[test]
