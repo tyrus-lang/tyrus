@@ -1106,7 +1106,8 @@ import { TemporalError, zonedDateTimeFrom } from "tyrus:temporal";
 
 function checkEncoding(): void {
     const invalid: u8[] = [255];
-    match (utf8.decode(invalid)) {
+    const outcome = utf8.decode(invalid);
+    match (outcome) {
         Ok(_decoded) => { console.log("encoding", false, false); }
         Err(error) => { console.log("encoding", error is EncodingError, error.code.startsWith("ERR_ENCODING_")); }
     }
@@ -1114,7 +1115,8 @@ function checkEncoding(): void {
 
 function checkMemory(): void {
     const literal = "api-key";
-    match (zeroize(literal)) {
+    const outcome = zeroize(literal);
+    match (outcome) {
         Ok() => { console.log("memory", false, false); }
         Err(error) => { console.log("memory", error is MemoryError, error.code.startsWith("ERR_MEMORY_")); }
     }
@@ -1122,28 +1124,32 @@ function checkMemory(): void {
 
 function checkAlgorithm(): void {
     const graph: [usize, i32][][] = [[[1, 1]], [[0, -3]]];
-    match (bellmanFord(graph, 0)) {
+    const outcome = bellmanFord(graph, 0);
+    match (outcome) {
         Ok(_result) => { console.log("algorithm", false, false); }
         Err(error) => { console.log("algorithm", error is AlgorithmError, error.code.startsWith("ERR_ALGORITHM_")); }
     }
 }
 
 function checkProcess(): void {
-    match (exec("tyrus-program-that-does-not-exist")) {
+    const outcome = exec("tyrus-program-that-does-not-exist");
+    match (outcome) {
         Ok(_child) => { console.log("process", false, false); }
         Err(error) => { console.log("process", error is ProcessError, error.code.startsWith("ERR_PROCESS_")); }
     }
 }
 
 function checkOs(): void {
-    match (trash("./tyrus-file-that-does-not-exist.txt")) {
+    const outcome = trash("./tyrus-file-that-does-not-exist.txt");
+    match (outcome) {
         Ok() => { console.log("os", false, false); }
         Err(error) => { console.log("os", error is OsError, error.code.startsWith("ERR_OS_")); }
     }
 }
 
 function checkTemporal(): void {
-    match (zonedDateTimeFrom("not-a-date")) {
+    const outcome = zonedDateTimeFrom("not-a-date");
+    match (outcome) {
         Ok(_date) => { console.log("temporal", false, false); }
         Err(error) => { console.log("temporal", error is TemporalError, error.code.startsWith("ERR_TEMPORAL_")); }
     }
@@ -1496,8 +1502,8 @@ async function checkStream(): Promise<void> {
         const client: TcpStream = await tcpConnect(listener.localAddress(), 1000) onfail { throw client; };
         const server: TcpStream = await listener.accept(1000) onfail { throw server; };
         const duplex: DuplexStream<u8[], u8[]> = await client.stream() onfail { throw duplex; };
-        const closed: void = await duplex.writable.close() onfail { throw closed; };
-        const written: void = await duplex.writable.write([1, 2]) onfail { throw written; };
+        await duplex.writable.close();
+        await duplex.writable.write([1, 2]);
         console.log("stream wrote after close");
         server.close();
         listener.close();

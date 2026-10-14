@@ -339,7 +339,10 @@ impl Codegen<'_> {
                             success: Box::new(Type::Named("ChildProcess".to_string())),
                             error: Box::new(Type::Named("ProcessError".to_string())),
                         }),
-                        "__tyrus_fs_readFileSync" => Some(Type::Str),
+                        "__tyrus_fs_readFileSync" => Some(Type::Result {
+                            success: Box::new(Type::Str),
+                            error: Box::new(Type::Named("FsError".to_string())),
+                        }),
                         "__tyrus_fs_readdir" => Some(Type::Result {
                             success: Box::new(Type::Array(Box::new(Type::Named(
                                 "DirEntry".to_string(),
