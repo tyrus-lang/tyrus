@@ -1502,7 +1502,9 @@ async function checkStream(): Promise<void> {
         const client: TcpStream = await tcpConnect(listener.localAddress(), 1000) onfail { throw client; };
         const server: TcpStream = await listener.accept(1000) onfail { throw server; };
         const duplex: DuplexStream<u8[], u8[]> = await client.stream() onfail { throw duplex; };
-        await duplex.writable.close();
+        const writable = duplex.writable;
+        const closing = writable.close();
+        await closing;
         await duplex.writable.write([1, 2]);
         console.log("stream wrote after close");
         server.close();

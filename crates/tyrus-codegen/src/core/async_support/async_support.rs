@@ -1,6 +1,20 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    fn awaited_result_type_hint(&self, expression: &Expr) -> Option<Type> {
+        if let Some(awaited) = self.expr_type_hint(expression) {
+            if matches!(transparent_codegen_type(&awaited), Type::Result { .. }) {
+                return Some(awaited);
+            }
+        }
+        let ExprKind::Await(dependency) = expression.kind() else {
+            return None;
+        };
+        let promise = self.expr_type_hint(dependency)?;
+        let payload = promise_payload_type(transparent_codegen_type(&promise))?;
+        matches!(transparent_codegen_type(payload), Type::Result { .. }).then(|| payload.clone())
+    }
+
     pub(super) fn store_async_nested_await_action(
         &mut self,
         function: FunctionValue<'ctx>,
@@ -774,11 +788,10 @@ impl<'ctx> Codegen<'ctx> {
                 continue;
             };
             let exception = match value.kind() {
-                ExprKind::Await(_) => {
-                    let awaited_type = self.expr_type_hint(value).map(|ty| self.resolve_type(&ty));
-                    (!matches!(awaited_type, Some(Type::Result { .. })))
-                        .then(|| Type::Named("Error".to_string()))
-                }
+                ExprKind::Await(_) => self
+                    .awaited_result_type_hint(value)
+                    .is_none()
+                    .then(|| Type::Named("Error".to_string())),
                 ExprKind::FnCall { callee, .. } => self
                     .fn_throws
                     .get(callee)
@@ -924,7 +937,7 @@ impl<'ctx> Codegen<'ctx> {
             return None;
         }
         let awaited = self
-            .expr_type_hint(value)
+            .awaited_result_type_hint(value)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Result { success, .. } = transparent_codegen_type(&awaited).clone() else {
             return None;
