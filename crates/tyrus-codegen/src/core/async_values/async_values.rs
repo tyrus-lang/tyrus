@@ -664,6 +664,8 @@ impl<'ctx> Codegen<'ctx> {
                         | "TcpStream"
                         | "TcpListener"
                         | "UdpSocket"
+                        | "HttpClientResponse"
+                        | "HttpClientStreamResponse"
                         | "Semaphore"
                         | "SemaphorePermit"
                         | "WebSocket"
