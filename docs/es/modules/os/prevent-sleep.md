@@ -7,7 +7,7 @@ description: Inhibe la suspensión automática del sistema/pantalla mediante el 
 
 `preventSleep` inhibe la suspensión automática del sistema/pantalla hasta que se llame a [`allowSleep`](./allow-sleep.md).
 
-<SignatureBlock>preventSleep(): Result<void, OsError></SignatureBlock>
+<SignatureBlock>preventSleep(): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

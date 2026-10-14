@@ -7,7 +7,7 @@ description: UTF-8 byte conversion.
 
 <SignatureBlock>utf8.encode(text: string): u8[]</SignatureBlock>
 
-<SignatureBlock>utf8.decode(bytes: u8[]): Result<string, EncodingError></SignatureBlock>
+<SignatureBlock>utf8.decode(bytes: u8[]): Result&lt;string, EncodingError&gt;</SignatureBlock>
 
 <SignatureBlock>utf8.decodeLossy(bytes: u8[]): string</SignatureBlock>
 

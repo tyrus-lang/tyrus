@@ -5,9 +5,9 @@ description: Read UTF-8 files synchronously through the native tyrus:fs module.
 
 # readFileSync
 
-`readFileSync` reads a file and returns its UTF-8 contents as a string.
+`readFileSync` returns a file's UTF-8 contents as `Ok(string)`, or an `FsError` as `Err`.
 
-<SignatureBlock>readFileSync(path: string): Result<string, FsError></SignatureBlock>
+<SignatureBlock>readFileSync(path: string): Result&lt;string, FsError&gt;</SignatureBlock>
 
 
 

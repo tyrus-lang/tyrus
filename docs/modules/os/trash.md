@@ -7,7 +7,7 @@ description: Move a path to the platform trash or recycle bin through the native
 
 `trash` moves `path` to the platform trash/recycle bin, recoverable, unlike deleting it outright.
 
-<SignatureBlock>trash(path: string): Result<void, OsError></SignatureBlock>
+<SignatureBlock>trash(path: string): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

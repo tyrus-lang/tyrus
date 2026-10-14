@@ -7,7 +7,7 @@ description: Codificación de bytes en base32 canónica en mayúsculas, con rell
 
 <SignatureBlock>base32.encode(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>base32.decode(text: string): Result<u8[], EncodingError></SignatureBlock>
+<SignatureBlock>base32.decode(text: string): Result&lt;u8[], EncodingError&gt;</SignatureBlock>
 
 Importe `base32` de `tyrus:encoding`. `encode(bytes)` produce la representación RFC 4648 base32 canónica en mayúsculas, usando el alfabeto `A`-`Z` y `2`-`7` con relleno `=` obligatorio, de modo que todo resultado no vacío tenga una longitud divisible por 8. `decode(text)` invierte la codificación estrictamente: solo se acepta la forma canónica.
 

@@ -7,7 +7,7 @@ description: Inhibit automatic system/display sleep through the native tyrus:os 
 
 `preventSleep` inhibits automatic system/display sleep until [`allowSleep`](./allow-sleep.md) is called.
 
-<SignatureBlock>preventSleep(): Result<void, OsError></SignatureBlock>
+<SignatureBlock>preventSleep(): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

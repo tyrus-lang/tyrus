@@ -5,9 +5,9 @@ description: Lê arquivos UTF-8 de forma síncrona pelo módulo nativo tyrus:fs.
 
 # readFileSync
 
-`readFileSync` lê um arquivo e retorna seu conteúdo UTF-8 como string.
+`readFileSync` retorna o conteúdo UTF-8 do arquivo em `Ok(string)` ou um `FsError` em `Err`.
 
-<SignatureBlock>readFileSync(path: string): Result<string, FsError></SignatureBlock>
+<SignatureBlock>readFileSync(path: string): Result&lt;string, FsError&gt;</SignatureBlock>
 
 
 

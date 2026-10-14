@@ -7,7 +7,7 @@ description: Reverse preventSleep through the native tyrus:os module.
 
 `allowSleep` reverses [`preventSleep`](./prevent-sleep.md), letting the system sleep normally again.
 
-<SignatureBlock>allowSleep(): Result<void, OsError></SignatureBlock>
+<SignatureBlock>allowSleep(): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

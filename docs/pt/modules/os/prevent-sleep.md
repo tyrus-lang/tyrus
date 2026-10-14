@@ -7,7 +7,7 @@ description: Inibe a suspensão automática do sistema/tela através do módulo 
 
 `preventSleep` inibe a suspensão automática do sistema/tela até que [`allowSleep`](./allow-sleep.md) seja chamado.
 
-<SignatureBlock>preventSleep(): Result<void, OsError></SignatureBlock>
+<SignatureBlock>preventSleep(): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

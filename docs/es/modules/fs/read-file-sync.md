@@ -5,9 +5,9 @@ description: Lee archivos UTF-8 de forma síncrona mediante el módulo nativo ty
 
 # readFileSync
 
-`readFileSync` lee un archivo y devuelve su contenido UTF-8 como string.
+`readFileSync` devuelve el contenido UTF-8 del archivo en `Ok(string)`, o un `FsError` en `Err`.
 
-<SignatureBlock>readFileSync(path: string): Result<string, FsError></SignatureBlock>
+<SignatureBlock>readFileSync(path: string): Result&lt;string, FsError&gt;</SignatureBlock>
 
 
 

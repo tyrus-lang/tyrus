@@ -11,15 +11,15 @@ description: Conversión de unidades de código y orden de bytes UTF-16.
 
 <SignatureBlock>utf16.encodeBE(text: string): u8[]</SignatureBlock>
 
-<SignatureBlock>utf16.decode(units: u16[]): Result<string, EncodingError></SignatureBlock>
+<SignatureBlock>utf16.decode(units: u16[]): Result&lt;string, EncodingError&gt;</SignatureBlock>
 
 <SignatureBlock>utf16.decodeLossy(units: u16[]): string</SignatureBlock>
 
-<SignatureBlock>utf16.decodeLE(bytes: u8[]): Result<string, EncodingError></SignatureBlock>
+<SignatureBlock>utf16.decodeLE(bytes: u8[]): Result&lt;string, EncodingError&gt;</SignatureBlock>
 
 <SignatureBlock>utf16.decodeLELossy(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>utf16.decodeBE(bytes: u8[]): Result<string, EncodingError></SignatureBlock>
+<SignatureBlock>utf16.decodeBE(bytes: u8[]): Result&lt;string, EncodingError&gt;</SignatureBlock>
 
 <SignatureBlock>utf16.decodeBELossy(bytes: u8[]): string</SignatureBlock>
 

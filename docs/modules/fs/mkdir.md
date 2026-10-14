@@ -7,7 +7,7 @@ description: Creates a new directory.
 
 Creates a new directory at the given path. The path is resolved transparently before reaching the operating system. It returns `Err(FsError)` if creation fails; inspect the result with `match` or propagate it with `?`.
 
-<SignatureBlock>mkdir(path: string): Result<void, FsError></SignatureBlock>
+<SignatureBlock>mkdir(path: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
 ## Example
 
