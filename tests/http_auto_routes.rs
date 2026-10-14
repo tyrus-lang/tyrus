@@ -56,15 +56,10 @@ async function main(): Promise<void> {
             printError(`${server.code}: ${server.message}`);
             return;
         };
-        const responseResult: Result<HttpClientResponse, HttpError> = await fetch(`http://127.0.0.1:${server.port()}/health`);
-        match (responseResult) {
-            Ok(response) => {
-                console.log(response.status());
-                console.log(response.text());
-                response.close();
-            }
-            Err(error) => { printError(error.code); }
-        }
+        const response: HttpClientResponse = await fetch(`http://127.0.0.1:${server.port()}/health`);
+        console.log(response.status());
+        console.log(response.text());
+        response.close();
         await server.close();
     } catch (error: HttpError) {
         printError(error.code);

@@ -4274,10 +4274,7 @@ impl TypeChecker {
         }
         ValueType::Known(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Result {
-                success: Box::new(Type::Named("HttpClientResponse".to_string())),
-                error: Box::new(Type::Named("HttpError".to_string())),
-            }],
+            args: vec![Type::Named("HttpClientResponse".to_string())],
         })
     }
 
@@ -4325,10 +4322,7 @@ impl TypeChecker {
         }
         ValueType::Known(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Result {
-                success: Box::new(Type::Named("HttpClientStreamResponse".to_string())),
-                error: Box::new(Type::Named("HttpError".to_string())),
-            }],
+            args: vec![Type::Named("HttpClientStreamResponse".to_string())],
         })
     }
 
