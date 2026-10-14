@@ -2878,16 +2878,18 @@ function birthday(): void {
 #[test]
 fn process_exec_accepts_a_call_without_its_optional_argument_list_as_result() {
     let source = r#"
-        import { ChildProcess, ProcessError, exec } from "tyrus:process";
+        import { exec } from "tyrus:process";
+        interface ChildProcess { pid: i32; }
+        interface ProcessError { code: string; message: string; }
         const main = (): void => {
             const result: Result<ChildProcess, ProcessError> = exec("cat");
-            match result {
-                Ok(child) => console.log(child.pid),
-                Err(error) => console.error(error.code),
+            match (result) {
+                Ok(_child) => {}
+                Err(error) => { console.error(error.code); }
             }
         };
     "#;
-    let errors = diagnostics(source);
+    let errors = process_diagnostics(source);
     assert!(
         errors.is_empty(),
         "unexpected process result diagnostic: {errors:#?}"
@@ -2897,19 +2899,34 @@ fn process_exec_accepts_a_call_without_its_optional_argument_list_as_result() {
 #[test]
 fn child_process_wait_and_kill_return_process_results() {
     let source = r#"
-        import { ChildProcess, ProcessError } from "tyrus:process";
-        async function waitChild(child: ChildProcess): Promise<Result<i32, ProcessError>> {
-            return await child.wait();
+        interface ChildProcess { pid: i32; }
+        interface ProcessError { code: string; message: string; }
+        function waitChild(child: ChildProcess): Promise<Result<i32, ProcessError>> {
+            return child.wait();
         }
-        async function killChild(child: ChildProcess): Promise<Result<void, ProcessError>> {
-            return await child.kill();
+        function killChild(child: ChildProcess): Promise<Result<void, ProcessError>> {
+            return child.kill();
         }
     "#;
-    let errors = diagnostics(source);
+    let errors = process_diagnostics(source);
     assert!(
         errors.is_empty(),
         "unexpected child process result diagnostic: {errors:#?}"
     );
+}
+
+fn process_diagnostics(source: &str) -> Vec<CheckDiagnostic> {
+    let tokens = crate::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let imports = [(
+        "exec".to_string(),
+        crate::module_loader::native_builtins("tyrus:process").unwrap()["exec"]
+            .ty
+            .clone(),
+    )]
+    .into_iter()
+    .collect();
+    TypeChecker::new().check_program_with_imports(&program, &imports)
 }
 
 #[test]

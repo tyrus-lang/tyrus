@@ -90,7 +90,13 @@ fn exposes_only_the_final_crypto_surface() {
         panic!("argon2.needsRehash must be a function");
     };
     assert_eq!(params, &[Type::Str]);
-    assert_eq!(ret.as_ref(), &Type::Bool);
+    assert_eq!(
+        ret.as_ref(),
+        &Type::Result {
+            success: Box::new(Type::Bool),
+            error: Box::new(Type::Named("CryptoError".to_string())),
+        }
+    );
     let sign = jwt.iter().find(|field| field.name == "sign").unwrap();
     let Type::GenericFunction {
         type_params,
@@ -102,11 +108,21 @@ fn exposes_only_the_final_crypto_surface() {
     };
     assert_eq!(type_params.len(), 1);
     assert_eq!(params[0], Type::Generic("T".to_string()));
-    assert_eq!(ret.as_ref(), &Type::Str);
+    assert_eq!(
+        ret.as_ref(),
+        &Type::Result {
+            success: Box::new(Type::Str),
+            error: Box::new(Type::Named("CryptoError".to_string())),
+        }
+    );
     let verify = jwt.iter().find(|field| field.name == "verify").unwrap();
     assert!(matches!(
         &verify.ty,
-        Type::GenericFunction { ret, .. } if ret.as_ref() == &Type::Generic("T".to_string())
+        Type::GenericFunction { ret, .. }
+            if ret.as_ref() == &Type::Result {
+                success: Box::new(Type::Generic("T".to_string())),
+                error: Box::new(Type::Named("CryptoError".to_string())),
+            }
     ));
 }
 
@@ -119,7 +135,7 @@ fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
     fs::write(
         root.join("main.tyr"),
         r#"
-            import { jwt as tokens } from "tyrus:crypto";
+            import { CryptoError, jwt as tokens } from "tyrus:crypto";
             interface Claims { sub: string; }
             const key: string = "0123456789abcdef0123456789abcdef";
             const claims: Claims = { sub: "user-42" };
@@ -128,7 +144,7 @@ fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(error.contains("E3011"), "unexpected diagnostics: {error}");
+    assert!(error.contains("E0308"), "unexpected diagnostics: {error}");
     fs::write(
         root.join("main.tyr"),
         r#"
@@ -145,15 +161,14 @@ fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
     fs::write(
         root.join("main.tyr"),
         r#"
-            import { jwt as tokens } from "tyrus:crypto";
+            import { CryptoError, jwt as tokens } from "tyrus:crypto";
             interface Claims { sub: string; }
             const key: string = "0123456789abcdef0123456789abcdef";
-            try {
-                const claims: Claims = { sub: "user-42" };
-                const token: string = tokens.sign(claims, key);
-                console.log(token);
-            } catch (error: Error) {
-                console.error(error.message);
+            const claims: Claims = { sub: "user-42" };
+            const token: Result<string, CryptoError> = tokens.sign(claims, key);
+            match (token) {
+                Ok(value) => { console.log(value); }
+                Err(error) => { console.error(error.code); }
             }
         "#,
     )

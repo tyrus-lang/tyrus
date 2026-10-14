@@ -69,14 +69,14 @@ fn renames_generic_call_types_inside_imported_module_expressions() {
     fs::write(
         root.join("tokens.tyr"),
         r#"
-            import { jwt } from "tyrus:crypto";
+            import { CryptoError, jwt } from "tyrus:crypto";
 
             interface Claims {
                 sub: string;
                 exp: i64;
             }
 
-            export function createToken(): string throws Error {
+            export function createToken(): Result<string, CryptoError> {
                 return jwt.sign<Claims>(
                     { sub: "user-1", exp: 4102444800 },
                     "0123456789abcdef0123456789abcdef",
@@ -89,13 +89,13 @@ fn renames_generic_call_types_inside_imported_module_expressions() {
         root.join("main.tyr"),
         r#"
             import { createToken } from "./tokens";
+            import { CryptoError } from "tyrus:crypto";
 
             function main(): void {
-                try {
-                    const token: string = createToken();
-                    console.log(token);
-                } catch (error: Error) {
-                    console.error(error.message);
+                const token: Result<string, CryptoError> = createToken();
+                match (token) {
+                    Ok(value) => { console.log(value); }
+                    Err(error) => { console.error(error.code); }
                 }
             }
         "#,

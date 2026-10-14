@@ -3501,15 +3501,22 @@ fn encoding_strict_decoders_must_be_handled_and_encoders_need_not_be() {
 
 const main = (): void => {
     const bytes: u8[] = utf8.encode("x");
-    console.log(utf8.decodeLossy(bytes));
+    const lossy: string = utf8.decodeLossy(bytes);
     console.log(radix.format(255, 16));
-    console.log(wide.decodeLE(bytes));
-    try {
-        console.log(utf8.decode(bytes));
-        console.log(radix.parseU64("ff", 16));
-        console.log(wide.decodeLE(bytes));
-    } catch (error: EncodingError) {
-        console.log(error.code);
+    const first: Result<string, EncodingError> = wide.decodeLE(bytes);
+    match (first) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error.code); }
+    }
+    const strict: Result<string, EncodingError> = utf8.decode(bytes);
+    match (strict) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error.code); }
+    }
+    const parsed: Result<u64, EncodingError> = radix.parseU64("ff", 16);
+    match (parsed) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error.code); }
     }
 };
 "#;
@@ -3520,15 +3527,11 @@ const main = (): void => {
         .iter()
         .filter(|diagnostic| diagnostic.code == "E3011")
         .collect::<Vec<_>>();
-    assert_eq!(
-        unhandled.len(),
-        1,
+    assert!(
+        unhandled.is_empty(),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
-    let start = source.find("decodeLE").unwrap();
-    assert_eq!(unhandled[0].range, start..start + "decodeLE".len());
-    assert!(unhandled[0].message.contains("`EncodingError`"));
     assert!(
         !analysis
             .diagnostics

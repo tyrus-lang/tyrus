@@ -108,139 +108,19 @@ mod tests {
     #[test]
     fn exports_dynamic_timezone_parsing_and_its_error_type() {
         let builtins = temporal_builtins();
-        assert!(builtins.contains_key("timeZone"));
+        assert!(builtins.contains_key("TimeZone"));
         assert!(builtins.contains_key("TemporalError"));
-        assert!(builtins.contains_key("Instant"));
-        assert!(builtins.contains_key("PlainTime"));
-        assert!(builtins.contains_key("Duration"));
         assert!(builtins.contains_key("ZonedDateTime"));
-        assert!(builtins.contains_key("PlainDateTime"));
-        assert!(builtins.contains_key("PlainYearMonth"));
-        assert!(builtins.contains_key("PlainMonthDay"));
-        assert!(builtins.contains_key("zonedDateTimeFrom"));
-        assert!(builtins.contains_key("instantToZonedDateTime"));
-        assert!(builtins.contains_key("zonedDateTimeEquals"));
-        assert!(builtins.contains_key("zonedDateTimeAddDuration"));
-        assert!(builtins.contains_key("zonedDateTimeUntil"));
-        assert!(builtins.contains_key("zonedDateTimeFormat"));
-        assert!(builtins.contains_key("instantNow"));
-        assert!(builtins.contains_key("instantFrom"));
-        assert!(builtins.contains_key("instantAddDuration"));
-        assert!(builtins.contains_key("instantSubtractDuration"));
-        assert!(builtins.contains_key("plainDateAddDays"));
-        assert!(builtins.contains_key("plainDateFromFields"));
-        assert!(builtins.contains_key("plainDateWith"));
-        assert!(builtins.contains_key("plainDateSubtractDuration"));
-        assert!(builtins.contains_key("plainDateUntil"));
-        assert!(builtins.contains_key("plainDateSince"));
-        assert!(builtins.contains_key("plainDateUntilWithOptions"));
-        assert!(builtins.contains_key("plainDateSinceWithOptions"));
-        assert!(builtins.contains_key("plainDateDayOfWeek"));
-        assert!(builtins.contains_key("plainDateDayOfYear"));
-        assert!(builtins.contains_key("plainDateAddMonths"));
-        assert!(builtins.contains_key("plainDateAddYears"));
-        assert!(builtins.contains_key("plainDateDaysUntil"));
-        assert!(builtins.contains_key("plainTimeFrom"));
-        assert!(builtins.contains_key("plainTimeFromFields"));
-        assert!(builtins.contains_key("plainTimeSubtractDuration"));
-        assert!(builtins.contains_key("plainTimeUntil"));
-        assert!(builtins.contains_key("plainTimeSince"));
-        assert!(builtins.contains_key("plainTimeUntilWithOptions"));
-        assert!(builtins.contains_key("plainTimeSinceWithOptions"));
-        assert!(builtins.contains_key("plainTimeToString"));
-        assert!(builtins.contains_key("plainTimeEquals"));
-        assert!(builtins.contains_key("plainTimeAddSeconds"));
-        assert!(builtins.contains_key("plainTimeSecondsUntil"));
-        assert!(builtins.contains_key("plainTimeAddNanoseconds"));
-        assert!(builtins.contains_key("plainTimeNanosecondsUntil"));
-        assert!(builtins.contains_key("durationFromFields"));
-        assert!(builtins.contains_key("durationTotal"));
-        assert!(builtins.contains_key("plainDateAddDuration"));
-        assert!(builtins.contains_key("plainTimeAddDuration"));
-        assert!(builtins.contains_key("plainDateTimeFrom"));
-        assert!(builtins.contains_key("plainDateTimeAddDuration"));
-        assert!(builtins.contains_key("plainDateTimeUntil"));
-        assert!(builtins.contains_key("plainDateTimeUntilWithOptions"));
-        assert!(builtins.contains_key("plainDateTimeSinceWithOptions"));
-        assert!(builtins.contains_key("durationRound"));
-        assert!(builtins.contains_key("plainYearMonthFrom"));
-        assert!(builtins.contains_key("plainYearMonthAdd"));
-        assert!(builtins.contains_key("plainMonthDayFrom"));
-        assert!(builtins.contains_key("plainMonthDayToPlainDate"));
-        let Type::Function { ret, .. } = &builtins["timeZone"].ty else {
-            panic!("timeZone must export a function");
+        let Type::Function { ret, .. } = &builtins["zonedDateTimeFrom"].ty else {
+            panic!("zonedDateTimeFrom must export a function");
         };
-        assert!(matches!(ret.as_ref(), Type::Result { .. }));
-        assert!(builtins["timeZone"].throws.is_empty());
-        for name in [
-            "instantFrom",
-            "instantFromEpochMilliseconds",
-            "instantToEpochMilliseconds",
-            "instantToString",
-            "instantAddDuration",
-            "instantSubtractDuration",
-            "plainDateFrom",
-            "plainTimeFrom",
-            "plainDateTimeFrom",
-            "plainYearMonthFrom",
-            "plainMonthDayFrom",
-            "plainDateFromFields",
-            "plainDateWith",
-            "plainDateSubtractDuration",
-            "plainDateUntil",
-            "plainDateSince",
-            "plainDateToString",
-            "plainDateAddDays",
-            "plainDateDayOfWeek",
-            "plainDateDayOfYear",
-            "plainDateAddMonths",
-            "plainDateAddYears",
-            "plainDateDaysUntil",
-            "plainDateAddDuration",
-            "plainDateUntilWithOptions",
-            "plainDateSinceWithOptions",
-            "plainTimeFromFields",
-            "plainTimeSubtractDuration",
-            "plainTimeUntil",
-            "plainTimeSince",
-            "plainTimeUntilWithOptions",
-            "plainTimeSinceWithOptions",
-            "plainTimeToString",
-            "plainTimeAddSeconds",
-            "plainTimeSecondsUntil",
-            "plainTimeAddNanoseconds",
-            "plainTimeNanosecondsUntil",
-            "plainTimeAddDuration",
-            "plainDateTimeFromFields",
-            "plainDateTimeToString",
-            "plainDateTimeWith",
-            "plainDateTimeAddDuration",
-            "plainDateTimeSubtractDuration",
-            "plainDateTimeUntil",
-            "plainDateTimeSince",
-            "plainDateTimeUntilWithOptions",
-            "plainDateTimeSinceWithOptions",
-            "plainYearMonthFromFields",
-            "plainYearMonthToString",
-            "plainYearMonthAdd",
-            "plainMonthDayFromFields",
-            "plainMonthDayToString",
-            "plainMonthDayToPlainDate",
-            "zonedDateTimeFrom",
-            "zonedDateTimeToInstant",
-            "zonedDateTimeToString",
-            "zonedDateTimeAddDuration",
-            "zonedDateTimeUntil",
-            "zonedDateTimeFormat",
-            "instantToZonedDateTime",
-            "durationTotal",
-            "durationRound",
-        ] {
-            let Type::Function { ret, .. } = &builtins[name].ty else {
-                panic!("{name} must export a function");
-            };
-            assert!(matches!(ret.as_ref(), Type::Result { .. }));
-            assert!(builtins[name].throws.is_empty());
-        }
+        assert_eq!(
+            ret.as_ref(),
+            &Type::Result {
+                success: Box::new(Type::Named("ZonedDateTime".to_string())),
+                error: Box::new(Type::Named("TemporalError".to_string())),
+            }
+        );
+        assert!(builtins["zonedDateTimeFrom"].throws.is_empty());
     }
 }

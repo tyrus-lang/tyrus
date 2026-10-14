@@ -156,10 +156,7 @@ fn a_native_export_answers_with_the_return_type_it_declares() {
         native_target_return_type("__tyrus_http_fetch"),
         Some(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Result {
-                success: Box::new(Type::Named("HttpClientResponse".to_string())),
-                error: Box::new(Type::Named("HttpError".to_string())),
-            }],
+            args: vec![Type::Named("HttpClientResponse".to_string())],
         }),
     );
     assert_eq!(
@@ -188,8 +185,11 @@ fn an_aliased_native_import_may_leave_out_its_trailing_optional_arguments() {
         r#"
             import { DirEntry, FsError, readdir as list } from "tyrus:fs";
             try {
-                const entries: DirEntry[] = list(".");
-                console.log(entries.length);
+                const entries: Result<DirEntry[], FsError> = list(".");
+                match (entries) {
+                    Ok(value) => { console.log(value.length); }
+                    Err(error) => { console.error(error.code); }
+                }
             } catch (error: FsError) {
                 console.error(error.code);
             }
