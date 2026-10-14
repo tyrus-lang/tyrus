@@ -470,20 +470,11 @@ pub struct TyrusWebSocketMessage {
     pub bytes: TyrusArray,
 }
 
-#[repr(C)]
-struct OptionalMessagePayload {
-    message: *mut TyrusWebSocketMessage,
-}
-
-unsafe extern "C" fn drop_optional_message_payload(value: *mut c_void) {
+unsafe extern "C" fn drop_websocket_message_payload(value: *mut c_void) {
     if value.is_null() {
         return;
     }
-    let optional = unsafe { Box::from_raw(value.cast::<OptionalMessagePayload>()) };
-    if optional.message.is_null() {
-        return;
-    }
-    let message = unsafe { Box::from_raw(optional.message) };
+    let message = unsafe { Box::from_raw(value.cast::<TyrusWebSocketMessage>()) };
     unsafe { message.text.release() };
     if !message.bytes.data.is_null() {
         unsafe { libc::free(message.bytes.data.cast()) };
@@ -500,7 +491,7 @@ fn empty_array() -> TyrusArray {
 
 fn allocate_message_payload(
     message: Option<Incoming>,
-) -> Result<*mut OptionalMessagePayload, WebSocketError> {
+) -> Result<*mut TyrusWebSocketMessage, WebSocketError> {
     let message = match message {
         Some(Incoming::Text(text)) => {
             let text = if text.is_empty() {
@@ -541,7 +532,7 @@ fn allocate_message_payload(
         }
         _ => std::ptr::null_mut(),
     };
-    Ok(Box::into_raw(Box::new(OptionalMessagePayload { message })))
+    Ok(message)
 }
 
 unsafe extern "C" fn drop_receive_result(value: *mut c_void) {
@@ -549,10 +540,10 @@ unsafe extern "C" fn drop_receive_result(value: *mut c_void) {
         return;
     }
     let mut result =
-        unsafe { Box::from_raw(value.cast::<HttpResultFfi<*mut OptionalMessagePayload>>()) };
+        unsafe { Box::from_raw(value.cast::<HttpResultFfi<*mut TyrusWebSocketMessage>>()) };
     if result.tag == HTTP_RESULT_TAG_OK {
         let payload = unsafe { std::mem::ManuallyDrop::take(&mut result.payload.ok) };
-        unsafe { drop_optional_message_payload(payload.cast()) };
+        unsafe { drop_websocket_message_payload(payload.cast()) };
     } else {
         let error = unsafe { std::mem::ManuallyDrop::take(&mut result.payload.err) };
         unsafe {
@@ -579,7 +570,7 @@ where
             fulfill_http_result(
                 promise,
                 outcome,
-                |payload| drop_optional_message_payload(payload.cast()),
+                |payload| drop_websocket_message_payload(payload.cast()),
                 drop_receive_result,
                 (
                     "ERR_HTTP_WS_ALLOCATION",
@@ -601,8 +592,8 @@ fn closed_receive_result_promise() -> *mut TyrusPromise {
                 WebSocketError::CLOSED.code,
                 WebSocketError::CLOSED.message,
             )),
-            |payload: *mut OptionalMessagePayload| {
-                drop_optional_message_payload(payload.cast());
+            |payload: *mut TyrusWebSocketMessage| {
+                drop_websocket_message_payload(payload.cast());
             },
             drop_receive_result,
             (
@@ -712,8 +703,7 @@ unsafe extern "C" fn drop_duplex_stream_payload(value: *mut c_void) {
     if value.is_null() {
         return;
     }
-    let stream = unsafe { *Box::from_raw(value.cast::<*const crate::stream::TyrusDuplexStream>()) };
-    unsafe { crate::stream::tyrus_duplex_stream_free(stream) };
+    unsafe { crate::stream::tyrus_duplex_stream_free(value.cast()) };
 }
 
 unsafe extern "C" fn drop_websocket_stream_result(value: *mut c_void) {
@@ -815,7 +805,7 @@ pub unsafe extern "C" fn tyrus_websocket_stream_duplex(
             crate::stream::tyrus_readable_stream_free(readable);
             crate::stream::tyrus_writable_stream_free(writable);
         }
-        Ok(Box::into_raw(Box::new(duplex)).cast::<c_void>())
+        Ok(duplex.cast_mut().cast::<c_void>())
     })()
     .map_err(|error: WebSocketError| http_error(error.code, error.message));
     unsafe {
@@ -1475,7 +1465,7 @@ mod tests {
             crate::TYRUS_PROMISE_FULFILLED
         );
         let result = unsafe {
-            crate::tyrus_promise_await(promise).cast::<HttpResultFfi<*mut OptionalMessagePayload>>()
+            crate::tyrus_promise_await(promise).cast::<HttpResultFfi<*mut TyrusWebSocketMessage>>()
         };
         assert_eq!(
             unsafe { (*result).tag },

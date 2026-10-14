@@ -80,12 +80,12 @@ fn a_websocket_route_and_client_exchange_text_and_binary_messages() {
 async function echoMessages(socket: WebSocket): Promise<void> throws HttpError {
     let open: boolean = true;
     while (open) {
-        const message: WebSocketMessage? = await socket.receive();
+        const message: WebSocketMessage? = await socket.receive() onfail { throw message; };
         if (message) {
             if (message.binary) {
-                await socket.sendBytes(message.bytes);
+                const sent = await socket.sendBytes(message.bytes) onfail { throw sent; };
             } else {
-                await socket.sendText(`echo ${message.text}`);
+                const sent = await socket.sendText(`echo ${message.text}`) onfail { throw sent; };
             }
         } else {
             open = false;
@@ -110,19 +110,19 @@ async function main(): Promise<void> {
             return;
         };
         const port: i32 = server.port();
-        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${port}/echo`, ["chat"]);
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${port}/echo`, ["chat"]) onfail { throw socket; };
         console.log("protocol", socket.protocol());
-        await socket.sendText("hello");
-        const reply: WebSocketMessage? = await socket.receive();
+        const sentText = await socket.sendText("hello") onfail { throw sentText; };
+        const reply: WebSocketMessage? = await socket.receive() onfail { throw reply; };
         if (reply) {
             console.log("text", reply.text, reply.binary);
         }
-        await socket.sendBytes([1, 2, 3]);
-        const bytes: WebSocketMessage? = await socket.receive();
+        const sentBytes = await socket.sendBytes([1, 2, 3]) onfail { throw sentBytes; };
+        const bytes: WebSocketMessage? = await socket.receive() onfail { throw bytes; };
         if (bytes) {
             console.log("bytes", bytes.bytes.length, bytes.binary);
         }
-        await socket.close();
+        const closed = await socket.close() onfail { throw closed; };
         await server.close();
         console.log("done");
     } catch (error: HttpError) {
@@ -145,7 +145,7 @@ fn a_websocket_binary_duplex_preserves_whole_messages_end_to_end() {
 import { DuplexStream, StreamError } from "tyrus:stream";
 
 async function echo(socket: WebSocket): Promise<void> throws HttpError | StreamError {
-    const duplex: DuplexStream<u8[], u8[]> = await socket.stream();
+    const duplex: DuplexStream<u8[], u8[]> = await socket.stream() onfail { throw duplex; };
     const message: u8[]? = await duplex.readable.read();
     if (message) {
         await duplex.writable.write(message);
@@ -161,8 +161,8 @@ async function main(): Promise<void> {
             printError(`${server.code}: ${server.message}`);
             return;
         };
-        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/echo`);
-        const duplex: DuplexStream<u8[], u8[]> = await socket.stream();
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/echo`) onfail { throw socket; };
+        const duplex: DuplexStream<u8[], u8[]> = await socket.stream() onfail { throw duplex; };
         await duplex.writable.write([4, 5, 6]);
         const reply: u8[]? = await duplex.readable.read();
         if (reply) {
@@ -190,8 +190,8 @@ fn an_inline_websocket_handler_that_closes_ends_the_client_receive() {
 async function main(): Promise<void> {
     const app: HttpRouter = createRouter();
     app.ws("/bye", {
-        handler: async (socket: WebSocket): Promise<void> => {
-            await socket.close();
+        handler: async (socket: WebSocket): Promise<void> throws HttpError => {
+            const closed = await socket.close() onfail { throw closed; };
         },
     });
     try {
@@ -199,8 +199,8 @@ async function main(): Promise<void> {
             printError(`${server.code}: ${server.message}`);
             return;
         };
-        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`);
-        const message: WebSocketMessage? = await socket.receive();
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`) onfail { throw socket; };
+        const message: WebSocketMessage? = await socket.receive() onfail { throw message; };
         console.log("closed", message ? false : true);
         console.log("close-code", socket.closeCode() ?? -1);
         await server.close();
@@ -220,7 +220,7 @@ fn a_generated_server_shutdown_closes_a_pending_websocket_handler() {
         r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
 
 async function waitForClose(socket: WebSocket): Promise<void> throws HttpError {
-    const message: WebSocketMessage? = await socket.receive();
+    const message: WebSocketMessage? = await socket.receive() onfail { throw message; };
     console.log("handler", message ? "message" : "closed");
 }
 
@@ -232,9 +232,9 @@ async function main(): Promise<void> {
             printError(`${server.code}: ${server.message}`);
             return;
         };
-        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/pending`);
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/pending`) onfail { throw socket; };
         await server.close();
-        const message: WebSocketMessage? = await socket.receive();
+        const message: WebSocketMessage? = await socket.receive() onfail { throw message; };
         console.log("client", message ? "message" : "closed", socket.closeCode() ?? -1);
     } catch (error: HttpError) {
         console.error("unexpected", error.code);
@@ -253,8 +253,8 @@ fn a_websocket_connection_refused_rejects_with_a_stable_code() {
 
 async function main(): Promise<void> {
     try {
-        const socket: WebSocket = await connectWebSocket("http://127.0.0.1:1/");
-        await socket.close();
+        const socket: WebSocket = await connectWebSocket("http://127.0.0.1:1/") onfail { throw socket; };
+        const closed = await socket.close() onfail { throw closed; };
     } catch (error: HttpError) {
         console.log(error.code);
     }
@@ -273,14 +273,14 @@ fn a_websocket_close_takes_an_application_code_and_refuses_a_reserved_one() {
 async function main(): Promise<void> {
     const app: HttpRouter = createRouter();
     app.ws("/bye", {
-        handler: async (socket: WebSocket): Promise<void> => {
+        handler: async (socket: WebSocket): Promise<void> throws HttpError => {
             try {
-                await socket.close(1001, "reserved");
+                const closed = await socket.close(1001, "reserved") onfail { throw closed; };
             } catch (error: HttpError) {
                 console.log("server", error.code);
             }
             try {
-                await socket.close(4000, "done");
+                const closed = await socket.close(4000, "done") onfail { throw closed; };
             } catch (error: HttpError) {
                 console.log("unexpected", error.code);
             }
@@ -291,11 +291,11 @@ async function main(): Promise<void> {
             printError(`${server.code}: ${server.message}`);
             return;
         };
-        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`);
-        const message: WebSocketMessage? = await socket.receive();
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`) onfail { throw socket; };
+        const message: WebSocketMessage? = await socket.receive() onfail { throw message; };
         console.log("closed", message ? false : true);
         console.log("close-code", socket.closeCode() ?? -1);
-        await socket.close();
+        const closed = await socket.close() onfail { throw closed; };
         await server.close();
     } catch (error: HttpError) {
         console.error("client", error.code);
@@ -326,8 +326,8 @@ async function main(): Promise<void> {
     const app: HttpRouter = createRouter();
     app.ws("/private", {
         preHandler: [requireAuthorization],
-        handler: async (socket: WebSocket): Promise<void> => {
-            await socket.close();
+        handler: async (socket: WebSocket): Promise<void> throws HttpError => {
+            const closed = await socket.close() onfail { throw closed; };
         },
     });
     try {
@@ -336,9 +336,9 @@ async function main(): Promise<void> {
             return;
         };
         try {
-            const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/private`);
+            const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/private`) onfail { throw socket; };
             console.log("connected");
-            await socket.close();
+            const closed = await socket.close() onfail { throw closed; };
         } catch (error: HttpError) {
             console.log(error.code);
         }

@@ -739,22 +739,28 @@ impl Codegen<'_> {
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "WebSocket")
                 {
+                    let http_result_of = |success: Type| Type::Result {
+                        success: Box::new(success),
+                        error: Box::new(Type::Named("HttpError".to_string())),
+                    };
                     let promise_of = |payload: Type| Type::Apply {
                         name: "Promise".to_string(),
                         args: vec![payload],
                     };
                     return match method.as_str() {
-                        "stream" => Some(promise_of(Type::Apply {
+                        "stream" => Some(promise_of(http_result_of(Type::Apply {
                             name: "DuplexStream".to_string(),
                             args: vec![
                                 Type::Array(Box::new(Type::U8)),
                                 Type::Array(Box::new(Type::U8)),
                             ],
-                        })),
-                        "receive" => Some(promise_of(Type::Optional(Box::new(Type::Named(
-                            "WebSocketMessage".to_string(),
+                        }))),
+                        "receive" => Some(promise_of(http_result_of(Type::Optional(Box::new(
+                            Type::Named("WebSocketMessage".to_string()),
                         ))))),
-                        "sendText" | "sendBytes" | "close" => Some(promise_of(Type::Void)),
+                        "sendText" | "sendBytes" | "close" => {
+                            Some(promise_of(http_result_of(Type::Void)))
+                        }
                         "protocol" => Some(Type::Str),
                         "closeCode" => Some(Type::Optional(Box::new(Type::I32))),
                         _ => None,
