@@ -957,6 +957,7 @@ mod tests {
 
     unsafe fn assert_error_result(promise: *mut TyrusPromise, expected_code: &str) {
         unsafe {
+            assert_eq!(crate::promise::wait_until_settled(promise), 1);
             assert_eq!(
                 crate::tyrus_promise_state(promise),
                 crate::TYRUS_PROMISE_FULFILLED
@@ -1189,7 +1190,7 @@ mod tests {
 
     #[test]
     fn connection_and_listener_failures_are_fulfilled_as_net_error_results() {
-        let invalid_address = TyrusString::literal("");
+        let invalid_address = TyrusString::literal("not a socket address");
         let connect = unsafe { tyrus_net_tcp_connect(invalid_address.borrow(), std::ptr::null()) };
         let listen = unsafe { tyrus_net_tcp_listen(invalid_address.borrow(), std::ptr::null()) };
         unsafe { assert_error_result(connect, "ERR_NET_CONNECT") };

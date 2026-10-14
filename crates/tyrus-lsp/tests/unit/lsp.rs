@@ -2084,12 +2084,30 @@ fn exposes_native_module_signatures() {
     assert!(native_import_type("tyrus:http", "serve").is_none());
     assert!(native_import_detail("tyrus:http", "serve").is_none());
     assert_eq!(
+        native_import_detail("tyrus:http", "connectWebSocket"),
+        Some("(url: string, protocols?: string[]) => Promise<Result<WebSocket, HttpError>>")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:http", "fetch"),
+        Some(
+            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse>; streaming: fetch.stream(url, options?) => Promise<HttpClientStreamResponse>; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace"
+        )
+    );
+    assert_eq!(
         native_import_type("tyrus:net", "ping").unwrap().to_string(),
         "(string, u64?) => Promise<Result<u64, NetError>>"
     );
     assert_eq!(
         native_import_detail("tyrus:net", "UdpSocket"),
         Some("type UdpSocket")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:net", "tcpConnect"),
+        Some("(address: string, timeoutMs?: u64) => Promise<Result<TcpStream, NetError>>")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:net", "udpBind"),
+        Some("(address: string) => Promise<Result<UdpSocket, NetError>>")
     );
     assert_eq!(
         native_import_detail("tyrus:net", "ping"),
@@ -2114,6 +2132,10 @@ fn exposes_native_module_signatures() {
     assert_eq!(
         native_import_detail("tyrus:temporal", "plainDateFrom"),
         Some("(value: string) => Result<PlainDate, TemporalError>")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "instantFrom"),
+        Some("(value: string) => Result<Instant, TemporalError>")
     );
     assert_eq!(
         native_import_type("tyrus:temporal", "plainDateAddDays")
@@ -2147,6 +2169,11 @@ fn exposes_native_module_signatures() {
         native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds"),
         Some("(time: PlainTime, nanoseconds: i64) => Result<PlainTime, TemporalError>")
     );
+    let base64_decode =
+        crate::native::native_namespace_member_documentation("tyrus:encoding", "base64", "decode")
+            .unwrap();
+    assert!(base64_decode.contains("returns `Err(EncodingError)`"));
+    assert!(!base64_decode.contains("throws"));
     assert!(
         native_enum_member_names("tyrus:temporal", "TimeZone")
             .unwrap()

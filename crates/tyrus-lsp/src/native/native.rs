@@ -652,7 +652,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             "interface WebSocketMessage { readonly binary: boolean, readonly text: string, readonly bytes: u8[] }",
         ),
         ("tyrus:http", "connectWebSocket") => {
-            Some("(url: string, protocols?: string[]) => Promise<WebSocket> throws HttpError")
+            Some("(url: string, protocols?: string[]) => Promise<Result<WebSocket, HttpError>>")
         }
         ("tyrus:http", "ServerOptions") => Some("interface ServerOptions"),
         ("tyrus:http", "RateLimit") => Some("interface RateLimit"),
@@ -662,7 +662,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "StreamBody") => Some("type StreamBody"),
         ("tyrus:http", "MultipartBody") => Some("type MultipartBody"),
         ("tyrus:http", "fetch") => Some(
-            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError; streaming: fetch.stream(url, options?) => Promise<HttpClientStreamResponse> throws HttpError; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace",
+            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse>; streaming: fetch.stream(url, options?) => Promise<HttpClientStreamResponse>; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace",
         ),
         ("tyrus:http", "HttpClientResponse") => Some("type HttpClientResponse"),
         ("tyrus:http", "HttpClientStreamResponse") => Some("type HttpClientStreamResponse"),
@@ -699,29 +699,31 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:process", "ProcessError") => {
             Some("interface ProcessError { readonly code: string, readonly message: string }")
         }
-        ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
+        ("tyrus:net", "udpBind") => {
+            Some("(address: string) => Promise<Result<UdpSocket, NetError>>")
+        }
         ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
         ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
         ("tyrus:net", "ping") => {
             Some("(address: string, timeoutMs?: u64) => Promise<Result<u64, NetError>>")
         }
         ("tyrus:net", "traceroute") => {
-            Some("(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError")
+            Some("(address: string, timeoutMs?: u64) => Promise<Result<string[], NetError>>")
         }
         ("tyrus:net", "supportsIcmp") => Some("() => boolean"),
         ("tyrus:net", "tcpListen") => {
-            Some("(address: string, timeoutMs?: u64) => Promise<TcpListener> throws NetError")
+            Some("(address: string, timeoutMs?: u64) => Promise<Result<TcpListener, NetError>>")
         }
         ("tyrus:net", "TcpListener") => Some("type TcpListener"),
         ("tyrus:net", "tcpConnect") => {
-            Some("(address: string, timeoutMs?: u64) => Promise<TcpStream> throws NetError")
+            Some("(address: string, timeoutMs?: u64) => Promise<Result<TcpStream, NetError>>")
         }
         ("tyrus:net", "TcpStream") => Some("type TcpStream"),
         ("tyrus:net", "resolve") => {
-            Some("(host: string, timeoutMs?: u64) => Promise<string[]> throws NetError")
+            Some("(host: string, timeoutMs?: u64) => Promise<Result<string[], NetError>>")
         }
         ("tyrus:net", "reverseLookup") => {
-            Some("(address: string, timeoutMs?: u64) => Promise<string> throws NetError")
+            Some("(address: string, timeoutMs?: u64) => Promise<Result<string, NetError>>")
         }
         ("tyrus:net", "parseIpAddress") => Some("(value: string) => IpAddress?"),
         ("tyrus:net", "parseSocketAddress") => Some("(value: string) => SocketAddress?"),
@@ -881,67 +883,67 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:temporal", "PlainDateTime") => Some("{ date: PlainDate, time: PlainTime }"),
         ("tyrus:temporal", "PlainYearMonth") => Some("{ year: i32, month: u32 }"),
         ("tyrus:temporal", "PlainMonthDay") => Some("{ month: u32, day: u32 }"),
-        ("tyrus:temporal", "timeZone") => Some("(name: string) => TimeZone throws TemporalError"),
+        ("tyrus:temporal", "timeZone") => Some("(name: string) => Result<TimeZone, TemporalError>"),
         ("tyrus:temporal", "instantNow") => Some("() => Instant"),
         ("tyrus:temporal", "zonedDateTimeFrom") => {
-            Some("(value: string) => ZonedDateTime throws TemporalError")
+            Some("(value: string) => Result<ZonedDateTime, TemporalError>")
         }
         ("tyrus:temporal", "zonedDateTimeToInstant") => {
-            Some("(value: ZonedDateTime) => Instant throws TemporalError")
+            Some("(value: ZonedDateTime) => Result<Instant, TemporalError>")
         }
         ("tyrus:temporal", "zonedDateTimeToString") => {
-            Some("(value: ZonedDateTime) => string throws TemporalError")
+            Some("(value: ZonedDateTime) => Result<string, TemporalError>")
         }
         ("tyrus:temporal", "instantToZonedDateTime") => {
-            Some("(instant: Instant, timeZone: TimeZone) => ZonedDateTime throws TemporalError")
+            Some("(instant: Instant, timeZone: TimeZone) => Result<ZonedDateTime, TemporalError>")
         }
         ("tyrus:temporal", "zonedDateTimeEquals") => {
             Some("(left: ZonedDateTime, right: ZonedDateTime) => boolean")
         }
-        ("tyrus:temporal", "zonedDateTimeAddDuration") => {
-            Some("(value: ZonedDateTime, duration: Duration) => ZonedDateTime throws TemporalError")
-        }
+        ("tyrus:temporal", "zonedDateTimeAddDuration") => Some(
+            "(value: ZonedDateTime, duration: Duration) => Result<ZonedDateTime, TemporalError>",
+        ),
         ("tyrus:temporal", "zonedDateTimeUntil") => {
-            Some("(start: ZonedDateTime, end: ZonedDateTime) => Duration throws TemporalError")
+            Some("(start: ZonedDateTime, end: ZonedDateTime) => Result<Duration, TemporalError>")
         }
         ("tyrus:temporal", "zonedDateTimeFormat") => {
-            Some("(value: ZonedDateTime, pattern: string) => string throws TemporalError")
+            Some("(value: ZonedDateTime, pattern: string) => Result<string, TemporalError>")
         }
         ("tyrus:temporal", "instantFrom") => {
-            Some("(value: string) => Instant throws TemporalError")
+            Some("(value: string) => Result<Instant, TemporalError>")
         }
         ("tyrus:temporal", "instantFromEpochMilliseconds") => {
-            Some("(milliseconds: i64) => Instant throws TemporalError")
+            Some("(milliseconds: i64) => Result<Instant, TemporalError>")
         }
         ("tyrus:temporal", "instantToEpochMilliseconds") => {
-            Some("(instant: Instant) => i64 throws TemporalError")
+            Some("(instant: Instant) => Result<i64, TemporalError>")
         }
         ("tyrus:temporal", "instantToString") => {
-            Some("(instant: Instant) => string throws TemporalError")
+            Some("(instant: Instant) => Result<string, TemporalError>")
         }
         ("tyrus:temporal", "instantAddDuration" | "instantSubtractDuration") => {
-            Some("(instant: Instant, duration: Duration) => Instant throws TemporalError")
+            Some("(instant: Instant, duration: Duration) => Result<Instant, TemporalError>")
         }
         ("tyrus:temporal", "plainDateFrom") => {
             Some("(value: string) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainDateFromFields") => {
-            Some("(fields: PlainDate) => PlainDate throws TemporalError")
+            Some("(fields: PlainDate) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainDateWith") => {
-            Some("(date: PlainDate, fields: PlainDate) => PlainDate throws TemporalError")
+            Some("(date: PlainDate, fields: PlainDate) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainDateSubtractDuration") => {
-            Some("(date: PlainDate, duration: Duration) => PlainDate throws TemporalError")
+            Some("(date: PlainDate, duration: Duration) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainDateUntil" | "plainDateSince") => {
-            Some("(start: PlainDate, end: PlainDate) => Duration throws TemporalError")
+            Some("(start: PlainDate, end: PlainDate) => Result<Duration, TemporalError>")
         }
         ("tyrus:temporal", "plainDateUntilWithOptions" | "plainDateSinceWithOptions") => Some(
-            "(start: PlainDate, end: PlainDate, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError",
+            "(start: PlainDate, end: PlainDate, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Result<Duration, TemporalError>",
         ),
         ("tyrus:temporal", "plainDateToString") => {
-            Some("(date: PlainDate) => string throws TemporalError")
+            Some("(date: PlainDate) => Result<string, TemporalError>")
         }
         ("tyrus:temporal", "plainDateEquals") => {
             Some("(left: PlainDate, right: PlainDate) => boolean")
@@ -953,13 +955,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(date: PlainDate) => Result<u32, TemporalError>")
         }
         ("tyrus:temporal", "plainDateDayOfYear") => {
-            Some("(date: PlainDate) => u32 throws TemporalError")
+            Some("(date: PlainDate) => Result<u32, TemporalError>")
         }
         ("tyrus:temporal", "plainDateAddMonths") => {
-            Some("(date: PlainDate, months: i64) => PlainDate throws TemporalError")
+            Some("(date: PlainDate, months: i64) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainDateAddYears") => {
-            Some("(date: PlainDate, years: i64) => PlainDate throws TemporalError")
+            Some("(date: PlainDate, years: i64) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainDateDaysUntil") => {
             Some("(start: PlainDate, end: PlainDate) => Result<i64, TemporalError>")
@@ -968,25 +970,25 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(value: string) => Result<PlainTime, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeFromFields") => {
-            Some("(fields: PlainTime) => PlainTime throws TemporalError")
+            Some("(fields: PlainTime) => Result<PlainTime, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeSubtractDuration") => {
-            Some("(time: PlainTime, duration: Duration) => PlainTime throws TemporalError")
+            Some("(time: PlainTime, duration: Duration) => Result<PlainTime, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeUntil" | "plainTimeSince") => {
-            Some("(start: PlainTime, end: PlainTime) => Duration throws TemporalError")
+            Some("(start: PlainTime, end: PlainTime) => Result<Duration, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeUntilWithOptions" | "plainTimeSinceWithOptions") => Some(
-            "(start: PlainTime, end: PlainTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError",
+            "(start: PlainTime, end: PlainTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Result<Duration, TemporalError>",
         ),
         ("tyrus:temporal", "plainTimeToString") => {
-            Some("(time: PlainTime) => string throws TemporalError")
+            Some("(time: PlainTime) => Result<string, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeEquals") => {
             Some("(left: PlainTime, right: PlainTime) => boolean")
         }
         ("tyrus:temporal", "plainTimeAddSeconds") => {
-            Some("(time: PlainTime, seconds: i64) => PlainTime throws TemporalError")
+            Some("(time: PlainTime, seconds: i64) => Result<PlainTime, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeSecondsUntil") => {
             Some("(start: PlainTime, end: PlainTime) => Result<i64, TemporalError>")
@@ -995,70 +997,70 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(time: PlainTime, nanoseconds: i64) => Result<PlainTime, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeNanosecondsUntil") => {
-            Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")
+            Some("(start: PlainTime, end: PlainTime) => Result<i64, TemporalError>")
         }
         ("tyrus:temporal", "durationFromFields") => Some("(fields: Duration) => Duration"),
         ("tyrus:temporal", "durationTotal") => {
-            Some("(duration: Duration, unit: string) => i64 throws TemporalError")
+            Some("(duration: Duration, unit: string) => Result<i64, TemporalError>")
         }
         ("tyrus:temporal", "durationRound") => Some(
-            "(duration: Duration, unit: string, increment: i64, mode: string, relativeTo: PlainDate) => Duration throws TemporalError",
+            "(duration: Duration, unit: string, increment: i64, mode: string, relativeTo: PlainDate) => Result<Duration, TemporalError>",
         ),
         ("tyrus:temporal", "plainDateAddDuration") => {
-            Some("(date: PlainDate, duration: Duration) => PlainDate throws TemporalError")
+            Some("(date: PlainDate, duration: Duration) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:temporal", "plainTimeAddDuration") => {
-            Some("(time: PlainTime, duration: Duration) => PlainTime throws TemporalError")
+            Some("(time: PlainTime, duration: Duration) => Result<PlainTime, TemporalError>")
         }
         ("tyrus:temporal", "plainDateTimeFrom") => {
-            Some("(value: string) => PlainDateTime throws TemporalError")
+            Some("(value: string) => Result<PlainDateTime, TemporalError>")
         }
         ("tyrus:temporal", "plainDateTimeFromFields") => {
-            Some("(fields: PlainDateTime) => PlainDateTime throws TemporalError")
+            Some("(fields: PlainDateTime) => Result<PlainDateTime, TemporalError>")
         }
         ("tyrus:temporal", "plainDateTimeToString") => {
-            Some("(value: PlainDateTime) => string throws TemporalError")
+            Some("(value: PlainDateTime) => Result<string, TemporalError>")
         }
         ("tyrus:temporal", "plainDateTimeEquals") => {
             Some("(left: PlainDateTime, right: PlainDateTime) => boolean")
         }
         ("tyrus:temporal", "plainDateTimeWith") => Some(
-            "(value: PlainDateTime, replacement: PlainDateTime) => PlainDateTime throws TemporalError",
+            "(value: PlainDateTime, replacement: PlainDateTime) => Result<PlainDateTime, TemporalError>",
         ),
-        ("tyrus:temporal", "plainDateTimeAddDuration" | "plainDateTimeSubtractDuration") => {
-            Some("(value: PlainDateTime, duration: Duration) => PlainDateTime throws TemporalError")
-        }
+        ("tyrus:temporal", "plainDateTimeAddDuration" | "plainDateTimeSubtractDuration") => Some(
+            "(value: PlainDateTime, duration: Duration) => Result<PlainDateTime, TemporalError>",
+        ),
         ("tyrus:temporal", "plainDateTimeUntil" | "plainDateTimeSince") => {
-            Some("(start: PlainDateTime, end: PlainDateTime) => Duration throws TemporalError")
+            Some("(start: PlainDateTime, end: PlainDateTime) => Result<Duration, TemporalError>")
         }
         ("tyrus:temporal", "plainDateTimeUntilWithOptions" | "plainDateTimeSinceWithOptions") => {
             Some(
-                "(start: PlainDateTime, end: PlainDateTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError",
+                "(start: PlainDateTime, end: PlainDateTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Result<Duration, TemporalError>",
             )
         }
         ("tyrus:temporal", "plainYearMonthFrom") => {
-            Some("(value: string) => PlainYearMonth throws TemporalError")
+            Some("(value: string) => Result<PlainYearMonth, TemporalError>")
         }
         ("tyrus:temporal", "plainYearMonthFromFields") => {
-            Some("(fields: PlainYearMonth) => PlainYearMonth throws TemporalError")
+            Some("(fields: PlainYearMonth) => Result<PlainYearMonth, TemporalError>")
         }
         ("tyrus:temporal", "plainYearMonthToString") => {
-            Some("(value: PlainYearMonth) => string throws TemporalError")
+            Some("(value: PlainYearMonth) => Result<string, TemporalError>")
         }
         ("tyrus:temporal", "plainYearMonthAdd") => {
-            Some("(value: PlainYearMonth, months: i64) => PlainYearMonth throws TemporalError")
+            Some("(value: PlainYearMonth, months: i64) => Result<PlainYearMonth, TemporalError>")
         }
         ("tyrus:temporal", "plainMonthDayFrom") => {
-            Some("(value: string) => PlainMonthDay throws TemporalError")
+            Some("(value: string) => Result<PlainMonthDay, TemporalError>")
         }
         ("tyrus:temporal", "plainMonthDayFromFields") => {
-            Some("(fields: PlainMonthDay) => PlainMonthDay throws TemporalError")
+            Some("(fields: PlainMonthDay) => Result<PlainMonthDay, TemporalError>")
         }
         ("tyrus:temporal", "plainMonthDayToString") => {
-            Some("(value: PlainMonthDay) => string throws TemporalError")
+            Some("(value: PlainMonthDay) => Result<string, TemporalError>")
         }
         ("tyrus:temporal", "plainMonthDayToPlainDate") => {
-            Some("(value: PlainMonthDay, year: i32) => PlainDate throws TemporalError")
+            Some("(value: PlainMonthDay, year: i32) => Result<PlainDate, TemporalError>")
         }
         ("tyrus:crypto", "timingSafeEqual") => Some(
             "(a: string | u8[], b: string | u8[]) => boolean, constant-time for equal lengths; length is not concealed",
@@ -2056,7 +2058,7 @@ pub(super) fn native_namespace_member_documentation(
             Some("Encodes the string as its UTF-8 byte sequence.")
         }
         ("tyrus:encoding", "utf8", "decode") => Some(
-            "Decodes valid UTF-8 bytes. Invalid byte sequences throw `EncodingError`; use `decodeLossy` to replace invalid sequences.",
+            "Decodes valid UTF-8 bytes. Invalid byte sequences return `Err(EncodingError)`; use `decodeLossy` to replace invalid sequences.",
         ),
         ("tyrus:encoding", "utf8", "decodeLossy") => Some(
             "Decodes UTF-8 bytes and replaces every invalid sequence with the Unicode replacement character.",
@@ -2066,7 +2068,7 @@ pub(super) fn native_namespace_member_documentation(
             Some("Encodes the string as UTF-16 bytes in the explicitly selected byte order.")
         }
         ("tyrus:encoding", "utf16", "decode" | "decodeLE" | "decodeBE") => Some(
-            "Decodes valid UTF-16 input. Invalid surrogate sequences or odd byte lengths throw `EncodingError`; use the matching lossy method to replace invalid sequences.",
+            "Decodes valid UTF-16 input. Invalid surrogate sequences or odd byte lengths return `Err(EncodingError)`; use the matching lossy method to replace invalid sequences.",
         ),
         ("tyrus:encoding", "utf16", "decodeLossy" | "decodeLELossy" | "decodeBELossy") => Some(
             "Decodes UTF-16 input and replaces invalid surrogate sequences with the Unicode replacement character.",
@@ -2075,22 +2077,22 @@ pub(super) fn native_namespace_member_documentation(
             Some("Encodes the bytes as a lowercase hexadecimal string with no `0x` prefix.")
         }
         ("tyrus:encoding", "hex", "decode") => Some(
-            "Decodes a pair of ASCII hexadecimal digits to one byte. Odd lengths, whitespace, prefixes, and invalid characters throw `EncodingError`.",
+            "Decodes a pair of ASCII hexadecimal digits to one byte. Odd lengths, whitespace, prefixes, and invalid characters return `Err(EncodingError)`.",
         ),
         ("tyrus:encoding", "base64", "encode" | "decode") => Some(
-            "Encodes to the standard base64 alphabet (`+/`) with mandatory `=` padding, or decodes it back. Padding must be canonical, folded case is rejected, and any stray character throws `EncodingError` with `ERR_ENCODING_INVALID_BASE64`.",
+            "Encodes to the standard base64 alphabet (`+/`) with mandatory `=` padding, or decodes it back. Padding must be canonical, folded case is rejected, and any stray character returns `Err(EncodingError)` with `ERR_ENCODING_INVALID_BASE64`.",
         ),
         ("tyrus:encoding", "base64Url", "encode" | "decode") => Some(
-            "Encodes to the URL-safe base64 alphabet (`-_`) without padding, or decodes it back. Padding and standard-alphabet characters are rejected, and malformed input throws `EncodingError` with `ERR_ENCODING_INVALID_BASE64`.",
+            "Encodes to the URL-safe base64 alphabet (`-_`) without padding, or decodes it back. Padding and standard-alphabet characters are rejected, and malformed input returns `Err(EncodingError)` with `ERR_ENCODING_INVALID_BASE64`.",
         ),
         ("tyrus:encoding", "base32", "encode" | "decode") => Some(
-            "Encodes to the canonical uppercase base32 alphabet (`A`-`Z`, `2`-`7`) with mandatory `=` padding, or decodes it back. Lowercase letters, stray padding, and non-zero trailing bits throw `EncodingError` with `ERR_ENCODING_INVALID_BASE32`.",
+            "Encodes to the canonical uppercase base32 alphabet (`A`-`Z`, `2`-`7`) with mandatory `=` padding, or decodes it back. Lowercase letters, stray padding, and non-zero trailing bits return `Err(EncodingError)` with `ERR_ENCODING_INVALID_BASE32`.",
         ),
         ("tyrus:encoding", "radix", "format") => Some(
             "Formats the integer in the given base with lowercase digits. Negative values keep a leading `-`; the signature is `format(value: i64, base: 2 | 8 | 10 | 16)`, so any other base is a type error and `format` never throws.",
         ),
         ("tyrus:encoding", "radix", "parseI64" | "parseU64") => Some(
-            "Parses a canonical integer in the given base (2, 8, 10, or 16). Only lowercase digits are accepted, `parseI64` allows one leading `-` and rejects `+`, and `parseU64` rejects any sign. Syntax errors throw `ERR_ENCODING_INVALID_RADIX` and overflow throws `ERR_ENCODING_INPUT_TOO_LARGE`.",
+            "Parses a canonical integer in the given base (2, 8, 10, or 16). Only lowercase digits are accepted, `parseI64` allows one leading `-` and rejects `+`, and `parseU64` rejects any sign. Syntax errors return `Err(EncodingError)` with `ERR_ENCODING_INVALID_RADIX`; overflow uses `ERR_ENCODING_INPUT_TOO_LARGE`.",
         ),
         ("tyrus:crypto", "digest", "md5") => Some(
             "Legacy compatibility only. MD5 is cryptographically broken and must not be used for signatures, password hashing, integrity, or security decisions.",

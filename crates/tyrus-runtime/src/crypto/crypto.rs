@@ -2761,7 +2761,19 @@ mod tests {
     fn jwt_claim_result_wrappers_return_typed_success_and_structured_errors() {
         let key = TyrusString::literal("0123456789abcdef0123456789abcdef");
         let payload = TyrusString::literal(r#"{"sub":"user-1"}"#);
-        let token = unsafe { tyrus_crypto_jwt_sign(payload, key, ptr::null()) };
+        let key_id = TyrusString::literal("key-1");
+        let key_id_pointer = key_id.borrow();
+        let sign_options = TyrusJwtSignOptions {
+            algorithm: ptr::null(),
+            audience: ptr::null(),
+            expires_in: ptr::null(),
+            issuer: ptr::null(),
+            jwt_id: ptr::null(),
+            key_id: &key_id_pointer,
+            no_timestamp: ptr::null(),
+            subject: ptr::null(),
+        };
+        let token = unsafe { tyrus_crypto_jwt_sign(payload, key, &sign_options) };
         assert!(!token.is_null());
 
         let mut verified = std::mem::MaybeUninit::<CryptoResultFfi<TyrusString>>::uninit();

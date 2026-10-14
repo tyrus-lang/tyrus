@@ -209,15 +209,19 @@ mod sync_result_tests {
         };
         unsafe { assert_error_code(result.assume_init(), "ERR_FS_HARDLINK_FAILED") };
 
+        let atomic_target =
+            std::env::temp_dir().join(format!("tyrus-fs-atomic-target-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&atomic_target).unwrap();
         let mut result = std::mem::MaybeUninit::<FsSyncResult>::uninit();
         unsafe {
             tyrus_fs_atomic_write_result(
-                TyrusString::lend(&missing).unwrap(),
+                TyrusString::lend(&atomic_target.to_string_lossy()).unwrap(),
                 TyrusString::lend("value").unwrap(),
                 result.as_mut_ptr(),
             )
         };
         unsafe { assert_error_code(result.assume_init(), "ERR_FS_WRITE_FAILED") };
+        fs::remove_dir_all(atomic_target).unwrap();
     }
 
     #[test]
@@ -236,14 +240,22 @@ mod sync_result_tests {
         };
         unsafe { assert_error_code(result.assume_init(), "ERR_FS_READ_FAILED") };
 
+        let blocking_file =
+            std::env::temp_dir().join(format!("tyrus-fs-blocking-file-{}", uuid::Uuid::new_v4()));
+        fs::write(&blocking_file, "file").unwrap();
+        let blocked_stream_path = blocking_file
+            .join("child.txt")
+            .to_string_lossy()
+            .into_owned();
         let mut result = std::mem::MaybeUninit::<FsSyncResult>::uninit();
         unsafe {
             tyrus_fs_write_file_stream_result(
-                TyrusString::lend(&missing).unwrap(),
+                TyrusString::lend(&blocked_stream_path).unwrap(),
                 result.as_mut_ptr(),
             )
         };
         unsafe { assert_error_code(result.assume_init(), "ERR_FS_WRITE_FAILED") };
+        fs::remove_file(blocking_file).unwrap();
 
         let mut result = std::mem::MaybeUninit::<FsSyncResult>::uninit();
         unsafe {

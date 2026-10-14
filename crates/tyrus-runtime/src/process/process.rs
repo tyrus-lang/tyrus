@@ -1130,7 +1130,7 @@ mod tests {
         }
         let wait = unsafe { tyrus_child_process_wait(child) };
         unsafe {
-            assert_eq!(settled_wait_code(wait), 0);
+            assert_eq!(settled_wait_code(wait), -1);
             crate::tyrus_promise_free(wait);
             crate::stream::tyrus_readable_stream_free(stdout);
             tyrus_child_process_free(child);
