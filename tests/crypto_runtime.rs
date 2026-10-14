@@ -107,7 +107,7 @@ function check(value: boolean): void {
     console.log("assert:", true);
 }
 
-function exerciseRepeatedCleanup(input: u8[]): void throws Error {
+function exerciseRepeatedCleanup(input: u8[]): void {
     for (let index: i32 = 0; index < 1024; index++) {
         const repeatedDigest: u8[] = cryptoBytes(digest.sha256(input));
         const repeatedMac: u8[] = cryptoBytes(hmac.sha256(input, input));
@@ -118,11 +118,9 @@ function exerciseRepeatedCleanup(input: u8[]): void throws Error {
 function runChecks(): Result<void, CryptoError> {
     const text: string = "cryptographic ✓";
     const encoded: u8[] = utf8.encode(text);
-    try {
-        const decoded: string = utf8.decode(encoded);
-        check(timingSafeEqual(decoded, text));
-    } catch (error: EncodingError) {
-        console.error(error.code);
+    match (utf8.decode(encoded)) {
+        Ok(decoded) => { check(timingSafeEqual(decoded, text)); }
+        Err(error) => { console.error(error.code); }
     }
 
     const sha256: u8[] = cryptoBytes(digest.sha256(text));
@@ -292,10 +290,18 @@ function main(): void {
 #[test]
 fn argon2_options_and_pepper_survive_native_async_execution() {
     let project = CryptoProject::new(
-        r#"import { argon2 } from "tyrus:crypto";
+        r#"import { argon2, CryptoError } from "tyrus:crypto";
 
 
 async function main(): Promise<void> {
+    const result: Result<void, CryptoError> = await exerciseArgon2();
+    match (result) {
+        Ok() => {}
+        Err(error) => { console.error(error.code); }
+    }
+}
+
+async function exerciseArgon2(): Promise<Result<void, CryptoError>> {
     const pepper: u8[] = [7, 11, 13, 17, 19, 23, 29, 31];
     const hash: string = await argon2.hash("correct horse battery staple", {
         memoryCost: 19456,
@@ -303,28 +309,28 @@ async function main(): Promise<void> {
         secret: pepper,
         timeCost: 2,
         type: argon2.argon2id,
-    });
+    })?;
     console.log(hash.startsWith("$argon2id$v=19$"));
     console.log("assert:", true);
-    const valid: boolean = await argon2.verify(hash, "correct horse battery staple", { secret: pepper });
+    const valid: boolean = await argon2.verify(hash, "correct horse battery staple", { secret: pepper })?;
     console.log(valid);
     console.log("assert:", true);
-    const wrong: boolean = await argon2.verify(hash, "wrong password", { secret: pepper });
+    const wrong: boolean = await argon2.verify(hash, "wrong password", { secret: pepper })?;
     console.log(wrong);
     console.log("assert:", false);
-    try {
-        const migrate: boolean = argon2.needsRehash(hash);
-        console.log(migrate);
-        console.log("assert:", true);
-    } catch (error: Error) {
-        console.log(error.message);
-    }
-    try {
+    const migrate: boolean = argon2.needsRehash(hash)?;
+    console.log(migrate);
+    console.log("assert:", true);
+    const missingPepper: Result<boolean, CryptoError> =
         await argon2.verify(hash, "correct horse battery staple");
-    } catch (error: Error) {
-        console.log(error.message);
-        console.log("assert:", "ERR_CRYPTO_ARGON2_PEPPER_REQUIRED");
+    match (missingPepper) {
+        Ok(_) => { console.log("unexpected success"); }
+        Err(error) => {
+            console.log(error.code);
+            console.log("assert:", "ERR_CRYPTO_ARGON2_PEPPER_REQUIRED");
+        }
     }
+    return Ok();
 }
 "#,
     );
