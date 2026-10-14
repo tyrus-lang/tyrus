@@ -78,12 +78,8 @@ pub(super) fn fs_readdir_emits_call_to_tyrus_fs_readdir() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_readdir("),
-        "expected call to tyrus_fs_readdir:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_readdir_result("),
+        "expected call to tyrus_fs_readdir_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -103,8 +99,8 @@ pub(super) fn fs_readdir_with_options_passes_options_pointer() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_readdir("),
-        "expected call to tyrus_fs_readdir:\n{ir}"
+        ir.contains("call void @tyrus_fs_readdir_result("),
+        "expected call to tyrus_fs_readdir_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -271,12 +267,8 @@ pub(super) fn fs_metadata_emits_call_to_tyrus_fs_metadata() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_metadata("),
-        "expected call to tyrus_fs_metadata:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_metadata_result("),
+        "expected call to tyrus_fs_metadata_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -296,12 +288,8 @@ pub(super) fn fs_disk_usage_emits_call_to_tyrus_fs_disk_usage() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_disk_usage("),
-        "expected call to tyrus_fs_disk_usage:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_disk_usage_result("),
+        "expected call to tyrus_fs_disk_usage_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -342,12 +330,8 @@ pub(super) fn fs_chmod_emits_call_to_tyrus_fs_chmod() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_chmod("),
-        "expected call to tyrus_fs_chmod:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_chmod_result("),
+        "expected call to tyrus_fs_chmod_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -367,12 +351,8 @@ pub(super) fn fs_chown_emits_call_to_tyrus_fs_chown() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_chown("),
-        "expected call to tyrus_fs_chown:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_chown_result("),
+        "expected call to tyrus_fs_chown_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -413,12 +393,8 @@ pub(super) fn fs_symlink_emits_call_to_tyrus_fs_symlink() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_symlink("),
-        "expected call to tyrus_fs_symlink:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_symlink_result("),
+        "expected call to tyrus_fs_symlink_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -438,12 +414,8 @@ pub(super) fn fs_hard_link_emits_call_to_tyrus_fs_hard_link() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_hard_link("),
-        "expected call to tyrus_fs_hard_link:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_hard_link_result("),
+        "expected call to tyrus_fs_hard_link_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -463,8 +435,8 @@ pub(super) fn fs_canonicalize_emits_call_to_tyrus_fs_canonicalize() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call { ptr, i64 } @tyrus_fs_canonicalize("),
-        "expected call to tyrus_fs_canonicalize:\n{ir}"
+        ir.contains("call void @tyrus_fs_canonicalize_result("),
+        "expected call to tyrus_fs_canonicalize_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -505,8 +477,8 @@ pub(super) fn fs_search_emits_call_to_tyrus_fs_search() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_search("),
-        "expected call to tyrus_fs_search:\n{ir}"
+        ir.contains("call void @tyrus_fs_search_result("),
+        "expected call to tyrus_fs_search_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -526,12 +498,8 @@ pub(super) fn fs_diff_emits_call_to_tyrus_fs_diff() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_diff("),
-        "expected call to tyrus_fs_diff:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_diff_result("),
+        "expected call to tyrus_fs_diff_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -551,12 +519,8 @@ pub(super) fn fs_atomic_write_emits_call_to_tyrus_fs_atomic_write() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_atomic_write("),
-        "expected call to tyrus_fs_atomic_write:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_atomic_write_result("),
+        "expected call to tyrus_fs_atomic_write_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -597,8 +561,8 @@ pub(super) fn fs_temp_file_emits_call_to_tyrus_fs_temp_file() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call { ptr, i64 } @tyrus_fs_temp_file("),
-        "expected call to tyrus_fs_temp_file:\n{ir}"
+        ir.contains("call void @tyrus_fs_temp_file_result("),
+        "expected call to tyrus_fs_temp_file_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -618,12 +582,8 @@ pub(super) fn fs_watch_emits_call_to_tyrus_fs_watch() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call ptr @tyrus_fs_watch("),
-        "expected call to tyrus_fs_watch:\n{ir}"
-    );
-    assert!(
-        ir.contains("call void @tyrus_fs_take_error("),
-        "expected error guard call:\n{ir}"
+        ir.contains("call void @tyrus_fs_watch_result("),
+        "expected call to tyrus_fs_watch_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }

@@ -12,12 +12,10 @@ pub(super) fn materializes_structured_net_error_bindings_in_async_catches() {
         root.join("main.tyr"),
         r#"
             import { NetError, tcpConnect } from "tyrus:net";
-            async function connectOrReport(): Promise<void> throws NetError {
-                try {
-                    const stream = await tcpConnect("127.0.0.1:1", 1);
-                    stream.close();
-                } catch (error: NetError) {
-                    console.log(error.code, error.message);
+            async function connectOrReport(): Promise<void> {
+                match (await tcpConnect("127.0.0.1:1", 1)) {
+                    Ok(stream) => { stream.close(); }
+                    Err(error) => { console.log(error.code, error.message); }
                 }
             }
         "#,
@@ -28,9 +26,9 @@ pub(super) fn materializes_structured_net_error_bindings_in_async_catches() {
         std::env::temp_dir().join(format!("tyrus-codegen-net-error-{}", std::process::id()));
     compile(&program, "net_error", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("@tyrus_promise_error_code"), "{ir}");
-    assert!(ir.contains("async.error.code"), "{ir}");
-    assert!(ir.contains("async.error.message"), "{ir}");
+    assert!(ir.contains("tyrus_net_tcp_connect"), "{ir}");
+    assert!(ir.contains("%code = extractvalue"), "{ir}");
+    assert!(ir.contains("%message = extractvalue"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);

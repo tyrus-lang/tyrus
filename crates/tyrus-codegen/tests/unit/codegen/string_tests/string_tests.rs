@@ -4,21 +4,18 @@ use super::*;
 pub(super) fn releases_every_owned_temporal_string_result() {
     let source = r#"
         import { PlainDateTime, PlainMonthDay, PlainYearMonth, TemporalError, ZonedDateTime, plainDateTimeFrom, plainDateTimeToString, plainMonthDayFrom, plainMonthDayToString, plainYearMonthFrom, plainYearMonthToString, zonedDateTimeFormat, zonedDateTimeFrom, zonedDateTimeToString } from "tyrus:temporal";
-        const main = (): void => {
-            try {
-                const dateTime: PlainDateTime = plainDateTimeFrom("2026-08-07T14:30:00");
-                const yearMonth: PlainYearMonth = plainYearMonthFrom("2026-08");
-                const monthDay: PlainMonthDay = plainMonthDayFrom("08-07");
-                const zoned: ZonedDateTime = zonedDateTimeFrom("2026-08-07T14:30:00-03:00[America/Sao_Paulo]");
-                const dateTimeText: string = plainDateTimeToString(dateTime);
-                const yearMonthText: string = plainYearMonthToString(yearMonth);
-                const monthDayText: string = plainMonthDayToString(monthDay);
-                const zonedText: string = zonedDateTimeToString(zoned);
-                const formatted: string = zonedDateTimeFormat(zoned, "yyyy-MM-dd HH:mm");
+        const main = (): Result<void, TemporalError> => {
+                const dateTime: PlainDateTime = plainDateTimeFrom("2026-08-07T14:30:00")?;
+                const yearMonth: PlainYearMonth = plainYearMonthFrom("2026-08")?;
+                const monthDay: PlainMonthDay = plainMonthDayFrom("08-07")?;
+                const zoned: ZonedDateTime = zonedDateTimeFrom("2026-08-07T14:30:00-03:00[America/Sao_Paulo]")?;
+                const dateTimeText: string = plainDateTimeToString(dateTime)?;
+                const yearMonthText: string = plainYearMonthToString(yearMonth)?;
+                const monthDayText: string = plainMonthDayToString(monthDay)?;
+                const zonedText: string = zonedDateTimeToString(zoned)?;
+                const formatted: string = zonedDateTimeFormat(zoned, "yyyy-MM-dd HH:mm")?;
                 console.log(dateTimeText, yearMonthText, monthDayText, zonedText, formatted);
-            } catch (error: TemporalError) {
-                console.error(error.message);
-            }
+                return Ok();
         };
     "#;
     let root = std::env::temp_dir().join(format!(
@@ -46,10 +43,18 @@ pub(super) fn releases_every_owned_temporal_string_result() {
     assert!(ir.contains("tyrus_temporal_plain_month_day_to_string"));
     assert!(ir.contains("tyrus_temporal_zoned_date_time_to_string"));
     assert!(ir.contains("tyrus_temporal_zoned_date_time_format"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_date_time_from({ ptr, i64 }, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_year_month_from({ ptr, i64 }, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_month_day_from({ ptr, i64 }, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_zoned_date_time_from({ ptr, i64 }, ptr)"));
+    assert!(
+        ir.contains("declare void @tyrus_temporal_plain_date_time_from_result({ ptr, i64 }, ptr)")
+    );
+    assert!(
+        ir.contains("declare void @tyrus_temporal_plain_year_month_from_result({ ptr, i64 }, ptr)")
+    );
+    assert!(
+        ir.contains("declare void @tyrus_temporal_plain_month_day_from_result({ ptr, i64 }, ptr)")
+    );
+    assert!(
+        ir.contains("declare void @tyrus_temporal_zoned_date_time_from_result({ ptr, i64 }, ptr)")
+    );
     assert!(
         ir.matches("call void @tyrus_string_release_buffer(")
             .count()

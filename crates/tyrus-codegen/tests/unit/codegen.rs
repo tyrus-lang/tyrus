@@ -528,14 +528,15 @@ fn emits_net_tcp_stream_connect_read_write_and_close() {
         root.join("main.tyr"),
         r#"
             import { NetError, TcpStream, tcpConnect } from "tyrus:net";
-            async function exchange(): Promise<void> throws NetError {
-                const stream: TcpStream = await tcpConnect("127.0.0.1:1", 10);
-                const sent: u64 = await stream.write([1, 2, 3], 10);
-                const received: u8[] = await stream.read(3, 10);
+            async function exchange(): Promise<Result<void, NetError>> {
+                const stream: TcpStream = await tcpConnect("127.0.0.1:1", 10)?;
+                const sent: u64 = await stream.write([1, 2, 3], 10)?;
+                const received: u8[] = await stream.read(3, 10)?;
                 console.log(sent, received.length);
                 await stream.shutdown();
                 console.log(stream.localAddress(), stream.peerAddress());
                 stream.close();
+                return Ok();
             }
         "#,
     )
@@ -568,12 +569,13 @@ fn emits_net_tcp_listener_accept_and_close() {
         root.join("main.tyr"),
         r#"
             import { NetError, TcpListener, TcpStream, tcpListen } from "tyrus:net";
-            async function acceptOne(): Promise<void> throws NetError {
-                const listener: TcpListener = await tcpListen("127.0.0.1:0", 10);
-                const stream: TcpStream = await listener.accept(10);
+            async function acceptOne(): Promise<Result<void, NetError>> {
+                const listener: TcpListener = await tcpListen("127.0.0.1:0", 10)?;
+                const stream: TcpStream = await listener.accept(10)?;
                 console.log(listener.localAddress());
                 listener.close();
                 stream.close();
+                return Ok();
             }
         "#,
     )
@@ -610,13 +612,24 @@ fn emits_net_udp_and_capability_gated_probe_calls() {
         root.join("main.tyr"),
         r#"
             import { NetError, UdpPacket, UdpSocket, udpBind, ping, traceroute, supportsIcmp } from "tyrus:net";
-            async function probe(): Promise<void> throws NetError {
-                const socket: UdpSocket = await udpBind("127.0.0.1:0");
-                const sent: u64 = await socket.sendTo([1, 2, 3], "127.0.0.1:9", 10);
-                const packet: UdpPacket = await socket.receiveFrom(32, 10);
+            async function probe(): Promise<void> {
+                const socket: UdpSocket = await udpBind("127.0.0.1:0") onfail {
+                    printError(socket.code);
+                    return;
+                };
+                const sendResult: Result<u64, NetError> = await socket.sendTo([1, 2, 3], "127.0.0.1:9", 10);
+                match (sendResult) {
+                    Ok(sent) => { console.log(sent); }
+                    Err(error) => { printError(error.code); }
+                }
+                const receiveResult: Result<UdpPacket, NetError> = await socket.receiveFrom(32, 10);
+                match (receiveResult) {
+                    Ok(packet) => { console.log(packet.data.length, packet.address); }
+                    Err(error) => { printError(error.code); }
+                }
                 await socket.setBroadcast(true);
                 await socket.setTtl(1);
-                console.log(sent, packet.data.length, packet.address, socket.localAddress(), supportsIcmp());
+                console.log(socket.localAddress(), supportsIcmp());
                 socket.close();
                 await ping("127.0.0.1", 10);
                 await traceroute("127.0.0.1", 10);
@@ -1223,31 +1236,28 @@ fn emits_inherited_behavior_methods_for_every_effective_target() {
 fn emits_plain_date_temporal_calls() {
     let source = r#"
         import { Duration, PlainDate, PlainTime, TemporalError, plainDateAddDays, plainDateAddDuration, plainDateAddMonths, plainDateAddYears, plainDateDayOfWeek, plainDateDayOfYear, plainDateDaysUntil, plainDateFrom, plainDateToString, plainDateEquals, plainTimeAddDuration, plainTimeAddNanoseconds, plainTimeAddSeconds, plainTimeEquals, plainTimeFrom, plainTimeNanosecondsUntil, plainTimeSecondsUntil, plainTimeToString, durationFromFields, durationTotal } from "tyrus:temporal";
-        const main = (): void => {
-            try {
-                const date: PlainDate = plainDateFrom("2026-07-09");
-                console.log(plainDateToString(date));
+        const main = (): Result<void, TemporalError> => {
+                const date: PlainDate = plainDateFrom("2026-07-09")?;
+                console.log(plainDateToString(date)?);
                 console.log(plainDateEquals(date, date));
-                console.log(plainDateToString(plainDateAddDays(date, 1)));
-                console.log(plainDateDayOfWeek(date));
-                console.log(plainDateDayOfYear(date));
-                console.log(plainDateToString(plainDateAddMonths(date, 1)));
-                console.log(plainDateToString(plainDateAddYears(date, 1)));
-                console.log(plainDateDaysUntil(date, plainDateAddDays(date, 1)));
-                const time: PlainTime = plainTimeFrom("14:30:15.500");
-                console.log(plainTimeToString(time));
+                console.log(plainDateToString(plainDateAddDays(date, 1)?)?);
+                console.log(plainDateDayOfWeek(date)?);
+                console.log(plainDateDayOfYear(date)?);
+                console.log(plainDateToString(plainDateAddMonths(date, 1)?)?);
+                console.log(plainDateToString(plainDateAddYears(date, 1)?)?);
+                console.log(plainDateDaysUntil(date, plainDateAddDays(date, 1)?)?);
+                const time: PlainTime = plainTimeFrom("14:30:15.500")?;
+                console.log(plainTimeToString(time)?);
                 console.log(plainTimeEquals(time, time));
-                const later: PlainTime = plainTimeAddSeconds(time, 60);
-                console.log(plainTimeSecondsUntil(time, later));
-                const shiftedTime: PlainTime = plainTimeAddNanoseconds(time, 750_000_000);
-                console.log(plainTimeNanosecondsUntil(time, shiftedTime));
+                const later: PlainTime = plainTimeAddSeconds(time, 60)?;
+                console.log(plainTimeSecondsUntil(time, later)?);
+                const shiftedTime: PlainTime = plainTimeAddNanoseconds(time, 750_000_000)?;
+                console.log(plainTimeNanosecondsUntil(time, shiftedTime)?);
                 const duration: Duration = durationFromFields({ years: 0, months: 0, weeks: 0, days: 0, hours: 1, minutes: 30, seconds: 0, milliseconds: 0, microseconds: 0, nanoseconds: 0 });
-                console.log(durationTotal(duration, "minutes"));
-                console.log(plainDateToString(plainDateAddDuration(date, duration)));
-                console.log(plainTimeToString(plainTimeAddDuration(time, duration)));
-            } catch (error: TemporalError) {
-                console.error(error.message);
-            }
+                console.log(durationTotal(duration, "minutes")?);
+                console.log(plainDateToString(plainDateAddDuration(date, duration)?)?);
+                console.log(plainTimeToString(plainTimeAddDuration(time, duration)?)?);
+                return Ok();
         };
     "#;
     let root = std::env::temp_dir().join(format!(
@@ -1288,12 +1298,18 @@ fn emits_plain_date_temporal_calls() {
     assert!(ir.contains("tyrus_temporal_duration_total"));
     assert!(ir.contains("tyrus_temporal_plain_date_add_duration"));
     assert!(ir.contains("tyrus_temporal_plain_time_add_duration"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_date_from({ ptr, i64 }, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_time_from({ ptr, i64 }, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_from_result({ ptr, i64 }, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_time_from_result({ ptr, i64 }, ptr)"));
     assert!(ir.contains("declare void @tyrus_temporal_duration_from_fields(ptr, ptr)"));
-    assert!(ir.contains("declare i64 @tyrus_temporal_duration_total(ptr, { ptr, i64 })"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_date_add_duration(ptr, ptr, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_time_add_duration(ptr, ptr, ptr)"));
+    assert!(
+        ir.contains("declare void @tyrus_temporal_duration_total_result(ptr, { ptr, i64 }, ptr)")
+    );
+    assert!(
+        ir.contains("declare void @tyrus_temporal_plain_date_add_duration_result(ptr, ptr, ptr)")
+    );
+    assert!(
+        ir.contains("declare void @tyrus_temporal_plain_time_add_duration_result(ptr, ptr, ptr)")
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -1320,11 +1336,10 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
                     24, 25, 26, 27, 28, 29, 30, 31
                 ];
                 const encoded: u8[] = utf8.encode("abc");
-                try {
-                    const decoded: string = utf8.decode(encoded);
-                    console.log(decoded);
-                } catch (encodingError: EncodingError) {
-                    console.error(encodingError.code);
+                const decodedResult: Result<string, EncodingError> = utf8.decode(encoded);
+                match (decodedResult) {
+                    Ok(decoded) => { console.log(decoded); }
+                    Err(encodingError) => { console.error(encodingError.code); }
                 }
                 const textHash: u8[] = cryptoBytes(digest.sha256("abc"));
                 const binaryHash: u8[] = cryptoBytes(digest.sha256(bytes));
@@ -1339,49 +1354,58 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
                 const streamed: u8[] = stream.digest()?;
                 stream.reset()?;
                 stream.dispose();
-                match (cipher.aes.encrypt(bytes, key)) {
+                const encryptedResult: Result<u8[], CryptoError> = cipher.aes.encrypt(bytes, key);
+                match (encryptedResult) {
                     Ok(encrypted) => {
-                        match (cipher.aes.decryptBytes(encrypted, key)) {
+                        const decryptedResult: Result<u8[], CryptoError> = cipher.aes.decryptBytes(encrypted, key);
+                        match (decryptedResult) {
                             Ok(decrypted) => { timingSafeEqual(bytes, decrypted); }
-                            Err(_) => {}
+                            Err(_) => { const ignoredDecryptError: u8 = 0; }
                         }
                     }
-                    Err(_) => {}
+                    Err(_) => { const ignoredEncryptError: u8 = 0; }
                 }
                 const equalText: boolean = timingSafeEqual("same", "same");
-                match (rand.randomBytes(16)) { Ok(_) => {}, Err(_) => {} }
-                match (rand.randomInt(-10, 10)) { Ok(_) => {}, Err(_) => {} }
+            const randomBytesResult: Result<u8[], CryptoError> = rand.randomBytes(16);
+            match (randomBytesResult) {
+                Ok(_) => { const ignoredBytes: u8 = 0; }
+                Err(_) => { const ignoredByteError: u8 = 0; }
+            }
+            const randomIntResult: Result<i64, CryptoError> = rand.randomInt(-10, 10);
+            match (randomIntResult) {
+                Ok(_) => { const ignoredInt: u8 = 0; }
+                Err(_) => { const ignoredIntError: u8 = 0; }
+            }
                 const randomFloat: f64 = rand.randomFloat();
                 const uuid4: string = rand.uuidv4();
                 const uuid7: string = rand.uuidv7();
-                match (rand.ulid()) { Ok(_) => {}, Err(_) => {} }
-                match (argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")) {
+                const ulidResult: Result<string, CryptoError> = rand.ulid();
+                match (ulidResult) {
+                    Ok(_) => { const ignoredUlid: u8 = 0; }
+                    Err(_) => { const ignoredUlidError: u8 = 0; }
+                }
+                const rehashResult: Result<boolean, CryptoError> = argon2.needsRehash("$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+                match (rehashResult) {
                     Ok(migrate) => { const needsMigration: boolean = migrate; }
-                    Err(_) => {}
+                    Err(_) => { const ignoredRehashError: u8 = 0; }
                 }
             } catch (error: Error) {
                 console.error(error.message);
             }
             return Ok();
         }
-        async function passwordFlow(): Promise<void> {
+        async function passwordFlow(): Promise<Result<void, CryptoError>> {
             const pepper: u8[] = [1, 2, 3, 4];
-            match (await argon2.hash("password", {
+            const hash: string = await argon2.hash("password", {
                 memoryCost: 65536,
                 parallelism: 1,
                 secret: pepper,
                 timeCost: 3,
                 type: "argon2id",
-            })) {
-                Ok(hash) => {
-                    match (await argon2.verify(hash, "password", { secret: pepper })) {
-                        Ok(valid) => { console.log(valid); }
-                        Err(_) => {}
-                    }
-                }
-                Err(_) => {}
-            }
-            return;
+            })?;
+            const valid: boolean = await argon2.verify(hash, "password", { secret: pepper })?;
+            console.log(valid);
+            return Ok();
         }
     "#;
     let root = std::env::temp_dir().join(format!("tyrus-crypto-source-{}", std::process::id()));
@@ -1393,11 +1417,10 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
     compile(&program, "crypto_abi", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.split("\n\n").any(|block| {
-            block.starts_with("result.error")
-                && block.contains("call void @tyrus_crypto_digest_stream_free")
-        }),
-        "propagating a stream Result must release the handle owned by the abandoned scope:\n{ir}"
+        ir.matches("call void @tyrus_crypto_digest_stream_free(")
+            .count()
+            >= 3,
+        "stream cleanup must cover explicit disposal and Result propagation exits:\n{ir}"
     );
     for symbol in [
         "tyrus_encoding_utf8_encode",
@@ -1434,7 +1457,7 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
         "hashing text should read the byte length from the value:\n{ir}"
     );
     assert!(ir.contains("crypto.digest.result"));
-    assert!(ir.contains("crypto.cipher.encrypt.output"));
+    assert!(ir.contains("crypto.cipher.encrypt.result"));
     assert!(ir.contains("crypto.argon2.hash.options.memoryCost"));
     assert!(ir.contains("crypto.argon2.hash.options.secret"));
     assert!(ir.contains("crypto.argon2.verify.options.secret"));
@@ -1521,22 +1544,28 @@ fn encoding_base_codecs_emit_runtime_symbols_and_own_buffers() {
 #[test]
 fn encoding_radix_emits_runtime_symbols_and_guards_errors() {
     let source = r#"
-        import { radix } from "tyrus:encoding";
+        import { EncodingError, radix } from "tyrus:encoding";
         function main(): void {
             const hex: string = radix.format(255, 16);
-            const parsed: i64 = radix.parseI64(hex, 16);
-            const unsigned: u64 = radix.parseU64(hex, 16);
+            const parsed: Result<i64, EncodingError> = radix.parseI64(hex, 16);
+            const unsigned: Result<u64, EncodingError> = radix.parseU64(hex, 16);
             console.log(hex.length);
-            console.log(parsed);
-            console.log(unsigned);
+            match (parsed) {
+                Ok(value) => { console.log(value); }
+                Err(error) => { console.log(error.code); }
+            }
+            match (unsigned) {
+                Ok(value) => { console.log(value); }
+                Err(error) => { console.log(error.code); }
+            }
         }
     "#;
-    let ir = compile_to_ir(source, "radix-encoding");
+    let ir = compile_module_to_ir(source, "radix-encoding");
     assert!(ir.contains("tyrus_encoding_radix_format"), "{ir}");
-    assert!(ir.contains("tyrus_encoding_radix_parse_i64"), "{ir}");
-    assert!(ir.contains("tyrus_encoding_radix_parse_u64"), "{ir}");
-    assert!(ir.contains("tyrus_encoding_clear_error"), "{ir}");
-    assert!(ir.contains("tyrus_encoding_take_error"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_radix_parse_i64_result"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_radix_parse_u64_result"), "{ir}");
+    assert!(!ir.contains("tyrus_encoding_take_error"), "{ir}");
+    assert!(!ir.contains("tyrus_encoding_clear_error"), "{ir}");
     assert!(
         ir.matches("call void @tyrus_string_release_buffer(")
             .count()
@@ -1622,12 +1651,20 @@ fn emits_utf16_encoding_abi_for_aliased_namespaces() {
             const units: u16[] = windowsText.encode("A😀");
             const littleEndian: u8[] = windowsText.encodeLE("A😀");
             const bigEndian: u8[] = windowsText.encodeBE("A😀");
-            try {
-                console.log(windowsText.decode(units));
-                console.log(windowsText.decodeLE(littleEndian));
-                console.log(windowsText.decodeBE(bigEndian));
-            } catch (error: EncodingError) {
-                console.error(error.code);
+            const decoded: Result<string, EncodingError> = windowsText.decode(units);
+            const decodedLittleEndian: Result<string, EncodingError> = windowsText.decodeLE(littleEndian);
+            const decodedBigEndian: Result<string, EncodingError> = windowsText.decodeBE(bigEndian);
+            match (decoded) {
+                Ok(text) => { console.log(text); }
+                Err(error) => { console.error(error.code); }
+            }
+            match (decodedLittleEndian) {
+                Ok(text) => { console.log(text); }
+                Err(error) => { console.error(error.code); }
+            }
+            match (decodedBigEndian) {
+                Ok(text) => { console.log(text); }
+                Err(error) => { console.error(error.code); }
             }
         }
     "#;
@@ -1643,11 +1680,9 @@ fn emits_utf16_encoding_abi_for_aliased_namespaces() {
         "tyrus_encoding_utf16_encode",
         "tyrus_encoding_utf16_encode_le",
         "tyrus_encoding_utf16_encode_be",
-        "tyrus_encoding_utf16_decode",
-        "tyrus_encoding_utf16_decode_le",
-        "tyrus_encoding_utf16_decode_be",
-        "tyrus_encoding_clear_error",
-        "tyrus_encoding_take_error",
+        "tyrus_encoding_utf16_decode_result",
+        "tyrus_encoding_utf16_decode_le_result",
+        "tyrus_encoding_utf16_decode_be_result",
     ] {
         assert!(
             ir.contains(symbol),
@@ -9050,35 +9085,31 @@ fn encoding_guards_only_throwing_targets_and_bounds_uncaught_messages() {
     let strict = compile_to_ir(
         r#"
         import { EncodingError, utf8 } from "tyrus:encoding";
-        function decode(bytes: u8[]): string throws EncodingError {
+        function decode(bytes: u8[]): Result<string, EncodingError> {
             return utf8.decode(bytes);
         }
         function main(): void {
-            try {
-                console.log(decode([255]));
-            } catch (error: EncodingError) {
-                console.log(error.code);
+            match (decode([255])) {
+                Ok(text) => { console.log(text); }
+                Err(error) => { console.log(error.code); }
             }
         }
     "#,
         "encoding-strict-throw",
     );
-    assert!(strict.contains("tyrus_encoding_take_error"), "{strict}");
     assert!(
-        strict.contains("uncaught exception: EncodingError (%.*s): %.*s"),
-        "an uncaught EncodingError must print its code and message:\n{strict}"
+        strict.contains("tyrus_encoding_utf8_decode_result"),
+        "{strict}"
     );
-    assert!(
-        !strict.contains("uncaught exception: %s"),
-        "a string has no terminator, so the abort line must bound every read:\n{strict}"
-    );
+    assert!(!strict.contains("tyrus_encoding_take_error"), "{strict}");
+    assert!(!strict.contains("tyrus_encoding_clear_error"), "{strict}");
 }
 
 #[test]
 fn uncaught_native_errors_print_their_code_or_message() {
     let source = r#"
         import { OsError, allowSleep, openUrl, preventSleep, trash } from "tyrus:os";
-        import { rand } from "tyrus:crypto";
+        import { CryptoError, rand } from "tyrus:crypto";
 
         import { FsError, readFileSync } from "tyrus:fs";
         function main(): void {
@@ -9098,11 +9129,10 @@ fn uncaught_native_errors_print_their_code_or_message() {
                 Ok() => {}
                 Err(error) => { console.log(error.code); }
             }
-            try {
-                match (rand.randomBytes(4)) {
-                    Ok(bytes) => { console.log(bytes.length); }
-                    Err(error) => { console.log(error.code); }
-                }
+            match (rand.randomBytes(4)) {
+                Ok(bytes) => { console.log(bytes.length); }
+                Err(error) => { console.log(error.code); }
+            }
             match (readFileSync("missing.txt")) {
                 Ok(text) => { console.log(text); }
                 Err(error) => { console.log(error.code); }
@@ -9131,16 +9161,12 @@ fn uncaught_native_errors_print_their_code_or_message() {
         ir.contains("tyrus_os_trash_result"),
         "OS errors must be returned as Result values:\n{ir}"
     );
-    for line in [
-        "uncaught exception: FsError (%.*s): %.*s",
-        "uncaught exception: Error: %.*s",
-    ] {
-        assert!(ir.contains(line), "missing abort line `{line}`:\n{ir}");
-    }
     assert!(
-        !ir.contains("throw.generic"),
-        "native errors must never fall back to `<error>`:\n{ir}"
+        ir.contains("tyrus_fs_read_file_sync_result"),
+        "filesystem errors must be returned as Result values:\n{ir}"
     );
+    assert!(!ir.contains("tyrus_os_take_error"), "{ir}");
+    assert!(!ir.contains("tyrus_fs_take_error"), "{ir}");
 }
 
 #[test]

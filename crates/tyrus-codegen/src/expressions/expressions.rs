@@ -1259,6 +1259,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
                 let value = self.emit_expr(inner)?;
+                let owned_result = self.take_owned_native_result(value);
                 let result_struct = value.into_struct_value();
                 let tag = self
                     .builder
@@ -1303,7 +1304,15 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.position_at_end(success_block);
                     let slot =
                         self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
-                    return self.try_success_value(&variants, slot, &success);
+                    let success_value = self.try_success_value(&variants, slot, &success)?;
+                    if let Some(plan) = owned_result.clone() {
+                        self.record_owned_native_result_with(
+                            success_value,
+                            success.as_ref().clone(),
+                            plan,
+                        );
+                    }
+                    return Ok(success_value);
                 }
                 self.emit_deferred_finalizers_since(
                     current_fn,
@@ -1315,7 +1324,15 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.position_at_end(success_block);
                     let slot =
                         self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
-                    return self.try_success_value(&variants, slot, &success);
+                    let success_value = self.try_success_value(&variants, slot, &success)?;
+                    if let Some(plan) = owned_result.clone() {
+                        self.record_owned_native_result_with(
+                            success_value,
+                            success.as_ref().clone(),
+                            plan,
+                        );
+                    }
+                    return Ok(success_value);
                 }
                 self.emit_pending_validation_cleanups(None);
                 self.emit_owned_closure_cleanups(None)?;
@@ -1325,7 +1342,15 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(success_block);
                 let slot =
                     self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
-                self.try_success_value(&variants, slot, &success)
+                let success_value = self.try_success_value(&variants, slot, &success)?;
+                if let Some(plan) = owned_result {
+                    self.record_owned_native_result_with(
+                        success_value,
+                        success.as_ref().clone(),
+                        plan,
+                    );
+                }
+                Ok(success_value)
             }
             Expr {
                 kind: ExprKind::CallValue { callee, args, .. },
