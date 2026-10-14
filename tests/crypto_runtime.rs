@@ -118,7 +118,8 @@ function exerciseRepeatedCleanup(input: u8[]): void {
 function runChecks(): Result<void, CryptoError> {
     const text: string = "cryptographic ✓";
     const encoded: u8[] = utf8.encode(text);
-    match (utf8.decode(encoded)) {
+    const decodeResult: Result<string, EncodingError> = utf8.decode(encoded);
+    match (decodeResult) {
         Ok(decoded) => { check(timingSafeEqual(decoded, text)); }
         Err(error) => { console.error(error.code); }
     }
@@ -231,12 +232,14 @@ function runChecks(): Result<void, CryptoError> {
 
     const jwtKey: string = "0123456789abcdef0123456789abcdef";
     const token: string = cryptoString(jwt.sign({ role: "reader" }, jwtKey, { noTimestamp: true }));
-    match (jwt.verify<RuntimeClaims>(token, jwtKey)) {
-        Ok(claims) => { check(timingSafeEqual(claims.role, "reader")); }
+    const claimsResult: Result<RuntimeClaims, CryptoError> = jwt.verify<RuntimeClaims>(token, jwtKey);
+    match (claimsResult) {
+        Ok(claims) => { check(claims.role === "reader"); }
         Err(error) => { check(false); }
     }
-    match (jwt.verify<NumericRuntimeClaims>(token, jwtKey)) {
-        Ok(wrongClaims) => { console.log(wrongClaims.count); check(false); }
+    const wrongClaimsResult: Result<NumericRuntimeClaims, CryptoError> = jwt.verify<NumericRuntimeClaims>(token, jwtKey);
+    match (wrongClaimsResult) {
+        Ok(_) => { check(false); }
         Err(error) => { check(timingSafeEqual(error.code, "ERR_CRYPTO_JWT_INVALID_CLAIMS")); }
     }
     return Ok();
