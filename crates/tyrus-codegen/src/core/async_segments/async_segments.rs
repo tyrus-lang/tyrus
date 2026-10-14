@@ -543,7 +543,15 @@ impl<'ctx> Codegen<'ctx> {
                     AsyncAwaitKind::Binding { name, .. } => name,
                     _ => unreachable!(),
                 };
-                self.emit_result_onfail(false, name, declared_ty, declaration_value, onfail, poll)?;
+                self.emit_result_onfail(
+                    false,
+                    name,
+                    declared_ty,
+                    declaration_value,
+                    onfail,
+                    poll,
+                    true,
+                )?;
                 self.async_await_values
                     .last_mut()
                     .unwrap()
@@ -554,8 +562,6 @@ impl<'ctx> Codegen<'ctx> {
                     let (slot, _) = self.async_frame_slot(name).ok_or_else(|| {
                         format!("internal: async binding `{name}` has no frame slot")
                     })?;
-                    self.clear_async_frame_local_before_store(poll, name, slot, &binding_type)?;
-                    self.mark_async_frame_value_initialized(name, true);
                     value = self
                         .builder
                         .build_load(self.llvm_type(&binding_type), slot, "async.onfail.success")

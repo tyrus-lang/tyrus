@@ -9,7 +9,6 @@ impl<'ctx> Codegen<'ctx> {
         match callee {
             "__tyrus_fs_readFileSync" => {
                 let result = self.emit_read_file_sync(args)?;
-                self.record_owned_native_result(result, Type::Str);
                 return Ok(Some(result));
             }
             "__tyrus_fs_writeFileSync" => return (self.emit_write_file_sync(args)).map(Some),

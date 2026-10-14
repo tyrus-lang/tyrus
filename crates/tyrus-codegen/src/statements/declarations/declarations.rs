@@ -19,7 +19,8 @@ impl<'ctx> Codegen<'ctx> {
                         self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)),
                         Some(Type::Result { .. })
                     ) {
-                        return self.emit_result_onfail(*mutable, name, ty, value, onfail, fn_val);
+                        return self
+                            .emit_result_onfail(*mutable, name, ty, value, onfail, fn_val, false);
                     }
                     let exception = match value.kind() {
                         ExprKind::FnCall { callee, .. } => self

@@ -9,6 +9,7 @@ impl<'ctx> Codegen<'ctx> {
         value: &Expr,
         onfail: &OnFail,
         fn_val: FunctionValue<'ctx>,
+        owned_awaited_result: bool,
     ) -> Result<(), String> {
         let source_ty = self
             .expr_type_hint(value)
@@ -24,7 +25,9 @@ impl<'ctx> Codegen<'ctx> {
         };
         let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
         let result = self.emit_expr_as(value, &source_ty)?;
-        let result_release = self.take_owned_native_result(result);
+        let result_release = self
+            .take_owned_native_result(result)
+            .or_else(|| owned_awaited_result.then_some(ReleasePlan::Deep));
         let result_slot =
             self.native_value_slot(self.llvm_type(&source_ty), result, "onfail.result")?;
         let tag = self.load_union_tag(&variants, result_slot)?;

@@ -1124,7 +1124,7 @@ function checkMemory(): void {
 
 function checkAlgorithm(): void {
     const graph: [usize, i32][][] = [[[1, 1]], [[0, -3]]];
-    const outcome: Result<[i32[], usize?[]], AlgorithmError> = bellmanFord(graph, 0);
+    const outcome: Result<[i32[], Array<usize?>], AlgorithmError> = bellmanFord(graph, 0);
     match (outcome) {
         Ok(_result) => { console.log("algorithm", false, false); }
         Err(error) => { console.log("algorithm", error is AlgorithmError, error.code.startsWith("ERR_ALGORITHM_")); }
