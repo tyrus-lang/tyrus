@@ -125,6 +125,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let command = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
         let argument_type = Type::Array(Box::new(Type::Str));
+        let mut optional_arguments_cleanup = None;
         let arguments = match args.get(1) {
             Some(value)
                 if matches!(
@@ -133,6 +134,13 @@ impl<'ctx> Codegen<'ctx> {
                 ) =>
             {
                 let optional = self.emit_expr(value)?.into_pointer_value();
+                optional_arguments_cleanup = Some((
+                    optional.into(),
+                    self.expr_type_hint(value)
+                        .map(|ty| self.resolve_type(&ty))
+                        .unwrap_or_else(|| Type::Optional(Box::new(argument_type.clone()))),
+                    value.clone(),
+                ));
                 let function = self
                     .builder
                     .get_insert_block()
@@ -215,6 +223,12 @@ impl<'ctx> Codegen<'ctx> {
                 "",
             )
             .map_err(|error| error.to_string())?;
+        self.emit_async_cleanup_source_expression(command.into(), &Type::Str, &args[0])?;
+        if let Some((value, ty, expression)) = optional_arguments_cleanup {
+            self.emit_async_cleanup_source_expression(value, &ty, &expression)?;
+        } else if let Some(expression) = args.get(1) {
+            self.emit_async_cleanup_source_expression(arguments, &argument_type, expression)?;
+        }
         let result = self
             .builder
             .build_load(result_llvm_type, result_slot, "process.exec.value")

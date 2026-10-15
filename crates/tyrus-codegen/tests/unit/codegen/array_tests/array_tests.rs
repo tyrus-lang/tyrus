@@ -2185,3 +2185,30 @@ pub(super) fn emits_an_empty_argument_array_for_an_absent_process_argument_list(
         "missing process ABI dispatch:\n{ir}"
     );
 }
+
+#[test]
+pub(super) fn releases_process_exec_argument_array_after_the_native_call() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { ChildProcess, exec } from "tyrus:process";
+
+        async function main(): Promise<void> {
+            const child: ChildProcess = exec("tool", ["--version"]) onfail {
+                return;
+            };
+            await child.wait();
+        }
+        "#,
+        "process_exec_argument_cleanup",
+    );
+    let dispatch = ir
+        .find("call void @tyrus_process_exec_result")
+        .expect("process exec must dispatch to its native ABI");
+    let argument_cleanup = ir
+        .find("call void @tyrus_array_drop_string_contents(ptr %native.cleanup.owned)")
+        .unwrap_or_else(|| panic!("the temporary argument array must be released:\n{ir}"));
+    assert!(
+        dispatch < argument_cleanup,
+        "the argument array must remain alive through the native call, then be released:\n{ir}"
+    );
+}
