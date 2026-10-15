@@ -1341,7 +1341,16 @@ impl<'ctx> Codegen<'ctx> {
                         self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
                     let success_value = self.try_success_value(&variants, slot, &success)?;
                     self.clear_consumed_async_await_value(inner, &source_ty)?;
-                    if let Some(plan) = owned_result.clone() {
+                    let success_release = owned_result.clone().or_else(|| {
+                        let ExprKind::Ident(name) = inner.kind() else {
+                            return None;
+                        };
+                        (name.starts_with("await#")
+                            && self.async_frame_slot(name).is_some()
+                            && self.async_owned_value_supported(&success))
+                        .then_some(ReleasePlan::Deep)
+                    });
+                    if let Some(plan) = success_release {
                         self.record_owned_native_result_with(
                             success_value,
                             success.as_ref().clone(),
