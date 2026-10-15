@@ -1743,7 +1743,6 @@ impl<'ctx> Codegen<'ctx> {
                             .build_conditional_branch(equals, selected, next)
                             .unwrap();
                         self.builder.position_at_end(selected);
-                        self.finish_async_switch_subject(poll, subject_storage, subject_type)?;
                         self.builder
                             .build_unconditional_branch(switch.case_blocks[case_index])
                             .unwrap();
@@ -1794,7 +1793,6 @@ impl<'ctx> Codegen<'ctx> {
                 .build_conditional_branch(equals, selected, next)
                 .unwrap();
             self.builder.position_at_end(selected);
-            self.finish_async_switch_subject(poll, subject_storage, subject_type)?;
             self.builder
                 .build_unconditional_branch(switch.case_blocks[case_index])
                 .unwrap();
@@ -1971,7 +1969,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(equals, selected, next)
             .unwrap();
         self.builder.position_at_end(selected);
-        self.finish_async_switch_subject(poll, subject_storage, subject_type)?;
         let selected_case = blocks
             .switch_blocks
             .get(&switch_id)

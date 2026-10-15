@@ -1901,6 +1901,7 @@ impl<'ctx> Codegen<'ctx> {
         if stored_type != self.resolve_type(subject_type) {
             return Err("internal: suspending switch subject frame type mismatch".to_string());
         }
+        self.clear_async_frame_local_before_store(poll, storage, slot, &stored_type)?;
         if stored_type.is_copy() || transfer_ownership {
             self.builder.build_store(slot, subject).unwrap();
         } else {
