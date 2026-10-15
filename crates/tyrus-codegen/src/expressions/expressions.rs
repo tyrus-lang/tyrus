@@ -189,6 +189,38 @@ mod temporal_plain_calls;
 mod type_hints;
 
 impl<'ctx> Codegen<'ctx> {
+    // The async splitter rewrites an awaited expression to an `await#N` local.
+    // On `Ok`, `?` moves its payload into the declaration, so the source frame
+    // slot must stop owning it before the next suspension or frame drop.
+    fn clear_consumed_async_await_value(
+        &mut self,
+        expression: &Expr,
+        value_type: &Type,
+    ) -> Result<(), String> {
+        let ExprKind::Ident(name) = expression.kind() else {
+            return Ok(());
+        };
+        if !name.starts_with("await#") {
+            return Ok(());
+        }
+        let Some((slot, stored_type)) = self.async_frame_slot(name) else {
+            return Err(format!(
+                "internal: awaited `Result` temporary `{name}` has no async frame slot"
+            ));
+        };
+        if self.resolve_type(&stored_type) != self.resolve_type(value_type) {
+            return Err(format!(
+                "internal: awaited value type `{stored_type}` does not match consumed `Result` type `{value_type}`"
+            ));
+        }
+        self.mark_async_frame_value_initialized(name, false);
+        let zero = self.llvm_type(&stored_type).const_zero();
+        self.builder
+            .build_store(slot, zero)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub(super) fn native_value_slot(
         &self,
         ty: BasicTypeEnum<'ctx>,
@@ -1305,6 +1337,7 @@ impl<'ctx> Codegen<'ctx> {
                     let slot =
                         self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
                     let success_value = self.try_success_value(&variants, slot, &success)?;
+                    self.clear_consumed_async_await_value(inner, &source_ty)?;
                     if let Some(plan) = owned_result.clone() {
                         self.record_owned_native_result_with(
                             success_value,

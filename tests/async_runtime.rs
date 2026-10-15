@@ -6486,6 +6486,12 @@ async function main(): Promise<void> {
         "build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
+    let ir = project.emitted_ir();
+    let inspect_poll = async_poll_function(&ir, "__tyrus_module_0_inspect");
+    assert!(
+        inspect_poll.contains("zeroinitializer, ptr %\"async.frame.local.await#0\""),
+        "`?` must clear the consumed awaited `Result` payload before frame cleanup:\n{inspect_poll}"
+    );
     let output = project.run();
     assert!(
         output.status.success(),
