@@ -303,6 +303,7 @@ impl<'ctx> Codegen<'ctx> {
                     let variant = if callee == "Ok" { 0 } else { 1 };
                     let payload_ty = &variants[variant];
                     let payload = self.emit_expr_as(&args[0], payload_ty)?;
+                    self.forget_owned_native_result(payload);
                     let union_ty = self.union_llvm_type(&variants);
                     let slot = self
                         .builder

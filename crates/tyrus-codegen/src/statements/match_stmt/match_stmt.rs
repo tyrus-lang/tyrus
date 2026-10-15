@@ -18,8 +18,28 @@ impl<'ctx> Codegen<'ctx> {
                     .ok_or_else(|| "error: cannot infer type for match expression".to_string())?;
                 let is_string_match = subject_type == Type::Str;
 
-                let subject = self.emit_expr(expr)?;
-                let subject_release = self.take_owned_native_result(subject);
+                let mut subject = self.emit_expr(expr)?;
+                let mut subject_release = self.take_owned_native_result(subject);
+                if subject_release.is_none()
+                    && !self.async_results.is_empty()
+                    && !subject_type.is_copy()
+                    && self.async_owned_value_supported(&subject_type)
+                {
+                    let slot = self.entry_alloca(
+                        self.llvm_type(&subject_type),
+                        "match.awaited.subject.owner",
+                    )?;
+                    self.emit_async_clone_value_into(slot, subject, &subject_type)?;
+                    subject = self
+                        .builder
+                        .build_load(
+                            self.llvm_type(&subject_type),
+                            slot,
+                            "match.awaited.subject.value",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    subject_release = Some(ReleasePlan::Deep);
+                }
                 self.discard_owned_native_result();
                 self.push_scope();
                 if let Some(plan) = subject_release {
