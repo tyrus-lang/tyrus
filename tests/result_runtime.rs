@@ -63,6 +63,10 @@ impl ResultProject {
             .output()
             .unwrap()
     }
+
+    fn emitted_ir(&self) -> String {
+        fs::read_to_string(self.root.join("target").join(format!("{}.ll", self.name))).unwrap()
+    }
 }
 
 impl Drop for ResultProject {
@@ -216,6 +220,10 @@ function main(): void {
         build.status.success(),
         "build failed: {}",
         String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(
+        project.emitted_ir().contains("ternary.result.owned.path"),
+        "a ternary with one owned arm must carry a runtime ownership bit"
     );
     let run = project.run();
     assert!(
@@ -635,6 +643,12 @@ const main = async (): Promise<void> => {
         build.status.success(),
         "build failed: {}",
         String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(
+        project
+            .emitted_ir()
+            .contains("zeroinitializer, ptr %\"async.frame.local.await#"),
+        "`?` must disarm the consumed awaited Result on propagation"
     );
     let run = project.run();
     assert!(

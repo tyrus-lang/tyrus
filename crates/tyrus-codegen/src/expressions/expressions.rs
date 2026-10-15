@@ -1320,18 +1320,21 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(is_success, success_block, error_block)
                     .map_err(|error| error.to_string())?;
                 self.builder.position_at_end(error_block);
-                let borrowed = matches!(
-                    inner.kind(),
-                    ExprKind::Ident(_)
-                        | ExprKind::FieldAccess { .. }
-                        | ExprKind::IndexAccess { .. }
-                        | ExprKind::Topic
-                );
+                let borrowed = match inner.kind() {
+                    ExprKind::Ident(name) => {
+                        !(name.starts_with("await#") && self.async_frame_slot(name).is_some())
+                    }
+                    ExprKind::FieldAccess { .. }
+                    | ExprKind::IndexAccess { .. }
+                    | ExprKind::Topic => true,
+                    _ => false,
+                };
                 let (propagated, expected) =
                     self.propagated_error_result(&source_ty, value, borrowed)?;
                 if !self.async_results.is_empty()
                     || !self.async_finally_completion_scopes.is_empty()
                 {
+                    self.clear_consumed_async_await_value(inner, &source_ty)?;
                     self.emit_async_try_propagation(current_fn, propagated, &expected)?;
                     self.builder.position_at_end(success_block);
                     let slot =
@@ -4248,13 +4251,11 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result_with(result, ty, plan);
             }
             (None, None) => {}
-            (Some(_), None) | (None, Some(_)) => {
-                // Only one branch allocates; the other is a borrow that must
-                // not be freed. Tracking that correctly needs a runtime
-                // "owned" bit merged through the phi, the same mechanism
-                // `conditionally_owned` already gives function returns, not
-                // wired up for ternaries yet, so this mixed case is left
-                // untracked (leaked) rather than risk a double free.
+            (Some((ty, plan)), None) => {
+                self.carry_ternary_owned_result(result, ty, &plan, branch, then_exit, merge_bb)
+            }
+            (None, Some((ty, plan))) => {
+                self.carry_ternary_owned_result(result, ty, &plan, branch, else_exit, merge_bb)
             }
         }
 
@@ -4291,9 +4292,8 @@ impl<'ctx> Codegen<'ctx> {
     /// cleared before the branch and set only on the arm that allocated, so the
     /// release after the merge is dominated and happens exactly once.
     ///
-    /// The conditional release frees deeply, so a value with any other release
-    /// plan stays untracked and leaks, the same choice the mixed-ownership case
-    /// makes, rather than being freed under the wrong plan.
+    /// The conditional release frees deeply, so an arm-local value with any
+    /// other release plan stays untracked rather than being freed incorrectly.
     fn carry_arm_local_owned_result(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -4333,6 +4333,42 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value();
         self.record_conditionally_owned_result(carried, ty, owned);
+    }
+
+    /// Carries ownership of a ternary result when only one arm allocates.
+    /// The merged value is a phi, so the runtime ownership bit follows which
+    /// arm ran and guards cleanup of that phi at its eventual consumer.
+    fn carry_ternary_owned_result(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        plan: &ReleasePlan,
+        branch: inkwell::values::InstructionValue<'ctx>,
+        owned_arm_exit: inkwell::values::InstructionValue<'ctx>,
+        merge: inkwell::basic_block::BasicBlock<'ctx>,
+    ) {
+        if !matches!(plan, ReleasePlan::Deep) || !self.async_results.is_empty() {
+            return;
+        }
+        let bit_type = self.context.bool_type();
+        let Ok(bit_slot) = self.entry_alloca(bit_type, "ternary.result.owned") else {
+            return;
+        };
+        self.builder.position_before(&branch);
+        self.builder
+            .build_store(bit_slot, bit_type.const_zero())
+            .unwrap();
+        self.builder.position_before(&owned_arm_exit);
+        self.builder
+            .build_store(bit_slot, bit_type.const_all_ones())
+            .unwrap();
+        self.builder.position_at_end(merge);
+        let owned = self
+            .builder
+            .build_load(bit_type, bit_slot, "ternary.result.owned.path")
+            .unwrap()
+            .into_int_value();
+        self.record_conditionally_owned_result(value, ty, owned);
     }
 
     fn emit_ternary_arm(
