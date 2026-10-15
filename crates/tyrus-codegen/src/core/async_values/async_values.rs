@@ -980,7 +980,11 @@ impl<'ctx> Codegen<'ctx> {
             Type::Result { .. }
                 if matches!(
                     expression.kind(),
-                    ExprKind::FnCall { callee, .. } if matches!(callee.as_str(), "Ok" | "Err")
+                    ExprKind::FnCall { callee, args, .. }
+                        if matches!(callee.as_str(), "Ok" | "Err")
+                            && args.first().is_some_and(|argument| {
+                                !tyrus_core::ast::is_borrowed_place(argument)
+                            })
                 ) =>
             {
                 let source = self
