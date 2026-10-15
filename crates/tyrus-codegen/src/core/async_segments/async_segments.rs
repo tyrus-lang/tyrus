@@ -1433,19 +1433,7 @@ impl<'ctx> Codegen<'ctx> {
                 .append_basic_block(poll, "async.switch.default")
         });
         let unmatched = default_block.unwrap_or(end);
-        let match_cleanup_blocks = owned_subject
-            .then(|| {
-                (0..cases.len())
-                    .map(|index| {
-                        self.context.append_basic_block(
-                            poll,
-                            &format!("async.switch.subject.drop.case.{index}"),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let unmatched_cleanup = owned_subject.then(|| {
+        let unmatched_cleanup = (owned_subject && default.is_none()).then(|| {
             self.context
                 .append_basic_block(poll, "async.switch.subject.drop.unmatched")
         });
@@ -1463,12 +1451,8 @@ impl<'ctx> Codegen<'ctx> {
                 &case.value,
                 &format!("async.switch.cmp.{index}"),
             )?;
-            let selected = match_cleanup_blocks
-                .get(index)
-                .copied()
-                .unwrap_or(case_blocks[index]);
             self.builder
-                .build_conditional_branch(equals, selected, next_comparison)
+                .build_conditional_branch(equals, case_blocks[index], next_comparison)
                 .unwrap();
             if index + 1 < cases.len() {
                 self.builder.position_at_end(next_comparison);
@@ -1479,14 +1463,7 @@ impl<'ctx> Codegen<'ctx> {
                 .build_unconditional_branch(unmatched_cleanup.unwrap_or(unmatched))
                 .unwrap();
         }
-        if owned_subject {
-            for (cleanup, selected) in match_cleanup_blocks.iter().zip(&case_blocks) {
-                self.builder.position_at_end(*cleanup);
-                self.emit_owned_native_value_free(subject, subject_type);
-                self.builder.build_unconditional_branch(*selected).unwrap();
-            }
-            let cleanup = unmatched_cleanup
-                .ok_or_else(|| "internal: owned switch subject has no cleanup block".to_string())?;
+        if let Some(cleanup) = unmatched_cleanup {
             self.builder.position_at_end(cleanup);
             self.emit_owned_native_value_free(subject, subject_type);
             self.builder.build_unconditional_branch(unmatched).unwrap();
@@ -1543,6 +1520,19 @@ impl<'ctx> Codegen<'ctx> {
         for (clause_index, (block, body)) in clauses.iter().enumerate() {
             self.builder.position_at_end(*block);
             self.push_scope();
+            if owned_subject {
+                let name = format!("<async switch subject {switch_id:?} {clause_index}>");
+                let slot =
+                    self.entry_alloca(self.llvm_type(subject_type), "async.switch.subject.owner")?;
+                self.builder
+                    .build_store(slot, subject)
+                    .map_err(|error| error.to_string())?;
+                self.store_var(&name, slot, subject_type.clone());
+                self.owned_native_vars
+                    .last_mut()
+                    .ok_or("internal: async switch subject has no ownership scope")?
+                    .insert(name, ReleasePlan::Deep);
+            }
             let (statements, suspension) = if let Some((site_index, site, before, entry_guard)) =
                 first_sites.get(&clause_index)
             {
