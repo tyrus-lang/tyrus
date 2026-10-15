@@ -6492,6 +6492,23 @@ async function main(): Promise<void> {
         inspect_poll.contains("zeroinitializer, ptr %\"async.frame.local.await#0\""),
         "`?` must clear the consumed awaited `Result` payload before frame cleanup:\n{inspect_poll}"
     );
+    let result_success = inspect_poll
+        .split("result.success:")
+        .nth(1)
+        .and_then(|block| block.split("result.error:").next())
+        .expect("the awaited Result success block must be emitted");
+    assert!(
+        result_success.contains("store ptr %result.success.value, ptr %async.frame.local.listener"),
+        "the listener handle must move directly from the Result into its async local:\n{result_success}"
+    );
+    let address_call = inspect_poll
+        .find("@tyrus_net_tcp_listener_local_address")
+        .expect("the listener address call must be emitted");
+    assert!(
+        !result_success.contains("@tyrus_net_tcp_listener_free"),
+        "the consumed Result payload must not be freed after it moves into the listener local:\n{result_success}"
+    );
+    assert!(address_call > inspect_poll.find("result.success:").unwrap());
     let output = project.run();
     assert!(
         output.status.success(),

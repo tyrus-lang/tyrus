@@ -68,11 +68,20 @@ pub(super) fn releases_owned_array_success_payload_after_awaited_result_propagat
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let success = ir
+        .split("result.success:")
+        .nth(1)
+        .and_then(|block| block.split("result.error:").next())
+        .unwrap_or_default();
     assert!(
-        ir.matches("call void @tyrus_array_drop_owned_contents")
-            .count()
-            >= 2,
-        "an owned array extracted from an awaited Result must be released after frame cloning:\n{ir}"
+        success.contains(
+            "store { ptr, i64, i64 } %result.success.value, ptr %async.frame.local.entries"
+        ),
+        "an owned array extracted from an awaited Result must move into its async local:\n{success}"
+    );
+    assert!(
+        !success.contains("tyrus_array_clone_owned"),
+        "moving an awaited Result payload must not clone and prematurely release it:\n{success}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);

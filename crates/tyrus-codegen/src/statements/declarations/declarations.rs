@@ -277,10 +277,18 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     let nested_owned = self.has_nested_owned_native_results(val, &ty);
                     if self.async_frame_owns_value(name) {
+                        let moved_from_awaited_result = matches!(value.kind(),
+                            ExprKind::Try(inner) if matches!(inner.kind(),
+                                ExprKind::Ident(source) if source.starts_with("await#"))
+                        );
                         let moved_owned_optional =
                             matches!(transparent_codegen_type(&ty), Type::Optional(_))
                                 && self.take_owned_native_result(val).is_some();
-                        if moved_owned_optional {
+                        if moved_from_awaited_result || moved_owned_optional {
+                            // `?` disarms the hidden await-frame Result before
+                            // returning its success payload. Store that payload
+                            // directly: cloning it and cleaning the source
+                            // would free move-only handles such as TcpListener.
                             self.builder.build_store(alloca, val).unwrap();
                         } else {
                             self.emit_async_clone_value_into(alloca, val, &ty)?;
