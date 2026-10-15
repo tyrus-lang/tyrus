@@ -1585,6 +1585,22 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    pub(super) fn forget_conditionally_owned_result(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+    ) -> bool {
+        if let Some(index) = self
+            .pending_conditionally_owned_results
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
+        {
+            self.pending_conditionally_owned_results.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn transfer_owned_native_result(&mut self, name: &str, value: BasicValueEnum<'ctx>) {
         let Some(index) = self
             .pending_owned_native_results

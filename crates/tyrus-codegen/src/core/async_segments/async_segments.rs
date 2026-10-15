@@ -2821,7 +2821,11 @@ impl<'ctx> Codegen<'ctx> {
             Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str) => {
                 "tyrus_drop_async_string_array"
             }
-            Type::Array(_) | Type::Optional(_) | Type::Named(_) | Type::Object(_) => {
+            Type::Array(_)
+            | Type::Optional(_)
+            | Type::Result { .. }
+            | Type::Named(_)
+            | Type::Object(_) => {
                 let drop_payload = self.emit_async_object_payload_drop(value_type).unwrap();
                 // `_owned`, not the plain `tyrus_promise_fulfill`: a task
                 // cancelled at the exact moment it settles (`race`/`timeout`

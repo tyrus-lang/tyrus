@@ -304,6 +304,7 @@ impl<'ctx> Codegen<'ctx> {
                     let payload_ty = &variants[variant];
                     let payload = self.emit_expr_as(&args[0], payload_ty)?;
                     self.forget_owned_native_result(payload);
+                    self.forget_conditionally_owned_result(payload);
                     let union_ty = self.union_llvm_type(&variants);
                     let slot = self
                         .builder
