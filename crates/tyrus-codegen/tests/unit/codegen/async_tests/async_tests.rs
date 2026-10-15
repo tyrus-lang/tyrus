@@ -35,6 +35,51 @@ pub(super) fn materializes_structured_net_error_bindings_in_async_catches() {
 }
 
 #[test]
+pub(super) fn releases_owned_array_success_payload_after_awaited_result_propagation() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-async-result-array-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { ArchiveEntry, ArchiveError, list } from "tyrus:archive";
+            import { sleepAsync } from "tyrus:task";
+
+            async function inspect(path: string): Promise<Result<void, ArchiveError>> {
+                const entries: ArchiveEntry[] = await list(path)?;
+                await sleepAsync(1);
+                print(entries.length);
+                return Ok();
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-async-result-array-{}", std::process::id()));
+    compile(
+        &program,
+        "async_result_array",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.matches("call void @tyrus_array_drop_owned_contents")
+            .count()
+            >= 2,
+        "an owned array extracted from an awaited Result must be released after frame cloning:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 pub(super) fn automatically_drops_digest_streams_stored_across_async_suspension() {
     let source = r#"
         import { CryptoError, argon2, digest } from "tyrus:crypto";

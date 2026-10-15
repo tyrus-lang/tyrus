@@ -621,6 +621,17 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_owned_native_release(value, &ty, &plan);
             return Ok(());
         }
+        if matches!(expression.kind(), ExprKind::Try(_))
+            && !ty.is_copy()
+            && self.async_owned_value_supported(&ty)
+        {
+            // `?` extracts an owned success payload from an awaited Result.
+            // Async frame initialization clones that payload into its local
+            // slot, so release the extracted source after the clone. The
+            // awaited Result frame slot has already been disarmed by `?`.
+            self.emit_owned_native_value_free(value, &ty);
+            return Ok(());
+        }
         if async_ref_counted_native_handle(&ty) {
             if let ExprKind::Ident(_) = expression.kind() {
                 return Ok(());
