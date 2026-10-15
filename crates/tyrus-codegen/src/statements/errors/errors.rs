@@ -610,7 +610,7 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let thrown_ty = self.thrown_expr_type(expr);
-        let value =
+        let mut value =
             if matches!(expr.kind(), ExprKind::ObjectLit(_)) && !matches!(thrown_ty, Type::Str) {
                 self.emit_expr_as(expr, &thrown_ty)?
             } else {
@@ -667,11 +667,27 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         self.emit_pending_validation_cleanups_for_throw(expr);
-        let thrown_local = match expr.kind() {
+        let mut thrown_local = match expr.kind() {
             ExprKind::Ident(name) => Some(name.as_str()),
             _ => None,
         };
-        let owned = self.emit_thrown_value_owned_bit(thrown, expr);
+        let mut owned = self.emit_thrown_value_owned_bit(thrown, expr);
+        if !owned
+            .get_zero_extended_constant()
+            .is_some_and(|value| value != 0)
+            && !thrown_ty.is_copy()
+            && self.async_owned_value_supported(&thrown_ty)
+            && self.thrown_value_can_be_cloned(&thrown_ty)
+        {
+            let slot = self.entry_alloca(self.llvm_type(&thrown_ty), "throw.value.clone")?;
+            self.emit_async_clone_value_into(slot, value, &thrown_ty)?;
+            value = self
+                .builder
+                .build_load(self.llvm_type(&thrown_ty), slot, "throw.value.clone.loaded")
+                .map_err(|error| error.to_string())?;
+            owned = self.context.bool_type().const_all_ones();
+            thrown_local = None;
+        }
         self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
         if self.async_results.is_empty()
             && matches!(self.resolve_type(&thrown_ty), Type::Named(ref name) if name == "Error")
@@ -687,6 +703,33 @@ impl<'ctx> Codegen<'ctx> {
         }
         let async_throw = self.async_throw_rejection(&thrown_ty, value, thrown)?;
         self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned, &thrown_ty)
+    }
+
+    fn thrown_value_can_be_cloned(&self, ty: &Type) -> bool {
+        let resolved = self.resolve_type(ty);
+        let ty = transparent_codegen_type(&resolved);
+        match ty {
+            Type::Str => true,
+            Type::Named(name) if name == "Error" => true,
+            Type::Named(name) if tyrus_core::native_handles::is_opaque_handle_name(name) => false,
+            Type::Named(_) | Type::Object(_) => {
+                self.async_object_fields(ty).is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .all(|field| self.thrown_value_can_be_cloned(&field_storage_type(field)))
+                })
+            }
+            Type::Result { success, error } => {
+                self.thrown_value_can_be_cloned(success) && self.thrown_value_can_be_cloned(error)
+            }
+            Type::Union(variants) | Type::Tuple(variants) => variants
+                .iter()
+                .all(|variant| self.thrown_value_can_be_cloned(variant)),
+            Type::Array(element) | Type::Optional(element) => {
+                self.thrown_value_can_be_cloned(element)
+            }
+            _ => ty.is_copy(),
+        }
     }
 
     pub(super) fn emit_conditional_catch_binding_release(

@@ -2199,7 +2199,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    pub(super) fn async_object_fields(&self, ty: &Type) -> Option<Vec<Field>> {
+    pub(crate) fn async_object_fields(&self, ty: &Type) -> Option<Vec<Field>> {
         match transparent_codegen_type(ty) {
             Type::Named(name) => self.interfaces.get(name).cloned(),
             Type::Object(fields) => Some(fields.clone()),
