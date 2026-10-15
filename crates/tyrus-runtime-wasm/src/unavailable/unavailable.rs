@@ -96,7 +96,7 @@ pub unsafe extern "C" fn tyrus_process_exec(
 pub unsafe extern "C" fn tyrus_process_exec_result(
     _command: TyrusString,
     _args: *const TyrusStringArray,
-    _out: *mut c_void,
+    _out: *mut ProcessExecResultFfi,
 ) {
     unsafe { process_unavailable() }
 }

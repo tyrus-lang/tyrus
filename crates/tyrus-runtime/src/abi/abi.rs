@@ -6,6 +6,7 @@
 //! waiting to happen, there is only one now.
 
 use std::ffi::{c_char, c_void};
+use std::mem::ManuallyDrop;
 use tyrus_string::TyrusString;
 
 /// A `string[]` as it crosses the ABI: a borrowed array of `string` values plus
@@ -71,6 +72,31 @@ pub struct ProcessErrorTaken {
     pub code: TyrusString,
     pub message: TyrusString,
 }
+
+#[repr(C)]
+pub struct ProcessErrorFfi {
+    pub code: TyrusString,
+    pub message: TyrusString,
+}
+
+#[repr(C)]
+pub union ProcessExecPayload {
+    pub child: ManuallyDrop<*const c_void>,
+    pub error: ManuallyDrop<ProcessErrorFfi>,
+    pub words: [u64; 4],
+}
+
+#[repr(C)]
+pub struct ProcessExecResultFfi {
+    pub tag: u8,
+    pub payload: ProcessExecPayload,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ProcessErrorFfi>() == 32);
+    assert!(std::mem::size_of::<ProcessExecResultFfi>() == 40);
+    assert!(std::mem::offset_of!(ProcessExecResultFfi, payload) == 8);
+};
 
 #[repr(C)]
 pub struct NotifyOptionsFfi {

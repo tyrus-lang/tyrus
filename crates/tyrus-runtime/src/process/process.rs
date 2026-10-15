@@ -1,4 +1,7 @@
-use super::abi::{CpuUsage, MemoryUsage, ProcessErrorTaken, TyrusArray, TyrusStringArray};
+use super::abi::{
+    CpuUsage, MemoryUsage, ProcessErrorFfi, ProcessErrorTaken, ProcessExecPayload,
+    ProcessExecResultFfi, TyrusArray, TyrusStringArray,
+};
 use super::strings::alloc_string;
 use crate::stream::{self, TyrusReadableStream, TyrusWritableStream};
 use std::ffi::CStr;
@@ -23,25 +26,6 @@ pub struct TyrusChildProcess {
 }
 
 #[repr(C)]
-struct ProcessErrorFfi {
-    code: TyrusString,
-    message: TyrusString,
-}
-
-#[repr(C)]
-union ProcessExecPayload {
-    child: ManuallyDrop<*const TyrusChildProcess>,
-    error: ManuallyDrop<ProcessErrorFfi>,
-    _words: [u64; 4],
-}
-
-#[repr(C)]
-pub struct ProcessExecResultFfi {
-    tag: u8,
-    payload: ProcessExecPayload,
-}
-
-#[repr(C)]
 union ProcessAsyncResultPayload {
     code: ManuallyDrop<i32>,
     error: ManuallyDrop<ProcessErrorFfi>,
@@ -55,9 +39,6 @@ struct ProcessAsyncResultFfi {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<ProcessErrorFfi>() == 32);
-    assert!(std::mem::size_of::<ProcessExecResultFfi>() == 40);
-    assert!(std::mem::offset_of!(ProcessExecResultFfi, payload) == 8);
     assert!(std::mem::size_of::<ProcessAsyncResultFfi>() == 40);
     assert!(std::mem::offset_of!(ProcessAsyncResultFfi, payload) == 8);
 };
@@ -381,7 +362,7 @@ pub unsafe extern "C" fn tyrus_process_exec_result(
         ProcessExecResultFfi {
             tag: 0,
             payload: ProcessExecPayload {
-                child: ManuallyDrop::new(child),
+                child: ManuallyDrop::new(child.cast()),
             },
         }
     } else {
@@ -924,7 +905,8 @@ mod tests {
         unsafe { tyrus_process_exec_result(command, &args, result.as_mut_ptr()) };
         let result = unsafe { result.assume_init() };
         assert_eq!(result.tag, 0);
-        let child = unsafe { ManuallyDrop::into_inner(result.payload.child) };
+        let child =
+            unsafe { ManuallyDrop::into_inner(result.payload.child) }.cast::<TyrusChildProcess>();
         assert!(!child.is_null());
         unsafe { tyrus_child_process_free(child) };
     }
