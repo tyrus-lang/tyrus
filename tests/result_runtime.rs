@@ -650,6 +650,10 @@ const main = async (): Promise<void> => {
             .contains("zeroinitializer, ptr %\"async.frame.local.await#"),
         "`?` must disarm the consumed awaited Result on propagation"
     );
+    assert!(
+        project.emitted_ir().contains("async.return.source.result"),
+        "async Result returns must release the source payload after cloning it into the Promise"
+    );
     let run = project.run();
     assert!(
         run.status.success(),

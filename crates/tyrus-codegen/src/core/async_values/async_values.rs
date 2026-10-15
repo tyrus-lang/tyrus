@@ -977,6 +977,26 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_owned_native_release(payload, &concrete, &plan);
                 }
             }
+            Type::Result { .. }
+                if matches!(
+                    expression.kind(),
+                    ExprKind::FnCall { callee, .. } if matches!(callee.as_str(), "Ok" | "Err")
+                ) =>
+            {
+                let source = self
+                    .builder
+                    .build_alloca(self.llvm_type(&ty), "async.return.source.result")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_store(source, value)
+                    .map_err(|error| error.to_string())?;
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
+                    .ok_or("internal: async Result cleanup outside function")?;
+                self.emit_async_drop_value_in_place(function, source, &ty)?;
+            }
             Type::Named(_) | Type::Object(_) => {
                 let values = match expression.kind() {
                     ExprKind::ObjectLit(values) => values,
