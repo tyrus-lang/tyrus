@@ -658,6 +658,7 @@ impl<'ctx> Codegen<'ctx> {
                 .expr_type_hint(expr)
                 .map_or(Type::Str, |ty| self.resolve_type(&ty));
             self.emit_async_cleanup_source_expression(value, &thrown_type, expr)?;
+            self.emit_catch_binding_releases_on_exit(None)?;
             self.emit_owned_value_cleanups(None)?;
             self.builder
                 .build_unconditional_branch(completion.throw_entry.unwrap_or(completion.entry))
@@ -888,6 +889,27 @@ impl<'ctx> Codegen<'ctx> {
             )?;
         }
         Ok(())
+    }
+
+    pub(crate) fn push_catch_binding_release(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        owned_slot: PointerValue<'ctx>,
+        error_slot: PointerValue<'ctx>,
+        catch_type: &Type,
+    ) {
+        self.catch_binding_releases.push(CatchBindingRelease {
+            function,
+            name: name.to_string(),
+            owned_slot,
+            error_slot,
+            catch_type: catch_type.clone(),
+        });
+    }
+
+    pub(crate) fn pop_catch_binding_release(&mut self) {
+        self.catch_binding_releases.pop();
     }
 
     pub(super) fn returned_catch_binding(&self, value: &Expr) -> Option<CatchBindingRelease<'ctx>> {

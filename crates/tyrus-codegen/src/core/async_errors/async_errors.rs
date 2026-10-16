@@ -453,6 +453,13 @@ impl<'ctx> Codegen<'ctx> {
         if tracks_owned_error {
             self.catch_error_owned_slots
                 .push((catch_binding.to_string(), entry.owned_slot));
+            self.push_catch_binding_release(
+                poll,
+                catch_binding,
+                entry.owned_slot,
+                entry.error_slot,
+                catch_type,
+            );
         }
         for statement in catch_body {
             if self.current_block_terminated() {
@@ -474,6 +481,7 @@ impl<'ctx> Codegen<'ctx> {
             )?;
         }
         if tracks_owned_error {
+            self.pop_catch_binding_release();
             self.catch_error_owned_slots.pop();
         }
         self.pop_scope();
