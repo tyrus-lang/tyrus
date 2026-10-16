@@ -1147,7 +1147,7 @@ pub unsafe extern "C" fn tyrus_readable_stream_read(
             value = stream.inner.read() => Some(value),
             () = cancellation.cancelled() => None,
         };
-        let _operation = operation;
+        drop(operation);
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             match outcome {
@@ -1193,7 +1193,7 @@ pub unsafe extern "C" fn tyrus_writable_stream_write(
             result = stream.inner.write(payload, bytes) => Some(result),
             () = cancellation.cancelled() => None,
         };
-        let _operation = operation;
+        drop(operation);
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             match outcome {
@@ -1288,7 +1288,7 @@ pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
             } => Some(result),
             () = cancellation.cancelled() => None,
         };
-        let _operation = operation;
+        drop(operation);
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             match outcome {
