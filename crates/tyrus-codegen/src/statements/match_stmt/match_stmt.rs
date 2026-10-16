@@ -340,6 +340,7 @@ impl<'ctx> Codegen<'ctx> {
                         continue;
                     }
 
+                    self.match_result_bindings.push(HashSet::default());
                     let condition = self.emit_match_condition(
                         &arm.pattern,
                         &arm.guard,
@@ -361,6 +362,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_stmt(stmt, fn_val)?;
                     }
                     self.pop_scope();
+                    self.match_result_bindings.pop();
                     if !self.current_block_terminated() {
                         self.builder.build_unconditional_branch(end_block).unwrap();
                     }

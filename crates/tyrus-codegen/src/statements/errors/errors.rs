@@ -683,6 +683,16 @@ impl<'ctx> Codegen<'ctx> {
             None
         };
         let mut owned = self.emit_thrown_value_owned_bit(thrown, expr);
+        let borrowed_named_error = matches!(expr.kind(), ExprKind::Ident(name)
+            if !self.match_result_bindings.iter().rev().any(|bindings| bindings.contains(name)))
+            && matches!(transparent_codegen_type(&self.resolve_type(&thrown_ty)), Type::Named(name)
+            if self.interfaces.get(name).is_some_and(|fields| {
+                fields.iter().any(|field| field.name == "code" && matches!(field.ty, Type::Str))
+                    && fields.iter().any(|field| field.name == "message" && matches!(field.ty, Type::Str))
+            }))
+            && !owned
+                .get_zero_extended_constant()
+                .is_some_and(|value| value != 0);
         let is_caught_binding = matches!(expr.kind(), ExprKind::Ident(name) if self
             .catch_error_owned_slots
             .iter()
@@ -692,6 +702,7 @@ impl<'ctx> Codegen<'ctx> {
             && !owned
                 .get_zero_extended_constant()
                 .is_some_and(|value| value != 0)
+            && !borrowed_named_error
             && !thrown_ty.is_copy()
             && self.async_owned_value_supported(&thrown_ty)
             && self.thrown_value_can_be_cloned(&thrown_ty)

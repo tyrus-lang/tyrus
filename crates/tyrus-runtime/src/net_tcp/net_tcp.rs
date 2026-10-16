@@ -19,12 +19,13 @@ pub struct TcpStreamHandle {
     peer_address: Option<String>,
     closed: AtomicBool,
     close_signal: watch::Sender<()>,
+    references: AtomicUsize,
 }
 
 const TCP_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const TCP_STREAM_CAPACITY_BYTES: usize = 256 * 1024;
 
-fn release_listener_reference(references: &AtomicUsize) -> bool {
+fn release_handle_reference(references: &AtomicUsize) -> bool {
     if references.fetch_sub(1, Ordering::Release) == 1 {
         fence(Ordering::Acquire);
         true
@@ -163,7 +164,7 @@ impl TcpResultKind {
                     Self::Stream => {
                         let handle = *(*result).payload.ok;
                         if !handle.is_null() {
-                            drop(Box::from_raw(handle.cast::<TcpStreamHandle>()));
+                            tyrus_net_tcp_stream_free(handle);
                         }
                     }
                     Self::Listener => {
@@ -319,6 +320,7 @@ fn tcp_stream_handle(stream: TcpStream) -> *mut TcpStreamHandle {
         peer_address,
         closed: AtomicBool::new(false),
         close_signal,
+        references: AtomicUsize::new(1),
     }))
 }
 
@@ -812,9 +814,24 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_close(handle: *mut c_void) {
 pub unsafe extern "C" fn tyrus_net_tcp_stream_free(handle: *mut c_void) {
     unsafe {
         if !handle.is_null() {
-            drop(Box::from_raw(handle.cast::<TcpStreamHandle>()));
+            let stream = handle.cast::<TcpStreamHandle>();
+            if release_handle_reference(&(*stream).references) {
+                drop(Box::from_raw(stream));
+            }
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_net_tcp_stream_retain(handle: *mut c_void) -> *mut c_void {
+    unsafe {
+        if !handle.is_null() {
+            (*handle.cast::<TcpStreamHandle>())
+                .references
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    handle
 }
 
 #[unsafe(no_mangle)]
@@ -938,7 +955,7 @@ pub unsafe extern "C" fn tyrus_net_tcp_listener_free(handle: *mut c_void) {
     unsafe {
         if !handle.is_null() {
             let listener = handle.cast::<TcpListenerHandle>();
-            if release_listener_reference(&(*listener).references) {
+            if release_handle_reference(&(*listener).references) {
                 drop(Box::from_raw(listener));
             }
         }
@@ -969,9 +986,9 @@ mod tests {
     fn listener_reference_is_released_only_by_the_last_owner() {
         let references = AtomicUsize::new(2);
 
-        assert!(!release_listener_reference(&references));
+        assert!(!release_handle_reference(&references));
         assert_eq!(references.load(Ordering::Relaxed), 1);
-        assert!(release_listener_reference(&references));
+        assert!(release_handle_reference(&references));
         assert_eq!(references.load(Ordering::Relaxed), 0);
     }
 
@@ -1263,15 +1280,15 @@ mod tests {
 
 #[cfg(kani)]
 mod kani_proofs {
-    use super::{AtomicUsize, Ordering, release_listener_reference};
+    use super::{AtomicUsize, Ordering, release_handle_reference};
 
     #[kani::proof]
     fn listener_reference_releases_only_the_last_owner() {
         let references = AtomicUsize::new(2);
 
-        assert!(!release_listener_reference(&references));
+        assert!(!release_handle_reference(&references));
         assert_eq!(references.load(Ordering::Relaxed), 1);
-        assert!(release_listener_reference(&references));
+        assert!(release_handle_reference(&references));
         assert_eq!(references.load(Ordering::Relaxed), 0);
     }
 }

@@ -94,6 +94,15 @@ pub unsafe extern "C" fn tyrus_net_tcp_listener_retain(handle: *mut c_void) -> *
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_net_tcp_stream_retain(handle: *mut c_void) -> *mut c_void {
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tyrus:net` is not available in the playground sandbox".as_ptr(),
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_exec(
     _command: TyrusString,
     _args: *const TyrusStringArray,

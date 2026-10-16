@@ -196,6 +196,7 @@ impl<'ctx> Codegen<'ctx> {
             catch_binding_types: Vec::new(),
             async_throw_regions: Vec::new(),
             catch_error_owned_slots: Vec::new(),
+            match_result_bindings: Vec::new(),
             catch_binding_releases: Vec::new(),
             async_error_cleanups: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
