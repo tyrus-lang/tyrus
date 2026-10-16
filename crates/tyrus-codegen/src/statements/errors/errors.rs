@@ -2254,19 +2254,11 @@ impl<'ctx> Codegen<'ctx> {
             completion.intercept_throw = true;
         }
         // Lets a `throw catch_binding;` inside this body forward the runtime
-        // ownership bit this catch received, instead of a static recheck, a
-        // catch binding is never a registered scope-owned local, so a static
-        // check would always answer "not owned" and the string would leak
-        // further up rather than continuing to be tracked. Only meaningful for
-        // a `string` catch type, since that is the only one the bit is read for.
-        //
-        // An `unknown` catch joins them: its `string` variant is handed over
-        // exactly like a `string` catch's value, and nothing released it before.
-        let tracks_owned_rethrow = matches!(catch_type, Type::Str)
-            || matches!(catch_type, Type::Named(name) if name == "Error")
-            || tyrus_core::typeof_category::is_unknown_runtime_union(transparent_codegen_type(
-                catch_type,
-            ));
+        // ownership bit this catch received. A catch binding is not a
+        // scope-owned local, so rechecking its ownership from local metadata
+        // would report false and lose ownership of the thrown payload.
+        let tracks_owned_rethrow =
+            !self.resolve_type(catch_type).is_copy() && self.thrown_value_can_be_cloned(catch_type);
         if tracks_owned_rethrow {
             self.catch_error_owned_slots
                 .push((catch_binding.to_string(), owned_slot));

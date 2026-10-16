@@ -705,6 +705,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             None => None,
         };
+        if let Some(storage) = stack_subtypes.as_ref() {
+            self.emit_error_subtype_storage_release(poll, storage, Some(owned_slot))?;
+        }
+        self.emit_conditional_catch_binding_release(poll, owned_slot, error_slot, &error_type)?;
         if !group.finally_body.is_empty() {
             self.finally_scopes.push(FinallyScope {
                 body: group.finally_body.clone(),
