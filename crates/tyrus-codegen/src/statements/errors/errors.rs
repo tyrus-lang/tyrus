@@ -1176,11 +1176,18 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
             }
         }
-        if matches!(thrown, ThrownValue::Str) {
-            bool_ty.const_int(self.thrown_value_is_owned(expr) as u64, false)
+        let owned = if matches!(thrown, ThrownValue::Str) {
+            self.thrown_value_is_owned(expr)
+        } else if let ExprKind::Ident(name) = expr.kind() {
+            self.owned_native_vars
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(name))
+                .is_some_and(|plan| *plan == ReleasePlan::Deep)
         } else {
-            bool_ty.const_zero()
-        }
+            false
+        };
+        bool_ty.const_int(u64::from(owned), false)
     }
 
     /// Whether `expr`, thrown as a `string`, is provably an allocation the

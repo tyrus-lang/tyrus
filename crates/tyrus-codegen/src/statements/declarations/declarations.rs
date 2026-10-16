@@ -281,10 +281,15 @@ impl<'ctx> Codegen<'ctx> {
                             ExprKind::Try(inner) if matches!(inner.kind(),
                                 ExprKind::Ident(source) if source.starts_with("await#"))
                         );
+                        let moved_from_awaited_handle = matches!(value.kind(), ExprKind::Await(_))
+                            && crate::core::async_move_only_native_handle(&ty);
                         let moved_owned_optional =
                             matches!(transparent_codegen_type(&ty), Type::Optional(_))
                                 && self.take_owned_native_result(val).is_some();
-                        if moved_from_awaited_result || moved_owned_optional {
+                        if moved_from_awaited_result
+                            || moved_from_awaited_handle
+                            || moved_owned_optional
+                        {
                             // `?` disarms the hidden await-frame Result before
                             // returning its success payload. Store that payload
                             // directly: cloning it and cleaning the source
