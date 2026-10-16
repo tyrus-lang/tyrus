@@ -131,6 +131,8 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 let error_cleanup =
                     self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
+                self.async_error_cleanups
+                    .push((catch_binding.to_string(), error_cleanup.clone()));
                 let error_owned = self
                     .builder
                     .build_alloca(self.context.bool_type(), "async.catch.error.owned")
@@ -148,27 +150,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                 for statement in catch_body {
-                    let rethrows_binding = matches!(
-                        statement.kind(),
-                        StmtKind::Throw(expression)
-                            if matches!(
-                                expression.kind(),
-                                ExprKind::Ident(name) if name == catch_binding
-                            )
-                    );
-                    if matches!(
-                        statement.kind(),
-                        StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
-                    ) || (!rethrows_binding && matches!(statement.kind(), StmtKind::Throw(_)))
-                    {
-                        self.emit_async_error_cleanup(&error_cleanup);
-                    }
                     self.emit_stmt(statement, poll)?;
                 }
                 self.emit_async_catch_body_exit(catch_join)?;
                 if !self.current_block_terminated() {
                     self.emit_async_error_cleanup(&error_cleanup);
                 }
+                self.async_error_cleanups.pop();
                 self.catch_error_owned_slots.pop();
                 self.pop_scope();
                 if !finally_body.is_empty() {

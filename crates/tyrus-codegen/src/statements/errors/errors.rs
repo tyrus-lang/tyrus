@@ -645,6 +645,7 @@ impl<'ctx> Codegen<'ctx> {
                 .build_store(completion.throw_slot, preserved)
                 .unwrap();
             self.mark_async_frame_value_initialized(&completion.throw_storage, true);
+            self.emit_active_async_error_cleanups(None);
             self.builder
                 .build_store(
                     completion.mode_slot,
@@ -673,6 +674,13 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::Ident(name) => Some(name.as_str()),
             _ => None,
         };
+        let kept_error_subtype = if self.async_results.is_empty()
+            && matches!(self.resolve_type(&thrown_ty), Type::Named(ref name) if name == "Error")
+        {
+            thrown_local.and_then(|name| self.kept_error_subtypes(name))
+        } else {
+            None
+        };
         let mut owned = self.emit_thrown_value_owned_bit(thrown, expr);
         if !owned
             .get_zero_extended_constant()
@@ -680,6 +688,7 @@ impl<'ctx> Codegen<'ctx> {
             && !thrown_ty.is_copy()
             && self.async_owned_value_supported(&thrown_ty)
             && self.thrown_value_can_be_cloned(&thrown_ty)
+            && kept_error_subtype.is_none()
         {
             let slot = self.entry_alloca(self.llvm_type(&thrown_ty), "throw.value.clone")?;
             self.emit_async_clone_value_into(slot, value, &thrown_ty)?;
@@ -690,13 +699,10 @@ impl<'ctx> Codegen<'ctx> {
             owned = self.context.bool_type().const_all_ones();
             thrown_local = None;
         }
+        self.emit_active_async_error_cleanups(thrown_local);
         self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
-        if self.async_results.is_empty()
-            && matches!(self.resolve_type(&thrown_ty), Type::Named(ref name) if name == "Error")
-        {
-            if let Some(storage) = thrown_local.and_then(|name| self.kept_error_subtypes(name)) {
-                self.emit_rethrow_kept_error_subtype(&storage, fn_val, owned)?;
-            }
+        if let Some(storage) = kept_error_subtype {
+            self.emit_rethrow_kept_error_subtype(&storage, fn_val, owned)?;
         }
         if let Type::Union(variants) = &thrown_ty {
             if !Self::union_is_payload_free(variants) {
@@ -779,6 +785,19 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.builder.position_at_end(done);
         Ok(())
+    }
+
+    pub(crate) fn emit_active_async_error_cleanups(&mut self, exclude: Option<&str>) {
+        let cleanups = self
+            .async_error_cleanups
+            .iter()
+            .rev()
+            .filter(|(binding, _)| exclude != Some(binding.as_str()))
+            .map(|(_, cleanup)| cleanup.clone())
+            .collect::<Vec<_>>();
+        for cleanup in cleanups {
+            self.emit_async_error_cleanup(&cleanup);
+        }
     }
 
     pub(super) fn emit_conditional_catch_unknown_release(
@@ -1297,21 +1316,16 @@ impl<'ctx> Codegen<'ctx> {
                 .build_conditional_branch(owned, release, completed)
                 .unwrap();
             self.builder.position_at_end(release);
-            if matches!(self.resolve_type(thrown_type), Type::Named(ref name) if name == "Error") {
-                let error = value.into_struct_value();
-                for (index, label) in [(0, "message"), (1, "code")] {
-                    let field = self
-                        .builder
-                        .build_extract_value(error, index, &format!("async.throw.owned.{label}"))
-                        .map_err(|error| error.to_string())?
-                        .into_struct_value();
-                    self.emit_string_release(field)?;
-                }
-            } else if matches!(thrown, ThrownValue::Str) {
+            if matches!(thrown, ThrownValue::Str) {
                 self.emit_string_release(value.into_struct_value())?;
             } else if matches!(thrown, ThrownValue::Validation) {
                 let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
+            } else {
+                let value_slot =
+                    self.entry_alloca(self.llvm_type(thrown_type), "async.throw.owned.value")?;
+                self.builder.build_store(value_slot, value).unwrap();
+                self.emit_async_drop_value_in_place(fn_val, value_slot, thrown_type)?;
             }
             self.builder.build_unconditional_branch(completed).unwrap();
             self.builder.position_at_end(completed);

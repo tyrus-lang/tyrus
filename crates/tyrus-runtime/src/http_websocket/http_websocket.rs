@@ -1389,10 +1389,10 @@ pub unsafe extern "C" fn tyrus_http_websocket_connect(
     url: TyrusString,
     protocols: *const TyrusStringArray,
 ) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
     let url = match text(&url) {
         Ok(url) => url,
         Err(_) => {
+            let promise = crate::tyrus_promise_pending();
             fulfill_websocket_result(promise, Err(WebSocketError::URL));
             return promise;
         }
@@ -1400,6 +1400,7 @@ pub unsafe extern "C" fn tyrus_http_websocket_connect(
     let protocols = match unsafe { string_list(protocols, "protocols") } {
         Some(protocols) => protocols,
         None => {
+            let promise = crate::tyrus_promise_pending();
             fulfill_websocket_result(promise, Err(WebSocketError::URL));
             return promise;
         }

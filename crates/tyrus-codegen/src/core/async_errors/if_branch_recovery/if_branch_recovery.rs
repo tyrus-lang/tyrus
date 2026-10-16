@@ -129,6 +129,8 @@ impl<'ctx> Codegen<'ctx> {
                 &context.catch_type,
                 None,
             )?;
+            self.async_error_cleanups
+                .push((context.catch_binding.clone(), error_cleanup.clone()));
             self.builder
                 .build_call(promise_free, &[dependency.into()], "")
                 .unwrap();
@@ -136,14 +138,12 @@ impl<'ctx> Codegen<'ctx> {
                 .build_store(dependency_pointer, pointer.const_null())
                 .unwrap();
             for statement in &context.catch_body {
-                if matches!(statement.kind(), StmtKind::Return(_)) {
-                    self.emit_async_error_cleanup(&error_cleanup);
-                }
                 self.emit_stmt(statement, poll)?;
             }
             if !self.current_block_terminated() {
                 self.emit_async_error_cleanup(&error_cleanup);
             }
+            self.async_error_cleanups.pop();
             self.pop_scope();
             if !context.finally_body.is_empty() {
                 self.finally_scopes.pop();

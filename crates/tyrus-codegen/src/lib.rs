@@ -268,6 +268,7 @@ pub struct Codegen<'ctx> {
     async_throw_regions: Vec<core::throw_regions::AsyncThrowRegions<'ctx>>,
     catch_error_owned_slots: Vec<(String, PointerValue<'ctx>)>,
     catch_binding_releases: Vec<statements::CatchBindingRelease<'ctx>>,
+    async_error_cleanups: Vec<(String, core::AsyncErrorCleanup<'ctx>)>,
     validation_cleanup_scopes: Vec<ValidationCleanupScope<'ctx>>,
     env_startup: Option<EnvStartup>,
     worker_threads: Option<u32>,

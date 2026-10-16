@@ -197,6 +197,7 @@ impl<'ctx> Codegen<'ctx> {
             async_throw_regions: Vec::new(),
             catch_error_owned_slots: Vec::new(),
             catch_binding_releases: Vec::new(),
+            async_error_cleanups: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
             worker_threads: None,
@@ -475,6 +476,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         self.emit_owned_value_cleanups(exclude)?;
         self.emit_catch_binding_releases_on_exit(exclude)?;
+        self.emit_active_async_error_cleanups(exclude);
         for (catch_top, previous, _) in self.catch_context_restores.iter().rev() {
             self.builder.build_store(*catch_top, *previous).unwrap();
         }
@@ -7361,7 +7363,8 @@ struct AsyncTryRecovery<'a, 'ctx> {
     cancelled_flag: PointerValue<'ctx>,
 }
 
-enum AsyncErrorCleanup<'ctx> {
+#[derive(Clone)]
+pub(crate) enum AsyncErrorCleanup<'ctx> {
     Message(StructValue<'ctx>),
     NetError {
         code: StructValue<'ctx>,

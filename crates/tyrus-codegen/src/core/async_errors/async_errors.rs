@@ -458,29 +458,6 @@ impl<'ctx> Codegen<'ctx> {
             if self.current_block_terminated() {
                 break;
             }
-            let transfers_binding = match statement.kind() {
-                StmtKind::Return(Some(expression)) | StmtKind::Throw(expression) => {
-                    matches!(expression.kind(), ExprKind::Ident(name) if name == catch_binding)
-                }
-                _ => false,
-            };
-            if tracks_owned_error
-                && !transfers_binding
-                && matches!(
-                    statement.kind(),
-                    StmtKind::Return(_)
-                        | StmtKind::Throw(_)
-                        | StmtKind::Break(_)
-                        | StmtKind::Continue
-                )
-            {
-                self.emit_conditional_catch_binding_release(
-                    poll,
-                    entry.owned_slot,
-                    entry.error_slot,
-                    catch_type,
-                )?;
-            }
             self.emit_stmt(statement, poll)?;
         }
         if let Some(storage) = kept_subtypes.as_ref() {
@@ -1823,6 +1800,8 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_async_recursive_rejection_filter(depth, catch_type, finally_body, recovery)?;
         let error_cleanup =
             self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
+        self.async_error_cleanups
+            .push((catch_binding.to_string(), error_cleanup.clone()));
         self.builder
             .build_call(promise_free, &[dependency.into()], "")
             .unwrap();
@@ -1831,21 +1810,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
         for statement in catch_body {
-            let rethrows_binding = matches!(
-                statement.kind(),
-                StmtKind::Throw(expression)
-                    if matches!(
-                        expression.kind(),
-                        ExprKind::Ident(name) if name == catch_binding
-                    )
-            );
-            if matches!(
-                statement.kind(),
-                StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
-            ) || (!rethrows_binding && matches!(statement.kind(), StmtKind::Throw(_)))
-            {
-                self.emit_async_error_cleanup(&error_cleanup);
-            }
             self.emit_stmt(statement, poll)?;
             if self.current_block_terminated() {
                 break;
@@ -1855,6 +1819,7 @@ impl<'ctx> Codegen<'ctx> {
         if !self.current_block_terminated() {
             self.emit_async_error_cleanup(&error_cleanup);
         }
+        self.async_error_cleanups.pop();
         self.pop_scope();
         if pushed_finally {
             self.finally_scopes.pop();
@@ -2895,7 +2860,7 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    pub(super) fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {
+    pub(crate) fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {
         if self.current_block_terminated() {
             return;
         }

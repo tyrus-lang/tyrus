@@ -10,6 +10,7 @@ pub(super) struct EnclosingTryState<'ctx> {
     catch_binding_types: Vec<Type>,
     catch_error_owned_slots: Vec<(String, PointerValue<'ctx>)>,
     catch_binding_releases: Vec<crate::statements::CatchBindingRelease<'ctx>>,
+    async_error_cleanups: Vec<(String, crate::core::AsyncErrorCleanup<'ctx>)>,
     catch_error_subtypes: Vec<crate::statements::ErrorSubtypeStorage<'ctx>>,
     finally_scopes: Vec<crate::FinallyScope>,
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>, usize)>,
@@ -22,6 +23,7 @@ impl<'ctx> Codegen<'ctx> {
             catch_binding_types: std::mem::take(&mut self.catch_binding_types),
             catch_error_owned_slots: std::mem::take(&mut self.catch_error_owned_slots),
             catch_binding_releases: std::mem::take(&mut self.catch_binding_releases),
+            async_error_cleanups: std::mem::take(&mut self.async_error_cleanups),
             catch_error_subtypes: std::mem::take(&mut self.catch_error_subtypes),
             finally_scopes: std::mem::take(&mut self.finally_scopes),
             loop_stack: std::mem::take(&mut self.loop_stack),
@@ -33,6 +35,7 @@ impl<'ctx> Codegen<'ctx> {
         self.catch_binding_types = state.catch_binding_types;
         self.catch_error_owned_slots = state.catch_error_owned_slots;
         self.catch_binding_releases = state.catch_binding_releases;
+        self.async_error_cleanups = state.async_error_cleanups;
         self.catch_error_subtypes = state.catch_error_subtypes;
         self.finally_scopes = state.finally_scopes;
         self.loop_stack = state.loop_stack;
