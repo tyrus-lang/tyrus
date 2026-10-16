@@ -1989,6 +1989,20 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         self.builder.position_at_end(accepted);
+        if matches!(transparent_codegen_type(&resolved), Type::Str) {
+            let owned_ptr_field = self
+                .builder
+                .build_struct_gep(ctx_ty, context_slot, 3, "catch.string.owned_ptr_field")
+                .unwrap();
+            let owned_ptr = self
+                .builder
+                .build_load(ptr_ty, owned_ptr_field, "catch.string.owned_ptr")
+                .unwrap()
+                .into_pointer_value();
+            self.builder
+                .build_store(owned_ptr, self.context.bool_type().const_int(1, false))
+                .unwrap();
+        }
         let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
         self.builder.build_call(free, &[cell.into()], "").unwrap();
         Ok(())
