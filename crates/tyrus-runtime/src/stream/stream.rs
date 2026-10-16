@@ -329,6 +329,12 @@ fn reject(promise: *mut TyrusPromise, error: StreamError) {
     }
 }
 
+fn rejected_promise(error: StreamError) -> *mut TyrusPromise {
+    let promise = tyrus_promise_pending();
+    reject(promise, error);
+    promise
+}
+
 fn cancellable_promise() -> (*mut TyrusPromise, Arc<CancelSignal>) {
     let promise = tyrus_promise_pending();
     unsafe { tyrus_promise_retain(promise) };
@@ -1130,17 +1136,18 @@ pub unsafe extern "C" fn tyrus_readable_stream_read(
     stream: *const TyrusReadableStream,
 ) -> *mut TyrusPromise {
     let stream = unsafe { retained_readable(stream) };
+    let operation = match begin_operation(&stream.operation_pending) {
+        Ok(operation) => operation,
+        Err(error) => return rejected_promise(error),
+    };
     let (promise, cancellation) = cancellable_promise();
     let promise_address = promise as usize;
     executor().spawn(async move {
-        let operation = begin_operation(&stream.operation_pending);
-        let outcome = match operation {
-            Ok(_guard) => tokio::select! {
-                value = stream.inner.read() => Some(value),
-                () = cancellation.cancelled() => None,
-            },
-            Err(error) => Some(Err(error)),
+        let outcome = tokio::select! {
+            value = stream.inner.read() => Some(value),
+            () = cancellation.cancelled() => None,
         };
+        let _operation = operation;
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             match outcome {
@@ -1170,6 +1177,10 @@ pub unsafe extern "C" fn tyrus_writable_stream_write(
     drop_value: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
     let stream = unsafe { retained_writable(stream) };
+    let operation = match begin_operation(&stream.operation_pending) {
+        Ok(operation) => operation,
+        Err(error) => return rejected_promise(error),
+    };
     let (promise, cancellation) = cancellable_promise();
     let promise_address = promise as usize;
     let payload = StreamPayload {
@@ -1178,14 +1189,11 @@ pub unsafe extern "C" fn tyrus_writable_stream_write(
         bytes,
     };
     executor().spawn(async move {
-        let operation = begin_operation(&stream.operation_pending);
-        let outcome = match operation {
-            Ok(_guard) => tokio::select! {
-                result = stream.inner.write(payload, bytes) => Some(result),
-                () = cancellation.cancelled() => None,
-            },
-            Err(error) => Some(Err(error)),
+        let outcome = tokio::select! {
+            result = stream.inner.write(payload, bytes) => Some(result),
+            () = cancellation.cancelled() => None,
         };
+        let _operation = operation;
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             match outcome {
@@ -1249,31 +1257,38 @@ pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
 ) -> *mut TyrusPromise {
     let source = unsafe { retained_readable(source) };
     let destination = unsafe { retained_writable(destination) };
+    let operation = match begin_operation(&source.operation_pending) {
+        Ok(source_operation) => match begin_operation(&destination.operation_pending) {
+            Ok(destination_operation) => Ok((source_operation, destination_operation)),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
+    let operation = match operation {
+        Ok(operation) => operation,
+        Err(error) => return rejected_promise(error),
+    };
     let (promise, cancellation) = cancellable_promise();
     let promise_address = promise as usize;
     executor().spawn(async move {
-        let source_operation = begin_operation(&source.operation_pending);
-        let destination_operation = begin_operation(&destination.operation_pending);
-        let outcome = match (source_operation, destination_operation) {
-            (Ok(_source_guard), Ok(_destination_guard)) => tokio::select! {
-                result = async {
-                    loop {
-                        match source.inner.read().await? {
-                            Some(payload) => {
-                                let bytes = payload_bytes(&payload);
-                                destination.inner.write(payload, bytes).await?;
-                            }
-                            None => {
-                                destination.inner.close();
-                                return destination.inner.shared.wait_for_adapter().await;
-                            }
+        let outcome = tokio::select! {
+            result = async {
+                loop {
+                    match source.inner.read().await? {
+                        Some(payload) => {
+                            let bytes = payload_bytes(&payload);
+                            destination.inner.write(payload, bytes).await?;
+                        }
+                        None => {
+                            destination.inner.close();
+                            return destination.inner.shared.wait_for_adapter().await;
                         }
                     }
-                } => Some(result),
-                () = cancellation.cancelled() => None,
-            },
-            (Err(error), _) | (_, Err(error)) => Some(Err(error)),
+                }
+            } => Some(result),
+            () = cancellation.cancelled() => None,
         };
+        let _operation = operation;
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             match outcome {
