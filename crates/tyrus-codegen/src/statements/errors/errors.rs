@@ -683,9 +683,15 @@ impl<'ctx> Codegen<'ctx> {
             None
         };
         let mut owned = self.emit_thrown_value_owned_bit(thrown, expr);
-        if !owned
-            .get_zero_extended_constant()
-            .is_some_and(|value| value != 0)
+        let is_caught_binding = matches!(expr.kind(), ExprKind::Ident(name) if self
+            .catch_error_owned_slots
+            .iter()
+            .rev()
+            .any(|(binding, _)| binding == name));
+        if !is_caught_binding
+            && !owned
+                .get_zero_extended_constant()
+                .is_some_and(|value| value != 0)
             && !thrown_ty.is_copy()
             && self.async_owned_value_supported(&thrown_ty)
             && self.thrown_value_can_be_cloned(&thrown_ty)
@@ -1989,20 +1995,6 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         self.builder.position_at_end(accepted);
-        if matches!(transparent_codegen_type(&resolved), Type::Str) {
-            let owned_ptr_field = self
-                .builder
-                .build_struct_gep(ctx_ty, context_slot, 3, "catch.string.owned_ptr_field")
-                .unwrap();
-            let owned_ptr = self
-                .builder
-                .build_load(ptr_ty, owned_ptr_field, "catch.string.owned_ptr")
-                .unwrap()
-                .into_pointer_value();
-            self.builder
-                .build_store(owned_ptr, self.context.bool_type().const_int(1, false))
-                .unwrap();
-        }
         let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
         self.builder.build_call(free, &[cell.into()], "").unwrap();
         Ok(())
