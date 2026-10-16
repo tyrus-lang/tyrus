@@ -390,61 +390,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    pub(super) fn emit_conditional_catch_string_release(
-        &mut self,
-        fn_val: FunctionValue<'ctx>,
-        owned_slot: PointerValue<'ctx>,
-        error_slot: PointerValue<'ctx>,
-    ) -> Result<(), String> {
-        let owned = self
-            .builder
-            .build_load(self.context.bool_type(), owned_slot, "catch.err.owned")
-            .unwrap()
-            .into_int_value();
-        let free_bb = self.context.append_basic_block(fn_val, "catch.err.free");
-        let done_bb = self.context.append_basic_block(fn_val, "catch.err.done");
-        self.builder
-            .build_conditional_branch(owned, free_bb, done_bb)
-            .unwrap();
-
-        self.builder.position_at_end(free_bb);
-        let value = self
-            .builder
-            .build_load(self.string_abi_type(), error_slot, "catch.err.value")
-            .unwrap()
-            .into_struct_value();
-        self.emit_string_release(value)?;
-        self.builder.build_unconditional_branch(done_bb).unwrap();
-
-        self.builder.position_at_end(done_bb);
-        Ok(())
-    }
-
-    pub(super) fn emit_conditional_catch_error_release(
-        &mut self,
-        fn_val: FunctionValue<'ctx>,
-        owned_slot: PointerValue<'ctx>,
-        error_slot: PointerValue<'ctx>,
-    ) -> Result<(), String> {
-        let owned = self
-            .builder
-            .build_load(self.context.bool_type(), owned_slot, "catch.error.owned")
-            .unwrap()
-            .into_int_value();
-        let release = self.context.append_basic_block(fn_val, "catch.error.free");
-        let completed = self.context.append_basic_block(fn_val, "catch.error.done");
-        self.builder
-            .build_conditional_branch(owned, release, completed)
-            .unwrap();
-        self.builder.position_at_end(release);
-        self.emit_async_drop_value_in_place(fn_val, error_slot, &Type::Named("Error".to_string()))?;
-        if !self.current_block_terminated() {
-            self.builder.build_unconditional_branch(completed).unwrap();
-        }
-        self.builder.position_at_end(completed);
-        Ok(())
-    }
-
     fn emit_owned_closure_cleanups_in_scope(
         &mut self,
         scope_index: usize,
@@ -731,7 +676,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn emit_owned_native_value_free(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) {
+    pub(crate) fn emit_owned_native_value_free(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) {
         if self.async_owned_value_supported(ty) {
             if let Some(function) = self
                 .builder

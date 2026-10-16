@@ -252,8 +252,7 @@ impl<'ctx> Codegen<'ctx> {
         let handler_slot = self.entry_alloca(error_ty, name)?;
         self.builder.build_store(handler_slot, error).unwrap();
         self.store_var(name, handler_slot, exception.clone());
-        let tracks_owned_error = matches!(exception, Type::Str)
-            || matches!(exception, Type::Named(ref name) if name == "Error");
+        let tracks_owned_error = self.thrown_value_can_be_cloned(&exception);
         if tracks_owned_error {
             self.catch_error_owned_slots
                 .push((name.to_string(), owned_slot));
@@ -276,10 +275,13 @@ impl<'ctx> Codegen<'ctx> {
         }
         if !self.current_block_terminated() {
             let implicit_exit = if matches!(self.return_types.last(), Some(Type::Void)) {
-                if matches!(exception, Type::Str) {
-                    self.emit_conditional_catch_string_release(fn_val, owned_slot, handler_slot)?;
-                } else if matches!(exception, Type::Named(ref name) if name == "Error") {
-                    self.emit_conditional_catch_error_release(fn_val, owned_slot, handler_slot)?;
+                if tracks_owned_error {
+                    self.emit_conditional_catch_binding_release(
+                        fn_val,
+                        owned_slot,
+                        handler_slot,
+                        &exception,
+                    )?;
                 }
                 Stmt::synthetic(StmtKind::Return(None))
             } else {
@@ -705,7 +707,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned, &thrown_ty)
     }
 
-    fn thrown_value_can_be_cloned(&self, ty: &Type) -> bool {
+    pub(crate) fn thrown_value_can_be_cloned(&self, ty: &Type) -> bool {
         let resolved = self.resolve_type(ty);
         let ty = transparent_codegen_type(&resolved);
         match ty {
@@ -732,30 +734,51 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    pub(super) fn emit_conditional_catch_binding_release(
+    pub(crate) fn emit_conditional_catch_binding_release(
         &mut self,
         fn_val: FunctionValue<'ctx>,
         owned_slot: PointerValue<'ctx>,
         error_slot: PointerValue<'ctx>,
         catch_type: &Type,
     ) -> Result<(), String> {
-        match transparent_codegen_type(catch_type) {
-            Type::Str => self.emit_conditional_catch_string_release(fn_val, owned_slot, error_slot),
-            Type::Named(name) if name == "Error" => {
-                self.emit_conditional_catch_error_release(fn_val, owned_slot, error_slot)
-            }
-            Type::Union(variants)
-                if tyrus_core::typeof_category::is_unknown_runtime_union(
-                    transparent_codegen_type(catch_type),
-                ) =>
-            {
+        if let Type::Union(variants) = transparent_codegen_type(catch_type) {
+            if tyrus_core::typeof_category::is_unknown_runtime_union(transparent_codegen_type(
+                catch_type,
+            )) {
                 let variants = variants.clone();
-                self.emit_conditional_catch_unknown_release(
+                return self.emit_conditional_catch_unknown_release(
                     fn_val, owned_slot, error_slot, &variants,
-                )
+                );
             }
-            _ => Ok(()),
         }
+        if !self.thrown_value_can_be_cloned(catch_type) {
+            return Ok(());
+        }
+        let owned = self
+            .builder
+            .build_load(self.context.bool_type(), owned_slot, "catch.value.owned")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let release = self
+            .context
+            .append_basic_block(fn_val, "catch.value.release");
+        let done = self.context.append_basic_block(fn_val, "catch.value.done");
+        self.builder
+            .build_conditional_branch(owned, release, done)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(release);
+        let value = self
+            .builder
+            .build_load(self.llvm_type(catch_type), error_slot, "catch.value.load")
+            .map_err(|error| error.to_string())?;
+        self.emit_owned_native_value_free(value, catch_type);
+        if !self.current_block_terminated() {
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+        }
+        self.builder.position_at_end(done);
+        Ok(())
     }
 
     pub(super) fn emit_conditional_catch_unknown_release(

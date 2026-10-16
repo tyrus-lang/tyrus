@@ -449,8 +449,7 @@ impl<'ctx> Codegen<'ctx> {
             self.catch_error_subtypes.push(storage.clone());
             storage
         });
-        let tracks_owned_error = matches!(catch_type, Type::Str)
-            || matches!(catch_type, Type::Named(name) if name == "Error");
+        let tracks_owned_error = self.thrown_value_can_be_cloned(catch_type);
         if tracks_owned_error {
             self.catch_error_owned_slots
                 .push((catch_binding.to_string(), entry.owned_slot));
@@ -475,19 +474,12 @@ impl<'ctx> Codegen<'ctx> {
                         | StmtKind::Continue
                 )
             {
-                if matches!(catch_type, Type::Str) {
-                    self.emit_conditional_catch_string_release(
-                        poll,
-                        entry.owned_slot,
-                        entry.error_slot,
-                    )?;
-                } else {
-                    self.emit_conditional_catch_error_release(
-                        poll,
-                        entry.owned_slot,
-                        entry.error_slot,
-                    )?;
-                }
+                self.emit_conditional_catch_binding_release(
+                    poll,
+                    entry.owned_slot,
+                    entry.error_slot,
+                    catch_type,
+                )?;
             }
             self.emit_stmt(statement, poll)?;
         }
@@ -497,19 +489,12 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if !self.current_block_terminated() && tracks_owned_error {
-            if matches!(catch_type, Type::Str) {
-                self.emit_conditional_catch_string_release(
-                    poll,
-                    entry.owned_slot,
-                    entry.error_slot,
-                )?;
-            } else {
-                self.emit_conditional_catch_error_release(
-                    poll,
-                    entry.owned_slot,
-                    entry.error_slot,
-                )?;
-            }
+            self.emit_conditional_catch_binding_release(
+                poll,
+                entry.owned_slot,
+                entry.error_slot,
+                catch_type,
+            )?;
         }
         if tracks_owned_error {
             self.catch_error_owned_slots.pop();
