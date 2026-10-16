@@ -26,7 +26,19 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, value).unwrap();
             }
             Type::Named(name) if name == "TcpListener" => {
-                self.builder.build_store(destination, value).unwrap();
+                let retain = self.declare_libc_fn(
+                    "tyrus_net_tcp_listener_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(retain, &[value.into()], "async.tcp_listener.retain")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
             }
             Type::Named(name) if name == "UdpSocket" => {
                 self.builder.build_store(destination, value).unwrap();

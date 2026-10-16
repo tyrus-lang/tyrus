@@ -1183,7 +1183,7 @@ impl<'ctx> Codegen<'ctx> {
                 .iter()
                 .rev()
                 .find_map(|scope| scope.get(name))
-                .is_some_and(|plan| *plan == ReleasePlan::Deep)
+                .is_some()
         } else {
             false
         };

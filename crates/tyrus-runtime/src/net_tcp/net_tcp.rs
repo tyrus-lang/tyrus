@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering, fence},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -24,6 +24,15 @@ pub struct TcpStreamHandle {
 const TCP_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const TCP_STREAM_CAPACITY_BYTES: usize = 256 * 1024;
 
+fn release_listener_reference(references: &AtomicUsize) -> bool {
+    if references.fetch_sub(1, Ordering::Release) == 1 {
+        fence(Ordering::Acquire);
+        true
+    } else {
+        false
+    }
+}
+
 fn streamed_error() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::NotConnected,
@@ -35,6 +44,7 @@ pub struct TcpListenerHandle {
     listener: Arc<Mutex<TcpListener>>,
     closed: AtomicBool,
     close_signal: watch::Sender<()>,
+    references: AtomicUsize,
 }
 
 #[repr(C)]
@@ -159,7 +169,7 @@ impl TcpResultKind {
                     Self::Listener => {
                         let handle = *(*result).payload.ok;
                         if !handle.is_null() {
-                            drop(Box::from_raw(handle.cast::<TcpListenerHandle>()));
+                            tyrus_net_tcp_listener_free(handle);
                         }
                     }
                     Self::Bytes => {
@@ -353,6 +363,7 @@ pub unsafe extern "C" fn tyrus_net_tcp_listen(
                         listener: Arc::new(Mutex::new(listener)),
                         closed: AtomicBool::new(false),
                         close_signal,
+                        references: AtomicUsize::new(1),
                     }));
                     fulfill_tcp_result::<*mut c_void>(
                         promise_address as *mut TyrusPromise,
@@ -926,9 +937,24 @@ pub unsafe extern "C" fn tyrus_net_tcp_listener_close(handle: *mut c_void) {
 pub unsafe extern "C" fn tyrus_net_tcp_listener_free(handle: *mut c_void) {
     unsafe {
         if !handle.is_null() {
-            drop(Box::from_raw(handle.cast::<TcpListenerHandle>()));
+            let listener = handle.cast::<TcpListenerHandle>();
+            if release_listener_reference(&(*listener).references) {
+                drop(Box::from_raw(listener));
+            }
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_net_tcp_listener_retain(handle: *mut c_void) -> *mut c_void {
+    unsafe {
+        if !handle.is_null() {
+            (*handle.cast::<TcpListenerHandle>())
+                .references
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    handle
 }
 
 #[cfg(test)]
@@ -938,6 +964,16 @@ mod tests {
     use std::net::{TcpListener, TcpStream as StdTcpStream};
     use std::thread;
     use tyrus_string::TyrusString;
+
+    #[test]
+    fn listener_reference_is_released_only_by_the_last_owner() {
+        let references = AtomicUsize::new(2);
+
+        assert!(!release_listener_reference(&references));
+        assert_eq!(references.load(Ordering::Relaxed), 1);
+        assert!(release_listener_reference(&references));
+        assert_eq!(references.load(Ordering::Relaxed), 0);
+    }
 
     unsafe fn fulfilled_handle(promise: *mut TyrusPromise) -> *mut c_void {
         unsafe {
@@ -1222,5 +1258,20 @@ mod tests {
         unsafe { tyrus_net_tcp_stream_close(handle.cast()) };
         unsafe { crate::tyrus_promise_free(connect) };
         server.join().unwrap();
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::{AtomicUsize, Ordering, release_listener_reference};
+
+    #[kani::proof]
+    fn listener_reference_releases_only_the_last_owner() {
+        let references = AtomicUsize::new(2);
+
+        assert!(!release_listener_reference(&references));
+        assert_eq!(references.load(Ordering::Relaxed), 1);
+        assert!(release_listener_reference(&references));
+        assert_eq!(references.load(Ordering::Relaxed), 0);
     }
 }
