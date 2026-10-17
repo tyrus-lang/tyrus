@@ -80,6 +80,12 @@ Numeric types expose `MIN` and `MAX` constants through type-name property syntax
 
 <!-- @include: ../.fragments/language/types/numeric-constants.md -->
 
+## Numeric literal syntax
+
+Tyrus supports hexadecimal, binary, octal, and decimal integer literals, with optional underscores as visual separators. Hexadecimal prefixes and digits are case-insensitive. Decimal integer separators must group digits in sets of three. Positive integer literals above `i128.MAX` require an explicit `u128` context and cannot exceed `u128.MAX`; the signed negative boundary is `i128.MIN`. Scientific notation is available for decimal floating-point literals, and large integer parts are not implicitly widened to `f128`.
+
+<!-- @include: ../.fragments/language/types/numeric-literals.md -->
+
 ## Decimal parsing
 
 `parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`. Invalid text, a `d` or `D` suffix, values outside the decimal range, and malformed separators produce absence instead of a binary floating-point approximation. Integer-to-decimal casts are exact; a decimal cast to an integer requires an integral value and a destination range that can hold it.

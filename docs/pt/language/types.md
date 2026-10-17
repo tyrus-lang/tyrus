@@ -80,6 +80,12 @@ Tipos numéricos expõem constantes `MIN` e `MAX` por sintaxe de propriedade no 
 
 <!-- @include: ../../.fragments/language/types/numeric-constants.md -->
 
+## Sintaxe de literais numéricos
+
+O Tyrus aceita literais inteiros hexadecimais, binários, octais e decimais, com underscores opcionais como separadores visuais. Prefixos e dígitos hexadecimais não diferenciam maiúsculas de minúsculas. Os separadores de inteiros decimais devem agrupar os dígitos em conjuntos de três. Literais inteiros positivos acima de `i128.MAX` exigem um contexto `u128` explícito e não podem exceder `u128.MAX`; o limite negativo com sinal é `i128.MIN`. A notação científica é aceita em literais decimais de ponto flutuante, e partes inteiras grandes não são ampliadas implicitamente para `f128`.
+
+<!-- @include: ../../.fragments/language/types/numeric-literals.md -->
+
 ## Parsing decimal
 
 `parseDecimal(text)` interpreta uma string decimal completa de base dez e retorna `decimal?`. Texto inválido, sufixo `d` ou `D`, valores fora da faixa decimal e separadores malformados produzem ausência em vez de uma aproximação de ponto flutuante binário. Casts de inteiro para decimal são exatos; um cast de decimal para inteiro exige valor integral e faixa suficiente no destino.

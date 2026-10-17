@@ -80,6 +80,12 @@ Los tipos numéricos exponen constantes `MIN` y `MAX` mediante sintaxis de propi
 
 <!-- @include: ../../.fragments/language/types/numeric-constants.md -->
 
+## Sintaxis de literales numéricos
+
+Tyrus admite literales enteros hexadecimales, binarios, octales y decimales, con guiones bajos opcionales como separadores visuales. Los prefijos y dígitos hexadecimales no distinguen entre mayúsculas y minúsculas. Los separadores de enteros decimales deben agrupar los dígitos en conjuntos de tres. Los literales enteros positivos por encima de `i128.MAX` requieren un contexto `u128` explícito y no pueden superar `u128.MAX`; el límite negativo con signo es `i128.MIN`. La notación científica se admite en literales decimales de punto flotante, y las partes enteras grandes no se amplían implícitamente a `f128`.
+
+<!-- @include: ../../.fragments/language/types/numeric-literals.md -->
+
 ## Análisis decimal
 
 `parseDecimal(text)` analiza una cadena decimal completa de base diez y devuelve `decimal?`. Texto no válido, un sufijo `d` o `D`, valores fuera del rango decimal y separadores malformados producen ausencia en lugar de una aproximación de punto flotante binario. Los casts de entero a decimal son exactos; un cast de decimal a entero exige un valor integral y rango suficiente en el destino.
