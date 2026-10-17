@@ -352,7 +352,10 @@ module.exports = grammar({
       ),
 
     match_statement: $ =>
-      seq('match', '(', field('value', $._expression), ')', '{', repeat($.match_arm), '}'),
+      prec(1, seq('match', '(', field('value', $._expression), ')', '{', repeat($.match_arm), '}')),
+
+    match_expression: $ =>
+      prec.right(seq('match', field('value', $._expression), '{', repeat($.match_arm), '}')),
 
     match_arm: $ =>
       seq(
@@ -559,6 +562,7 @@ module.exports = grammar({
         $.await_expression,
         $.comptime_expression,
         $.loop_expression,
+        $.match_expression,
         $.unary_postfix_expression,
         $.try_expression,
         $.primary_expression,
