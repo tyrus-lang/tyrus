@@ -15,6 +15,10 @@ El tipo `FSWatcher` tiene un único método:
 
 <SignatureBlock>watch(path: string): Result&lt;FSWatcher, FsError&gt;</SignatureBlock>
 
+## FSWatcherEvent
+
+`FSWatcherEvent` describe un registro de evento con los campos de solo lectura `kind: string` y `path: string`. La API actual de `watch` solo devuelve un manejador `FSWatcher` y no ofrece un método para suscribirse a eventos.
+
 ## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/watch/example.md -->

@@ -15,6 +15,10 @@ Reads the contents of a directory and returns an array of `DirEntry` objects.
 
 - `recursive?: boolean`, when `true`, recursively traverses subdirectories and includes their entries in the result. Defaults to `false`.
 
+## Directory entries
+
+Each `DirEntry` has readonly `name: string` and `type: DirEntryType` fields. `DirEntryType` is an enum with `File`, `Directory`, `Symlink`, and `Other` members, so callers can branch on an entry's kind without inspecting its name.
+
 ## Example
 
 <!-- @include: ../../.fragments/modules/fs/readdir/basic-usage.md -->
