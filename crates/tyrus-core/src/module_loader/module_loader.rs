@@ -1427,6 +1427,12 @@ pub fn protect_scope_allows(importer: &Path, declaring_module: &Path) -> bool {
 /// never inserts an import the compiler would refuse.
 #[must_use]
 pub fn protected_export_names(source: &str) -> Vec<String> {
+    // Most workspace files do not declare protected exports. Avoid parsing
+    // those files just to discover that fact: editor completion calls this
+    // helper while indexing every file in the project.
+    if !source.contains("protect") {
+        return Vec::new();
+    }
     let Some(program) = Parser::from_source(source)
         .ok()
         .and_then(|mut parser| parser.parse_program().ok())

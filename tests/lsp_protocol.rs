@@ -1120,6 +1120,76 @@ fn lsp_stays_alive_while_reanalyzing_documents_with_type_errors() {
         !response.is_null(),
         "LSP should keep serving requests: {response}"
     );
+    let code_lenses = lsp.request(
+        "textDocument/codeLens",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    assert!(code_lenses.is_array(), "code lens response: {code_lenses}");
+    let inlay_hints = lsp.request(
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {
+                "start": {"line": 0, "character": 0},
+                "end": {"line": 6, "character": 0},
+            },
+        }),
+    );
+    assert!(inlay_hints.is_array(), "inlay hint response: {inlay_hints}");
+    let semantic_tokens = lsp.request(
+        "textDocument/semanticTokens/full",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    assert!(
+        semantic_tokens.is_object(),
+        "semantic token response: {semantic_tokens}"
+    );
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(
+        lsp.child
+            .try_wait()
+            .expect("check LSP process status")
+            .is_none(),
+        "LSP must remain alive while diagnostics stay visible"
+    );
+}
+
+#[test]
+fn completion_after_console_prefix_handles_a_document_with_type_errors() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    fs::create_dir_all(workspace.path().join("src/algorithm"))
+        .expect("create sibling source directory");
+    fs::write(
+        workspace.path().join("src/algorithm/examples.tyr"),
+        format!(
+            "/* {} */\nconsole.log(\"algorithm commented\");",
+            "comment\n".repeat(20_000)
+        ),
+    )
+    .expect("write large commented sibling source");
+    let source =
+        "const main = (): void => {\n    const broken: i32 = \"wrong\";\n    console\n};\n";
+    fs::write(&source_path, source).expect("write source");
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let response = lsp.request(
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 11},
+            "context": {"triggerKind": 1},
+        }),
+    );
+    assert!(response.is_array(), "completion response: {response}");
+    assert!(
+        lsp.child
+            .try_wait()
+            .expect("check LSP process status")
+            .is_none(),
+        "LSP should survive completion after `console`"
+    );
 }
 
 #[test]

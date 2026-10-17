@@ -65,6 +65,15 @@ fn the_editor_index_helpers_agree_with_the_loader() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn files_without_protect_skip_export_parsing() {
+    let source = format!(
+        "/* {} */\nconsole.log(\"workspace file\");",
+        "comment\n".repeat(20_000)
+    );
+    assert!(crate::module_loader::protected_export_names(&source).is_empty());
+}
+
 fn protect_fixture(label: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("tyrus-protect-{}-{label}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
