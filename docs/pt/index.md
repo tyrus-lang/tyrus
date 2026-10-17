@@ -202,88 +202,88 @@ features:
 
 <section class="tyrus-home-section">
 <p class="tyrus-home-eyebrow">Baterias incluídas</p>
-<h2>Módulos nativos integrados. Zero dependências npm.</h2>
+<h2>Módulos nativos integrados.</h2>
 <p>Tudo o que é necessário para construir serviços backend resilientes, ferramentas de CLI e software de sistemas já faz parte do runtime do Tyrus.</p>
 <div class="tyrus-home-grid">
-<a class="tyrus-home-card" href="/pt/modules/http/">
-<strong>tyrus:http</strong>
-<span>Servidor HTTP/1.1 e HTTP/2, rotas automáticas, Swagger e WebSocket.</span>
+<a class="tyrus-home-card" href="/modules/algorithm/">
+<strong>tyrus:algorithm</strong>
+<span>Mais de 50 algoritmos e estruturas de dados integrados: Dijkstra, A*, Trie e árvore rubro-negra.</span>
 </a>
-<a class="tyrus-home-card" href="/pt/modules/db/">
-<strong>tyrus:db</strong>
-<span>Cliente de banco e ORM integrado para PostgreSQL, MySQL, SQLite e MongoDB.</span>
+<a class="tyrus-home-card" href="/modules/archive/">
+<strong>tyrus:archive</strong>
+<span>Criação, inspeção e extração de arquivos Tar e Zip.</span>
 </a>
-<a class="tyrus-home-card" href="/pt/modules/crypto/">
+<a class="tyrus-home-card" href="/modules/cli/">
+<strong>tyrus:cli</strong>
+<span>Prompts interativos no terminal: select, multiselect, password, confirm e input.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/compress/">
+<strong>tyrus:compress</strong>
+<span>Compressão e descompressão em Zstandard, Brotli, Gzip e Deflate.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/crypto/">
 <strong>tyrus:crypto</strong>
 <span>Argon2, SHA-256, SHA-512, AES-GCM, HMAC, JWT, UUID v7 e CSPRNG.</span>
 </a>
-<a class="tyrus-home-card" href="/pt/modules/task/">
-<strong>tyrus:task</strong>
-<span>Runtime assíncrono, spawn multi-thread, canais, mutex, rwlock e cancelamento.</span>
+<a class="tyrus-home-card" href="/modules/db/">
+<strong>tyrus:db</strong>
+<span>Cliente de banco de dados e ORM integrados para PostgreSQL, MySQL, SQLite e MongoDB.</span>
 </a>
-<a class="tyrus-home-card" href="/pt/modules/fs/">
-<strong>tyrus:fs</strong>
-<span>Sistema de arquivos síncrono e assíncrono, escrita atômica, streams, glob e watch.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/os/">
-<strong>tyrus:os</strong>
-<span>Metadados do sistema, núcleos de CPU, estatísticas de memória, temperaturas e notificações.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/net/">
-<strong>tyrus:net</strong>
-<span>Sockets TCP e UDP, resolução DNS, consulta reversa, ping e traceroute.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/temporal/">
-<strong>tyrus:temporal</strong>
-<span>Manipulação moderna de data, hora, duração e fuso horário com sintaxe ergonômica.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/test/">
-<strong>tyrus:test</strong>
-<span>Test runner integrado com describe, it e expect para arquivos *.test.tyr.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/cli/">
-<strong>tyrus:cli</strong>
-<span>Prompts interativos de terminal: select, multiselect, password, confirm e input.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/compress/">
-<strong>tyrus:compress</strong>
-<span>Streams de compressão e descompressão com Zstandard, Brotli, Gzip e Deflate.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/archive/">
-<strong>tyrus:archive</strong>
-<span>Criação, inspeção e extração de arquivos nos formatos Tar e Zip.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/simd/">
-<strong>tyrus:simd</strong>
-<span>Intrínsecos de matemática vetorial portáveis para computação de alto volume.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/memory/">
-<strong>tyrus:memory</strong>
-<span>Operações determinísticas de memória: sizeOf, alignOf, zeroize, swap e replace.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/algorithm/">
-<strong>tyrus:algorithm</strong>
-<span>Mais de 50 estruturas de dados e algoritmos: Dijkstra, A*, Trie e Red-Black Tree.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/process/">
-<strong>tyrus:process</strong>
-<span>Processos filhos, execução de comandos, sinais e monitoramento de recursos.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/stream/">
-<strong>tyrus:stream</strong>
-<span>Primitivos combináveis de streaming binário e de texto para alto desempenho de E/S.</span>
-</a>
-<a class="tyrus-home-card" href="/pt/modules/encoding/">
+<a class="tyrus-home-card" href="/modules/encoding/">
 <strong>tyrus:encoding</strong>
-<span>Codecs nativos para Hex, Base64, URL encoding, Varint, CSV e JSON.</span>
+<span>Codificadores nativos para Hex, Base64, URL, Varint, CSV e JSON.</span>
 </a>
-<a class="tyrus-home-card" href="/pt/modules/math/">
+<a class="tyrus-home-card" href="/modules/fs/">
+<strong>tyrus:fs</strong>
+<span>Sistema de arquivos síncrono e assíncrono, gravação atômica, streaming, glob e monitoramento de arquivos.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/http/">
+<strong>tyrus:http</strong>
+<span>Servidor HTTP/1.1 e HTTP/2, rotas automáticas, Swagger e WebSocket.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/math/">
 <strong>tyrus:math</strong>
 <span>Constantes, trigonometria, teoria dos números, geometria e combinatória.</span>
 </a>
-<a class="tyrus-home-card" href="/pt/modules/utils/">
+<a class="tyrus-home-card" href="/modules/memory/">
+<strong>tyrus:memory</strong>
+<span>Operações determinísticas de memória: sizeOf, alignOf, zeroize, swap e replace.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/net/">
+<strong>tyrus:net</strong>
+<span>Sockets TCP e UDP, resolução DNS, busca reversa, ping e traceroute.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/os/">
+<strong>tyrus:os</strong>
+<span>Metadados do sistema, núcleos de CPU, estatísticas de memória, temperaturas e notificações nativas.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/process/">
+<strong>tyrus:process</strong>
+<span>Processos filhos, execução de comandos, sinais e monitoramento de recursos.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/simd/">
+<strong>tyrus:simd</strong>
+<span>Intrínsecos portáveis de matemática vetorial para operações numéricas de alto desempenho.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/stream/">
+<strong>tyrus:stream</strong>
+<span>Primitivas componíveis de streaming binário e de texto para I/O de alto desempenho.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/task/">
+<strong>tyrus:task</strong>
+<span>Runtime assíncrono, criação de tarefas em múltiplas threads, canais, mutex, rwlock e cancelamento.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/temporal/">
+<strong>tyrus:temporal</strong>
+<span>Gerenciamento moderno de datas, horários, durações e fusos horários com sintaxe ergonômica.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/test/">
+<strong>tyrus:test</strong>
+<span>Executor de testes integrado com describe, it e expect para arquivos *.test.tyr.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/utils/">
 <strong>tyrus:utils</strong>
-<span>Estilização de texto no terminal com styleText, cores ANSI e banners FIGlet.</span>
+<span>Estilização de texto no terminal com styleText, cores ANSI e banners ASCII FIGlet.</span>
 </a>
 </div>
 </section>

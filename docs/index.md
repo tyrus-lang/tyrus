@@ -202,44 +202,16 @@ features:
 
 <section class="tyrus-home-section">
 <p class="tyrus-home-eyebrow">Batteries included</p>
-<h2>Built-in native modules. Zero npm dependencies.</h2>
+<h2>Built-in native modules.</h2>
 <p>Everything required to build resilient backend services, CLI tools, and systems software is built into the Tyrus runtime.</p>
 <div class="tyrus-home-grid">
-<a class="tyrus-home-card" href="/modules/http/">
-<strong>tyrus:http</strong>
-<span>HTTP/1.1 and HTTP/2 server, automatic routes, Swagger, and WebSocket.</span>
+<a class="tyrus-home-card" href="/modules/algorithm/">
+<strong>tyrus:algorithm</strong>
+<span>Over 50 built-in algorithms and data structures: Dijkstra, A*, Trie, and Red-Black Tree.</span>
 </a>
-<a class="tyrus-home-card" href="/modules/db/">
-<strong>tyrus:db</strong>
-<span>Integrated database client and ORM for PostgreSQL, MySQL, SQLite, and MongoDB.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/crypto/">
-<strong>tyrus:crypto</strong>
-<span>Argon2, SHA-256, SHA-512, AES-GCM, HMAC, JWT, UUID v7, and CSPRNG.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/task/">
-<strong>tyrus:task</strong>
-<span>Async runtime, multi-thread spawn, channels, mutex, rwlock, and cancellation.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/fs/">
-<strong>tyrus:fs</strong>
-<span>Async and sync filesystem, atomic writes, streaming, glob, and file watching.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/os/">
-<strong>tyrus:os</strong>
-<span>System metadata, CPU cores, memory stats, temperatures, and native notifications.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/net/">
-<strong>tyrus:net</strong>
-<span>TCP and UDP sockets, DNS resolution, reverse lookup, ping, and traceroute.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/temporal/">
-<strong>tyrus:temporal</strong>
-<span>Modern date, time, duration, and timezone handling with ergonomic syntax.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/test/">
-<strong>tyrus:test</strong>
-<span>Built-in test runner with describe, it, and expect for *.test.tyr files.</span>
+<a class="tyrus-home-card" href="/modules/archive/">
+<strong>tyrus:archive</strong>
+<span>Tar and Zip archive creation, inspection, and extraction.</span>
 </a>
 <a class="tyrus-home-card" href="/modules/cli/">
 <strong>tyrus:cli</strong>
@@ -249,37 +221,65 @@ features:
 <strong>tyrus:compress</strong>
 <span>Zstandard, Brotli, Gzip, and Deflate compression and decompression streams.</span>
 </a>
-<a class="tyrus-home-card" href="/modules/archive/">
-<strong>tyrus:archive</strong>
-<span>Tar and Zip archive creation, inspection, and extraction.</span>
+<a class="tyrus-home-card" href="/modules/crypto/">
+<strong>tyrus:crypto</strong>
+<span>Argon2, SHA-256, SHA-512, AES-GCM, HMAC, JWT, UUID v7, and CSPRNG.</span>
 </a>
-<a class="tyrus-home-card" href="/modules/simd/">
-<strong>tyrus:simd</strong>
-<span>Portable vector math intrinsics for high-throughput numeric operations.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/memory/">
-<strong>tyrus:memory</strong>
-<span>Deterministic memory operations: sizeOf, alignOf, zeroize, swap, and replace.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/algorithm/">
-<strong>tyrus:algorithm</strong>
-<span>Over 50 built-in algorithms and data structures: Dijkstra, A*, Trie, and Red-Black Tree.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/process/">
-<strong>tyrus:process</strong>
-<span>Child processes, command execution, signals, and resource monitoring.</span>
-</a>
-<a class="tyrus-home-card" href="/modules/stream/">
-<strong>tyrus:stream</strong>
-<span>Composable binary and text streaming primitives for high-performance I/O.</span>
+<a class="tyrus-home-card" href="/modules/db/">
+<strong>tyrus:db</strong>
+<span>Integrated database client and ORM for PostgreSQL, MySQL, SQLite, and MongoDB.</span>
 </a>
 <a class="tyrus-home-card" href="/modules/encoding/">
 <strong>tyrus:encoding</strong>
 <span>Hex, Base64, URL encoding, Varint, CSV, and JSON native codecs.</span>
 </a>
+<a class="tyrus-home-card" href="/modules/fs/">
+<strong>tyrus:fs</strong>
+<span>Async and sync filesystem, atomic writes, streaming, glob, and file watching.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/http/">
+<strong>tyrus:http</strong>
+<span>HTTP/1.1 and HTTP/2 server, automatic routes, Swagger, and WebSocket.</span>
+</a>
 <a class="tyrus-home-card" href="/modules/math/">
 <strong>tyrus:math</strong>
 <span>Constants, trigonometry, number theory, geometry, and combinatorics.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/memory/">
+<strong>tyrus:memory</strong>
+<span>Deterministic memory operations: sizeOf, alignOf, zeroize, swap, and replace.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/net/">
+<strong>tyrus:net</strong>
+<span>TCP and UDP sockets, DNS resolution, reverse lookup, ping, and traceroute.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/os/">
+<strong>tyrus:os</strong>
+<span>System metadata, CPU cores, memory stats, temperatures, and native notifications.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/process/">
+<strong>tyrus:process</strong>
+<span>Child processes, command execution, signals, and resource monitoring.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/simd/">
+<strong>tyrus:simd</strong>
+<span>Portable vector math intrinsics for high-throughput numeric operations.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/stream/">
+<strong>tyrus:stream</strong>
+<span>Composable binary and text streaming primitives for high-performance I/O.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/task/">
+<strong>tyrus:task</strong>
+<span>Async runtime, multi-thread spawn, channels, mutex, rwlock, and cancellation.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/temporal/">
+<strong>tyrus:temporal</strong>
+<span>Modern date, time, duration, and timezone handling with ergonomic syntax.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/test/">
+<strong>tyrus:test</strong>
+<span>Built-in test runner with describe, it, and expect for *.test.tyr files.</span>
 </a>
 <a class="tyrus-home-card" href="/modules/utils/">
 <strong>tyrus:utils</strong>
