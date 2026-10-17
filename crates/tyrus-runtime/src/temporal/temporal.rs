@@ -110,7 +110,7 @@ pub union TemporalResultPayload<T> {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<TemporalErrorTaken>() == 32);
+    assert!(std::mem::size_of::<TemporalErrorTaken>() == 2 * std::mem::size_of::<TyrusString>());
     assert!(std::mem::size_of::<TemporalResultFfi<Instant>>() == 40);
     assert!(std::mem::size_of::<TemporalResultFfi<i32>>() == 40);
     assert!(std::mem::size_of::<TemporalResultFfi<u32>>() == 40);

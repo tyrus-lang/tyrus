@@ -93,7 +93,7 @@ pub struct ProcessExecResultFfi {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<ProcessErrorFfi>() == 32);
+    assert!(std::mem::size_of::<ProcessErrorFfi>() == 2 * std::mem::size_of::<TyrusString>());
     assert!(std::mem::size_of::<ProcessExecResultFfi>() == 40);
     assert!(std::mem::offset_of!(ProcessExecResultFfi, payload) == 8);
 };

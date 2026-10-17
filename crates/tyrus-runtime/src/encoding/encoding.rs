@@ -42,7 +42,7 @@ pub union EncodingResultPayload<T> {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<EncodingErrorTaken>() == 32);
+    assert!(std::mem::size_of::<EncodingErrorTaken>() == 2 * std::mem::size_of::<TyrusString>());
     assert!(std::mem::size_of::<EncodingResultFfi<TyrusString>>() == 40);
     assert!(std::mem::size_of::<EncodingResultFfi<TyrusArray>>() == 40);
     assert!(std::mem::size_of::<EncodingResultFfi<i64>>() == 40);

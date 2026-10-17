@@ -32,7 +32,7 @@ struct OsVoidResult {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<OsErrorResult>() == 32);
+    assert!(std::mem::size_of::<OsErrorResult>() == 2 * std::mem::size_of::<TyrusString>());
     assert!(std::mem::size_of::<OsVoidResult>() == 40);
     assert!(std::mem::offset_of!(OsVoidResult, payload) == 8);
 };

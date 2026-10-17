@@ -27,7 +27,7 @@ pub struct MemoryVoidResult {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<MemoryErrorTaken>() == 32);
+    assert!(std::mem::size_of::<MemoryErrorTaken>() == 2 * std::mem::size_of::<TyrusString>());
     assert!(std::mem::size_of::<MemoryVoidResult>() == 40);
     assert!(std::mem::offset_of!(MemoryVoidResult, payload) == 8);
 };
