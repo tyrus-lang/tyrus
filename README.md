@@ -447,6 +447,11 @@ my-project/
     "authors": ["Your Name"],
     "description": "My first tyrus project"
   },
+  "scripts": {
+    "fmt": "tyrus fmt",
+    "lint": "tyrus lint",
+    "example": "tyrus run example.tyr"
+  },
   "build": {
     "optimize": false
   },
@@ -457,6 +462,8 @@ my-project/
   "dependencies": {}
 }
 ```
+
+Run a configured script by name with `tyrus run <name>`, for example `tyrus run example`. `tyrus --init` adds missing default values and preserves custom scripts. `tyrus --default` resets the manifest to generated project defaults, removing custom scripts and settings.
 
 Every executable project starts at `src/main.tyr`, which must declare `const main = (): void => { ... };`. The path and function signature are fixed and are not configurable in `tyrus.json`.
 
@@ -627,8 +634,10 @@ tyrus db seed status [name]        # list applied and pending Tyrus seeds
 tyrus db apply default_roles.tyr   # run one manually created file from db/seeds/
 tyrus build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
-tyrus run [<path>] [--rotate-seal-key]
-                   # compile and run src/main.tyr, or a standalone source file
+tyrus run [<path>|<script>] [--rotate-seal-key] [-- <args>...]
+                   # run a named tyrus.json script, or compile and run a Tyrus entry
+tyrus --init        # add missing tyrus.json defaults and preserve custom values
+tyrus --default     # reset tyrus.json to project defaults
 tyrus watch [--run | --test | --command <cmd>] [--debounce <ms>] [--clear]
                    # rebuild whenever a .tyr file or tyrus.json changes; --run restarts
                    # the program, --test reruns the tests, .tyrusignore lists skipped paths

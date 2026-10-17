@@ -278,6 +278,60 @@ fn init_creates_project_config_with_defaults() {
 }
 
 #[test]
+fn project_scripts_run_from_the_project_directory() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-run-script-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{"project":{"name":"app","version":"0.1.0"},"scripts":{"example":"echo ran > script-output.txt"}}"#,
+    )
+    .unwrap();
+
+    let status = run_project_script(&root, "example", &[])
+        .unwrap()
+        .expect("the configured script must run");
+    assert!(status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("script-output.txt"))
+            .unwrap()
+            .trim(),
+        "ran"
+    );
+    assert!(run_project_script(&root, "unknown", &[]).unwrap().is_none());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn default_resets_custom_project_scripts() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-default-project-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{"project":{"name":"app","version":"0.1.0"},"scripts":{"example":"tyrus run example.tyr"}}"#,
+    )
+    .unwrap();
+
+    cmd_default(&root);
+
+    let config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("tyrus.json")).unwrap()).unwrap();
+    assert_eq!(config["scripts"]["fmt"], "tyrus fmt");
+    assert_eq!(config["scripts"]["lint"], "tyrus lint");
+    assert!(config["scripts"].get("example").is_none());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn cli_target_scaffolds_a_prompts_folder() {
     let root = std::env::temp_dir().join(format!("tyrus-new-cli-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

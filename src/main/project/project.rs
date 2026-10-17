@@ -2,8 +2,62 @@ use super::{codegen, project};
 use std::fs;
 use std::io::IsTerminal;
 use std::path::Path;
-use std::process;
+use std::process::{self, Command, ExitStatus};
 use tyrus_core::env as tyrus_env;
+
+pub(super) fn run_project_script(
+    dir: &Path,
+    name: &str,
+    args: &[String],
+) -> Result<Option<ExitStatus>, String> {
+    if !dir.join("tyrus.json").is_file() {
+        return Ok(None);
+    }
+    let config = project::load_project(dir)?;
+    let Some(script) = config.scripts.get(name) else {
+        return Ok(None);
+    };
+    let separator = args.iter().position(|argument| argument == "--");
+    let before_separator = &args[..separator.unwrap_or(args.len())];
+    let script_args = &args[separator.map_or(args.len(), |index| index + 1)..];
+    if !before_separator.is_empty() {
+        return Err("script arguments must follow `--`".to_string());
+    }
+    let status = project_script_command(script, script_args)
+        .current_dir(dir)
+        .status()
+        .map_err(|error| format!("could not run script `{name}`: {error}"))?;
+    Ok(Some(status))
+}
+
+#[cfg(windows)]
+fn project_script_command(script: &str, script_args: &[String]) -> Command {
+    let mut command = Command::new("cmd");
+    command.arg("/D").arg("/S").arg("/C");
+    let mut command_line = script.to_string();
+    for argument in script_args {
+        command_line.push(' ');
+        command_line.push_str(&quote_windows_command_argument(argument));
+    }
+    command.arg(command_line);
+    command
+}
+
+#[cfg(not(windows))]
+fn project_script_command(script: &str, script_args: &[String]) -> Command {
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(format!("{script} \"$@\""))
+        .arg("tyrus");
+    command.args(script_args);
+    command
+}
+
+#[cfg(windows)]
+fn quote_windows_command_argument(argument: &str) -> String {
+    format!("\"{}\"", argument.replace('"', "\\\""))
+}
 
 pub(super) fn cmd_info(dir: &Path) {
     let config = project::load_project(dir).unwrap_or_else(|e| {
@@ -59,6 +113,27 @@ pub(super) fn cmd_init(dir: &Path) {
         "  {} tyrus.json",
         if existed { "Updated" } else { "Created" }
     );
+}
+
+pub(super) fn cmd_default(dir: &Path) {
+    let path = dir.join("tyrus.json");
+    if !path.is_file() {
+        eprintln!(
+            "error: tyrus.json not found in `{}`; run `tyrus --init` to create it",
+            dir.display()
+        );
+        process::exit(1);
+    }
+    let project_name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("tyrus-app");
+    fs::write(&path, project::default_project_config_json(project_name)).unwrap_or_else(|error| {
+        eprintln!("error: could not reset tyrus.json: {error}");
+        process::exit(1);
+    });
+    println!("  Reset tyrus.json to defaults");
 }
 
 pub(super) fn parse_compile_target(args: &[String]) -> codegen::CompileTarget {

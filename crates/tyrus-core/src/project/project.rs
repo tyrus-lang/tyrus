@@ -487,8 +487,27 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
     }
     rendered.push_str("\n  },\n");
     rendered.push_str("  \"scripts\": {\n");
-    rendered.push_str(&format!("    \"fmt\": {},\n", json_string(fmt)));
-    rendered.push_str(&format!("    \"lint\": {}\n", json_string(lint)));
+    let mut rendered_scripts = vec![
+        ("fmt".to_string(), json_string(fmt)),
+        ("lint".to_string(), json_string(lint)),
+    ];
+    for (name, script) in scripts.into_iter().flat_map(|scripts| scripts.iter()) {
+        if !matches!(name.as_str(), "fmt" | "lint") {
+            rendered_scripts.push((name.clone(), compact_json(script)));
+        }
+    }
+    for (index, (name, script)) in rendered_scripts.iter().enumerate() {
+        rendered.push_str(&format!(
+            "    {}: {}{}\n",
+            json_string(name),
+            script,
+            if index + 1 < rendered_scripts.len() {
+                ","
+            } else {
+                ""
+            }
+        ));
+    }
     rendered.push_str("  },\n");
     rendered.push_str("  \"security\": {\n");
     rendered.push_str(&format!("    \"envFile\": {},\n", json_string(env_file)));
@@ -747,6 +766,7 @@ mod tests {
         let merged = merge_project_config_json(
             r#"{
                 "project": { "name": "app", "version": "1.2.3" },
+                "scripts": { "example": "tyrus run example.tyr" },
                 "security": { "envSealed": true },
                 "dependencies": { "legacy": "0.1.0" }
             }"#,
@@ -758,6 +778,7 @@ mod tests {
         assert_eq!(value["project"]["name"], "app");
         assert_eq!(value["project"]["version"], "1.2.3");
         assert_eq!(value["project"]["authors"], serde_json::json!([]));
+        assert_eq!(value["scripts"]["example"], "tyrus run example.tyr");
         assert_eq!(value["scripts"]["lint"], "tyrus lint");
         assert_eq!(value["security"]["envFile"], ".env");
         assert_eq!(value["security"]["envSealed"], true);

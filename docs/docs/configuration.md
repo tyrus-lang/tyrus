@@ -19,6 +19,8 @@ A generated tyrus project has a small manifest, an entry point, optional typed e
 
 `project` describes package metadata. `build.optimize` selects the default optimization mode. `development.https` makes a server started without `tls` serve HTTPS on `localhost` while the program runs with `TYRUS_ENV=development`, and does nothing in any other environment; see [createRouter](../modules/http/create-router.md). `runtime.workerThreads` limits how many worker threads the asynchronous runtime may use, and defaults to the number of logical CPUs when omitted. `security.envFile` enables typed environment analysis. `security.envSealed` switches runtime environment loading to an encrypted sealed artifact.
 
+`scripts` maps project script names to shell commands that run with `tyrus run <name>`. `tyrus --init` preserves custom scripts while adding missing defaults; `tyrus --default` resets the manifest to generated project defaults.
+
 ## Documentation Site
 
 The repository documentation lives in `docs/` and is built with VitePress:

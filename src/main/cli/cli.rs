@@ -8,6 +8,7 @@ Usage:
   tyrus new [name] [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
+  tyrus --default           Reset tyrus.json to project defaults (removes custom values)
   tyrus info                Show project metadata
   tyrus clean [--cache] [--dry-run] [--force]
                             Remove project build output and optionally the global cache
@@ -36,9 +37,9 @@ Usage:
    tyrus check               Type-check and borrow-check the project without generating code
    tyrus test [<path>]       Run every `*.test.tyr` file in the project and report pass/fail
                            <path> runs one test file, or every test file under a directory
-   tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
-                           Compile and run `src/main.tyr`, or the specified file
-                           arguments after `--` are passed to the program
+   tyrus run [<path>|<script>] [--release] [--rotate-seal-key] [-- <args>...]
+                           Run a named tyrus.json script or compile and run a Tyrus entry
+                           Arguments after `--` are passed to the script or program
    tyrus watch [--run | --test | --command <cmd>] [--debounce <ms>] [--clear]
                            Rebuild whenever a `.tyr` file or tyrus.json changes
                            --run starts the program after each successful build
@@ -137,12 +138,27 @@ pub(super) fn run() {
             cmd_info(&dir);
         }
         Some("clean") => super::clean::run(&args[2..]),
+        Some("--default") => {
+            let dir = env::current_dir().unwrap();
+            cmd_default(&dir);
+        }
         Some("--init") => {
             let dir = env::current_dir().unwrap();
             cmd_init(&dir);
         }
         Some("run") => {
             let dir = env::current_dir().unwrap();
+            if let Some(script_name) = args.get(2) {
+                match run_project_script(&dir, script_name, args.get(3..).unwrap_or(&[]))
+                    .unwrap_or_else(|error| {
+                        eprintln!("error: {error}");
+                        process::exit(1);
+                    }) {
+                    Some(status) if status.success() => return,
+                    Some(status) => process::exit(status.code().unwrap_or(1)),
+                    None => {}
+                }
+            }
             let compile_target = parse_compile_target(&args[2..]);
             let (entry, release, rotate_seal_key, forwarded) = parse_run_args(&args[2..])
                 .unwrap_or_else(|error| {

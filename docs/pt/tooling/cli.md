@@ -33,12 +33,13 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 |---------|------------|
 | `tyrus new [name] [--target script\|cli\|api] [--database none\|sqlite\|postgresql\|mysql\|mongodb]` | Cria um novo projeto, de forma interativa quando faltam informações. |
 | `tyrus --init` | Adiciona chaves default ausentes em `tyrus.json` preservando valores existentes. |
+| `tyrus --default` | Restaura os valores padrão gerados para o projeto em `tyrus.json`, removendo scripts e configurações personalizados. |
 | `tyrus info` | Imprime metadados do projeto. |
 | `tyrus clean [--cache] [--dry-run] [--force]` | Remove o diretório `target/` do projeto e, opcionalmente, o cache global do Tyrus. |
 | `tyrus check` | Faz parse, type-check e borrow-check sem gerar binário nativo. |
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila o projeto. |
 | `tyrus pgo-merge` | Funde os perfis que uma execução instrumentada escreveu num arquivo só. |
-| `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila e executa `src/main.tyr`, ou o arquivo especificado como entrada independente; argumentos depois de `--` são repassados ao programa. |
+| `tyrus run [<path>\|<script>] [--release] [--rotate-seal-key] [-- <args>...]` | Executa um script de `tyrus.json` pelo nome, ou compila e executa `src/main.tyr` ou um arquivo fonte independente; argumentos depois de `--` são repassados ao script ou programa. |
 | `tyrus test [<path>]` | Executa todos os arquivos `*.test.tyr` e reporta os resultados. |
 | `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Compila de novo sempre que um arquivo `.tyr` ou o `tyrus.json` muda; `--run` inicia o programa depois de cada build bem-sucedido, `--test` executa os testes e `--command` executa um comando de shell no lugar. |
 | `tyrus dev [--debounce <ms>] [--clear]` | Compila de novo e reinicia o projeto depois de cada mudança de fonte usando o mesmo watcher e a mesma substituição graciosa de processo de `tyrus watch --run`. |
@@ -60,6 +61,8 @@ Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem
 <!-- @include: ../../.fragments/tooling/cli/project-commands.md -->
 
 Sem um caminho, `tyrus run` continua compilando e executando `src/main.tyr`.
+
+Declare scripts do projeto como valores string em `scripts` no `tyrus.json`. Execute um pelo nome com `tyrus run <name>`, por exemplo `tyrus run example`; argumentos para o comando configurado vêm depois de `--`. `tyrus --init` preserva scripts personalizados ao adicionar defaults ausentes, e `tyrus --default` substitui o manifesto pelos defaults gerados para o projeto.
 
 `tyrus watch` observa `src/` (e `tests/` com `--test`) e espera `--debounce` milissegundos, 300 por padrão, para que um save que toca vários arquivos inicie um único ciclo. Um build que falha imprime seus diagnósticos e continua observando. Com `--run`, o programa do ciclo anterior é encerrado antes do próximo build, então um servidor libera sua porta. `target/` e `.git` são sempre ignorados; liste outros caminhos num arquivo `.tyrusignore` na raiz do projeto, um por linha, onde `src/generated` ignora esse diretório e um nome solto como `fixtures` ignora qualquer diretório com esse nome. As linhas de status vão para o stderr, então a saída do programa ou do comando continua no stdout.
 
