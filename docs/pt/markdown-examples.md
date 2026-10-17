@@ -2,9 +2,9 @@
 
 Esta página demonstra algumas das extensões de markdown integradas fornecidas pelo VitePress.
 
-## Syntax Highlighting
+## Realce de sintaxe
 
-O VitePress fornece Syntax Highlighting com [Shiki](https://github.com/shikijs/shiki), incluindo recursos adicionais como destaque de linha:
+O VitePress oferece realce de sintaxe com [Shiki](https://github.com/shikijs/shiki), incluindo recursos adicionais, como destaque de linhas:
 
 **Entrada**
 
@@ -31,23 +31,23 @@ export default {
 **Saída**
 
 ::: info
-This is an info box.
+Esta é uma caixa informativa.
 :::
 
 ::: tip
-This is a tip.
+Esta é uma dica.
 :::
 
 ::: warning
-This is a warning.
+Este é um aviso.
 :::
 
 ::: danger
-This is a dangerous warning.
+Este é um aviso grave.
 :::
 
 ::: details
-This is a details block.
+Este bloco exibe detalhes.
 :::
 
 ## Mais
@@ -74,13 +74,13 @@ Veja a documentação da [lista completa de extensões de markdown](https://vite
 
 <br>
 
-# Git Diff Simulator
+# Simulador de diferenças do Git
 
 <!-- @include: ../.fragments/markdown-examples/git-diff-simulator.md -->
 
 <br>
 
-# Build-Time Data Loading
+# Carregamento de dados durante a compilação
 
 <script setup> 
   import { data } from '../.vitepress/project.data.ts'

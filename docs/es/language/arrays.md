@@ -46,8 +46,8 @@ El chequeo de `PRIMES[2]` se elimina, y un índice más allá del final es un er
 El binding también tiene que ser solo leído y nada más. Pasarlo a una función, capturarlo en una closure o llamar cualquier método sobre él termina la prueba y el chequeo permanece, la misma regla estrecha que sigue la forma de bucle, y por el mismo motivo.
 
 
-::: warning Mutating methods require `let`
-A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.
+::: warning Los métodos mutables requieren `let`
+Un array `const` es profundamente inmutable. Llamar a `push`, `sort`, `reverse` o a cualquier otro método mutable en un array `const` produce un error de compilación.
 :::
 
 ::: danger error
