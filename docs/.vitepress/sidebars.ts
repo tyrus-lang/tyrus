@@ -1040,6 +1040,18 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: t.simd,
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/simd/') },
+            { text: 'simdAdd', link: withLocale('/modules/simd/simd-add') },
+            { text: 'simdSub', link: withLocale('/modules/simd/simd-sub') },
+            { text: 'simdMul', link: withLocale('/modules/simd/simd-mul') },
+            { text: 'simdDiv', link: withLocale('/modules/simd/simd-div') },
+            { text: 'SimdError', link: withLocale('/modules/simd/simd-error') }
+          ]
+        },
+        {
           text: 'tyrus:stream',
           collapsed: true,
           items: [
