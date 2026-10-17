@@ -11,7 +11,7 @@ La descompresión es segura por defecto: el tamaño de la salida y la razón de 
 
 ## Imports
 
-<SignatureBlock>import { CompressError, CompressFormat, CompressOptions, DecompressOptions, compress, compressionStream, decompress, decompressionStream } from "tyrus:compress";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { CompressError, CompressFormat, CompressOptions, DecompressOptions, compress, compressionStream, decompress, decompressionStream } from "tyrus:compress";</SignatureBlock>
 
 ## Funciones
 

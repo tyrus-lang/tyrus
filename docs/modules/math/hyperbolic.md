@@ -15,7 +15,7 @@ description: Hyperbolic functions exported by tyrus:math.
 
 Returns the hyperbolic sine of a number.
 
-<SignatureBlock>sinh(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">sinh(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/hyperbolic-sinh.md -->
 
@@ -23,7 +23,7 @@ Returns the hyperbolic sine of a number.
 
 Returns the hyperbolic cosine of a number.
 
-<SignatureBlock>cosh(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">cosh(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/hyperbolic-cosh.md -->
 
@@ -31,6 +31,6 @@ Returns the hyperbolic cosine of a number.
 
 Returns the hyperbolic tangent of a number.
 
-<SignatureBlock>tanh(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">tanh(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/hyperbolic-tanh.md -->

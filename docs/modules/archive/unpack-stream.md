@@ -9,7 +9,7 @@ description: Extract a TAR or TAR.GZ archive from a byte stream as it arrives.
 
 A ZIP archive cannot be extracted from a stream: its entry table is at the end, and the entries before it cannot be trusted until it is read. Such a stream fails with `ERR_ARCHIVE_ZIP_NOT_STREAMABLE`; write it to a file and use `unpack`.
 
-<SignatureBlock>unpackStream(archive: ReadableStream&lt;u8[]&gt;, destination: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">unpackStream(archive: ReadableStream&lt;u8[]&gt;, destination: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Minimal example
 

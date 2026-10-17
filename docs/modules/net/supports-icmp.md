@@ -9,7 +9,7 @@ description: Detect whether ICMP network probes are available.
 
 On Linux, the result checks both probe capabilities. On unsupported platforms or restricted sandboxes it returns `false`.
 
-<SignatureBlock>supportsIcmp(): boolean</SignatureBlock>
+<SignatureBlock label="Signature">supportsIcmp(): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/supports-icmp/supportsicmp.md -->
 

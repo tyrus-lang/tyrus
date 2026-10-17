@@ -73,9 +73,9 @@ When multiple operations fail, `AggregateError` groups all rejection reasons.
 
 Create resolved or rejected promises directly.
 
-<SignatureBlock>Promise.resolve&lt;T&gt;(value: T): Promise&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">Promise.resolve&lt;T&gt;(value: T): Promise&lt;T&gt;</SignatureBlock>
 
-<SignatureBlock>Promise.reject&lt;T&gt;(reason: Error): Promise&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">Promise.reject&lt;T&gt;(reason: Error): Promise&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/async-await/promise-resolve-reject.md -->
 
@@ -83,7 +83,7 @@ Create resolved or rejected promises directly.
 
 Wait for all promises to resolve. Rejects immediately if any promise rejects.
 
-<SignatureBlock>Promise.all&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T[]&gt;</SignatureBlock>
+<SignatureBlock label="Signature">Promise.all&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T[]&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/async-await/promise-all.md -->
 
@@ -91,7 +91,7 @@ Wait for all promises to resolve. Rejects immediately if any promise rejects.
 
 Wait for all promises to settle (resolve or reject). Never rejects.
 
-<SignatureBlock>Promise.allSettled&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;PromiseSettledResult&lt;T&gt;[]&gt;</SignatureBlock>
+<SignatureBlock label="Signature">Promise.allSettled&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;PromiseSettledResult&lt;T&gt;[]&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/async-await/promise-all-settled.md -->
 
@@ -99,7 +99,7 @@ Wait for all promises to settle (resolve or reject). Never rejects.
 
 Resolves or rejects with the first settled promise.
 
-<SignatureBlock>Promise.race&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">Promise.race&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/async-await/promise-race.md -->
 
@@ -107,7 +107,7 @@ Resolves or rejects with the first settled promise.
 
 Resolves with the first successful promise. Rejects only if all promises reject.
 
-<SignatureBlock>Promise.any&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">Promise.any&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/async-await/promise-any.md -->
 
@@ -115,7 +115,7 @@ Resolves with the first successful promise. Rejects only if all promises reject.
 
 Create a promise with external resolve and reject functions.
 
-<SignatureBlock>Promise.withResolvers&lt;T&gt;(): { promise: Promise&lt;T&gt;, resolve: (value: T) =&gt; void, reject: (reason: Error) =&gt; void }</SignatureBlock>
+<SignatureBlock label="Signature">Promise.withResolvers&lt;T&gt;(): { promise: Promise&lt;T&gt;, resolve: (value: T) =&gt; void, reject: (reason: Error) =&gt; void }</SignatureBlock>
 
 <!-- @include: ../.fragments/language/async-await/promise-with-resolvers.md -->
 

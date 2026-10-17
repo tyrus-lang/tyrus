@@ -7,7 +7,7 @@ description: Open the platform's file manager at a path's containing directory t
 
 `revealInFolder` opens the platform's file manager at `path`'s containing directory (or at `path` itself, if it is already a directory).
 
-<SignatureBlock>revealInFolder(path: string): void</SignatureBlock>
+<SignatureBlock label="Signature">revealInFolder(path: string): void</SignatureBlock>
 
 
 

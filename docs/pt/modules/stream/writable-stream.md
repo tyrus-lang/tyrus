@@ -7,7 +7,7 @@ description: Envie uma sequência limitada de valores progressivamente.
 
 `WritableStream<T>` é uma capacidade somente de escrita devolvida por adaptadores nativos, como escrita de arquivo e entrada de processo filho.
 
-<SignatureBlock>WritableStream&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">WritableStream&lt;T&gt;</SignatureBlock>
 
 ## Métodos
 

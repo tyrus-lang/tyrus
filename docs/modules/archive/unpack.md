@@ -7,7 +7,7 @@ description: Safely extract a ZIP, TAR, or TAR.GZ archive into a directory.
 
 `unpack` extracts a ZIP, TAR, or TAR.GZ archive into a destination directory, creating it when it does not exist. The format is identified from the content, never from the file name.
 
-<SignatureBlock>unpack(archive: string, destination: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">unpack(archive: string, destination: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Minimal example
 

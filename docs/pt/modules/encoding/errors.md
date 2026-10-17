@@ -5,7 +5,7 @@ description: Erros dos decoders estritos de texto.
 
 # EncodingError
 
-<SignatureBlock>interface EncodingError { readonly code: string; readonly message: string; }</SignatureBlock>
+<SignatureBlock label="Assinatura">interface EncodingError { readonly code: string; readonly message: string; }</SignatureBlock>
 
 `EncodingError` é o payload de erro retornado pelos decoders estritos e pela análise radix em `Result<T, EncodingError>`. Trate-o com `match` ou propague-o com `?`.
 

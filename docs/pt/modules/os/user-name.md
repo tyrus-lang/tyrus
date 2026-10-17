@@ -7,7 +7,7 @@ description: Leia o nome de login do usuário ativo através do módulo nativo t
 
 `userName` devolve o nome de login do usuário ativo (ex.: `"ada"`).
 
-<SignatureBlock>userName(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">userName(): string</SignatureBlock>
 
 
 

@@ -9,7 +9,7 @@ description: Traza saltos IPv4 con sondas UDP y respuestas ICMP.
 
 El resultado contiene como máximo 30 saltos. Un salto que no responde antes del timeout se representa con `"*"`. La función está disponible cuando `supportsIcmp()` devuelve true.
 
-<SignatureBlock>traceroute(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string[], NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">traceroute(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string[], NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/traceroute/traceroute.md -->
 

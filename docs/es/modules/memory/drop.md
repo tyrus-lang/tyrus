@@ -5,9 +5,9 @@ description: Libera un valor con propiedad antes de salir del ámbito.
 
 # drop
 
-<SignatureBlock>drop(value: string): void</SignatureBlock>
+<SignatureBlock label="Firma">drop(value: string): void</SignatureBlock>
 
-<SignatureBlock>drop&lt;T&gt;(value: T[]): void</SignatureBlock>
+<SignatureBlock label="Firma">drop&lt;T&gt;(value: T[]): void</SignatureBlock>
 
 `drop(value)` consume un `string`, array, colección o handle nativo local y libera sus recursos inmediatamente. Los valores estáticos no necesitan liberación. El binding no puede usarse después.
 

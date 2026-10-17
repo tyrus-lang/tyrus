@@ -9,7 +9,7 @@ description: Mede uma ida e volta ICMP Echo.
 
 A função está disponível quando `supportsIcmp()` retorna true. Ela é implementada no Linux e retorna `Err(NetError)` quando a plataforma ou sandbox não oferece a capacidade necessária.
 
-<SignatureBlock>ping(address: string, timeoutMs?: u64): Promise&lt;Result&lt;u64, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">ping(address: string, timeoutMs?: u64): Promise&lt;Result&lt;u64, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/ping/ping.md -->
 

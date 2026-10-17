@@ -7,7 +7,7 @@ description: Lee el directorio de configuración del usuario mediante el módulo
 
 `configDir` devuelve el directorio de configuración estándar de la plataforma para el usuario (ej.: `~/.config` en Linux).
 
-<SignatureBlock>configDir(): string</SignatureBlock>
+<SignatureBlock label="Firma">configDir(): string</SignatureBlock>
 
 
 

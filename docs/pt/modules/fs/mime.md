@@ -7,7 +7,7 @@ description: Gets MIME type from file extension.
 
 Retorna o tipo MIME de um arquivo com base na extensão. Não retorna valor quando a extensão é desconhecida ou o caminho não tem extensão. Diferentemente das operações que retornam `Result`, `mime` não possui falha recuperável.
 
-<SignatureBlock>mime(path: string): string?</SignatureBlock>
+<SignatureBlock label="Assinatura">mime(path: string): string?</SignatureBlock>
 
 ## Example
 

@@ -21,7 +21,7 @@ description: Statistical and combinatorial math functions exported by tyrus:math
 
 Returns the arithmetic mean of an array of floats.
 
-<SignatureBlock>mean(values: f64[]): f64</SignatureBlock>
+<SignatureBlock label="Signature">mean(values: f64[]): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-mean.md -->
 
@@ -29,7 +29,7 @@ Returns the arithmetic mean of an array of floats.
 
 Returns the median of an array of floats.
 
-<SignatureBlock>median(values: f64[]): f64</SignatureBlock>
+<SignatureBlock label="Signature">median(values: f64[]): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-median.md -->
 
@@ -37,7 +37,7 @@ Returns the median of an array of floats.
 
 Returns the most frequent value in an array.
 
-<SignatureBlock>mode(values: f64[]): f64</SignatureBlock>
+<SignatureBlock label="Signature">mode(values: f64[]): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-mode.md -->
 
@@ -45,7 +45,7 @@ Returns the most frequent value in an array.
 
 Returns the population variance of an array of floats.
 
-<SignatureBlock>variance(values: f64[]): f64</SignatureBlock>
+<SignatureBlock label="Signature">variance(values: f64[]): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-variance.md -->
 
@@ -53,7 +53,7 @@ Returns the population variance of an array of floats.
 
 Returns the population standard deviation of an array of floats.
 
-<SignatureBlock>stdDev(values: f64[]): f64</SignatureBlock>
+<SignatureBlock label="Signature">stdDev(values: f64[]): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-stdDev.md -->
 
@@ -61,7 +61,7 @@ Returns the population standard deviation of an array of floats.
 
 Returns the `p`-th percentile of an array using linear interpolation.
 
-<SignatureBlock>percentile(p: f64, values: f64[]): f64</SignatureBlock>
+<SignatureBlock label="Signature">percentile(p: f64, values: f64[]): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-percentile.md -->
 
@@ -69,7 +69,7 @@ Returns the `p`-th percentile of an array using linear interpolation.
 
 Returns the factorial of `n` (`n!`).
 
-<SignatureBlock>factorial(n: u128): u128</SignatureBlock>
+<SignatureBlock label="Signature">factorial(n: u128): u128</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-factorial.md -->
 
@@ -77,7 +77,7 @@ Returns the factorial of `n` (`n!`).
 
 Returns the number of permutations of `k` elements from `n` (`n! / (n - k)!`).
 
-<SignatureBlock>permutation(n: u128, k: u128): u128</SignatureBlock>
+<SignatureBlock label="Signature">permutation(n: u128, k: u128): u128</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-permutation.md -->
 
@@ -85,6 +85,6 @@ Returns the number of permutations of `k` elements from `n` (`n! / (n - k)!`).
 
 Returns the number of combinations of `k` elements from `n` (`n! / (k! * (n - k)!)`).
 
-<SignatureBlock>combination(n: u128, k: u128): u128</SignatureBlock>
+<SignatureBlock label="Signature">combination(n: u128, k: u128): u128</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/statistics-combination.md -->

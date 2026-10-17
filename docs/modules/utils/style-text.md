@@ -7,7 +7,7 @@ description: ANSI text styling through the native tyrus:utils module.
 
 `styleText` wraps text in ANSI escape sequences for terminal output.
 
-<SignatureBlock>styleText(format, text): string</SignatureBlock>
+<SignatureBlock label="Signature">styleText(format, text): string</SignatureBlock>
 
 
 

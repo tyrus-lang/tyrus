@@ -7,7 +7,7 @@ description: Ask, from inside a task, whether it was told to stop.
 
 `isCancelled` answers whether the running task has been asked to stop.
 
-<SignatureBlock>isCancelled(): boolean</SignatureBlock>
+<SignatureBlock label="Signature">isCancelled(): boolean</SignatureBlock>
 
 It can only be used inside an `async` function, because the answer is about the task that is running.
 

@@ -7,7 +7,7 @@ description: Leia o diretório home do usuário através do módulo nativo tyrus
 
 `homeDir` devolve o diretório home do usuário.
 
-<SignatureBlock>homeDir(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">homeDir(): string</SignatureBlock>
 
 
 

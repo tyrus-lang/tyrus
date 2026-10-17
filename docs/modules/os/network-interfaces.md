@@ -7,7 +7,7 @@ description: List active network interfaces and their local IP addresses through
 
 `networkInterfaces` returns one `NetworkInterface` per local IP address found on every active network adapter, an adapter with both an IPv4 and an IPv6 address contributes two entries.
 
-<SignatureBlock>networkInterfaces(): NetworkInterface[]</SignatureBlock>
+<SignatureBlock label="Signature">networkInterfaces(): NetworkInterface[]</SignatureBlock>
 
 
 

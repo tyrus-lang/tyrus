@@ -5,11 +5,11 @@ description: Registra um teste nomeado.
 
 # test / it
 
-<SignatureBlock>test(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Assinatura">test(name: string, callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>it(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Assinatura">it(name: string, callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>test(name: string, callback: () =&gt; Promise&lt;void&gt;): void</SignatureBlock>
+<SignatureBlock label="Assinatura">test(name: string, callback: () =&gt; Promise&lt;void&gt;): void</SignatureBlock>
 
 `test` e `it` são a mesma função com dois nomes. O callback executa uma vez. O teste passa quando o callback retorna e falha quando uma asserção falha ou o callback lança; a mensagem de falha é impressa abaixo do nome do teste.
 

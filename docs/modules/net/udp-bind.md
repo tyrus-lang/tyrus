@@ -9,7 +9,7 @@ description: Bind an asynchronous UDP socket.
 
 The returned socket can send and receive datagrams asynchronously. The handle must be closed when it is no longer needed.
 
-<SignatureBlock>udpBind(address: string): Promise&lt;Result&lt;UdpSocket, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">udpBind(address: string): Promise&lt;Result&lt;UdpSocket, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/udp-bind/udpbind.md -->
 

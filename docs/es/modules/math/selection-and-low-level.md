@@ -19,7 +19,7 @@ description: Funciones de selección y bajo nivel exportadas por tyrus:math.
 
 Devuelve el mayor de dos números.
 
-<SignatureBlock>max(a: f64, b: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">max(a: f64, b: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-max.md -->
 
@@ -27,7 +27,7 @@ Devuelve el mayor de dos números.
 
 Devuelve el menor de dos números.
 
-<SignatureBlock>min(a: f64, b: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">min(a: f64, b: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-min.md -->
 
@@ -35,7 +35,7 @@ Devuelve el menor de dos números.
 
 Restringe un valor a un rango dado.
 
-<SignatureBlock>clamp(value: f64, min: f64, max: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">clamp(value: f64, min: f64, max: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-clamp.md -->
 
@@ -43,7 +43,7 @@ Restringe un valor a un rango dado.
 
 Garantiza un valor mínimo.
 
-<SignatureBlock>clampMin(value: f64, min: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">clampMin(value: f64, min: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-clampMin.md -->
 
@@ -51,7 +51,7 @@ Garantiza un valor mínimo.
 
 Garantiza un valor máximo.
 
-<SignatureBlock>clampMax(value: f64, max: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">clampMax(value: f64, max: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-clampMax.md -->
 
@@ -59,7 +59,7 @@ Garantiza un valor máximo.
 
 Realiza multiplicación entera C-style de 32 bits, truncando el overflow.
 
-<SignatureBlock>imul(a: i32, b: i32): i32</SignatureBlock>
+<SignatureBlock label="Firma">imul(a: i32, b: i32): i32</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-imul.md -->
 
@@ -67,6 +67,6 @@ Realiza multiplicación entera C-style de 32 bits, truncando el overflow.
 
 Cuenta los bits cero a la izquierda en un entero de 32 bits.
 
-<SignatureBlock>clz32(x: i32): i32</SignatureBlock>
+<SignatureBlock label="Firma">clz32(x: i32): i32</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-clz32.md -->

@@ -7,7 +7,7 @@ description: Leia o texto atual da área de transferência do sistema através d
 
 `clipboardRead` lê o texto atual da área de transferência do sistema.
 
-<SignatureBlock>clipboardRead(): string?</SignatureBlock>
+<SignatureBlock label="Assinatura">clipboardRead(): string?</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: Detecta si el salvapantallas/pantalla de bloqueo está activo media
 
 `isScreenLocked` devuelve si el salvapantallas/pantalla de bloqueo está activo en este momento.
 
-<SignatureBlock>isScreenLocked(): boolean</SignatureBlock>
+<SignatureBlock label="Firma">isScreenLocked(): boolean</SignatureBlock>
 
 
 

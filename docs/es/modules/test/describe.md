@@ -5,7 +5,7 @@ description: Agrupa pruebas en una suite con nombre.
 
 # describe
 
-<SignatureBlock>describe(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">describe(name: string, callback: () =&gt; void): void</SignatureBlock>
 
 `describe(name, callback)` abre una suite y ejecuta `callback` de inmediato, así que las pruebas y los hooks registrados dentro pertenecen a esa suite. Ninguna prueba se ejecuta durante el registro: las pruebas se ejecutan después de que el programa lo ha registrado todo, en el orden en que se escribieron, y una suite anidada se ejecuta donde aparece.
 

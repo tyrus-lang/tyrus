@@ -11,7 +11,7 @@ Decompression is safe by default: the output size and the expansion ratio are ch
 
 ## Imports
 
-<SignatureBlock>import { CompressError, CompressFormat, CompressOptions, DecompressOptions, compress, compressionStream, decompress, decompressionStream } from "tyrus:compress";</SignatureBlock>
+<SignatureBlock label="Imports">import { CompressError, CompressFormat, CompressOptions, DecompressOptions, compress, compressionStream, decompress, decompressionStream } from "tyrus:compress";</SignatureBlock>
 
 ## Functions
 

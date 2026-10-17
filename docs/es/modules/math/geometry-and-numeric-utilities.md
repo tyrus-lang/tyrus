@@ -19,7 +19,7 @@ description: Funciones de geometría y utilidades numéricas exportadas por tyru
 
 Devuelve la norma Euclidiana (hipotenusa) `sqrt(x^2 + y^2)` sin overflow intermedio.
 
-<SignatureBlock>hypot(x: f64, y: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">hypot(x: f64, y: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/geometry-hypot.md -->
 
@@ -27,7 +27,7 @@ Devuelve la norma Euclidiana (hipotenusa) `sqrt(x^2 + y^2)` sin overflow interme
 
 Convierte coordenadas Cartesianas `(x, y)` a coordenadas polares `(r, theta)`.
 
-<SignatureBlock>toPolar(x: f64, y: f64): [f64, f64]</SignatureBlock>
+<SignatureBlock label="Firma">toPolar(x: f64, y: f64): [f64, f64]</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/geometry-toPolar.md -->
 
@@ -35,7 +35,7 @@ Convierte coordenadas Cartesianas `(x, y)` a coordenadas polares `(r, theta)`.
 
 Convierte coordenadas polares `(r, theta)` a coordenadas Cartesianas `(x, y)`.
 
-<SignatureBlock>toCartesian(r: f64, theta: f64): [f64, f64]</SignatureBlock>
+<SignatureBlock label="Firma">toCartesian(r: f64, theta: f64): [f64, f64]</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/geometry-toCartesian.md -->
 
@@ -43,7 +43,7 @@ Convierte coordenadas polares `(r, theta)` a coordenadas Cartesianas `(x, y)`.
 
 Devuelve un valor con la magnitud de `x` y el signo de `y`.
 
-<SignatureBlock>copysign(x: f64, y: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">copysign(x: f64, y: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/geometry-copysign.md -->
 
@@ -51,7 +51,7 @@ Devuelve un valor con la magnitud de `x` y el signo de `y`.
 
 Devuelve el resto en punto flotante de `x / y`.
 
-<SignatureBlock>fmod(x: f64, y: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">fmod(x: f64, y: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/geometry-fmod.md -->
 
@@ -59,7 +59,7 @@ Devuelve el resto en punto flotante de `x / y`.
 
 Devuelve el logaritmo de `x` en la `base` dada.
 
-<SignatureBlock>logBase(x: f64, base: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">logBase(x: f64, base: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/geometry-logBase.md -->
 
@@ -67,6 +67,6 @@ Devuelve el logaritmo de `x` en la `base` dada.
 
 Devuelve `x` elevado a la potencia entera `exp`.
 
-<SignatureBlock>powi(x: f64, exp: i32): f64</SignatureBlock>
+<SignatureBlock label="Firma">powi(x: f64, exp: i32): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/geometry-powi.md -->

@@ -7,7 +7,7 @@ description: Read integer input through tyrus:cli.
 
 `integer` reads an integer value and returns `i64`.
 
-<SignatureBlock>integer(options: IntegerOptions): i64</SignatureBlock>
+<SignatureBlock label="Signature">integer(options: IntegerOptions): i64</SignatureBlock>
 
 
 <!-- @include: ../../.fragments/modules/cli/integer/integer.md -->

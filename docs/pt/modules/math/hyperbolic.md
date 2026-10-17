@@ -15,7 +15,7 @@ description: Funções hiperbólicas exportadas por tyrus:math.
 
 Retorna o seno hiperbólico de um número.
 
-<SignatureBlock>sinh(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">sinh(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/hyperbolic-sinh.md -->
 
@@ -23,7 +23,7 @@ Retorna o seno hiperbólico de um número.
 
 Retorna o cosseno hiperbólico de um número.
 
-<SignatureBlock>cosh(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">cosh(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/hyperbolic-cosh.md -->
 
@@ -31,6 +31,6 @@ Retorna o cosseno hiperbólico de um número.
 
 Retorna a tangente hiperbólica de um número.
 
-<SignatureBlock>tanh(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">tanh(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/hyperbolic-tanh.md -->

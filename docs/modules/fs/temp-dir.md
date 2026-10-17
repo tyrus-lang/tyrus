@@ -7,7 +7,7 @@ description: Returns the system temp directory.
 
 Returns a `TempDir` struct with a `path` field containing the system's temporary directory path.
 
-<SignatureBlock>tempDir(): TempDir</SignatureBlock>
+<SignatureBlock label="Signature">tempDir(): TempDir</SignatureBlock>
 
 ## TempDir fields
 

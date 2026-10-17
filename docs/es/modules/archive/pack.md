@@ -9,7 +9,7 @@ description: Crea un archivo ZIP, TAR o TAR.GZ a partir de un archivo o director
 
 Las entradas se escriben en un orden estable con separadores `/`, y el archivo se escribe primero en un archivo temporal junto al destino y luego se renombra a su nombre final, así que una falla nunca deja un archivo truncado. Cuando el destino está dentro del directorio de origen, queda fuera del archivo.
 
-<SignatureBlock>pack(source: string, destination: string, options?: PackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">pack(source: string, destination: string, options?: PackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Ejemplo mínimo
 

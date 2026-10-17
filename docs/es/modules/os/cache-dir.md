@@ -7,7 +7,7 @@ description: Lee el directorio de caché del usuario mediante el módulo nativo 
 
 `cacheDir` devuelve el directorio de caché estándar de la plataforma para el usuario (ej.: `~/.cache` en Linux).
 
-<SignatureBlock>cacheDir(): string</SignatureBlock>
+<SignatureBlock label="Firma">cacheDir(): string</SignatureBlock>
 
 
 

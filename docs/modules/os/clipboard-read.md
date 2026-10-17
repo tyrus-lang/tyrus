@@ -7,7 +7,7 @@ description: Read the system clipboard's current text through the native tyrus:o
 
 `clipboardRead` reads the system clipboard's current text.
 
-<SignatureBlock>clipboardRead(): string?</SignatureBlock>
+<SignatureBlock label="Signature">clipboardRead(): string?</SignatureBlock>
 
 
 

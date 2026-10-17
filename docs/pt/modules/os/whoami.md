@@ -7,7 +7,7 @@ description: Leia o nome real do usuário ativo através do módulo nativo tyrus
 
 `whoami` devolve o nome real (não o login) do dono do processo, ex.: `"Ada Lovelace"` em vez de `"ada"`.
 
-<SignatureBlock>whoami(): string?</SignatureBlock>
+<SignatureBlock label="Assinatura">whoami(): string?</SignatureBlock>
 
 
 

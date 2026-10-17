@@ -7,7 +7,7 @@ description: Lista as fontes instaladas no sistema através do módulo nativo ty
 
 `systemFonts` lista as fontes instaladas no sistema.
 
-<SignatureBlock>systemFonts(): FontInfo[]</SignatureBlock>
+<SignatureBlock label="Assinatura">systemFonts(): FontInfo[]</SignatureBlock>
 
 
 

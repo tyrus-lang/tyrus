@@ -9,7 +9,7 @@ description: Trace IPv4 hops with UDP probes and ICMP responses.
 
 The result contains at most 30 hops. A hop that does not answer before the timeout is represented by `"*"`. The function is available when `supportsIcmp()` is true.
 
-<SignatureBlock>traceroute(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string[], NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">traceroute(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string[], NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/traceroute/traceroute.md -->
 

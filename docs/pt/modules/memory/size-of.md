@@ -5,7 +5,7 @@ description: Tamanho em bytes, em tempo de compilação, de um tipo primitivo.
 
 # sizeOf
 
-<SignatureBlock>sizeOf&lt;T&gt;(): usize</SignatureBlock>
+<SignatureBlock label="Assinatura">sizeOf&lt;T&gt;(): usize</SignatureBlock>
 
 `sizeOf` retorna a quantidade de bytes ocupada por um tipo primitivo. Ela é avaliada em tempo de compilação.
 

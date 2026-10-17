@@ -9,7 +9,7 @@ description: Detecta se sondagens de rede ICMP estão disponíveis.
 
 No Linux, o resultado verifica as duas capacidades de sondagem. Em plataformas não suportadas ou sandboxes restritas, retorna `false`.
 
-<SignatureBlock>supportsIcmp(): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">supportsIcmp(): boolean</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/supports-icmp/supportsicmp.md -->
 

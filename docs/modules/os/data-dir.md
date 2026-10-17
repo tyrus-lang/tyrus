@@ -7,7 +7,7 @@ description: Read the user's data directory through the native tyrus:os module.
 
 `dataDir` returns the user's platform-standard data directory (e.g. `~/.local/share` on Linux).
 
-<SignatureBlock>dataDir(): string</SignatureBlock>
+<SignatureBlock label="Signature">dataDir(): string</SignatureBlock>
 
 
 

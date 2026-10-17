@@ -7,7 +7,7 @@ description: Removes a file or directory.
 
 Removes a file or directory. For directories, use `{ recursive: true }` to remove all contents.
 
-<SignatureBlock>rm(path: string, options?: RmOptions): Result&lt;void, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">rm(path: string, options?: RmOptions): Result&lt;void, FsError&gt;</SignatureBlock>
 
 The operation returns `Err(FsError)` on failure; inspect it with `match` or propagate it with `?`.
 

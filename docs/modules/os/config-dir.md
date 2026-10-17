@@ -7,7 +7,7 @@ description: Read the user's config directory through the native tyrus:os module
 
 `configDir` returns the user's platform-standard config directory (e.g. `~/.config` on Linux).
 
-<SignatureBlock>configDir(): string</SignatureBlock>
+<SignatureBlock label="Signature">configDir(): string</SignatureBlock>
 
 
 

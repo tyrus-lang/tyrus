@@ -7,7 +7,7 @@ description: Detect whether the current user session is locked through the nativ
 
 `isSessionLocked` returns whether the current user session is locked.
 
-<SignatureBlock>isSessionLocked(): boolean</SignatureBlock>
+<SignatureBlock label="Signature">isSessionLocked(): boolean</SignatureBlock>
 
 
 

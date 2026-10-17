@@ -7,7 +7,7 @@ description: Write UTF-8 files asynchronously through the native tyrus:fs module
 
 `writeFile` writes string data to a file asynchronously. If the file does not exist, it is created; if it exists, it is overwritten.
 
-<SignatureBlock>writeFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">writeFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
 
 
 

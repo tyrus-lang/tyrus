@@ -7,7 +7,7 @@ description: Identify the target CPU architecture through the native tyrus:os mo
 
 `arch` returns the target CPU architecture as a native `OsArch` enum. It reflects the target this binary was compiled for, not a runtime guess.
 
-<SignatureBlock>arch(): OsArch</SignatureBlock>
+<SignatureBlock label="Signature">arch(): OsArch</SignatureBlock>
 
 
 

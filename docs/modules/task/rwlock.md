@@ -7,7 +7,7 @@ description: Allow multiple concurrent readers or one exclusive writer over a sh
 
 `RwLock<T>` allows multiple concurrent readers, or one exclusive writer, over a value shared between concurrently spawned tasks.
 
-<SignatureBlock>RwLock&lt;T&gt;(value: T): RwLock&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">RwLock&lt;T&gt;(value: T): RwLock&lt;T&gt;</SignatureBlock>
 
 `rwlock.read(): Promise<RwReadGuard<T>>` waits for read access and resolves with a guard; any number of readers may hold the lock at the same time. `rwlock.write(): Promise<RwWriteGuard<T>>` waits for exclusive write access. `rwlock.tryRead(): RwReadGuard<T>?` and `rwlock.tryWrite(): RwWriteGuard<T>?` never wait: they resolve immediately with the acquired guard, or `None` if the requested access is not currently available.
 

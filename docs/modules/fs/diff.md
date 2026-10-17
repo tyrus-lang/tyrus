@@ -7,7 +7,7 @@ description: Compares two files or directories.
 
 Compares two files or directories and returns a `DiffResult` describing the differences.
 
-<SignatureBlock>diff(path1: string, path2: string): Result&lt;DiffResult, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">diff(path1: string, path2: string): Result&lt;DiffResult, FsError&gt;</SignatureBlock>
 
 ## DiffResult fields
 

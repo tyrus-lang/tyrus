@@ -7,7 +7,7 @@ description: Write UTF-8 files synchronously through the native tyrus:fs module.
 
 `writeFileSync` writes string data to a file. If the file does not exist, it is created; if it exists, it is overwritten.
 
-<SignatureBlock>writeFileSync(path: string, data: string): Result&lt;void, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">writeFileSync(path: string, data: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: Lee el hostname de red de la máquina mediante el módulo nativo ty
 
 `hostname` devuelve el hostname de red de la máquina.
 
-<SignatureBlock>hostname(): string</SignatureBlock>
+<SignatureBlock label="Firma">hostname(): string</SignatureBlock>
 
 
 

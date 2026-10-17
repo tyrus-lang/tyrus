@@ -170,7 +170,7 @@ Para formatos de objeto, `type` e `interface` são equivalentes no layout nativo
 
 Torna todo campo opcional, quem chama pode fornecer qualquer subconjunto.
 
-<SignatureBlock>Partial&lt;T&gt; = { [K in keyof T]?: T[K] }</SignatureBlock>
+<SignatureBlock label="Assinatura">Partial&lt;T&gt; = { [K in keyof T]?: T[K] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/partial.md -->
 
@@ -182,7 +182,7 @@ Torna todo campo opcional, quem chama pode fornecer qualquer subconjunto.
 
 Mantém todos os campos e torna opcionais somente as chaves selecionadas. A forma existente com um argumento, `Optional<T>`, continua sendo a grafia de `T?`.
 
-<SignatureBlock>Optional&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
+<SignatureBlock label="Assinatura">Optional&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/optional.md -->
 
@@ -190,7 +190,7 @@ Mantém todos os campos e torna opcionais somente as chaves selecionadas. A form
 
 Torna todo campo opcional em obrigatório, todos os campos devem ser fornecidos.
 
-<SignatureBlock>Required&lt;T&gt; = { [K in keyof T]-?: T[K] }</SignatureBlock>
+<SignatureBlock label="Assinatura">Required&lt;T&gt; = { [K in keyof T]-?: T[K] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/required.md -->
 
@@ -198,7 +198,7 @@ Torna todo campo opcional em obrigatório, todos os campos devem ser fornecidos.
 
 Impede a reatribuição de campos, o objeto inteiro se torna profundamente imutável. É um dos seis lugares em que a palavra-chave aparece; a página [Readonly](/pt/language/readonly) cobre todos eles.
 
-<SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: Readonly&lt;T[K]&gt; }</SignatureBlock>
+<SignatureBlock label="Assinatura">Readonly&lt;T&gt; = { readonly [K in keyof T]: Readonly&lt;T[K]&gt; }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/readonly.md -->
 
@@ -206,7 +206,7 @@ Impede a reatribuição de campos, o objeto inteiro se torna profundamente imut�
 
 Torna todo campo opcional recursivamente, até 5 níveis de profundidade. Ideal para payloads de atualização parcial (PATCH).
 
-<SignatureBlock>DeepPartial&lt;T&gt; = { [K in keyof T]?: DeepPartial&lt;T[K]&gt; }</SignatureBlock>
+<SignatureBlock label="Assinatura">DeepPartial&lt;T&gt; = { [K in keyof T]?: DeepPartial&lt;T[K]&gt; }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/deep-partial.md -->
 
@@ -220,7 +220,7 @@ Torna todo campo opcional recursivamente, até 5 níveis de profundidade. Ideal 
 
 Seleciona um subconjunto de campos por chave, o resultado tem apenas as chaves listadas.
 
-<SignatureBlock>Pick&lt;T, K extends keyof T&gt; = { [P in K]: T[P] }</SignatureBlock>
+<SignatureBlock label="Assinatura">Pick&lt;T, K extends keyof T&gt; = { [P in K]: T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/pick.md -->
 
@@ -228,7 +228,7 @@ Seleciona um subconjunto de campos por chave, o resultado tem apenas as chaves l
 
 Remove um subconjunto de campos por chave, o resultado tem tudo exceto as chaves listadas.
 
-<SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
+<SignatureBlock label="Assinatura">Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/omit.md -->
 
@@ -244,7 +244,7 @@ Remove um subconjunto de campos por chave, o resultado tem tudo exceto as chaves
 
 Seleciona campos pelo tipo do valor, mantém apenas os campos cujo tipo corresponde a `Type`.
 
-<SignatureBlock>PickByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? K : never]: T[K] }</SignatureBlock>
+<SignatureBlock label="Assinatura">PickByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? K : never]: T[K] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/pick-by-type.md -->
 
@@ -256,7 +256,7 @@ Seleciona campos pelo tipo do valor, mantém apenas os campos cujo tipo correspo
 
 Remove campos pelo tipo do valor, exclui todos os campos cujo tipo corresponde a `Type`.
 
-<SignatureBlock>OmitByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? never : K]: T[K] }</SignatureBlock>
+<SignatureBlock label="Assinatura">OmitByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? never : K]: T[K] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/omit-by-type.md -->
 
@@ -270,7 +270,7 @@ Remove campos pelo tipo do valor, exclui todos os campos cujo tipo corresponde a
 
 Extrai as chaves de um tipo como uma union literal de string.
 
-<SignatureBlock>keyof T = string literal union of T's keys</SignatureBlock>
+<SignatureBlock label="Assinatura">keyof T = string literal union of T's keys</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/keyof.md -->
 
@@ -278,7 +278,7 @@ Extrai as chaves de um tipo como uma union literal de string.
 
 `Record<K, T>` é um tipo utilitário embutido, como `Pick<T, K>` e `Omit<T, K>`. O compilador o resolve e ele não cria uma classe `Record` em runtime. Quando `K` é uma união finita de chaves string literais, o Tyrus produz um tipo objeto com um campo obrigatório por chave. Quando `K` é aberto, como `string`, o Tyrus o resolve para `Map<K, T>`, adequado a chaves dinâmicas.
 
-<SignatureBlock>Record&lt;K extends string, T&gt; = campos obrigatórios de objeto para K literal finito; Map&lt;K, T&gt; para K aberto</SignatureBlock>
+<SignatureBlock label="Assinatura">Record&lt;K extends string, T&gt; = campos obrigatórios de objeto para K literal finito; Map&lt;K, T&gt; para K aberto</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/record.md -->
 
@@ -288,7 +288,7 @@ Extrai as chaves de um tipo como uma union literal de string.
 
 Transforma todos os nomes de campo de `snake_case` para `camelCase`. Essencial para integrações com APIs externas.
 
-<SignatureBlock>CamelCaseKeys&lt;T&gt; = { [K in camelCase&lt;keyof T&gt;]: T[snake_case&lt;K&gt;] }</SignatureBlock>
+<SignatureBlock label="Assinatura">CamelCaseKeys&lt;T&gt; = { [K in camelCase&lt;keyof T&gt;]: T[snake_case&lt;K&gt;] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/camel-case-keys.md -->
 
@@ -300,7 +300,7 @@ Transforma todos os nomes de campo de `snake_case` para `camelCase`. Essencial p
 
 Transforma todos os nomes de campo de `camelCase` para `snake_case`. Útil para payloads de APIs legadas e bancos de dados.
 
-<SignatureBlock>SnakeCaseKeys&lt;T&gt; = { [K in snake_case&lt;keyof T&gt;]: T[camelCase&lt;K&gt;] }</SignatureBlock>
+<SignatureBlock label="Assinatura">SnakeCaseKeys&lt;T&gt; = { [K in snake_case&lt;keyof T&gt;]: T[camelCase&lt;K&gt;] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/snake-case-keys.md -->
 
@@ -314,7 +314,7 @@ Transforma todos os nomes de campo de `camelCase` para `snake_case`. Útil para 
 
 Infere o tipo de retorno de um tipo função, extrai o que a função produz.
 
-<SignatureBlock>ReturnType&lt;T extends (...args: any) =&gt; any&gt; = T's return type</SignatureBlock>
+<SignatureBlock label="Assinatura">ReturnType&lt;T extends (...args: any) =&gt; any&gt; = T's return type</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/returntype.md -->
 
@@ -322,7 +322,7 @@ Infere o tipo de retorno de um tipo função, extrai o que a função produz.
 
 Infere os tipos dos parâmetros de um tipo função como tupla, extrai o que a função espera.
 
-<SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
+<SignatureBlock label="Assinatura">Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/parameters.md -->
 
@@ -332,7 +332,7 @@ Infere os tipos dos parâmetros de um tipo função como tupla, extrai o que a f
 
 Torna campos específicos obrigatórios. É um noop se o campo já for obrigatório.
 
-<SignatureBlock>Require&lt;T, K extends keyof T&gt; = T & { [P in K]-?: T[P] }</SignatureBlock>
+<SignatureBlock label="Assinatura">Require&lt;T, K extends keyof T&gt; = T & { [P in K]-?: T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/require.md -->
 
@@ -344,7 +344,7 @@ Torna campos específicos obrigatórios. É um noop se o campo já for obrigató
 
 Torna todos os campos especificados opcionais mas exige que pelo menos um deles esteja presente. Cada chave em `K` deve ser uma propriedade de `T`.
 
-<SignatureBlock>AtLeastOne&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
+<SignatureBlock label="Assinatura">AtLeastOne&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/at-least-one.md -->
 
@@ -358,7 +358,7 @@ Torna todos os campos especificados opcionais mas exige que pelo menos um deles 
 
 Remove todos os campos com tipo função, mantém apenas propriedades de dados puros. Ideal para payloads de API.
 
-<SignatureBlock>DataOnly&lt;T&gt; = { [K in keyof T as T[K] extends Function ? never : K]: T[K] }</SignatureBlock>
+<SignatureBlock label="Assinatura">DataOnly&lt;T&gt; = { [K in keyof T as T[K] extends Function ? never : K]: T[K] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/data-only.md -->
 
@@ -372,7 +372,7 @@ Remove todos os campos com tipo função, mantém apenas propriedades de dados p
 
 Remove membros de `U` de `T`, mantém tudo em `T` que não está em `U`.
 
-<SignatureBlock>Exclude&lt;T, U&gt; = T extends U ? never : T</SignatureBlock>
+<SignatureBlock label="Assinatura">Exclude&lt;T, U&gt; = T extends U ? never : T</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/exclude.md -->
 
@@ -380,7 +380,7 @@ Remove membros de `U` de `T`, mantém tudo em `T` que não está em `U`.
 
 Mantém apenas membros de `T` que também pertencem a `U`, calcula a interseção.
 
-<SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
+<SignatureBlock label="Assinatura">Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/extract.md -->
 
@@ -392,7 +392,7 @@ Tipos condicionais escolhem entre dois tipos em tempo de compilação. A restri�
 
 Um tipo condicional resolve para `X` quando `T` satisfaz a restrição `U`, e para `Y` caso contrário.
 
-<SignatureBlock>T extends U ? Then : Else</SignatureBlock>
+<SignatureBlock label="Assinatura">T extends U ? Then : Else</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/conditional.md -->
 
@@ -400,7 +400,7 @@ Um tipo condicional resolve para `X` quando `T` satisfaz a restrição `U`, e pa
 
 Vincula uma variável de tipo dentro da restrição de um condicional, quando a restrição se mantém, o tipo inferido vira o ramo verdadeiro.
 
-<SignatureBlock>T extends (arg: i32) =&gt; infer R ? R : never</SignatureBlock>
+<SignatureBlock label="Assinatura">T extends (arg: i32) =&gt; infer R ? R : never</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/infer.md -->
 

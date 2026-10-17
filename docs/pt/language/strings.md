@@ -83,7 +83,7 @@ Indexação, fatiamento e `length` contam valores escalares, não grupos: essa �
 
 Retorna a string com todos os caracteres em maiúsculo.
 
-<SignatureBlock>toUpperCase(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toUpperCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toUpperCase.md -->
 
@@ -93,7 +93,7 @@ Retorna a string com todos os caracteres em maiúsculo.
 
 Retorna a string com todos os caracteres em minúsculo.
 
-<SignatureBlock>toLowerCase(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toLowerCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toLowerCase.md -->
 
@@ -105,7 +105,7 @@ Retorna a string com todos os caracteres em minúsculo.
 
 Normaliza a string para um slug amigável a URLs. Remove acentos via decomposição NFKD, remove caracteres não alfanuméricos e junta palavras com hífens.
 
-<SignatureBlock>toSlugCase(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toSlugCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toSlugCase.md -->
 
@@ -115,7 +115,7 @@ Normaliza a string para um slug amigável a URLs. Remove acentos via decomposiç
 
 Converte a string para dash-case (palavras minúsculas unidas por hífens). Tokeniza por espaços, underscores, hífens e limites de camelCase. Diferente de `toSlugCase()`, acentos são preservados.
 
-<SignatureBlock>toDashCase(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toDashCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toDashCase.md -->
 
@@ -125,7 +125,7 @@ Converte a string para dash-case (palavras minúsculas unidas por hífens). Toke
 
 Alias de `toDashCase()`.
 
-<SignatureBlock>toKebabCase(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toKebabCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toKebabCase.md -->
 
@@ -135,7 +135,7 @@ Alias de `toDashCase()`.
 
 Converte a string para PascalCase. Cada palavra é capitalizada e unida sem separadores.
 
-<SignatureBlock>toPascalCase(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toPascalCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toPascalCase.md -->
 
@@ -145,7 +145,7 @@ Converte a string para PascalCase. Cada palavra é capitalizada e unida sem sepa
 
 Converte a string para camelCase. A primeira palavra é minúscula, as demais são capitalizadas.
 
-<SignatureBlock>toCamelCase(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toCamelCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toCamelCase.md -->
 
@@ -155,7 +155,7 @@ Converte a string para camelCase. A primeira palavra é minúscula, as demais s�
 
 Converte a string para snake_case (palavras minúsculas unidas por underscores).
 
-<SignatureBlock>toSnakeCase(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toSnakeCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toSnakeCase.md -->
 
@@ -167,7 +167,7 @@ Converte a string para snake_case (palavras minúsculas unidas por underscores).
 
 Remove espaços em branco de ambas as extremidades da string.
 
-<SignatureBlock>trim(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">trim(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trim.md -->
 
@@ -177,7 +177,7 @@ Remove espaços em branco de ambas as extremidades da string.
 
 Remove espaços em branco do início da string.
 
-<SignatureBlock>trimStart(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">trimStart(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trimStart.md -->
 
@@ -187,7 +187,7 @@ Remove espaços em branco do início da string.
 
 Remove espaços em branco do final da string.
 
-<SignatureBlock>trimEnd(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">trimEnd(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trimEnd.md -->
 
@@ -199,7 +199,7 @@ Remove espaços em branco do final da string.
 
 Verifica se a string contém uma substring.
 
-<SignatureBlock>includes(search: string): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">includes(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/includes.md -->
 
@@ -209,7 +209,7 @@ Verifica se a string contém uma substring.
 
 Verifica se a string começa com uma substring.
 
-<SignatureBlock>startsWith(search: string): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">startsWith(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/startsWith.md -->
 
@@ -219,7 +219,7 @@ Verifica se a string começa com uma substring.
 
 Verifica se a string termina com uma substring.
 
-<SignatureBlock>endsWith(search: string): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">endsWith(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/endsWith.md -->
 
@@ -229,7 +229,7 @@ Verifica se a string termina com uma substring.
 
 Retorna o índice da primeira ocorrência de uma substring, ou `-1`.
 
-<SignatureBlock>indexOf(search: string, start?: i64): i64</SignatureBlock>
+<SignatureBlock label="Assinatura">indexOf(search: string, start?: i64): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/indexOf.md -->
 
@@ -239,7 +239,7 @@ Retorna o índice da primeira ocorrência de uma substring, ou `-1`.
 
 Retorna o índice da última ocorrência de uma substring, ou `-1`.
 
-<SignatureBlock>lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
+<SignatureBlock label="Assinatura">lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/lastIndexOf.md -->
 
@@ -249,7 +249,7 @@ Retorna o índice da última ocorrência de uma substring, ou `-1`.
 
 Busca um padrão usando expressão regular e retorna o índice da correspondência.
 
-<SignatureBlock>search(pattern: Regex): i64</SignatureBlock>
+<SignatureBlock label="Assinatura">search(pattern: Regex): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/search.md -->
 
@@ -261,7 +261,7 @@ Busca um padrão usando expressão regular e retorna o índice da correspondênc
 
 Extrai uma seção da string e a retorna como uma nova string.
 
-<SignatureBlock>slice(start?: i64, end?: i64): string</SignatureBlock>
+<SignatureBlock label="Assinatura">slice(start?: i64, end?: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/slice.md -->
 
@@ -271,7 +271,7 @@ Extrai uma seção da string e a retorna como uma nova string.
 
 Retorna uma substring a partir de um índice dado.
 
-<SignatureBlock>substring(start: i64, end?: i64): string</SignatureBlock>
+<SignatureBlock label="Assinatura">substring(start: i64, end?: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/substring.md -->
 
@@ -281,7 +281,7 @@ Retorna uma substring a partir de um índice dado.
 
 Retorna o caractere em um índice especificado.
 
-<SignatureBlock>charAt(index: i64): string</SignatureBlock>
+<SignatureBlock label="Assinatura">charAt(index: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/charAt.md -->
 
@@ -291,7 +291,7 @@ Retorna o caractere em um índice especificado.
 
 Retorna o código Unicode do caractere em um índice especificado.
 
-<SignatureBlock>charCodeAt(index: i64): u32</SignatureBlock>
+<SignatureBlock label="Assinatura">charCodeAt(index: i64): u32</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/charCodeAt.md -->
 
@@ -301,7 +301,7 @@ Retorna o código Unicode do caractere em um índice especificado.
 
 Trunca a string para um número máximo de code points.
 
-<SignatureBlock>truncate(maxLength: i64): string</SignatureBlock>
+<SignatureBlock label="Assinatura">truncate(maxLength: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/truncate.md -->
 
@@ -311,7 +311,7 @@ Trunca a string para um número máximo de code points.
 
 Trunca a string para um número máximo de code points e anexa `...` quando o texto excede o limite.
 
-<SignatureBlock>truncateEllipsis(maxLength: i64): string</SignatureBlock>
+<SignatureBlock label="Assinatura">truncateEllipsis(maxLength: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/truncateEllipsis.md -->
 
@@ -323,7 +323,7 @@ Trunca a string para um número máximo de code points e anexa `...` quando o te
 
 Substitui uma substring ou padrão por uma string de substituição.
 
-<SignatureBlock>replace(search: string | Regex, replacement: string): string</SignatureBlock>
+<SignatureBlock label="Assinatura">replace(search: string | Regex, replacement: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/replace.md -->
 
@@ -333,7 +333,7 @@ Substitui uma substring ou padrão por uma string de substituição.
 
 Retorna uma nova string com o original repetido um número dado de vezes.
 
-<SignatureBlock>repeat(count: i64): string</SignatureBlock>
+<SignatureBlock label="Assinatura">repeat(count: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/repeat.md -->
 
@@ -343,7 +343,7 @@ Retorna uma nova string com o original repetido um número dado de vezes.
 
 Preenche o início da string com um caractere de preenchimento até atingir um comprimento alvo.
 
-<SignatureBlock>padStart(targetLength: i64, fill?: string): string</SignatureBlock>
+<SignatureBlock label="Assinatura">padStart(targetLength: i64, fill?: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/padStart.md -->
 
@@ -353,7 +353,7 @@ Preenche o início da string com um caractere de preenchimento até atingir um c
 
 Preenche o final da string com um caractere de preenchimento até atingir um comprimento alvo.
 
-<SignatureBlock>padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
+<SignatureBlock label="Assinatura">padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/padEnd.md -->
 
@@ -367,7 +367,7 @@ Guardar uma `string` além do valor de onde ela veio, colocá-la num array, capt
 
 Uma cadeia de `+` custa uma alocação, não uma por operador: `a + b + c + d` mede todos os operandos primeiro, cada `string` carrega o próprio comprimento, então medir não lê nada, e só então preenche um único buffer.
 
-<SignatureBlock>concat(...strings: string[]): string</SignatureBlock>
+<SignatureBlock label="Assinatura">concat(...strings: string[]): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/concat.md -->
 
@@ -377,7 +377,7 @@ Uma cadeia de `+` custa uma alocação, não uma por operador: `a + b + c + d` m
 
 Divide a string em um array de substrings usando um separador.
 
-<SignatureBlock>split(separator: string | Regex): string[]</SignatureBlock>
+<SignatureBlock label="Assinatura">split(separator: string | Regex): string[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/split.md -->
 
@@ -389,7 +389,7 @@ Divide a string em um array de substrings usando um separador.
 
 Remove todas as tags HTML da string, deixando apenas o conteúdo textual. Decodifica entidades HTML comuns (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`).
 
-<SignatureBlock>stripHtml(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">stripHtml(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/stripHtml.md -->
 
@@ -399,7 +399,7 @@ Remove todas as tags HTML da string, deixando apenas o conteúdo textual. Decodi
 
 Escapa caracteres especiais para entidades HTML (`&` `<` `>` `"` `'`), prevenindo injeção XSS.
 
-<SignatureBlock>escapeHtml(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">escapeHtml(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/escapeHtml.md -->
 
@@ -409,7 +409,7 @@ Escapa caracteres especiais para entidades HTML (`&` `<` `>` `"` `'`), prevenind
 
 Codifica a string com percent-encoding para uso como parâmetro de query URL. Codifica todos os caracteres exceto caracteres não reservados (letras, dígitos, `-`, `_`, `.`, `~`).
 
-<SignatureBlock>urlEncode(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">urlEncode(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/urlEncode.md -->
 
@@ -419,7 +419,7 @@ Codifica a string com percent-encoding para uso como parâmetro de query URL. Co
 
 Decodifica uma string codificada com percent-encoding de volta à sua forma original.
 
-<SignatureBlock>urlDecode(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">urlDecode(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/urlDecode.md -->
 
@@ -431,7 +431,7 @@ Decodifica uma string codificada com percent-encoding de volta à sua forma orig
 
 Compara a string com uma expressão regular e retorna grupos capturados.
 
-<SignatureBlock>match(pattern: Regex): string[]?</SignatureBlock>
+<SignatureBlock label="Assinatura">match(pattern: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/match.md -->
 
@@ -441,7 +441,7 @@ Compara a string com uma expressão regular e retorna grupos capturados.
 
 Encontra todas as correspondências de uma expressão regular na string.
 
-<SignatureBlock>matchAll(pattern: Regex): string[][]?</SignatureBlock>
+<SignatureBlock label="Assinatura">matchAll(pattern: Regex): string[][]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/matchAll.md -->
 
@@ -453,7 +453,7 @@ Encontra todas as correspondências de uma expressão regular na string.
 
 Itera sobre os caracteres da string.
 
-<SignatureBlock>chars(): char[]</SignatureBlock>
+<SignatureBlock label="Assinatura">chars(): char[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/chars.md -->
 
@@ -463,7 +463,7 @@ Itera sobre os caracteres da string.
 
 Itera sobre os grupos de grafemas da string, os caracteres que um leitor percebe, onde um grupo pode conter vários valores escalares.
 
-<SignatureBlock>graphemes(): string[]</SignatureBlock>
+<SignatureBlock label="Assinatura">graphemes(): string[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/graphemes.md -->
 
@@ -474,7 +474,7 @@ Itera sobre os grupos de grafemas da string, os caracteres que um leitor percebe
 
 Analisa uma string e retorna um inteiro opcional. Retorna vazio quando a entrada não é uma representação válida de inteiro.
 
-<SignatureBlock>parseInt(value: string): i64?</SignatureBlock>
+<SignatureBlock label="Assinatura">parseInt(value: string): i64?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/parseInt.md -->
 
@@ -482,7 +482,7 @@ Analisa uma string e retorna um inteiro opcional. Retorna vazio quando a entrada
 
 Analisa uma string e retorna um número de ponto flutuante opcional. Retorna vazio quando a entrada não é uma representação válida de float.
 
-<SignatureBlock>parseFloat(value: string): f64?</SignatureBlock>
+<SignatureBlock label="Assinatura">parseFloat(value: string): f64?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/parseFloat.md -->
 
@@ -490,7 +490,7 @@ Analisa uma string e retorna um número de ponto flutuante opcional. Retorna vaz
 
 Converte um valor para sua representação em string.
 
-<SignatureBlock>toString(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toString(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/toString.md -->
 

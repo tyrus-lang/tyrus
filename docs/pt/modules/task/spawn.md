@@ -7,7 +7,7 @@ description: Executa uma tarefa async em paralelo e devolve um JoinHandle para a
 
 `spawn` executa uma tarefa `async` em paralelo com quem a chamou e devolve um `JoinHandle<T>` para ela.
 
-<SignatureBlock>spawn&lt;T&gt;(task: () =&gt; Promise&lt;T&gt;): JoinHandle&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">spawn&lt;T&gt;(task: () =&gt; Promise&lt;T&gt;): JoinHandle&lt;T&gt;</SignatureBlock>
 
 `JoinHandle<T>.join(): Promise<T>` resolve para o resultado da tarefa, e `JoinHandle<T>.abort(): void` cancela cooperativamente a tarefa através do mesmo mecanismo de `cancel`. `.join()` consome o handle, espelhando o `JoinHandle::join(self)` de verdade do Rust, então dar join duas vezes no mesmo handle, ou chamar `.abort()` depois de `.join()`, é rejeitado na compilação (`E3033`); `.abort()` em si não consome o handle, então pode ser chamado quantas vezes for antes de `.join()`. Um erro lançado dentro de uma tarefa criada por `spawn` rejeita a `Promise<T>` que `join()` devolve, exatamente como qualquer outra função assíncrona. Assim como `Promise<T>`, `JoinHandle<T>` é um tipo nativo e nunca precisa ser importado.
 

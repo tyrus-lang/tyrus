@@ -20,7 +20,7 @@ description: Construtores tipados de erro HTTP de tyrus:http.
 | `InternalServerError` | `(message: string) => HttpError` |
 | `custom` | `(status: HttpStatus, errorCode: string, message: string) => HttpError` |
 
-<SignatureBlock>const error = HttpError.custom(HttpStatus.TooManyRequests, "rate_limit", "Too many requests");</SignatureBlock>
+<SignatureBlock label="Assinatura">const error = HttpError.custom(HttpStatus.TooManyRequests, "rate_limit", "Too many requests");</SignatureBlock>
 
 
 <!-- @include: ../../../.fragments/modules/http/http-error/constructors.md -->

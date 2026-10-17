@@ -7,7 +7,7 @@ description: Read the machine's network hostname through the native tyrus:os mod
 
 `hostname` returns the machine's network hostname.
 
-<SignatureBlock>hostname(): string</SignatureBlock>
+<SignatureBlock label="Signature">hostname(): string</SignatureBlock>
 
 
 

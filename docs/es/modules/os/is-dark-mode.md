@@ -7,7 +7,7 @@ description: Detecta si el escritorio está en modo oscuro mediante el módulo n
 
 `isDarkMode` devuelve si el escritorio está actualmente en modo oscuro.
 
-<SignatureBlock>isDarkMode(): boolean</SignatureBlock>
+<SignatureBlock label="Firma">isDarkMode(): boolean</SignatureBlock>
 
 
 

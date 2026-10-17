@@ -7,7 +7,7 @@ description: Lê as colunas e linhas do terminal através do módulo nativo tyru
 
 `terminalSize` retorna `[colunas, linhas]` do terminal.
 
-<SignatureBlock>terminalSize(): [u16, u16]?</SignatureBlock>
+<SignatureBlock label="Assinatura">terminalSize(): [u16, u16]?</SignatureBlock>
 
 
 

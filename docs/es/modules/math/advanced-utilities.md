@@ -20,7 +20,7 @@ description: Funciones de utilidad avanzadas exportadas por tyrus:math.
 
 Verifica si dos floats son iguales dentro de una tolerancia opcional.
 
-<SignatureBlock>approxEqual(a: f64, b: f64, tolerance?: f64): boolean</SignatureBlock>
+<SignatureBlock label="Firma">approxEqual(a: f64, b: f64, tolerance?: f64): boolean</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-approxEqual.md -->
 
@@ -28,7 +28,7 @@ Verifica si dos floats son iguales dentro de una tolerancia opcional.
 
 Interpola linealmente entre dos valores.
 
-<SignatureBlock>lerp(start: f64, end: f64, amount: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">lerp(start: f64, end: f64, amount: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-lerp.md -->
 
@@ -36,7 +36,7 @@ Interpola linealmente entre dos valores.
 
 Devuelve la fracción normalizada de donde un valor está entre dos extremos.
 
-<SignatureBlock>inverseLerp(start: f64, end: f64, value: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">inverseLerp(start: f64, end: f64, value: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-inverseLerp.md -->
 
@@ -44,7 +44,7 @@ Devuelve la fracción normalizada de donde un valor está entre dos extremos.
 
 Remapea un valor de un rango a otro.
 
-<SignatureBlock>remap(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">remap(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-remap.md -->
 
@@ -52,7 +52,7 @@ Remapea un valor de un rango a otro.
 
 Devuelve interpolación suave de Hermite entre dos bordes.
 
-<SignatureBlock>smoothstep(edge0: f64, edge1: f64, x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">smoothstep(edge0: f64, edge1: f64, x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-smoothstep.md -->
 
@@ -60,7 +60,7 @@ Devuelve interpolación suave de Hermite entre dos bordes.
 
 Devuelve el máximo divisor común de dos enteros sin signo.
 
-<SignatureBlock>gcd(a: u32, b: u32): u32</SignatureBlock>
+<SignatureBlock label="Firma">gcd(a: u32, b: u32): u32</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-gcd.md -->
 
@@ -68,7 +68,7 @@ Devuelve el máximo divisor común de dos enteros sin signo.
 
 Devuelve el mínimo múltiplo común de dos enteros sin signo.
 
-<SignatureBlock>lcm(a: u32, b: u32): u32</SignatureBlock>
+<SignatureBlock label="Firma">lcm(a: u32, b: u32): u32</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-lcm.md -->
 
@@ -76,6 +76,6 @@ Devuelve el mínimo múltiplo común de dos enteros sin signo.
 
 Devuelve un número floating-point aleatorio en el intervalo semiabierto `[min, max)`.
 
-<SignatureBlock>randomRange(min: f64, max: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">randomRange(min: f64, max: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-randomRange.md -->

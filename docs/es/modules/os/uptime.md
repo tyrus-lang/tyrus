@@ -7,7 +7,7 @@ description: Lee el uptime del sistema mediante el módulo nativo tyrus:os.
 
 `uptime` devuelve cuántos segundos han pasado desde que el sistema en sí arrancó por última vez.
 
-<SignatureBlock>uptime(): u64</SignatureBlock>
+<SignatureBlock label="Firma">uptime(): u64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/os/usage-uptime.md -->
 

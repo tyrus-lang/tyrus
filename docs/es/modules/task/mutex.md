@@ -7,7 +7,7 @@ description: Protege el acceso exclusivo a un valor compartido entre tareas gene
 
 `Mutex<T>` protege el acceso exclusivo a un valor compartido entre tareas generadas concurrentemente.
 
-<SignatureBlock>Mutex&lt;T&gt;(value: T): Mutex&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Firma">Mutex&lt;T&gt;(value: T): Mutex&lt;T&gt;</SignatureBlock>
 
 `mutex.lock(): Promise<MutexGuard<T>>` espera el bloqueo y resuelve con un guard. `mutex.tryLock(): MutexGuard<T>?` nunca espera: resuelve de inmediato con el guard adquirido, o `None` si el bloqueo está en manos de otra parte.
 

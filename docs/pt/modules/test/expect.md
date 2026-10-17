@@ -5,7 +5,7 @@ description: Verifica um valor com um matcher.
 
 # expect
 
-<SignatureBlock>expect&lt;T&gt;(value: T): Assertion</SignatureBlock>
+<SignatureBlock label="Assinatura">expect&lt;T&gt;(value: T): Assertion</SignatureBlock>
 
 `expect(value)` avalia `value` exatamente uma vez e retorna uma asserção. Um matcher chamado sobre a asserção compara o valor e reprova o teste quando a comparação não se sustenta. `.not` antes do matcher o inverte.
 

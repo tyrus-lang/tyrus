@@ -9,7 +9,7 @@ description: Vincula un socket UDP asíncrono.
 
 El socket devuelto puede enviar y recibir datagramas de forma asíncrona. El handle debe cerrarse cuando ya no sea necesario.
 
-<SignatureBlock>udpBind(address: string): Promise&lt;Result&lt;UdpSocket, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">udpBind(address: string): Promise&lt;Result&lt;UdpSocket, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/udp-bind/udpbind.md -->
 

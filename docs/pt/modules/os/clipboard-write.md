@@ -7,7 +7,7 @@ description: Escreva texto na área de transferência do sistema através do mó
 
 `clipboardWrite` escreve `text` na área de transferência do sistema, substituindo o que estava lá.
 
-<SignatureBlock>clipboardWrite(text: string): void</SignatureBlock>
+<SignatureBlock label="Assinatura">clipboardWrite(text: string): void</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: Leia o nome do sistema operacional no padrão POSIX através do mó
 
 `systemName` devolve o nome do sistema no padrão POSIX (`uname -s`): `"Linux"`, `"Darwin"`, ou `"Windows"`.
 
-<SignatureBlock>systemName(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">systemName(): string</SignatureBlock>
 
 
 

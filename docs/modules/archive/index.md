@@ -11,7 +11,7 @@ Extraction is safe by default: an entry can never be written outside the destina
 
 ## Imports
 
-<SignatureBlock>import { ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveFormat, ArchiveSummary, PackOptions, UnpackOptions, list, pack, packStream, unpack, unpackStream } from "tyrus:archive";</SignatureBlock>
+<SignatureBlock label="Imports">import { ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveFormat, ArchiveSummary, PackOptions, UnpackOptions, list, pack, packStream, unpack, unpackStream } from "tyrus:archive";</SignatureBlock>
 
 ## Functions
 

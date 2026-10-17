@@ -9,7 +9,7 @@ description: Resuelve una dirección textual de vuelta a un nombre de host.
 
 La búsqueda es asíncrona y acepta un timeout opcional en milisegundos. Los fallos de red cumplen la promesa con `Err(NetError)`.
 
-<SignatureBlock>reverseLookup(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">reverseLookup(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/reverse-lookup/reverselookup.md -->
 

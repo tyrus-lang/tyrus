@@ -7,7 +7,7 @@ description: Informa se stdout é um terminal interativo por meio de tyrus:cli.
 
 `isTTY` informa se stdout está conectado a um terminal interativo e retorna `boolean`.
 
-<SignatureBlock>isTTY(): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">isTTY(): boolean</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/cli/isTTY/istty.md -->
 

@@ -23,7 +23,7 @@ Las flags admitidas son `i` para coincidencia sin distinción entre mayúsculas 
 
 Devuelve si el patrón coincide en cualquier posición de una string.
 
-<SignatureBlock>test(str: string): boolean</SignatureBlock>
+<SignatureBlock label="Firma">test(str: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/method-test.md -->
 
@@ -31,7 +31,7 @@ Devuelve si el patrón coincide en cualquier posición de una string.
 
 Devuelve la primera coincidencia y sus capturas, o un valor ausente cuando no hay coincidencia.
 
-<SignatureBlock>exec(str: string): string[]?</SignatureBlock>
+<SignatureBlock label="Firma">exec(str: string): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/method-exec.md -->
 
@@ -39,7 +39,7 @@ Devuelve la primera coincidencia y sus capturas, o un valor ausente cuando no ha
 
 Devuelve todas las coincidencias no superpuestas y sus capturas, o un valor ausente cuando no hay coincidencia.
 
-<SignatureBlock>execAll(str: string): string[][]?</SignatureBlock>
+<SignatureBlock label="Firma">execAll(str: string): string[][]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/method-exec-all.md -->
 
@@ -47,7 +47,7 @@ Devuelve todas las coincidencias no superpuestas y sus capturas, o un valor ause
 
 Devuelve el patrón delimitado por barras y las flags activas.
 
-<SignatureBlock>toString(): string</SignatureBlock>
+<SignatureBlock label="Firma">toString(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/method-to-string.md -->
 
@@ -57,7 +57,7 @@ Devuelve el patrón delimitado por barras y las flags activas.
 
 Devuelve la primera coincidencia y sus capturas, o un valor ausente cuando la string no coincide.
 
-<SignatureBlock>match(re: Regex): string[]?</SignatureBlock>
+<SignatureBlock label="Firma">match(re: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-match.md -->
 
@@ -65,7 +65,7 @@ Devuelve la primera coincidencia y sus capturas, o un valor ausente cuando la st
 
 Devuelve todas las coincidencias no superpuestas y sus capturas, o un valor ausente cuando la string no coincide.
 
-<SignatureBlock>matchAll(re: Regex): string[][]?</SignatureBlock>
+<SignatureBlock label="Firma">matchAll(re: Regex): string[][]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-match-all.md -->
 
@@ -73,7 +73,7 @@ Devuelve todas las coincidencias no superpuestas y sus capturas, o un valor ause
 
 Devuelve el índice inicial de la primera coincidencia, o `-1` cuando la string no coincide.
 
-<SignatureBlock>search(re: Regex): i32</SignatureBlock>
+<SignatureBlock label="Firma">search(re: Regex): i32</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-search.md -->
 
@@ -81,7 +81,7 @@ Devuelve el índice inicial de la primera coincidencia, o `-1` cuando la string 
 
 Reemplaza la primera coincidencia con la string de reemplazo.
 
-<SignatureBlock>replace(re: Regex, replacement: string): string</SignatureBlock>
+<SignatureBlock label="Firma">replace(re: Regex, replacement: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-replace.md -->
 
@@ -89,7 +89,7 @@ Reemplaza la primera coincidencia con la string de reemplazo.
 
 Divide la string en cada coincidencia no superpuesta.
 
-<SignatureBlock>split(re: Regex): string[]</SignatureBlock>
+<SignatureBlock label="Firma">split(re: Regex): string[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-split.md -->
 

@@ -73,9 +73,9 @@ Cuando múltiples operaciones fallan, `AggregateError` agrupa todas las razones 
 
 Crea promises resueltos o rechazados directamente.
 
-<SignatureBlock>Promise.resolve&lt;T&gt;(value: T): Promise&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Firma">Promise.resolve&lt;T&gt;(value: T): Promise&lt;T&gt;</SignatureBlock>
 
-<SignatureBlock>Promise.reject&lt;T&gt;(reason: Error): Promise&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Firma">Promise.reject&lt;T&gt;(reason: Error): Promise&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-resolve-reject.md -->
 
@@ -83,7 +83,7 @@ Crea promises resueltos o rechazados directamente.
 
 Espera a que todos los promises se resuelvan. Rechaza inmediatamente si algún promise se rechaza.
 
-<SignatureBlock>Promise.all&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T[]&gt;</SignatureBlock>
+<SignatureBlock label="Firma">Promise.all&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T[]&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-all.md -->
 
@@ -91,7 +91,7 @@ Espera a que todos los promises se resuelvan. Rechaza inmediatamente si algún p
 
 Espera a que todos los promises se resuelvan o rechacen. Nunca rechaza.
 
-<SignatureBlock>Promise.allSettled&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;PromiseSettledResult&lt;T&gt;[]&gt;</SignatureBlock>
+<SignatureBlock label="Firma">Promise.allSettled&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;PromiseSettledResult&lt;T&gt;[]&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-all-settled.md -->
 
@@ -99,7 +99,7 @@ Espera a que todos los promises se resuelvan o rechacen. Nunca rechaza.
 
 Resuelve o rechaza con el primer promise que se resuelva.
 
-<SignatureBlock>Promise.race&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Firma">Promise.race&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-race.md -->
 
@@ -107,7 +107,7 @@ Resuelve o rechaza con el primer promise que se resuelva.
 
 Resuelve con el primer promise exitoso. Rechaza solo si todos los promises se rechazan.
 
-<SignatureBlock>Promise.any&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Firma">Promise.any&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-any.md -->
 
@@ -115,7 +115,7 @@ Resuelve con el primer promise exitoso. Rechaza solo si todos los promises se re
 
 Crea un promise con funciones externas de resolve y reject.
 
-<SignatureBlock>Promise.withResolvers&lt;T&gt;(): { promise: Promise&lt;T&gt;, resolve: (value: T) =&gt; void, reject: (reason: Error) =&gt; void }</SignatureBlock>
+<SignatureBlock label="Firma">Promise.withResolvers&lt;T&gt;(): { promise: Promise&lt;T&gt;, resolve: (value: T) =&gt; void, reject: (reason: Error) =&gt; void }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-with-resolvers.md -->
 

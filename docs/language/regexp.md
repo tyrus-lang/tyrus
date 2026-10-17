@@ -23,7 +23,7 @@ Supported flags are `i` for case-insensitive matching, `m` for multiline anchors
 
 Returns whether the pattern matches anywhere in a string.
 
-<SignatureBlock>test(str: string): boolean</SignatureBlock>
+<SignatureBlock label="Signature">test(str: string): boolean</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/method-test.md -->
 
@@ -31,7 +31,7 @@ Returns whether the pattern matches anywhere in a string.
 
 Returns the first match and its captures, or an absent value when no match exists.
 
-<SignatureBlock>exec(str: string): string[]?</SignatureBlock>
+<SignatureBlock label="Signature">exec(str: string): string[]?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/method-exec.md -->
 
@@ -39,7 +39,7 @@ Returns the first match and its captures, or an absent value when no match exist
 
 Returns all non-overlapping matches and their captures, or an absent value when no match exists.
 
-<SignatureBlock>execAll(str: string): string[][]?</SignatureBlock>
+<SignatureBlock label="Signature">execAll(str: string): string[][]?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/method-exec-all.md -->
 
@@ -47,7 +47,7 @@ Returns all non-overlapping matches and their captures, or an absent value when 
 
 Returns the slash-delimited pattern and active flags.
 
-<SignatureBlock>toString(): string</SignatureBlock>
+<SignatureBlock label="Signature">toString(): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/method-to-string.md -->
 
@@ -57,7 +57,7 @@ Returns the slash-delimited pattern and active flags.
 
 Returns the first match and its captures, or an absent value when the string does not match.
 
-<SignatureBlock>match(re: Regex): string[]?</SignatureBlock>
+<SignatureBlock label="Signature">match(re: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/string-match.md -->
 
@@ -65,7 +65,7 @@ Returns the first match and its captures, or an absent value when the string doe
 
 Returns all non-overlapping matches and their captures, or an absent value when the string does not match.
 
-<SignatureBlock>matchAll(re: Regex): string[][]?</SignatureBlock>
+<SignatureBlock label="Signature">matchAll(re: Regex): string[][]?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/string-match-all.md -->
 
@@ -73,7 +73,7 @@ Returns all non-overlapping matches and their captures, or an absent value when 
 
 Returns the start index of the first match, or `-1` when the string does not match.
 
-<SignatureBlock>search(re: Regex): i32</SignatureBlock>
+<SignatureBlock label="Signature">search(re: Regex): i32</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/string-search.md -->
 
@@ -81,7 +81,7 @@ Returns the start index of the first match, or `-1` when the string does not mat
 
 Replaces the first match with the replacement string.
 
-<SignatureBlock>replace(re: Regex, replacement: string): string</SignatureBlock>
+<SignatureBlock label="Signature">replace(re: Regex, replacement: string): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/string-replace.md -->
 
@@ -89,7 +89,7 @@ Replaces the first match with the replacement string.
 
 Splits the string at every non-overlapping match.
 
-<SignatureBlock>split(re: Regex): string[]</SignatureBlock>
+<SignatureBlock label="Signature">split(re: Regex): string[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/regexp/string-split.md -->
 

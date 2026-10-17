@@ -7,7 +7,7 @@ description: Element-wise vectorized subtraction for equal-length numeric arrays
 
 `simdSub` subtracts corresponding elements in the right array from the left array and returns a new array inside `Result<T[], SimdError>`.
 
-<SignatureBlock>simdSub&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">simdSub&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/simd/sub.md -->
 

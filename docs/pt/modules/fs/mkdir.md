@@ -7,7 +7,7 @@ description: Creates a new directory.
 
 Creates a new directory at the given path. The path is resolved transparently before reaching the operating system.
 
-<SignatureBlock>mkdir(path: string): Result&lt;void, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">mkdir(path: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
 ## Example
 

@@ -9,7 +9,7 @@ description: Read the entries of an archive without extracting it.
 
 Use it to inspect an untrusted archive before extracting it: entries that `unpack` would refuse, such as links, are listed with their kind, and names are reported exactly as the archive stores them.
 
-<SignatureBlock>list(archive: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveEntry[], ArchiveError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">list(archive: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveEntry[], ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Minimal example
 

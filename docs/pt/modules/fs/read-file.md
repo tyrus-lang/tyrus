@@ -7,7 +7,7 @@ description: Lê arquivos UTF-8 de forma assíncrona pelo módulo nativo tyrus:f
 
 `readFile` lê um arquivo de forma assíncrona e retorna um `Promise<Result<string, FsError>>` com o conteúdo UTF-8 do arquivo.
 
-<SignatureBlock>readFile(path: string): Promise&lt;Result&lt;string, FsError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">readFile(path: string): Promise&lt;Result&lt;string, FsError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/fs/read-file/basic-usage.md -->
 

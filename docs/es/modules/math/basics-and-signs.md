@@ -16,7 +16,7 @@ description: Funciones matemáticas básicas exportadas por tyrus:math.
 
 Devuelve el valor absoluto de un número.
 
-<SignatureBlock>abs(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">abs(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/basics-abs.md -->
 
@@ -24,7 +24,7 @@ Devuelve el valor absoluto de un número.
 
 Devuelve el signo de un número: `1.0` para positivo, `-1.0` para negativo o `0.0` para cero.
 
-<SignatureBlock>sign(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">sign(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/basics-sign.md -->
 
@@ -32,7 +32,7 @@ Devuelve el signo de un número: `1.0` para positivo, `-1.0` para negativo o `0.
 
 Devuelve la raíz cuadrada de un número. Entradas negativas causan panic en runtime.
 
-<SignatureBlock>sqrt(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">sqrt(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/basics-sqrt.md -->
 
@@ -40,6 +40,6 @@ Devuelve la raíz cuadrada de un número. Entradas negativas causan panic en run
 
 Devuelve la raíz cúbica de un número. Entradas negativas son válidas.
 
-<SignatureBlock>cbrt(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">cbrt(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/basics-cbrt.md -->

@@ -7,7 +7,7 @@ description: Acrescenta dados a um arquivo de forma assíncrona pelo módulo nat
 
 `appendFile` acrescenta dados em um arquivo de forma assíncrona. Se o arquivo não existir, é criado.
 
-<SignatureBlock>appendFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">appendFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
 
 
 

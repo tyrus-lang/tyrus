@@ -9,7 +9,7 @@ description: Escreve um arquivo numa stream de bytes à medida que a origem é l
 
 O ZIP é escrito com data descriptors depois de cada entrada, já que uma stream não pode voltar para preencher tamanhos; toda ferramenta atual o lê.
 
-<SignatureBlock>packStream(source: string, format: ArchiveFormat, options?: PackOptions): ReadableStream&lt;u8[]&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">packStream(source: string, format: ArchiveFormat, options?: PackOptions): ReadableStream&lt;u8[]&gt;</SignatureBlock>
 
 ## Exemplo mínimo
 

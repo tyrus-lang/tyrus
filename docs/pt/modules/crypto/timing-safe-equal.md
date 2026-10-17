@@ -7,7 +7,7 @@ description: Comparação em tempo constante para dados de mesmo tamanho atravé
 
 `timingSafeEqual` compara dados de mesmo tamanho em tempo constante para prevenir ataques de side-channel por timing.
 
-<SignatureBlock>timingSafeEqual(a: string | u8[], b: string | u8[]): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">timingSafeEqual(a: string | u8[], b: string | u8[]): boolean</SignatureBlock>
 
 
 

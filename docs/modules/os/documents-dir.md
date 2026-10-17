@@ -7,7 +7,7 @@ description: Read the user's documents directory through the native tyrus:os mod
 
 `documentsDir` returns the user's documents directory.
 
-<SignatureBlock>documentsDir(): string?</SignatureBlock>
+<SignatureBlock label="Signature">documentsDir(): string?</SignatureBlock>
 
 
 

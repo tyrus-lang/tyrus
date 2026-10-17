@@ -7,7 +7,7 @@ description: Read the terminal's columns and rows through the native tyrus:os mo
 
 `terminalSize` returns the terminal's `[columns, rows]`.
 
-<SignatureBlock>terminalSize(): [u16, u16]?</SignatureBlock>
+<SignatureBlock label="Signature">terminalSize(): [u16, u16]?</SignatureBlock>
 
 
 

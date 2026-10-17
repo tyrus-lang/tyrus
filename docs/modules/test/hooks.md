@@ -5,13 +5,13 @@ description: Run setup and cleanup around tests.
 
 # Hooks
 
-<SignatureBlock>beforeAll(callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">beforeAll(callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>afterAll(callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">afterAll(callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>beforeEach(callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">beforeEach(callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>afterEach(callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">afterEach(callback: () =&gt; void): void</SignatureBlock>
 
 `beforeAll` runs once before the first test of its suite and `afterAll` runs once after the last. `beforeEach` and `afterEach` run around every test of their suite and of every nested suite: `beforeEach` from the outermost suite inward, and `afterEach` in the reverse order. Hooks registered outside any `describe` apply to the whole file.
 

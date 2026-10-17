@@ -7,7 +7,7 @@ description: Multiplicación vectorizada elemento a elemento de arrays numérico
 
 `simdMul` multiplica los elementos correspondientes de dos arrays del mismo tamaño y devuelve un array nuevo dentro de `Result<T[], SimdError>`.
 
-<SignatureBlock>simdMul&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">simdMul&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/simd/mul.md -->
 

@@ -7,7 +7,7 @@ description: Escribe archivos UTF-8 de forma asíncrona mediante el módulo nati
 
 `writeFile` escribe datos en un archivo de forma asíncrona. Si el archivo no existe, se crea; si existe, se sobrescribe.
 
-<SignatureBlock>writeFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">writeFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
 
 
 

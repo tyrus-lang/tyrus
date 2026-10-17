@@ -9,7 +9,7 @@ description: Suspend asynchronous tyrus functions without blocking executor thre
 
 ## Imports
 
-<SignatureBlock>import { cancel, isCancelled, sleep, sleepAsync, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore, JoinHandle, Sender, Receiver } from "tyrus:task";</SignatureBlock>
+<SignatureBlock label="Imports">import { cancel, isCancelled, sleep, sleepAsync, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore, JoinHandle, Sender, Receiver } from "tyrus:task";</SignatureBlock>
 
 ## Exported Items
 

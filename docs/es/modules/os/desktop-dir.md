@@ -7,7 +7,7 @@ description: Lee el directorio de escritorio del usuario mediante el módulo nat
 
 `desktopDir` devuelve el directorio de escritorio del usuario.
 
-<SignatureBlock>desktopDir(): string?</SignatureBlock>
+<SignatureBlock label="Firma">desktopDir(): string?</SignatureBlock>
 
 
 

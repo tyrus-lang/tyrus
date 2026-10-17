@@ -7,7 +7,7 @@ description: Constant-time comparison for equal-length data through tyrus:crypto
 
 `timingSafeEqual` compares equal-length data in constant time to prevent timing side-channel attacks.
 
-<SignatureBlock>timingSafeEqual(a: string | u8[], b: string | u8[]): boolean</SignatureBlock>
+<SignatureBlock label="Signature">timingSafeEqual(a: string | u8[], b: string | u8[]): boolean</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: Read the user's desktop directory through the native tyrus:os modul
 
 `desktopDir` returns the user's desktop directory.
 
-<SignatureBlock>desktopDir(): string?</SignatureBlock>
+<SignatureBlock label="Signature">desktopDir(): string?</SignatureBlock>
 
 
 

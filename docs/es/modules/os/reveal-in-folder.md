@@ -7,7 +7,7 @@ description: Abre el explorador de archivos de la plataforma en el directorio de
 
 `revealInFolder` abre el explorador de archivos de la plataforma en el directorio que contiene `path` (o en el propio `path`, si ya es un directorio).
 
-<SignatureBlock>revealInFolder(path: string): void</SignatureBlock>
+<SignatureBlock label="Firma">revealInFolder(path: string): void</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: List logical CPU cores through the native tyrus:os module.
 
 `cpus` returns one `CpuInfo` per logical CPU core.
 
-<SignatureBlock>cpus(): CpuInfo[]</SignatureBlock>
+<SignatureBlock label="Signature">cpus(): CpuInfo[]</SignatureBlock>
 
 
 

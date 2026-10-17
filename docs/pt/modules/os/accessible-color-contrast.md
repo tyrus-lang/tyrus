@@ -7,7 +7,7 @@ description: Verifica se um par de cores de primeiro plano/fundo atende às dire
 
 `accessibleColorContrast` verifica se um par de cores de primeiro plano/fundo atende às diretrizes de contraste WCAG.
 
-<SignatureBlock>accessibleColorContrast(fg: Color, bg: Color): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">accessibleColorContrast(fg: Color, bg: Color): boolean</SignatureBlock>
 
 
 

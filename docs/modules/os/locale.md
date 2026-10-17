@@ -7,7 +7,7 @@ description: Read the current locale tag through the native tyrus:os module.
 
 `locale` returns the current locale tag (e.g. `"en-US"`, `"pt-BR"`).
 
-<SignatureBlock>locale(): string</SignatureBlock>
+<SignatureBlock label="Signature">locale(): string</SignatureBlock>
 
 
 

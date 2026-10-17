@@ -7,7 +7,7 @@ description: Pair differently typed input and output stream capabilities.
 
 `TransformStream<TInput, TOutput>` exposes a writable input and readable output with independent payload types. It carries no implicit codec or transform function. The native transforms that do have one, such as [`compressionStream`](../compress/compression-stream.md) and [`decompressionStream`](../compress/decompression-stream.md), return a `TransformStream<u8[], u8[]>` whose output is the transformed input.
 
-<SignatureBlock>TransformStream&lt;TInput, TOutput&gt;</SignatureBlock>
+<SignatureBlock label="Signature">TransformStream&lt;TInput, TOutput&gt;</SignatureBlock>
 
 ## Members
 

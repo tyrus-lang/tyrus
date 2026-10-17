@@ -7,7 +7,7 @@ description: Limita cuántas tareas entran en una región de código al mismo ti
 
 `Semaphore` limita cuántas tareas pueden entrar en una región de código al mismo tiempo. A diferencia de `Mutex<T>`/`RwLock<T>`, no protege ningún valor propio, solo cuenta el acceso concurrente.
 
-<SignatureBlock>Semaphore(permits: usize): Semaphore</SignatureBlock>
+<SignatureBlock label="Firma">Semaphore(permits: usize): Semaphore</SignatureBlock>
 
 `semaphore.acquire(): Promise<SemaphorePermit>` espera un permiso y se resuelve en cuanto uno está disponible. `semaphore.tryAcquire(): SemaphorePermit?` nunca espera: se resuelve de inmediato con el permiso adquirido, o `None` si todos los permisos ya están en uso.
 

@@ -7,7 +7,7 @@ description: Lee la memoria libre del sistema mediante el módulo nativo tyrus:o
 
 `freeMem` devuelve la memoria libre del sistema, en bytes.
 
-<SignatureBlock>freeMem(): u64</SignatureBlock>
+<SignatureBlock label="Firma">freeMem(): u64</SignatureBlock>
 
 
 

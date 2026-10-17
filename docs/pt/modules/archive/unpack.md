@@ -7,7 +7,7 @@ description: Extrai com segurança um arquivo ZIP, TAR ou TAR.GZ para um diretó
 
 `unpack` extrai um arquivo ZIP, TAR ou TAR.GZ para um diretório de destino, criando-o quando não existe. O formato é identificado pelo conteúdo, nunca pelo nome do arquivo.
 
-<SignatureBlock>unpack(archive: string, destination: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">unpack(archive: string, destination: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Exemplo mínimo
 

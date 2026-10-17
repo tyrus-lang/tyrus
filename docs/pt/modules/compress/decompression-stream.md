@@ -9,7 +9,7 @@ description: Descomprime uma stream de bytes com segurança e memória constante
 
 A saída sai em pedaços de no máximo 64 KiB, e cada um espera espaço na saída antes que o próximo seja produzido, então a memória fica constante mesmo quando uma entrada pequena se expande enormemente. Os limites valem para a stream inteira: passado `maxOutputBytes` ou `maxRatio`, a stream falha em vez de produzir mais.
 
-<SignatureBlock>decompressionStream(options?: DecompressOptions): TransformStream&lt;u8[], u8[]&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">decompressionStream(options?: DecompressOptions): TransformStream&lt;u8[], u8[]&gt;</SignatureBlock>
 
 ## Exemplo mínimo
 

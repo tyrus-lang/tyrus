@@ -7,7 +7,7 @@ description: Renderização de banner FIGlet pelo módulo nativo tyrus:utils.
 
 `figlet` renderiza texto em banners de arte ASCII FIGlet.
 
-<SignatureBlock>figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string</SignatureBlock>
+<SignatureBlock label="Assinatura">figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string</SignatureBlock>
 
 
 

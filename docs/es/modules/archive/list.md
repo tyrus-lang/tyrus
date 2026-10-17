@@ -9,7 +9,7 @@ description: Lee las entradas de un archivo sin extraerlo.
 
 Úselo para inspeccionar un archivo no confiable antes de extraerlo: las entradas que `unpack` rechazaría, como los enlaces, aparecen con su tipo, y los nombres se informan exactamente como el archivo los guarda.
 
-<SignatureBlock>list(archive: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveEntry[], ArchiveError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">list(archive: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveEntry[], ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Ejemplo mínimo
 

@@ -7,7 +7,7 @@ description: Transfira bytes HTTP de forma progressiva.
 
 `StreamBody` declara um corpo HTTP transferido progressivamente. Ele é opt-in: rotas sem ele mantêm seu `body` e suas respostas comuns em buffer.
 
-<SignatureBlock>StreamBody</SignatureBlock>
+<SignatureBlock label="Assinatura">StreamBody</SignatureBlock>
 
 ## Uso
 

@@ -7,7 +7,7 @@ description: Check whether a foreground/background color pair meets WCAG contras
 
 `accessibleColorContrast` checks whether a foreground/background color pair meets WCAG contrast guidelines.
 
-<SignatureBlock>accessibleColorContrast(fg: Color, bg: Color): boolean</SignatureBlock>
+<SignatureBlock label="Signature">accessibleColorContrast(fg: Color, bg: Color): boolean</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: División vectorizada elemento a elemento de arrays numéricos.
 
 `simdDiv` divide los elementos correspondientes y devuelve un array nuevo en `Result<T[], SimdError>`.
 
-<SignatureBlock>simdDiv&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">simdDiv&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/simd/div.md -->
 

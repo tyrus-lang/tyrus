@@ -1,9 +1,13 @@
 <template>
   <div class="signature-block">
-    <span class="signature-block__label">Signature</span>
+    <span class="signature-block__label">{{ label }}</span>
     <code class="signature-block__code"><slot /></code>
   </div>
 </template>
+
+<script setup lang="ts">
+defineProps<{ label: string }>()
+</script>
 
 <style scoped>
 .signature-block {

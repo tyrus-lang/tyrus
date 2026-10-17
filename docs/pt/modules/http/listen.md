@@ -7,7 +7,7 @@ description: Inicie um servidor HTTP e trate falhas de inicialização.
 
 `app.listen(port, options?)` associa o roteador e retorna `Result<HttpServer, HttpError>`. O servidor começa a aceitar requisições imediatamente, e `main` pode continuar executando o código de inicialização. Use `onfail` para tratar uma falha de bind ou de inicialização TLS; em uma função `void`, o bloco de falha retorna dessa função.
 
-<SignatureBlock>app.listen(port: i32, options?: ServerOptions): Result&lt;HttpServer, HttpError&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">app.listen(port: i32, options?: ServerOptions): Result&lt;HttpServer, HttpError&gt;</SignatureBlock>
 
 ## Exibir a porta vinculada
 

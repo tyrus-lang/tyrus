@@ -7,7 +7,7 @@ description: Protect exclusive access to a shared value across concurrently spaw
 
 `Mutex<T>` protects exclusive access to a value shared between concurrently spawned tasks.
 
-<SignatureBlock>Mutex&lt;T&gt;(value: T): Mutex&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">Mutex&lt;T&gt;(value: T): Mutex&lt;T&gt;</SignatureBlock>
 
 `mutex.lock(): Promise<MutexGuard<T>>` waits for the lock and resolves with a guard. `mutex.tryLock(): MutexGuard<T>?` never waits: it resolves immediately with the acquired guard, or `None` if the lock is currently held elsewhere.
 

@@ -9,7 +9,7 @@ description: Bind an asynchronous TCP listener.
 
 Use `accept` to receive connections. The optional timeout applies to the bind operation and is expressed in milliseconds.
 
-<SignatureBlock>tcpListen(address: string, timeoutMs?: u64): Promise&lt;Result&lt;TcpListener, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">tcpListen(address: string, timeoutMs?: u64): Promise&lt;Result&lt;TcpListener, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/tcp-listen/tcplisten.md -->
 

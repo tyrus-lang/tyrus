@@ -7,7 +7,7 @@ description: Escreve arquivos UTF-8 de forma assíncrona pelo módulo nativo tyr
 
 `writeFile` escreve dados em um arquivo de forma assíncrona. Se o arquivo não existir, é criado; se existir, é sobrescrito.
 
-<SignatureBlock>writeFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">writeFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
 
 
 

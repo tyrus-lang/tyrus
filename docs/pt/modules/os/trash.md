@@ -7,7 +7,7 @@ description: Mova um caminho para a lixeira da plataforma através do módulo na
 
 `trash` move `path` para a lixeira da plataforma, recuperável, diferente de excluir diretamente.
 
-<SignatureBlock>trash(path: string): Result&lt;void, OsError&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">trash(path: string): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

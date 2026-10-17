@@ -7,7 +7,7 @@ description: Read an application-specific data directory through the native tyru
 
 `appDataDir` returns an application-specific subdirectory of [`dataDir`](./data-dir.md) for `app`.
 
-<SignatureBlock>appDataDir(app: string): string</SignatureBlock>
+<SignatureBlock label="Signature">appDataDir(app: string): string</SignatureBlock>
 
 
 

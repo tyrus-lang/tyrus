@@ -9,7 +9,7 @@ description: Helpers nativos de prompt interactivo para programas CLI en tyrus.
 
 ## Imports
 
-<SignatureBlock>import { confirm, input, integer, isTTY, multiselect, number, password, select } from "tyrus:cli";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { confirm, input, integer, isTTY, multiselect, number, password, select } from "tyrus:cli";</SignatureBlock>
 
 ## Ítems exportados
 

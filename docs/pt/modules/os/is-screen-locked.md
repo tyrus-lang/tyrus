@@ -7,7 +7,7 @@ description: Detecta se a proteção de tela/tela de bloqueio está ativa atrav�
 
 `isScreenLocked` retorna se a proteção de tela/tela de bloqueio está ativa no momento.
 
-<SignatureBlock>isScreenLocked(): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">isScreenLocked(): boolean</SignatureBlock>
 
 
 

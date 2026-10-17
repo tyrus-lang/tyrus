@@ -7,7 +7,7 @@ description: Copies a file or directory.
 
 Copies a file or directory from `src` to `dest`. For directories, use `{ recursive: true }`.
 
-<SignatureBlock>cp(src: string, dest: string, options?: CpOptions): Result&lt;void, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">cp(src: string, dest: string, options?: CpOptions): Result&lt;void, FsError&gt;</SignatureBlock>
 
 La operación devuelve `Err(FsError)` si falla; inspecciónela con `match` o propáguela con `?`.
 

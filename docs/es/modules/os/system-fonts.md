@@ -7,7 +7,7 @@ description: Lista las fuentes instaladas en el sistema mediante el módulo nati
 
 `systemFonts` lista las fuentes instaladas en el sistema.
 
-<SignatureBlock>systemFonts(): FontInfo[]</SignatureBlock>
+<SignatureBlock label="Firma">systemFonts(): FontInfo[]</SignatureBlock>
 
 
 

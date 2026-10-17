@@ -7,7 +7,7 @@ description: Inicia un programa externo sin invocar un shell.
 
 `exec` inicia un programa externo y conecta sus descriptores estándar a streams de bytes limitados.
 
-<SignatureBlock>exec(command: string, args?: string[]): Result&lt;ChildProcess, ProcessError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">exec(command: string, args?: string[]): Result&lt;ChildProcess, ProcessError&gt;</SignatureBlock>
 
 ## Parámetros
 

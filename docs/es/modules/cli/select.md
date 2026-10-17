@@ -7,7 +7,7 @@ description: Lee una elección única mediante tyrus:cli.
 
 `select` permite elegir una string de una lista.
 
-<SignatureBlock>select(options: SelectOptions): string</SignatureBlock>
+<SignatureBlock label="Firma">select(options: SelectOptions): string</SignatureBlock>
 
 
 <!-- @include: ../../../.fragments/modules/cli/select/select.md -->

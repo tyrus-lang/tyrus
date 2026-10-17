@@ -7,7 +7,7 @@ description: Inicia un servidor HTTP y gestiona errores de inicio.
 
 `app.listen(port, options?)` asocia el router y devuelve `Result<HttpServer, HttpError>`. El servidor empieza a aceptar solicitudes de inmediato, y `main` puede continuar ejecutando el código de inicio. Use `onfail` para gestionar un error al enlazar el puerto o al iniciar TLS; en una función `void`, el bloque de error retorna de esa función.
 
-<SignatureBlock>app.listen(port: i32, options?: ServerOptions): Result&lt;HttpServer, HttpError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">app.listen(port: i32, options?: ServerOptions): Result&lt;HttpServer, HttpError&gt;</SignatureBlock>
 
 ## Mostrar el puerto enlazado
 

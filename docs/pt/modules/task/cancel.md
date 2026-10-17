@@ -7,7 +7,7 @@ description: Peça a uma tarefa que pare, e espere ela terminar de parar.
 
 `cancel` pede a uma Promise pendente que pare. O trabalho desenrola pela limpeza dele e a Promise settla como cancelada.
 
-<SignatureBlock>cancel&lt;T&gt;(promise: Promise&lt;T&gt;, reason: string, graceMillis?: u64): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">cancel&lt;T&gt;(promise: Promise&lt;T&gt;, reason: string, graceMillis?: u64): boolean</SignatureBlock>
 
 Devolve `true` apenas para a chamada que inicia o cancelamento, e `false` para uma que chega depois de a Promise já ter settlado ou já ter sido mandada parar.
 

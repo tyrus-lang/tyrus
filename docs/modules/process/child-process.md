@@ -7,7 +7,7 @@ description: Control a child process and transport its standard streams.
 
 `ChildProcess` owns a started external program and exposes its standard descriptors as capability-separated streams.
 
-<SignatureBlock>ChildProcess</SignatureBlock>
+<SignatureBlock label="Signature">ChildProcess</SignatureBlock>
 
 ## Members
 

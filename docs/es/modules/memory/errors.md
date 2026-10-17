@@ -5,7 +5,7 @@ description: Fallos recuperables de borrado seguro.
 
 # MemoryError
 
-<SignatureBlock>interface MemoryError { readonly code: string; readonly message: string; }</SignatureBlock>
+<SignatureBlock label="Firma">interface MemoryError { readonly code: string; readonly message: string; }</SignatureBlock>
 
 `MemoryError` se devuelve en la variante `Err` de `Result<void, MemoryError>` y puede inspeccionarse con `match` o propagarse con `?`.
 

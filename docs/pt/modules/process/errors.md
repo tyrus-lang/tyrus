@@ -7,7 +7,7 @@ description: Inspecione falhas recuperáveis de operações de processo.
 
 `ProcessError` é o tipo estruturado de erro para falhas recuperáveis de processo.
 
-<SignatureBlock>interface ProcessError { readonly code: string; readonly message: string }</SignatureBlock>
+<SignatureBlock label="Assinatura">interface ProcessError { readonly code: string; readonly message: string }</SignatureBlock>
 
 `ProcessError` é um valor `Error` e pode ser lançado por funções definidas pelo usuário. A API nativa `exec` o retorna na variante `Err` de `Result<ChildProcess, ProcessError>`.
 

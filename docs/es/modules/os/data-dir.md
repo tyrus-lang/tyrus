@@ -7,7 +7,7 @@ description: Lee el directorio de datos del usuario mediante el módulo nativo t
 
 `dataDir` devuelve el directorio de datos estándar de la plataforma para el usuario (ej.: `~/.local/share` en Linux).
 
-<SignatureBlock>dataDir(): string</SignatureBlock>
+<SignatureBlock label="Firma">dataDir(): string</SignatureBlock>
 
 
 

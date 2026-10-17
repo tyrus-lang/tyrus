@@ -7,7 +7,7 @@ description: Read the active user's login name through the native tyrus:os modul
 
 `userName` returns the active user's login name (e.g. `"ada"`).
 
-<SignatureBlock>userName(): string</SignatureBlock>
+<SignatureBlock label="Signature">userName(): string</SignatureBlock>
 
 
 

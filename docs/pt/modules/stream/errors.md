@@ -7,7 +7,7 @@ description: Inspecione falhas recuperáveis de operações de stream.
 
 `StreamError` é o tipo estruturado de erro usado por operações recuperáveis de stream.
 
-<SignatureBlock>interface StreamError { readonly code: string; readonly message: string }</SignatureBlock>
+<SignatureBlock label="Assinatura">interface StreamError { readonly code: string; readonly message: string }</SignatureBlock>
 
 `StreamError` é um `Error`: um `catch (error)` sem anotação o recebe, e `error is StreamError` estreita o binding para ele, com todos os campos de `StreamError`.
 

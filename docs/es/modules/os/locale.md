@@ -7,7 +7,7 @@ description: Lee el código de locale actual mediante el módulo nativo tyrus:os
 
 `locale` devuelve el código de locale actual (ej.: `"en-US"`, `"pt-BR"`).
 
-<SignatureBlock>locale(): string</SignatureBlock>
+<SignatureBlock label="Firma">locale(): string</SignatureBlock>
 
 
 

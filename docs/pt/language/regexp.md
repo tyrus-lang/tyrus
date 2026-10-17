@@ -23,7 +23,7 @@ As flags suportadas são `i` para correspondência sem distinção entre maiúsc
 
 Retorna se o padrão corresponde em qualquer posição de uma string.
 
-<SignatureBlock>test(str: string): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">test(str: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/method-test.md -->
 
@@ -31,7 +31,7 @@ Retorna se o padrão corresponde em qualquer posição de uma string.
 
 Retorna a primeira correspondência e suas capturas, ou um valor ausente quando não há correspondência.
 
-<SignatureBlock>exec(str: string): string[]?</SignatureBlock>
+<SignatureBlock label="Assinatura">exec(str: string): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/method-exec.md -->
 
@@ -39,7 +39,7 @@ Retorna a primeira correspondência e suas capturas, ou um valor ausente quando 
 
 Retorna todas as correspondências não sobrepostas e suas capturas, ou um valor ausente quando não há correspondência.
 
-<SignatureBlock>execAll(str: string): string[][]?</SignatureBlock>
+<SignatureBlock label="Assinatura">execAll(str: string): string[][]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/method-exec-all.md -->
 
@@ -47,7 +47,7 @@ Retorna todas as correspondências não sobrepostas e suas capturas, ou um valor
 
 Retorna o padrão delimitado por barras e as flags ativas.
 
-<SignatureBlock>toString(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">toString(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/method-to-string.md -->
 
@@ -57,7 +57,7 @@ Retorna o padrão delimitado por barras e as flags ativas.
 
 Retorna a primeira correspondência e suas capturas, ou um valor ausente quando a string não corresponde.
 
-<SignatureBlock>match(re: Regex): string[]?</SignatureBlock>
+<SignatureBlock label="Assinatura">match(re: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-match.md -->
 
@@ -65,7 +65,7 @@ Retorna a primeira correspondência e suas capturas, ou um valor ausente quando 
 
 Retorna todas as correspondências não sobrepostas e suas capturas, ou um valor ausente quando a string não corresponde.
 
-<SignatureBlock>matchAll(re: Regex): string[][]?</SignatureBlock>
+<SignatureBlock label="Assinatura">matchAll(re: Regex): string[][]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-match-all.md -->
 
@@ -73,7 +73,7 @@ Retorna todas as correspondências não sobrepostas e suas capturas, ou um valor
 
 Retorna o índice inicial da primeira correspondência, ou `-1` quando a string não corresponde.
 
-<SignatureBlock>search(re: Regex): i32</SignatureBlock>
+<SignatureBlock label="Assinatura">search(re: Regex): i32</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-search.md -->
 
@@ -81,7 +81,7 @@ Retorna o índice inicial da primeira correspondência, ou `-1` quando a string 
 
 Substitui a primeira correspondência pela string de substituição.
 
-<SignatureBlock>replace(re: Regex, replacement: string): string</SignatureBlock>
+<SignatureBlock label="Assinatura">replace(re: Regex, replacement: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-replace.md -->
 
@@ -89,7 +89,7 @@ Substitui a primeira correspondência pela string de substituição.
 
 Divide a string em cada correspondência não sobreposta.
 
-<SignatureBlock>split(re: Regex): string[]</SignatureBlock>
+<SignatureBlock label="Assinatura">split(re: Regex): string[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/regexp/string-split.md -->
 

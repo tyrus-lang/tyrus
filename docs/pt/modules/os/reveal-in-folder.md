@@ -7,7 +7,7 @@ description: Abra o gerenciador de arquivos da plataforma no diretório de um ca
 
 `revealInFolder` abre o gerenciador de arquivos da plataforma no diretório que contém `path` (ou no próprio `path`, se ele já for um diretório).
 
-<SignatureBlock>revealInFolder(path: string): void</SignatureBlock>
+<SignatureBlock label="Assinatura">revealInFolder(path: string): void</SignatureBlock>
 
 
 

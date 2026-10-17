@@ -9,7 +9,7 @@ description: Write an archive into a byte stream as the source is read.
 
 ZIP is written with data descriptors after each entry, since a stream cannot go back to fill sizes in; every current tool reads it.
 
-<SignatureBlock>packStream(source: string, format: ArchiveFormat, options?: PackOptions): ReadableStream&lt;u8[]&gt;</SignatureBlock>
+<SignatureBlock label="Signature">packStream(source: string, format: ArchiveFormat, options?: PackOptions): ReadableStream&lt;u8[]&gt;</SignatureBlock>
 
 ## Minimal example
 

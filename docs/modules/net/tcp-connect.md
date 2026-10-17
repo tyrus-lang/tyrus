@@ -9,7 +9,7 @@ description: Open an asynchronous TCP connection.
 
 The optional timeout is expressed in milliseconds. The returned stream supports asynchronous reads, writes, shutdown, and close.
 
-<SignatureBlock>tcpConnect(address: string, timeoutMs?: u64): Promise&lt;Result&lt;TcpStream, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">tcpConnect(address: string, timeoutMs?: u64): Promise&lt;Result&lt;TcpStream, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/tcp-connect/tcpconnect.md -->
 

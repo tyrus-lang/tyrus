@@ -7,7 +7,7 @@ description: Escribe texto en el portapapeles del sistema mediante el módulo na
 
 `clipboardWrite` escribe `text` en el portapapeles del sistema, reemplazando lo que había.
 
-<SignatureBlock>clipboardWrite(text: string): void</SignatureBlock>
+<SignatureBlock label="Firma">clipboardWrite(text: string): void</SignatureBlock>
 
 
 

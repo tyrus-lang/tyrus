@@ -7,7 +7,7 @@ description: Liste os núcleos lógicos de CPU através do módulo nativo tyrus:
 
 `cpus` devolve um `CpuInfo` para cada núcleo lógico de CPU.
 
-<SignatureBlock>cpus(): CpuInfo[]</SignatureBlock>
+<SignatureBlock label="Assinatura">cpus(): CpuInfo[]</SignatureBlock>
 
 
 

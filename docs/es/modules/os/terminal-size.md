@@ -7,7 +7,7 @@ description: Lee las columnas y filas del terminal mediante el módulo nativo ty
 
 `terminalSize` devuelve `[columnas, filas]` del terminal.
 
-<SignatureBlock>terminalSize(): [u16, u16]?</SignatureBlock>
+<SignatureBlock label="Firma">terminalSize(): [u16, u16]?</SignatureBlock>
 
 
 

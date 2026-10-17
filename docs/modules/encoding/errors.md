@@ -5,7 +5,7 @@ description: Errors from strict text decoders.
 
 # EncodingError
 
-<SignatureBlock>interface EncodingError { readonly code: string; readonly message: string; }</SignatureBlock>
+<SignatureBlock label="Signature">interface EncodingError { readonly code: string; readonly message: string; }</SignatureBlock>
 
 `EncodingError` is the error payload returned by strict decoders and radix parsing in `Result<T, EncodingError>`. Handle it with `match` or propagate it with `?`.
 

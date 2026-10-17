@@ -7,7 +7,7 @@ description: Lee información de batería mediante el módulo nativo tyrus:os.
 
 `battery` devuelve la información de la primera batería como un `BatteryInfo?` nativo.
 
-<SignatureBlock>battery(): BatteryInfo?</SignatureBlock>
+<SignatureBlock label="Firma">battery(): BatteryInfo?</SignatureBlock>
 
 
 

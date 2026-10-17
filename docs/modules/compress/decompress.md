@@ -9,7 +9,7 @@ description: Decompress bytes safely, detecting Gzip and Deflate from the data.
 
 The limits are checked while the output is produced, never after, so a decompression bomb stops at the limit instead of filling the memory. `maxRatio` applies only after the first 1 MiB of output, since small inputs legitimately expand by large factors.
 
-<SignatureBlock>decompress(data: u8[], options?: DecompressOptions): Promise&lt;Result&lt;u8[], CompressError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">decompress(data: u8[], options?: DecompressOptions): Promise&lt;Result&lt;u8[], CompressError&gt;&gt;</SignatureBlock>
 
 ## Minimal example
 

@@ -7,7 +7,7 @@ description: Append data to a file asynchronously through the native tyrus:fs mo
 
 `appendFile` appends string data to a file. If the file does not exist, it is created.
 
-<SignatureBlock>appendFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">appendFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
 
 
 

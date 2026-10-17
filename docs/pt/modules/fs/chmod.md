@@ -7,7 +7,7 @@ description: Changes file permissions.
 
 Changes the permissions of a file or directory. The `mode` parameter is a `FileMode` enum value.
 
-<SignatureBlock>chmod(path: string, mode: FileMode): Result&lt;void, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">chmod(path: string, mode: FileMode): Result&lt;void, FsError&gt;</SignatureBlock>
 
 ## FileMode members
 

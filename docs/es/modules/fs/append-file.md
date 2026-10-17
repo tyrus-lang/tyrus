@@ -7,7 +7,7 @@ description: Añade datos a un archivo de forma asíncrona mediante el módulo n
 
 `appendFile` añade datos a un archivo de forma asíncrona. Si el archivo no existe, se crea.
 
-<SignatureBlock>appendFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">appendFile(path: string, data: string): Promise&lt;Result&lt;void, FsError&gt;&gt;</SignatureBlock>
 
 
 

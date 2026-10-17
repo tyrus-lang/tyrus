@@ -7,7 +7,7 @@ description: Leia o diretório de documentos do usuário através do módulo nat
 
 `documentsDir` devolve o diretório de documentos do usuário.
 
-<SignatureBlock>documentsDir(): string?</SignatureBlock>
+<SignatureBlock label="Assinatura">documentsDir(): string?</SignatureBlock>
 
 
 

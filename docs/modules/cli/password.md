@@ -7,7 +7,7 @@ description: Read hidden secret input through tyrus:cli.
 
 `password` reads hidden terminal input and can ask for confirmation.
 
-<SignatureBlock>password(options: PasswordOptions): string</SignatureBlock>
+<SignatureBlock label="Signature">password(options: PasswordOptions): string</SignatureBlock>
 
 
 <!-- @include: ../../.fragments/modules/cli/password/password.md -->

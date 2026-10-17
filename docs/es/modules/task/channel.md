@@ -7,7 +7,7 @@ description: Crea un canal tipado y mueve valores entre tareas concurrentes a tr
 
 `channel` crea un canal tipado y retorna sus dos extremos propios (owned) como una tupla.
 
-<SignatureBlock>channel&lt;T&gt;(capacity?: usize): [Sender&lt;T&gt;, Receiver&lt;T&gt;]</SignatureBlock>
+<SignatureBlock label="Firma">channel&lt;T&gt;(capacity?: usize): [Sender&lt;T&gt;, Receiver&lt;T&gt;]</SignatureBlock>
 
 `capacity` es opcional: omítelo para un canal ilimitado, o pasa un `usize` para acotar cuántos valores quedan en buffer, `Sender<T>.send`/`trySend` esperan por (o rechazan por falta de) espacio cuando un canal acotado está lleno. `Sender<T>.send(value: T): Promise<void>` espera por espacio y entrega `value`, rechazando con `channel is closed` en cuanto todo `Receiver<T>` sea descartado; `Sender<T>.trySend(value: T): boolean` nunca espera, retornando `true` cuando se acepta o `false` si el canal está lleno o cerrado. `Receiver<T>.recv(): Promise<T?>` espera el siguiente mensaje, resolviéndose a `None` en cuanto todo `Sender<T>` fue descartado y no queda nada en buffer; `Receiver<T>.tryRecv(): T?` nunca espera, retornando el siguiente mensaje en buffer o `None` si todavía no hay uno. `Receiver<T>.close(): void` cierra el canal, `send`/`trySend` empiezan a fallar, mientras `recv`/`tryRecv` todavía drenan lo que ya estaba en buffer antes de asentarse en `None`. Al igual que `Promise<T>` y `JoinHandle<T>`, `Sender<T>`/`Receiver<T>` son tipos nativos y nunca necesitan importarse.
 

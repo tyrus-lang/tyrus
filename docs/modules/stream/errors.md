@@ -7,7 +7,7 @@ description: Inspect recoverable failures from stream operations.
 
 `StreamError` is the structured error type used by recoverable stream operations.
 
-<SignatureBlock>interface StreamError { readonly code: string; readonly message: string }</SignatureBlock>
+<SignatureBlock label="Signature">interface StreamError { readonly code: string; readonly message: string }</SignatureBlock>
 
 `StreamError` is an `Error`: a `catch (error)` without an annotation receives it, and `error is StreamError` narrows the binding to it, with every field of `StreamError`.
 

@@ -7,7 +7,7 @@ description: Detecta se a área de trabalho está em modo escuro através do mó
 
 `isDarkMode` retorna se a área de trabalho está atualmente em modo escuro.
 
-<SignatureBlock>isDarkMode(): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">isDarkMode(): boolean</SignatureBlock>
 
 
 

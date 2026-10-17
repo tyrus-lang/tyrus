@@ -5,13 +5,13 @@ description: Ejecuta preparación y limpieza alrededor de las pruebas.
 
 # Hooks
 
-<SignatureBlock>beforeAll(callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">beforeAll(callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>afterAll(callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">afterAll(callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>beforeEach(callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">beforeEach(callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>afterEach(callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">afterEach(callback: () =&gt; void): void</SignatureBlock>
 
 `beforeAll` se ejecuta una vez antes de la primera prueba de su suite y `afterAll` una vez después de la última. `beforeEach` y `afterEach` se ejecutan alrededor de cada prueba de su suite y de todas las suites anidadas: `beforeEach` desde la suite más externa hacia dentro, y `afterEach` en el orden inverso. Los hooks registrados fuera de cualquier `describe` se aplican a todo el archivo.
 

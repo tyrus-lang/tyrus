@@ -7,7 +7,7 @@ description: The native line-ending constant from the native tyrus:os module.
 
 `EOL` is the operating system's native line-ending sequence: `"\r\n"` on Windows, `"\n"` everywhere else.
 
-<SignatureBlock>EOL: string</SignatureBlock>
+<SignatureBlock label="Signature">EOL: string</SignatureBlock>
 
 
 

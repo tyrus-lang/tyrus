@@ -7,7 +7,7 @@ description: Send a bounded sequence of values progressively.
 
 `WritableStream<T>` is a write-only capability returned by native adapters such as file writes and child-process input.
 
-<SignatureBlock>WritableStream&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">WritableStream&lt;T&gt;</SignatureBlock>
 
 ## Methods
 

@@ -7,7 +7,7 @@ description: Configure opt-in double-submit CSRF protection.
 
 `CsrfOptions` enables an opt-in double-submit CSRF check for an `HttpRouter`. `app.csrf(...)` compares a named cookie with a named request header before it reads the body or calls a handler for an unsafe request. `GET`, `HEAD`, `OPTIONS`, and `TRACE` remain readable without a token; every other method requires both values to match. A rejected request receives `403` with the stable body code `csrf_invalid`.
 
-<SignatureBlock>interface CsrfOptions { cookie: string; header: string; }</SignatureBlock>
+<SignatureBlock label="Signature">interface CsrfOptions { cookie: string; header: string; }</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/http/csrf-options/csrfoptions.md -->
 

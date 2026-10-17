@@ -7,7 +7,7 @@ description: Receba uma sequência limitada de valores progressivamente.
 
 `ReadableStream<T>` é uma capacidade somente de leitura devolvida por adaptadores nativos, como leitura de arquivo e saída de processo filho.
 
-<SignatureBlock>ReadableStream&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">ReadableStream&lt;T&gt;</SignatureBlock>
 
 ## Métodos
 

@@ -7,7 +7,7 @@ description: Suspende uma task assíncrona sem bloquear sua thread do executor a
 
 `sleepAsync` resolve após a quantidade solicitada de milissegundos sem bloquear uma thread do executor.
 
-<SignatureBlock>sleepAsync(ms: u64): Promise&lt;void&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">sleepAsync(ms: u64): Promise&lt;void&gt;</SignatureBlock>
 
 Aguarde a Promise retornada dentro de uma função `async`. O código abaixo desse `await` na mesma função espera o atraso, enquanto outras tasks prontas podem continuar na thread do executor.
 

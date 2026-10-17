@@ -7,7 +7,7 @@ description: List the fonts installed on the system through the native tyrus:os 
 
 `systemFonts` lists the fonts installed on the system.
 
-<SignatureBlock>systemFonts(): FontInfo[]</SignatureBlock>
+<SignatureBlock label="Signature">systemFonts(): FontInfo[]</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: Leia entrada numérica de ponto flutuante por tyrus:cli.
 
 `number` lê um valor de ponto flutuante e retorna `f64`.
 
-<SignatureBlock>number(options: NumberOptions): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">number(options: NumberOptions): f64</SignatureBlock>
 
 
 <!-- @include: ../../../.fragments/modules/cli/number/number.md -->

@@ -7,7 +7,7 @@ description: Leia o diretório da área de trabalho do usuário através do mód
 
 `desktopDir` devolve o diretório da área de trabalho do usuário.
 
-<SignatureBlock>desktopDir(): string?</SignatureBlock>
+<SignatureBlock label="Assinatura">desktopDir(): string?</SignatureBlock>
 
 
 

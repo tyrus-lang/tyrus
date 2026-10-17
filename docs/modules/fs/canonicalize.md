@@ -7,7 +7,7 @@ description: Resolves a path to an absolute path.
 
 Resolves a path to an absolute, normalized path with all symlinks resolved. Throws `FsError` if the path does not exist.
 
-<SignatureBlock>canonicalize(path: string): Result&lt;string, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">canonicalize(path: string): Result&lt;string, FsError&gt;</SignatureBlock>
 
 ## Example
 

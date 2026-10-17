@@ -17,7 +17,7 @@ description: Funciones de redondeo exportadas por tyrus:math.
 
 Redondea un número hacia abajo al entero más cercano.
 
-<SignatureBlock>floor(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">floor(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-floor.md -->
 
@@ -25,7 +25,7 @@ Redondea un número hacia abajo al entero más cercano.
 
 Redondea un número hacia arriba al entero más cercano.
 
-<SignatureBlock>ceil(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">ceil(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-ceil.md -->
 
@@ -33,7 +33,7 @@ Redondea un número hacia arriba al entero más cercano.
 
 Trunca un número hacia cero, eliminando la parte fraccionaria.
 
-<SignatureBlock>trunc(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">trunc(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-trunc.md -->
 
@@ -41,7 +41,7 @@ Trunca un número hacia cero, eliminando la parte fraccionaria.
 
 Redondea un número al entero más cercano.
 
-<SignatureBlock>round(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Firma">round(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-round.md -->
 
@@ -49,6 +49,6 @@ Redondea un número al entero más cercano.
 
 Redondea un número a una cantidad especificada de decimales.
 
-<SignatureBlock>roundTo(x: f64, decimals: i32): f64</SignatureBlock>
+<SignatureBlock label="Firma">roundTo(x: f64, decimals: i32): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-roundTo.md -->

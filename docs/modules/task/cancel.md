@@ -7,7 +7,7 @@ description: Ask a task to stop, and wait for it to finish stopping.
 
 `cancel` asks a pending Promise to stop. The work unwinds through its cleanup and the Promise settles as cancelled.
 
-<SignatureBlock>cancel&lt;T&gt;(promise: Promise&lt;T&gt;, reason: string, graceMillis?: u64): boolean</SignatureBlock>
+<SignatureBlock label="Signature">cancel&lt;T&gt;(promise: Promise&lt;T&gt;, reason: string, graceMillis?: u64): boolean</SignatureBlock>
 
 It returns `true` only for the call that starts the cancellation, and `false` for one arriving after the Promise already settled or was already asked to stop.
 

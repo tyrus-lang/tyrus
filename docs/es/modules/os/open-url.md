@@ -7,7 +7,7 @@ description: Abre una URL con el manejador predeterminado de la plataforma media
 
 `openUrl` abre `url` con el manejador predeterminado de la plataforma (navegador, cliente de correo, etc.), el mismo efecto que hacer doble clic en un enlace.
 
-<SignatureBlock>openUrl(url: string): Result&lt;void, OsError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">openUrl(url: string): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

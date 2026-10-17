@@ -7,7 +7,7 @@ description: Read the system's uptime through the native tyrus:os module.
 
 `uptime` returns how many seconds have elapsed since the system itself last booted.
 
-<SignatureBlock>uptime(): u64</SignatureBlock>
+<SignatureBlock label="Signature">uptime(): u64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/os/usage-uptime.md -->
 

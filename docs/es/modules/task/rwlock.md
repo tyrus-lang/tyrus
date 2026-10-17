@@ -7,7 +7,7 @@ description: Permite múltiples lectores concurrentes o un escritor exclusivo so
 
 `RwLock<T>` permite múltiples lectores concurrentes, o un escritor exclusivo, sobre un valor compartido entre tareas generadas concurrentemente.
 
-<SignatureBlock>RwLock&lt;T&gt;(value: T): RwLock&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Firma">RwLock&lt;T&gt;(value: T): RwLock&lt;T&gt;</SignatureBlock>
 
 `rwlock.read(): Promise<RwReadGuard<T>>` espera acceso de lectura y resuelve con un guard; cualquier número de lectores puede mantener el bloqueo al mismo tiempo. `rwlock.write(): Promise<RwWriteGuard<T>>` espera acceso exclusivo de escritura. `rwlock.tryRead(): RwReadGuard<T>?` y `rwlock.tryWrite(): RwWriteGuard<T>?` nunca esperan: resuelven de inmediato con el guard adquirido, o `None` si el acceso solicitado no está disponible en ese momento.
 

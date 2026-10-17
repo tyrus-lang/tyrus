@@ -5,15 +5,15 @@ description: Omite, enfoca y planifica pruebas.
 
 # Modificadores
 
-<SignatureBlock>test.skip(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">test.skip(name: string, callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>test.only(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">test.only(name: string, callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>test.todo(name: string): void</SignatureBlock>
+<SignatureBlock label="Firma">test.todo(name: string): void</SignatureBlock>
 
-<SignatureBlock>describe.skip(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">describe.skip(name: string, callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>describe.only(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Firma">describe.only(name: string, callback: () =&gt; void): void</SignatureBlock>
 
 `test.skip` lista una prueba como omitida sin ejecutarla; su callback aún debe compilar. `describe.skip` omite todas las pruebas de la suite, y los hooks de la suite no se ejecutan.
 

@@ -17,7 +17,7 @@ description: Funções exponenciais e logarítmicas exportadas por tyrus:math.
 
 Retorna o número de Euler `e` elevado à potência de `x`.
 
-<SignatureBlock>exp(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">exp(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/exponentials-exp.md -->
 
@@ -25,7 +25,7 @@ Retorna o número de Euler `e` elevado à potência de `x`.
 
 Retorna o logaritmo natural (base `e`) de `x`.
 
-<SignatureBlock>log(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">log(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/exponentials-log.md -->
 
@@ -33,7 +33,7 @@ Retorna o logaritmo natural (base `e`) de `x`.
 
 Retorna o logaritmo base 10 de `x`.
 
-<SignatureBlock>log10(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">log10(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/exponentials-log10.md -->
 
@@ -41,7 +41,7 @@ Retorna o logaritmo base 10 de `x`.
 
 Retorna o logaritmo base 2 de `x`.
 
-<SignatureBlock>log2(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">log2(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/exponentials-log2.md -->
 
@@ -49,6 +49,6 @@ Retorna o logaritmo base 2 de `x`.
 
 Retorna `base` elevado à potência de `exp`.
 
-<SignatureBlock>pow(base: f64, exp: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">pow(base: f64, exp: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/exponentials-pow.md -->

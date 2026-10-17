@@ -7,7 +7,7 @@ description: Reads the contents of a directory.
 
 Reads the contents of a directory and returns an array of `DirEntry` objects.
 
-<SignatureBlock>readdir(path: string, options?: ReaddirOptions): Result&lt;DirEntry[], FsError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">readdir(path: string, options?: ReaddirOptions): Result&lt;DirEntry[], FsError&gt;</SignatureBlock>
 
 ## Read options
 

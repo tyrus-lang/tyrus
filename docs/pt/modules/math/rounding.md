@@ -17,7 +17,7 @@ description: Funções de arredondamento exportadas por tyrus:math.
 
 Arredonda um número para baixo até o inteiro mais próximo.
 
-<SignatureBlock>floor(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">floor(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-floor.md -->
 
@@ -25,7 +25,7 @@ Arredonda um número para baixo até o inteiro mais próximo.
 
 Arredonda um número para cima até o inteiro mais próximo.
 
-<SignatureBlock>ceil(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">ceil(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-ceil.md -->
 
@@ -33,7 +33,7 @@ Arredonda um número para cima até o inteiro mais próximo.
 
 Trunca um número em direção a zero, removendo a parte fracionária.
 
-<SignatureBlock>trunc(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">trunc(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-trunc.md -->
 
@@ -41,7 +41,7 @@ Trunca um número em direção a zero, removendo a parte fracionária.
 
 Arredonda um número para o inteiro mais próximo.
 
-<SignatureBlock>round(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">round(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-round.md -->
 
@@ -49,6 +49,6 @@ Arredonda um número para o inteiro mais próximo.
 
 Arredonda um número para um número especificado de casas decimais.
 
-<SignatureBlock>roundTo(x: f64, decimals: i32): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">roundTo(x: f64, decimals: i32): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/rounding-roundTo.md -->

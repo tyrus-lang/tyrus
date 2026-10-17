@@ -7,7 +7,7 @@ description: Creates a hard link.
 
 Creates a hard link at `link` pointing to `original`. Hard links share the same inode as the original file.
 
-<SignatureBlock>hardLink(original: string, link: string): Result&lt;void, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">hardLink(original: string, link: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
 ## Example
 

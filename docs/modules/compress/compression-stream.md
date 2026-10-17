@@ -7,7 +7,7 @@ description: Compress a byte stream of any size with constant memory.
 
 `compressionStream` returns a `TransformStream<u8[], u8[]>`: bytes written to its `writable` side leave its `readable` side compressed in the format you name. It never holds the whole input or output, so a file of any size is compressed with constant memory, and a slow reader holds the writer back instead of letting data pile up.
 
-<SignatureBlock>compressionStream(format: CompressFormat, options?: CompressOptions): TransformStream&lt;u8[], u8[]&gt;</SignatureBlock>
+<SignatureBlock label="Signature">compressionStream(format: CompressFormat, options?: CompressOptions): TransformStream&lt;u8[], u8[]&gt;</SignatureBlock>
 
 ## Minimal example
 

@@ -7,7 +7,7 @@ description: Identifique a arquitetura de CPU alvo através do módulo nativo ty
 
 `arch` devolve a arquitetura de CPU alvo como um enum nativo `OsArch`. Ele reflete o alvo para o qual este binário foi compilado, não um palpite em tempo de execução.
 
-<SignatureBlock>arch(): OsArch</SignatureBlock>
+<SignatureBlock label="Assinatura">arch(): OsArch</SignatureBlock>
 
 
 

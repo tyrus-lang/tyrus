@@ -7,7 +7,7 @@ description: Lee el login, directorio home y shell del usuario activo mediante e
 
 `userInfo` devuelve el login, el directorio home y el shell del usuario activo en una sola llamada, como un `UserInfo` nativo.
 
-<SignatureBlock>userInfo(): UserInfo</SignatureBlock>
+<SignatureBlock label="Firma">userInfo(): UserInfo</SignatureBlock>
 
 
 

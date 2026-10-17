@@ -7,7 +7,7 @@ description: Read the user's cache directory through the native tyrus:os module.
 
 `cacheDir` returns the user's platform-standard cache directory (e.g. `~/.cache` on Linux).
 
-<SignatureBlock>cacheDir(): string</SignatureBlock>
+<SignatureBlock label="Signature">cacheDir(): string</SignatureBlock>
 
 
 

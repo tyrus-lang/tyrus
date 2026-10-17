@@ -21,7 +21,7 @@ description: Trigonometric functions exported by tyrus:math.
 
 Returns the sine of an angle in radians.
 
-<SignatureBlock>sin(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">sin(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-sin.md -->
 
@@ -29,7 +29,7 @@ Returns the sine of an angle in radians.
 
 Returns the cosine of an angle in radians.
 
-<SignatureBlock>cos(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">cos(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-cos.md -->
 
@@ -37,7 +37,7 @@ Returns the cosine of an angle in radians.
 
 Returns the tangent of an angle in radians.
 
-<SignatureBlock>tan(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">tan(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-tan.md -->
 
@@ -45,7 +45,7 @@ Returns the tangent of an angle in radians.
 
 Returns the arc sine (inverse sine) of a value in radians.
 
-<SignatureBlock>asin(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">asin(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-asin.md -->
 
@@ -53,7 +53,7 @@ Returns the arc sine (inverse sine) of a value in radians.
 
 Returns the arc cosine (inverse cosine) of a value in radians.
 
-<SignatureBlock>acos(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">acos(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-acos.md -->
 
@@ -61,7 +61,7 @@ Returns the arc cosine (inverse cosine) of a value in radians.
 
 Returns the arc tangent (inverse tangent) of a value in radians.
 
-<SignatureBlock>atan(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">atan(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-atan.md -->
 
@@ -69,7 +69,7 @@ Returns the arc tangent (inverse tangent) of a value in radians.
 
 Returns the arc tangent of `y/x`, handling the quadrant correctly.
 
-<SignatureBlock>atan2(y: f64, x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">atan2(y: f64, x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-atan2.md -->
 
@@ -77,7 +77,7 @@ Returns the arc tangent of `y/x`, handling the quadrant correctly.
 
 Converts an angle from degrees to radians.
 
-<SignatureBlock>degToRad(degrees: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">degToRad(degrees: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-degToRad.md -->
 
@@ -85,6 +85,6 @@ Converts an angle from degrees to radians.
 
 Converts an angle from radians to degrees.
 
-<SignatureBlock>radToDeg(radians: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">radToDeg(radians: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/trigonometry-radToDeg.md -->

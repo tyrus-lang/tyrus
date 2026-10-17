@@ -11,7 +11,7 @@ A extração é segura por padrão: nenhuma entrada pode ser gravada fora do dir
 
 ## Imports
 
-<SignatureBlock>import { ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveFormat, ArchiveSummary, PackOptions, UnpackOptions, list, pack, packStream, unpack, unpackStream } from "tyrus:archive";</SignatureBlock>
+<SignatureBlock label="Importações">import { ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveFormat, ArchiveSummary, PackOptions, UnpackOptions, list, pack, packStream, unpack, unpackStream } from "tyrus:archive";</SignatureBlock>
 
 ## Funções
 

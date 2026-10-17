@@ -7,7 +7,7 @@ description: Lee los promedios de carga del sistema mediante el módulo nativo t
 
 `loadAvg` devuelve los promedios de carga de 1/5/15 minutos como `[uno, cinco, quince]`.
 
-<SignatureBlock>loadAvg(): f64[]</SignatureBlock>
+<SignatureBlock label="Firma">loadAvg(): f64[]</SignatureBlock>
 
 
 

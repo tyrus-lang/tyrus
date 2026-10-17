@@ -9,7 +9,7 @@ description: Mide un viaje de ida y vuelta ICMP Echo.
 
 La función está disponible cuando `supportsIcmp()` devuelve true. Está implementada en Linux y devuelve `Err(NetError)` cuando la plataforma o el sandbox no ofrecen la capacidad necesaria.
 
-<SignatureBlock>ping(address: string, timeoutMs?: u64): Promise&lt;Result&lt;u64, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">ping(address: string, timeoutMs?: u64): Promise&lt;Result&lt;u64, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/ping/ping.md -->
 

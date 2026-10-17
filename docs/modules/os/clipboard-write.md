@@ -7,7 +7,7 @@ description: Write text to the system clipboard through the native tyrus:os modu
 
 `clipboardWrite` writes `text` to the system clipboard, replacing whatever was there.
 
-<SignatureBlock>clipboardWrite(text: string): void</SignatureBlock>
+<SignatureBlock label="Signature">clipboardWrite(text: string): void</SignatureBlock>
 
 
 

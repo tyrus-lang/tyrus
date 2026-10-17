@@ -9,7 +9,7 @@ description: Create a ZIP, TAR, or TAR.GZ archive from a file or directory.
 
 Entries are written in a stable order with `/` separators, and the archive is first written to a temporary file next to the destination, then renamed into place, so a failure never leaves a truncated archive behind. When the destination lies inside the source directory, it is left out of the archive.
 
-<SignatureBlock>pack(source: string, destination: string, options?: PackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">pack(source: string, destination: string, options?: PackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Minimal example
 

@@ -7,7 +7,7 @@ description: Verifica si una capacidad del sistema está disponible mediante el 
 
 `hasCapability` verifica si una `SystemCapability` está disponible en este sistema.
 
-<SignatureBlock>hasCapability(cap: SystemCapability): boolean</SignatureBlock>
+<SignatureBlock label="Firma">hasCapability(cap: SystemCapability): boolean</SignatureBlock>
 
 
 

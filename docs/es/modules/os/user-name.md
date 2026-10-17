@@ -7,7 +7,7 @@ description: Lee el nombre de login del usuario activo mediante el módulo nativ
 
 `userName` devuelve el nombre de login del usuario activo (ej.: `"ada"`).
 
-<SignatureBlock>userName(): string</SignatureBlock>
+<SignatureBlock label="Firma">userName(): string</SignatureBlock>
 
 
 

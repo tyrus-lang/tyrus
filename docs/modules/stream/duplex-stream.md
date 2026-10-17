@@ -7,7 +7,7 @@ description: Pair independent readable and writable stream capabilities.
 
 `DuplexStream<TRead, TWrite>` groups one readable side and one writable side without granting either capability extra permissions. A TCP connection becomes one through `TcpStream.stream()`, and a binary WebSocket connection through `WebSocket.stream()`, both as `DuplexStream<u8[], u8[]>`. TCP chunks are transport bytes; every WebSocket chunk is one complete binary message.
 
-<SignatureBlock>DuplexStream&lt;TRead, TWrite&gt;</SignatureBlock>
+<SignatureBlock label="Signature">DuplexStream&lt;TRead, TWrite&gt;</SignatureBlock>
 
 ## Members
 

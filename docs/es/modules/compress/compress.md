@@ -7,7 +7,7 @@ description: Comprime bytes o texto con Gzip, Deflate, Deflate crudo o Brotli.
 
 `compress` comprime un `u8[]`, o los bytes UTF-8 de una `string`, en el formato indicado. El formato siempre es explícito: la misma llamada con la misma entrada produce los mismos bytes dondequiera que se ejecute.
 
-<SignatureBlock>compress(data: u8[] | string, format: CompressFormat, options?: CompressOptions): Promise&lt;Result&lt;u8[], CompressError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">compress(data: u8[] | string, format: CompressFormat, options?: CompressOptions): Promise&lt;Result&lt;u8[], CompressError&gt;&gt;</SignatureBlock>
 
 ## Ejemplo mínimo
 

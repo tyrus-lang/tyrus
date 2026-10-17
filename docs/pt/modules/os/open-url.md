@@ -7,7 +7,7 @@ description: Abra uma URL com o manipulador padrão da plataforma através do m�
 
 `openUrl` abre `url` com o manipulador padrão da plataforma (navegador, cliente de e-mail etc.), o mesmo efeito de clicar duas vezes num link.
 
-<SignatureBlock>openUrl(url: string): Result&lt;void, OsError&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">openUrl(url: string): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

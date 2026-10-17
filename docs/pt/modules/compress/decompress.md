@@ -9,7 +9,7 @@ description: Descomprime bytes com segurança, detectando Gzip e Deflate pelos d
 
 Os limites são verificados enquanto a saída é produzida, nunca depois, então uma bomba de descompressão para no limite em vez de encher a memória. `maxRatio` só vale depois do primeiro 1 MiB de saída, já que entradas pequenas legitimamente se expandem por fatores grandes.
 
-<SignatureBlock>decompress(data: u8[], options?: DecompressOptions): Promise&lt;Result&lt;u8[], CompressError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">decompress(data: u8[], options?: DecompressOptions): Promise&lt;Result&lt;u8[], CompressError&gt;&gt;</SignatureBlock>
 
 ## Exemplo mínimo
 

@@ -7,7 +7,7 @@ description: Detecta se a sessão do usuário atual está bloqueada através do 
 
 `isSessionLocked` retorna se a sessão do usuário atual está bloqueada.
 
-<SignatureBlock>isSessionLocked(): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">isSessionLocked(): boolean</SignatureBlock>
 
 
 

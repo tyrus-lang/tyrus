@@ -7,7 +7,7 @@ description: Read yes/no input through tyrus:cli.
 
 `confirm` asks for a yes/no answer and returns `boolean`.
 
-<SignatureBlock>confirm(options: ConfirmOptions): boolean</SignatureBlock>
+<SignatureBlock label="Signature">confirm(options: ConfirmOptions): boolean</SignatureBlock>
 
 
 <!-- @include: ../../.fragments/modules/cli/confirm/confirm.md -->

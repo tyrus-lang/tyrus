@@ -7,7 +7,7 @@ description: Element-wise vectorized addition for equal-length numeric arrays.
 
 `simdAdd` adds corresponding elements from two equal-length arrays and returns a new array inside `Result<T[], SimdError>`.
 
-<SignatureBlock>simdAdd&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">simdAdd&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/simd/add.md -->
 

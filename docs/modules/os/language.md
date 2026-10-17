@@ -7,7 +7,7 @@ description: Read the current locale's language subtag through the native tyrus:
 
 `language` returns the current locale's language subtag (e.g. `"en"`, `"pt"`), the leading part of [`locale`](./locale.md)'s full tag.
 
-<SignatureBlock>language(): string</SignatureBlock>
+<SignatureBlock label="Signature">language(): string</SignatureBlock>
 
 
 

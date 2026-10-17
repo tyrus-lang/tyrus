@@ -7,7 +7,7 @@ description: Identifique o sistema operacional alvo através do módulo nativo t
 
 `platform` devolve o sistema operacional alvo como um enum nativo `OsPlatform`. Ele reflete o alvo para o qual este binário foi compilado, não um palpite em tempo de execução.
 
-<SignatureBlock>platform(): OsPlatform</SignatureBlock>
+<SignatureBlock label="Assinatura">platform(): OsPlatform</SignatureBlock>
 
 
 

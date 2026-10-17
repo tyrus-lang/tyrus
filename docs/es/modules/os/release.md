@@ -7,7 +7,7 @@ description: Lee la versión de release/build del kernel mediante el módulo nat
 
 `release` devuelve la versión de release/build del kernel (ej.: `"6.8.0-generic"`).
 
-<SignatureBlock>release(): string</SignatureBlock>
+<SignatureBlock label="Firma">release(): string</SignatureBlock>
 
 
 

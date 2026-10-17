@@ -108,7 +108,7 @@ Predicate-based methods (`filter`, `partition`, `some`, `every`, `find`, `findLa
 
 Creates a new array by applying a transformation callback to every element.
 
-<SignatureBlock>map&lt;U&gt;(callback: (element: T, index?: i64) =&gt; U): U[]</SignatureBlock>
+<SignatureBlock label="Signature">map&lt;U&gt;(callback: (element: T, index?: i64) =&gt; U): U[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-map.md -->
 
@@ -116,7 +116,7 @@ Creates a new array by applying a transformation callback to every element.
 
 Selects elements that satisfy a predicate.
 
-<SignatureBlock>filter(predicate: (element: T) =&gt; boolean): T[]</SignatureBlock>
+<SignatureBlock label="Signature">filter(predicate: (element: T) =&gt; boolean): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-filter.md -->
 
@@ -124,11 +124,11 @@ Selects elements that satisfy a predicate.
 
 Splits the elements into two stable arrays according to a predicate. The first array contains matching elements; the second contains the remaining elements. The receiver is not mutated.
 
-<SignatureBlock>partition(predicate: (element: T) =&gt; boolean): [T[], T[]]</SignatureBlock>
+<SignatureBlock label="Signature">partition(predicate: (element: T) =&gt; boolean): [T[], T[]]</SignatureBlock>
 
-<SignatureBlock>partition(field: string): [T[], T[]]</SignatureBlock>
+<SignatureBlock label="Signature">partition(field: string): [T[], T[]]</SignatureBlock>
 
-<SignatureBlock>partition(field: string, ...values: string[]): [T[], T[]]</SignatureBlock>
+<SignatureBlock label="Signature">partition(field: string, ...values: string[]): [T[], T[]]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/partition.md -->
 
@@ -152,7 +152,7 @@ For more complex predicates, use an explicit arrow function. It can receive the 
 
 Accumulates elements into a single value, from left to right.
 
-<SignatureBlock>reduce&lt;U&gt;(callback: (accumulator: U, element: T) =&gt; U, initial: U): U</SignatureBlock>
+<SignatureBlock label="Signature">reduce&lt;U&gt;(callback: (accumulator: U, element: T) =&gt; U, initial: U): U</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-reduce.md -->
 
@@ -160,7 +160,7 @@ Accumulates elements into a single value, from left to right.
 
 Accumulates elements into a single value, from right to left.
 
-<SignatureBlock>reduceRight&lt;U&gt;(callback: (accumulator: U, element: T) =&gt; U, initial: U): U</SignatureBlock>
+<SignatureBlock label="Signature">reduceRight&lt;U&gt;(callback: (accumulator: U, element: T) =&gt; U, initial: U): U</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-reduceRight.md -->
 
@@ -168,7 +168,7 @@ Accumulates elements into a single value, from right to left.
 
 Executes a callback for each element. The return value is discarded.
 
-<SignatureBlock>forEach(callback: (element: T) =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">forEach(callback: (element: T) =&gt; void): void</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-forEach.md -->
 
@@ -178,7 +178,7 @@ Executes a callback for each element. The return value is discarded.
 
 Returns the first element matching a predicate, or absence if none match.
 
-<SignatureBlock>find(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
+<SignatureBlock label="Signature">find(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-find.md -->
 
@@ -186,7 +186,7 @@ Returns the first element matching a predicate, or absence if none match.
 
 Returns the last element matching a predicate, or absence if none match.
 
-<SignatureBlock>findLast(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
+<SignatureBlock label="Signature">findLast(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-findLast.md -->
 
@@ -194,7 +194,7 @@ Returns the last element matching a predicate, or absence if none match.
 
 Returns the index of the first matching element, or `-1`.
 
-<SignatureBlock>findIndex(predicate: (element: T) =&gt; boolean): i64</SignatureBlock>
+<SignatureBlock label="Signature">findIndex(predicate: (element: T) =&gt; boolean): i64</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-findIndex.md -->
 
@@ -202,7 +202,7 @@ Returns the index of the first matching element, or `-1`.
 
 Returns the index of the last matching element, or `-1`.
 
-<SignatureBlock>findLastIndex(predicate: (element: T) =&gt; boolean): i64</SignatureBlock>
+<SignatureBlock label="Signature">findLastIndex(predicate: (element: T) =&gt; boolean): i64</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-findLastIndex.md -->
 
@@ -210,7 +210,7 @@ Returns the index of the last matching element, or `-1`.
 
 Checks if at least one element satisfies a condition.
 
-<SignatureBlock>some(predicate: (element: T) =&gt; boolean): boolean</SignatureBlock>
+<SignatureBlock label="Signature">some(predicate: (element: T) =&gt; boolean): boolean</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-some.md -->
 
@@ -218,7 +218,7 @@ Checks if at least one element satisfies a condition.
 
 Checks if all elements satisfy a condition.
 
-<SignatureBlock>every(predicate: (element: T) =&gt; boolean): boolean</SignatureBlock>
+<SignatureBlock label="Signature">every(predicate: (element: T) =&gt; boolean): boolean</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-every.md -->
 
@@ -226,7 +226,7 @@ Checks if all elements satisfy a condition.
 
 Checks if a specific value exists in the array.
 
-<SignatureBlock>includes(value: T): boolean</SignatureBlock>
+<SignatureBlock label="Signature">includes(value: T): boolean</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-includes.md -->
 
@@ -234,7 +234,7 @@ Checks if a specific value exists in the array.
 
 Compares two arrays element by element: the same length, the same elements, in the same order. `===` and `!==` do not compare arrays; the compiler reports `E0369` and points here.
 
-<SignatureBlock>equals(other: T[]): boolean</SignatureBlock>
+<SignatureBlock label="Signature">equals(other: T[]): boolean</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-equals.md -->
 
@@ -242,7 +242,7 @@ Compares two arrays element by element: the same length, the same elements, in t
 
 Returns the first index of a value, or `-1` if not found.
 
-<SignatureBlock>indexOf(value: T, fromIndex?: i64): i64</SignatureBlock>
+<SignatureBlock label="Signature">indexOf(value: T, fromIndex?: i64): i64</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-indexOf.md -->
 
@@ -250,7 +250,7 @@ Returns the first index of a value, or `-1` if not found.
 
 Returns the last index of a value, or `-1` if not found.
 
-<SignatureBlock>lastIndexOf(value: T, fromIndex?: i64): i64</SignatureBlock>
+<SignatureBlock label="Signature">lastIndexOf(value: T, fromIndex?: i64): i64</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-lastIndexOf.md -->
 
@@ -314,7 +314,7 @@ A length mismatch throws a recoverable `ZipError` (code `ERR_ARRAY_ZIP_MISMATCH`
 
 Flattens nested arrays by one level.
 
-<SignatureBlock>flat(): T[]</SignatureBlock>
+<SignatureBlock label="Signature">flat(): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-flat.md -->
 
@@ -322,7 +322,7 @@ Flattens nested arrays by one level.
 
 Maps each element to an array, then flattens the result by one level.
 
-<SignatureBlock>flatMap&lt;U&gt;(callback: (element: T) =&gt; U[]): U[]</SignatureBlock>
+<SignatureBlock label="Signature">flatMap&lt;U&gt;(callback: (element: T) =&gt; U[]): U[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-flatMap.md -->
 
@@ -330,7 +330,7 @@ Maps each element to an array, then flattens the result by one level.
 
 Sorts the array in place using a comparison function.
 
-<SignatureBlock>sort(compare?: (left: T, right: T) =&gt; i32): this</SignatureBlock>
+<SignatureBlock label="Signature">sort(compare?: (left: T, right: T) =&gt; i32): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-sort.md -->
 
@@ -338,7 +338,7 @@ Sorts the array in place using a comparison function.
 
 Returns a new sorted copy without mutating the original.
 
-<SignatureBlock>toSorted(compare?: (left: T, right: T) =&gt; i32): T[]</SignatureBlock>
+<SignatureBlock label="Signature">toSorted(compare?: (left: T, right: T) =&gt; i32): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-toSorted.md -->
 
@@ -346,7 +346,7 @@ Returns a new sorted copy without mutating the original.
 
 Sorts an array in place by a statically resolved field. The key must be a string literal naming a numeric, boolean, character, or string field. The optional second argument controls the order: it defaults to ascending and accepts `"desc"` for descending order.
 
-<SignatureBlock>sortBy(key: keyof T, order?: "asc" | "desc"): this</SignatureBlock>
+<SignatureBlock label="Signature">sortBy(key: keyof T, order?: "asc" | "desc"): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/sortby.md -->
 
@@ -356,7 +356,7 @@ The field is resolved at compile time, so the generated stable merge-sort loop r
 
 Returns a sorted copy by a statically resolved field and leaves the receiver unchanged. Its optional second argument defaults to ascending and accepts `"desc"` for descending order. The first version requires the element fields to be `Copy`, preventing an unsafe shallow copy of owned values. It uses stable `O(n log n)` merge sort with `O(n)` auxiliary space.
 
-<SignatureBlock>sortedBy(key: keyof T, order?: "asc" | "desc"): T[]</SignatureBlock>
+<SignatureBlock label="Signature">sortedBy(key: keyof T, order?: "asc" | "desc"): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/sortedby.md -->
 
@@ -364,7 +364,7 @@ Returns a sorted copy by a statically resolved field and leaves the receiver unc
 
 Reverses the array in place.
 
-<SignatureBlock>reverse(): this</SignatureBlock>
+<SignatureBlock label="Signature">reverse(): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-reverse.md -->
 
@@ -372,7 +372,7 @@ Reverses the array in place.
 
 Rotates the array in place. Positive amounts rotate to the left; negative amounts rotate to the right. The amount is normalized by the array length, and empty or single-element arrays are unchanged.
 
-<SignatureBlock>rotate(amount: i64): this</SignatureBlock>
+<SignatureBlock label="Signature">rotate(amount: i64): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/rotate.md -->
 
@@ -382,7 +382,7 @@ Rotates the array in place. Positive amounts rotate to the left; negative amount
 
 Returns a new reversed copy without mutating the original.
 
-<SignatureBlock>toReversed(): T[]</SignatureBlock>
+<SignatureBlock label="Signature">toReversed(): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-toReversed.md -->
 
@@ -390,7 +390,7 @@ Returns a new reversed copy without mutating the original.
 
 Returns a uniformly selected `T`. An empty array aborts at runtime.
 
-<SignatureBlock>random(): T</SignatureBlock>
+<SignatureBlock label="Signature">random(): T</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/random.md -->
 
@@ -404,7 +404,7 @@ Returns a uniformly selected `T`. An empty array aborts at runtime.
 
 Returns a new uniformly shuffled array without mutating the receiver. Arrays with fewer than two elements abort at runtime.
 
-<SignatureBlock>shuffle(): T[]</SignatureBlock>
+<SignatureBlock label="Signature">shuffle(): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/shuffle.md -->
 
@@ -418,7 +418,7 @@ Returns a new uniformly shuffled array without mutating the receiver. Arrays wit
 
 Returns a new array with `count` uniformly selected elements. `count` must be between `1` and the receiver length, inclusive. Without options, source positions do not repeat. `{ repeat: true }` permits repeated positions but does not guarantee them.
 
-<SignatureBlock>sample(count: usize, options?: { repeat?: boolean }): T[]</SignatureBlock>
+<SignatureBlock label="Signature">sample(count: usize, options?: { repeat?: boolean }): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/sample.md -->
 
@@ -440,7 +440,7 @@ Returns a new array with `count` uniformly selected elements. `count` must be be
 
 Extracts a copy of a contiguous subarray.
 
-<SignatureBlock>slice(start?: i64, end?: i64): T[]</SignatureBlock>
+<SignatureBlock label="Signature">slice(start?: i64, end?: i64): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-slice.md -->
 
@@ -452,7 +452,7 @@ Indexing with a `Range` is sugar for `.slice()`: `arr[a..b]` is `arr.slice(a, b)
 
 Splits the array into two arrays at a given index.
 
-<SignatureBlock>splitAt(index: i64): [T[], T[]]</SignatureBlock>
+<SignatureBlock label="Signature">splitAt(index: i64): [T[], T[]]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-splitAt.md -->
 
@@ -464,7 +464,7 @@ Splits the array into two arrays at a given index.
 
 Returns the length, or counts occurrences of a value or predicate match.
 
-<SignatureBlock>count(value?: T | (element: T) =&gt; boolean): i64</SignatureBlock>
+<SignatureBlock label="Signature">count(value?: T | (element: T) =&gt; boolean): i64</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-count.md -->
 
@@ -474,7 +474,7 @@ Returns the length, or counts occurrences of a value or predicate match.
 
 Returns the sum of all numeric elements using the array's element type. An empty numeric array returns that type's zero value.
 
-<SignatureBlock>sum(): T</SignatureBlock>
+<SignatureBlock label="Signature">sum(): T</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/sum.md -->
 
@@ -484,7 +484,7 @@ Returns the sum of all numeric elements using the array's element type. An empty
 
 Returns the product of all numeric elements using the array's element type. An empty numeric array returns that type's one value.
 
-<SignatureBlock>product(): T</SignatureBlock>
+<SignatureBlock label="Signature">product(): T</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/product.md -->
 
@@ -494,7 +494,7 @@ Returns the product of all numeric elements using the array's element type. An e
 
 Returns the arithmetic average of numeric elements. Integer, `f32`, and `f64` arrays return `f64?`; `f128` arrays return `f128?`. An empty array produces absence.
 
-<SignatureBlock>avg(): f64? | f128?</SignatureBlock>
+<SignatureBlock label="Signature">avg(): f64? | f128?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/avg.md -->
 
@@ -504,7 +504,7 @@ The optional result must be handled with `??`, narrowing, or another valid optio
 
 Returns the sum of a numeric field across all elements. The key must be a string literal naming a numeric field.
 
-<SignatureBlock>sumBy(key: string): T[K]</SignatureBlock>
+<SignatureBlock label="Signature">sumBy(key: string): T[K]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/sumby.md -->
 
@@ -512,7 +512,7 @@ Returns the sum of a numeric field across all elements. The key must be a string
 
 Returns the arithmetic average of a numeric field across all elements. The key must be a string literal naming a numeric field. Always returns `f64?` (or `f128?` for `f128` fields).
 
-<SignatureBlock>avgBy(key: string): f64? | f128?</SignatureBlock>
+<SignatureBlock label="Signature">avgBy(key: string): f64? | f128?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/avgby.md -->
 
@@ -520,7 +520,7 @@ Returns the arithmetic average of a numeric field across all elements. The key m
 
 Merges two arrays into a new one.
 
-<SignatureBlock>concat(...items: (T | T[])[]): T[]</SignatureBlock>
+<SignatureBlock label="Signature">concat(...items: (T | T[])[]): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-concat.md -->
 
@@ -528,7 +528,7 @@ Merges two arrays into a new one.
 
 Joins all elements into a single string using a separator.
 
-<SignatureBlock>join(separator: string): string</SignatureBlock>
+<SignatureBlock label="Signature">join(separator: string): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-join.md -->
 
@@ -538,7 +538,7 @@ Joins all elements into a single string using a separator.
 
 Removes, replaces, or inserts elements in place.
 
-<SignatureBlock>splice(start: i64, deleteCount?: i64, ...items: T[]): T[]</SignatureBlock>
+<SignatureBlock label="Signature">splice(start: i64, deleteCount?: i64, ...items: T[]): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-splice.md -->
 
@@ -548,7 +548,7 @@ Removes, replaces, or inserts elements in place.
 
 Replaces all elements with a fixed value.
 
-<SignatureBlock>fill(value: T): this</SignatureBlock>
+<SignatureBlock label="Signature">fill(value: T): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-fill.md -->
 
@@ -556,7 +556,7 @@ Replaces all elements with a fixed value.
 
 Copies a contiguous section of the array to another position in the same array.
 
-<SignatureBlock>copyWithin(target: i64, start: i64, end?: i64): this</SignatureBlock>
+<SignatureBlock label="Signature">copyWithin(target: i64, start: i64, end?: i64): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-copyWithin.md -->
 
@@ -566,7 +566,7 @@ Copies a contiguous section of the array to another position in the same array.
 
 Returns the first element as `T?`. An empty array produces absence. The type annotation is optional: when `values` is `i32[]`, tyrus infers `i32?` automatically. `Optional<i32>` is the equivalent explicit spelling.
 
-<SignatureBlock>first(): T?</SignatureBlock>
+<SignatureBlock label="Signature">first(): T?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/first.md -->
 
@@ -576,7 +576,7 @@ Returns the first element as `T?`. An empty array produces absence. The type ann
 
 Returns the last element as `T?`. An empty array produces absence, and tyrus infers the optional element type automatically when the annotation is omitted.
 
-<SignatureBlock>last(): T?</SignatureBlock>
+<SignatureBlock label="Signature">last(): T?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/last.md -->
 
@@ -586,7 +586,7 @@ Returns the last element as `T?`. An empty array produces absence, and tyrus inf
 
 Returns the element at an index, supporting negative indexing from the end.
 
-<SignatureBlock>at(index: i64): T</SignatureBlock>
+<SignatureBlock label="Signature">at(index: i64): T</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-at.md -->
 
@@ -594,7 +594,7 @@ Returns the element at an index, supporting negative indexing from the end.
 
 Returns an iterator over the array indices.
 
-<SignatureBlock>keys(): Iterable&lt;i64&gt;</SignatureBlock>
+<SignatureBlock label="Signature">keys(): Iterable&lt;i64&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-keys.md -->
 
@@ -602,7 +602,7 @@ Returns an iterator over the array indices.
 
 Returns an iterator over the array values.
 
-<SignatureBlock>values(): Iterable&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">values(): Iterable&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-values.md -->
 
@@ -610,7 +610,7 @@ Returns an iterator over the array values.
 
 Returns an iterator over index-value pairs.
 
-<SignatureBlock>entries(): Iterable&lt;[i64, T]&gt;</SignatureBlock>
+<SignatureBlock label="Signature">entries(): Iterable&lt;[i64, T]&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-entries.md -->
 
@@ -620,7 +620,7 @@ Returns an iterator over index-value pairs.
 
 Returns a new array with a single element replaced at a given index.
 
-<SignatureBlock>with(index: i64, value: T): T[]</SignatureBlock>
+<SignatureBlock label="Signature">with(index: i64, value: T): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-with.md -->
 
@@ -630,9 +630,9 @@ Returns a new array with a single element replaced at a given index.
 
 Adds an element to the array if it is not present, and removes it if it is present, returning a new array and never mutating the receiver.
 
-<SignatureBlock>toggle(item: T): T[]</SignatureBlock>
+<SignatureBlock label="Signature">toggle(item: T): T[]</SignatureBlock>
 
-<SignatureBlock>toggle(item: T, key: string): T[]</SignatureBlock>
+<SignatureBlock label="Signature">toggle(item: T, key: string): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/toggle.md -->
 
@@ -644,7 +644,7 @@ When a `key` field name is given, matching is done by that field instead of by t
 
 Applies the same add-or-remove behavior to every element of the argument array, preserving order. Mutates nothing.
 
-<SignatureBlock>toggleAll(items: T[]): T[]</SignatureBlock>
+<SignatureBlock label="Signature">toggleAll(items: T[]): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/toggleall.md -->
 

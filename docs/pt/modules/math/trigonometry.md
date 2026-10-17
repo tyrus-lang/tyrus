@@ -21,7 +21,7 @@ description: Funções trigonométricas exportadas por tyrus:math.
 
 Retorna o seno de um ângulo em radianos.
 
-<SignatureBlock>sin(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">sin(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-sin.md -->
 
@@ -29,7 +29,7 @@ Retorna o seno de um ângulo em radianos.
 
 Retorna o cosseno de um ângulo em radianos.
 
-<SignatureBlock>cos(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">cos(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-cos.md -->
 
@@ -37,7 +37,7 @@ Retorna o cosseno de um ângulo em radianos.
 
 Retorna a tangente de um ângulo em radianos.
 
-<SignatureBlock>tan(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">tan(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-tan.md -->
 
@@ -45,7 +45,7 @@ Retorna a tangente de um ângulo em radianos.
 
 Retorna o arco seno (seno inverso) de um valor em radianos.
 
-<SignatureBlock>asin(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">asin(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-asin.md -->
 
@@ -53,7 +53,7 @@ Retorna o arco seno (seno inverso) de um valor em radianos.
 
 Retorna o arco cosseno (cosseno inverso) de um valor em radianos.
 
-<SignatureBlock>acos(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">acos(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-acos.md -->
 
@@ -61,7 +61,7 @@ Retorna o arco cosseno (cosseno inverso) de um valor em radianos.
 
 Retorna o arco tangente (tangente inversa) de um valor em radianos.
 
-<SignatureBlock>atan(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">atan(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-atan.md -->
 
@@ -69,7 +69,7 @@ Retorna o arco tangente (tangente inversa) de um valor em radianos.
 
 Retorna o arco tangente de `y/x`, lidando corretamente com o quadrante.
 
-<SignatureBlock>atan2(y: f64, x: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">atan2(y: f64, x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-atan2.md -->
 
@@ -77,7 +77,7 @@ Retorna o arco tangente de `y/x`, lidando corretamente com o quadrante.
 
 Converte um ângulo de graus para radianos.
 
-<SignatureBlock>degToRad(degrees: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">degToRad(degrees: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-degToRad.md -->
 
@@ -85,6 +85,6 @@ Converte um ângulo de graus para radianos.
 
 Converte um ângulo de radianos para graus.
 
-<SignatureBlock>radToDeg(radians: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">radToDeg(radians: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/trigonometry-radToDeg.md -->

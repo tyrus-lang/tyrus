@@ -9,7 +9,7 @@ description: Resolve um endereço textual de volta para um nome de host.
 
 A resolução é assíncrona e aceita um timeout opcional em milissegundos. Falhas de rede cumprem a promise com `Err(NetError)`.
 
-<SignatureBlock>reverseLookup(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">reverseLookup(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/reverse-lookup/reverselookup.md -->
 

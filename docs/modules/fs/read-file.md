@@ -7,7 +7,7 @@ description: Read UTF-8 files asynchronously through the native tyrus:fs module.
 
 `readFile` reads a file asynchronously and returns a `Promise<Result<string, FsError>>` with the file's UTF-8 contents.
 
-<SignatureBlock>readFile(path: string): Promise&lt;Result&lt;string, FsError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">readFile(path: string): Promise&lt;Result&lt;string, FsError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/fs/read-file/basic-usage.md -->
 

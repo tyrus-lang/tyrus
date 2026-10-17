@@ -7,7 +7,7 @@ description: Transfer HTTP request and response bytes progressively.
 
 `StreamBody` declares an HTTP body transferred progressively. It is opt-in: routes without it keep their ordinary buffered `body` and responses.
 
-<SignatureBlock>StreamBody</SignatureBlock>
+<SignatureBlock label="Signature">StreamBody</SignatureBlock>
 
 ## Usage
 

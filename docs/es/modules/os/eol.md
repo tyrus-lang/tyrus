@@ -7,7 +7,7 @@ description: La constante nativa de fin de línea del módulo nativo tyrus:os.
 
 `EOL` es la secuencia nativa de fin de línea del sistema operativo: `"\r\n"` en Windows, `"\n"` en los demás.
 
-<SignatureBlock>EOL: string</SignatureBlock>
+<SignatureBlock label="Firma">EOL: string</SignatureBlock>
 
 
 

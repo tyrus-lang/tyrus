@@ -7,7 +7,7 @@ description: Estilo ANSI de texto mediante el módulo nativo tyrus:utils.
 
 `styleText` envuelve texto en secuencias ANSI para salida de terminal.
 
-<SignatureBlock>styleText(format, text): string</SignatureBlock>
+<SignatureBlock label="Firma">styleText(format, text): string</SignatureBlock>
 
 
 

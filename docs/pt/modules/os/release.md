@@ -7,7 +7,7 @@ description: Leia a versão de release/build do kernel através do módulo nativ
 
 `release` devolve a versão de release/build do kernel (ex.: `"6.8.0-generic"`).
 
-<SignatureBlock>release(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">release(): string</SignatureBlock>
 
 
 

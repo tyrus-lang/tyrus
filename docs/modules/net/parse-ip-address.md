@@ -9,7 +9,7 @@ description: Parse an IPv4 or IPv6 address without performing I/O.
 
 The function validates the complete input without contacting the network. Invalid text produces an absent optional value.
 
-<SignatureBlock>parseIpAddress(value: string): IpAddress?</SignatureBlock>
+<SignatureBlock label="Signature">parseIpAddress(value: string): IpAddress?</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/parse-ip-address/parseipaddress.md -->
 

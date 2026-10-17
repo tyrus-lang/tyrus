@@ -7,7 +7,7 @@ description: Lee un directorio de datos específico de aplicación mediante el m
 
 `appDataDir` devuelve un subdirectorio específico de aplicación dentro de [`dataDir`](./data-dir.md) para `app`.
 
-<SignatureBlock>appDataDir(app: string): string</SignatureBlock>
+<SignatureBlock label="Firma">appDataDir(app: string): string</SignatureBlock>
 
 
 

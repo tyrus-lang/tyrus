@@ -83,7 +83,7 @@ Indexación, corte y `length` cuentan valores escalares, no grupos: esa es la un
 
 Devuelve la cadena con todos los caracteres en mayúscula.
 
-<SignatureBlock>toUpperCase(): string</SignatureBlock>
+<SignatureBlock label="Firma">toUpperCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toUpperCase.md -->
 
@@ -93,7 +93,7 @@ Devuelve la cadena con todos los caracteres en mayúscula.
 
 Devuelve la cadena con todos los caracteres en minúscula.
 
-<SignatureBlock>toLowerCase(): string</SignatureBlock>
+<SignatureBlock label="Firma">toLowerCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toLowerCase.md -->
 
@@ -105,7 +105,7 @@ Devuelve la cadena con todos los caracteres en minúscula.
 
 Normaliza la cadena en un slug amigable para URLs. Elimina acentos mediante descomposición NFKD, elimina caracteres no alfanuméricos y une palabras con guiones.
 
-<SignatureBlock>toSlugCase(): string</SignatureBlock>
+<SignatureBlock label="Firma">toSlugCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toSlugCase.md -->
 
@@ -115,7 +115,7 @@ Normaliza la cadena en un slug amigable para URLs. Elimina acentos mediante desc
 
 Convierte la cadena a dash-case (palabras en minúscula unidas por guiones). Tokeniza por espacios, guiones bajos, guiones y límites de camelCase. A diferencia de `toSlugCase()`, los acentos se preservan.
 
-<SignatureBlock>toDashCase(): string</SignatureBlock>
+<SignatureBlock label="Firma">toDashCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toDashCase.md -->
 
@@ -125,7 +125,7 @@ Convierte la cadena a dash-case (palabras en minúscula unidas por guiones). Tok
 
 Alias de `toDashCase()`.
 
-<SignatureBlock>toKebabCase(): string</SignatureBlock>
+<SignatureBlock label="Firma">toKebabCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toKebabCase.md -->
 
@@ -135,7 +135,7 @@ Alias de `toDashCase()`.
 
 Convierte la cadena a PascalCase. Cada palabra se capitaliza y se une sin separadores.
 
-<SignatureBlock>toPascalCase(): string</SignatureBlock>
+<SignatureBlock label="Firma">toPascalCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toPascalCase.md -->
 
@@ -145,7 +145,7 @@ Convierte la cadena a PascalCase. Cada palabra se capitaliza y se une sin separa
 
 Convierte la cadena a camelCase. La primera palabra está en minúscula, las siguientes se capitalizan.
 
-<SignatureBlock>toCamelCase(): string</SignatureBlock>
+<SignatureBlock label="Firma">toCamelCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toCamelCase.md -->
 
@@ -155,7 +155,7 @@ Convierte la cadena a camelCase. La primera palabra está en minúscula, las sig
 
 Convierte la cadena a snake_case (palabras en minúscula unidas por guiones bajos).
 
-<SignatureBlock>toSnakeCase(): string</SignatureBlock>
+<SignatureBlock label="Firma">toSnakeCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toSnakeCase.md -->
 
@@ -167,7 +167,7 @@ Convierte la cadena a snake_case (palabras en minúscula unidas por guiones bajo
 
 Elimina espacios en blanco de ambos extremos de la cadena.
 
-<SignatureBlock>trim(): string</SignatureBlock>
+<SignatureBlock label="Firma">trim(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trim.md -->
 
@@ -177,7 +177,7 @@ Elimina espacios en blanco de ambos extremos de la cadena.
 
 Elimina espacios en blanco del inicio de la cadena.
 
-<SignatureBlock>trimStart(): string</SignatureBlock>
+<SignatureBlock label="Firma">trimStart(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trimStart.md -->
 
@@ -187,7 +187,7 @@ Elimina espacios en blanco del inicio de la cadena.
 
 Elimina espacios en blanco del final de la cadena.
 
-<SignatureBlock>trimEnd(): string</SignatureBlock>
+<SignatureBlock label="Firma">trimEnd(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trimEnd.md -->
 
@@ -199,7 +199,7 @@ Elimina espacios en blanco del final de la cadena.
 
 Comprueba si la cadena contiene una subcadena.
 
-<SignatureBlock>includes(search: string): boolean</SignatureBlock>
+<SignatureBlock label="Firma">includes(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/includes.md -->
 
@@ -209,7 +209,7 @@ Comprueba si la cadena contiene una subcadena.
 
 Comprueba si la cadena comienza con una subcadena.
 
-<SignatureBlock>startsWith(search: string): boolean</SignatureBlock>
+<SignatureBlock label="Firma">startsWith(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/startsWith.md -->
 
@@ -219,7 +219,7 @@ Comprueba si la cadena comienza con una subcadena.
 
 Comprueba si la cadena termina con una subcadena.
 
-<SignatureBlock>endsWith(search: string): boolean</SignatureBlock>
+<SignatureBlock label="Firma">endsWith(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/endsWith.md -->
 
@@ -229,7 +229,7 @@ Comprueba si la cadena termina con una subcadena.
 
 Devuelve el índice de la primera aparición de una subcadena, o `-1`.
 
-<SignatureBlock>indexOf(search: string, start?: i64): i64</SignatureBlock>
+<SignatureBlock label="Firma">indexOf(search: string, start?: i64): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/indexOf.md -->
 
@@ -239,7 +239,7 @@ Devuelve el índice de la primera aparición de una subcadena, o `-1`.
 
 Devuelve el índice de la última aparición de una subcadena, o `-1`.
 
-<SignatureBlock>lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
+<SignatureBlock label="Firma">lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/lastIndexOf.md -->
 
@@ -249,7 +249,7 @@ Devuelve el índice de la última aparición de una subcadena, o `-1`.
 
 Busca un patrón usando una expresión regular y devuelve el índice de la coincidencia.
 
-<SignatureBlock>search(pattern: Regex): i64</SignatureBlock>
+<SignatureBlock label="Firma">search(pattern: Regex): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/search.md -->
 
@@ -261,7 +261,7 @@ Busca un patrón usando una expresión regular y devuelve el índice de la coinc
 
 Extrae una sección de la cadena y la devuelve como una nueva cadena.
 
-<SignatureBlock>slice(start?: i64, end?: i64): string</SignatureBlock>
+<SignatureBlock label="Firma">slice(start?: i64, end?: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/slice.md -->
 
@@ -271,7 +271,7 @@ Extrae una sección de la cadena y la devuelve como una nueva cadena.
 
 Devuelve una subcadena a partir de un índice dado.
 
-<SignatureBlock>substring(start: i64, end?: i64): string</SignatureBlock>
+<SignatureBlock label="Firma">substring(start: i64, end?: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/substring.md -->
 
@@ -281,7 +281,7 @@ Devuelve una subcadena a partir de un índice dado.
 
 Devuelve el carácter en un índice especificado.
 
-<SignatureBlock>charAt(index: i64): string</SignatureBlock>
+<SignatureBlock label="Firma">charAt(index: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/charAt.md -->
 
@@ -291,7 +291,7 @@ Devuelve el carácter en un índice especificado.
 
 Devuelve el código Unicode del carácter en un índice especificado.
 
-<SignatureBlock>charCodeAt(index: i64): u32</SignatureBlock>
+<SignatureBlock label="Firma">charCodeAt(index: i64): u32</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/charCodeAt.md -->
 
@@ -301,7 +301,7 @@ Devuelve el código Unicode del carácter en un índice especificado.
 
 Trunca la cadena a un número máximo de code points.
 
-<SignatureBlock>truncate(maxLength: i64): string</SignatureBlock>
+<SignatureBlock label="Firma">truncate(maxLength: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/truncate.md -->
 
@@ -311,7 +311,7 @@ Trunca la cadena a un número máximo de code points.
 
 Trunca la cadena a un número máximo de code points y agrega `...` cuando el texto excede el límite.
 
-<SignatureBlock>truncateEllipsis(maxLength: i64): string</SignatureBlock>
+<SignatureBlock label="Firma">truncateEllipsis(maxLength: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/truncateEllipsis.md -->
 
@@ -323,7 +323,7 @@ Trunca la cadena a un número máximo de code points y agrega `...` cuando el te
 
 Reemplaza una subcadena o patrón con una cadena de reemplazo.
 
-<SignatureBlock>replace(search: string | Regex, replacement: string): string</SignatureBlock>
+<SignatureBlock label="Firma">replace(search: string | Regex, replacement: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/replace.md -->
 
@@ -333,7 +333,7 @@ Reemplaza una subcadena o patrón con una cadena de reemplazo.
 
 Devuelve una nueva cadena con la original repetida un número dado de veces.
 
-<SignatureBlock>repeat(count: i64): string</SignatureBlock>
+<SignatureBlock label="Firma">repeat(count: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/repeat.md -->
 
@@ -343,7 +343,7 @@ Devuelve una nueva cadena con la original repetida un número dado de veces.
 
 Rellena el inicio de la cadena con un carácter de relleno hasta alcanzar una longitud objetivo.
 
-<SignatureBlock>padStart(targetLength: i64, fill?: string): string</SignatureBlock>
+<SignatureBlock label="Firma">padStart(targetLength: i64, fill?: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/padStart.md -->
 
@@ -353,7 +353,7 @@ Rellena el inicio de la cadena con un carácter de relleno hasta alcanzar una lo
 
 Rellena el final de la cadena con un carácter de relleno hasta alcanzar una longitud objetivo.
 
-<SignatureBlock>padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
+<SignatureBlock label="Firma">padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/padEnd.md -->
 
@@ -367,7 +367,7 @@ Conservar una `string` más allá del valor del que se leyó, meterla en un arre
 
 Una cadena de `+` cuesta una asignación, no una por operador: `a + b + c + d` mide todos los operandos primero, cada `string` lleva su propia longitud, así que medir no lee nada, y solo entonces llena un único búfer.
 
-<SignatureBlock>concat(...strings: string[]): string</SignatureBlock>
+<SignatureBlock label="Firma">concat(...strings: string[]): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/concat.md -->
 
@@ -377,7 +377,7 @@ Una cadena de `+` cuesta una asignación, no una por operador: `a + b + c + d` m
 
 Divide la cadena en un array de subcadenas usando un separador.
 
-<SignatureBlock>split(separator: string | Regex): string[]</SignatureBlock>
+<SignatureBlock label="Firma">split(separator: string | Regex): string[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/split.md -->
 
@@ -389,7 +389,7 @@ Divide la cadena en un array de subcadenas usando un separador.
 
 Elimina todas las etiquetas HTML de la cadena, dejando solo el contenido textual. Decodifica entidades HTML comunes (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`).
 
-<SignatureBlock>stripHtml(): string</SignatureBlock>
+<SignatureBlock label="Firma">stripHtml(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/stripHtml.md -->
 
@@ -399,7 +399,7 @@ Elimina todas las etiquetas HTML de la cadena, dejando solo el contenido textual
 
 Escapa caracteres especiales a entidades HTML (`&` `<` `>` `"` `'`), previniendo inyección XSS.
 
-<SignatureBlock>escapeHtml(): string</SignatureBlock>
+<SignatureBlock label="Firma">escapeHtml(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/escapeHtml.md -->
 
@@ -409,7 +409,7 @@ Escapa caracteres especiales a entidades HTML (`&` `<` `>` `"` `'`), previniendo
 
 Codifica la cadena con percent-encoding para uso como parámetro de query URL. Codifica todos los caracteres excepto los no reservados (letras, dígitos, `-`, `_`, `.`, `~`).
 
-<SignatureBlock>urlEncode(): string</SignatureBlock>
+<SignatureBlock label="Firma">urlEncode(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/urlEncode.md -->
 
@@ -419,7 +419,7 @@ Codifica la cadena con percent-encoding para uso como parámetro de query URL. C
 
 Decodifica una cadena codificada con percent-encoding de vuelta a su forma original.
 
-<SignatureBlock>urlDecode(): string</SignatureBlock>
+<SignatureBlock label="Firma">urlDecode(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/urlDecode.md -->
 
@@ -431,7 +431,7 @@ Decodifica una cadena codificada con percent-encoding de vuelta a su forma origi
 
 Compara la cadena con una expresión regular y devuelve grupos capturados.
 
-<SignatureBlock>match(pattern: Regex): string[]?</SignatureBlock>
+<SignatureBlock label="Firma">match(pattern: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/match.md -->
 
@@ -441,7 +441,7 @@ Compara la cadena con una expresión regular y devuelve grupos capturados.
 
 Encuentra todas las coincidencias de una expresión regular en la cadena.
 
-<SignatureBlock>matchAll(pattern: Regex): string[][]?</SignatureBlock>
+<SignatureBlock label="Firma">matchAll(pattern: Regex): string[][]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/matchAll.md -->
 
@@ -453,7 +453,7 @@ Encuentra todas las coincidencias de una expresión regular en la cadena.
 
 Itera sobre los caracteres de la cadena.
 
-<SignatureBlock>chars(): char[]</SignatureBlock>
+<SignatureBlock label="Firma">chars(): char[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/chars.md -->
 
@@ -463,7 +463,7 @@ Itera sobre los caracteres de la cadena.
 
 Itera sobre los grupos de grafemas de la cadena, los caracteres que un lector percibe, donde un grupo puede contener varios valores escalares.
 
-<SignatureBlock>graphemes(): string[]</SignatureBlock>
+<SignatureBlock label="Firma">graphemes(): string[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/graphemes.md -->
 
@@ -474,7 +474,7 @@ Itera sobre los grupos de grafemas de la cadena, los caracteres que un lector pe
 
 Analiza una cadena y devuelve un entero opcional. Devuelve vacío cuando la entrada no es una representación válida de entero.
 
-<SignatureBlock>parseInt(value: string): i64?</SignatureBlock>
+<SignatureBlock label="Firma">parseInt(value: string): i64?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/parseInt.md -->
 
@@ -482,7 +482,7 @@ Analiza una cadena y devuelve un entero opcional. Devuelve vacío cuando la entr
 
 Analiza una cadena y devuelve un número de punto flotante opcional. Devuelve vacío cuando la entrada no es una representación válida de flotante.
 
-<SignatureBlock>parseFloat(value: string): f64?</SignatureBlock>
+<SignatureBlock label="Firma">parseFloat(value: string): f64?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/parseFloat.md -->
 
@@ -490,7 +490,7 @@ Analiza una cadena y devuelve un número de punto flotante opcional. Devuelve va
 
 Convierte un valor a su representación de cadena.
 
-<SignatureBlock>toString(): string</SignatureBlock>
+<SignatureBlock label="Firma">toString(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/toString.md -->
 

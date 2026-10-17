@@ -7,7 +7,7 @@ description: Pergunte, de dentro de uma tarefa, se ela foi mandada parar.
 
 `isCancelled` responde se a tarefa em execução foi mandada parar.
 
-<SignatureBlock>isCancelled(): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">isCancelled(): boolean</SignatureBlock>
 
 Só pode ser usado dentro de uma função `async`, porque a resposta é sobre a tarefa que está rodando.
 

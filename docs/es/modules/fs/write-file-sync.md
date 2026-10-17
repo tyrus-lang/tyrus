@@ -7,7 +7,7 @@ description: Escribe archivos UTF-8 de forma síncrona mediante el módulo nativ
 
 `writeFileSync` escribe datos en un archivo. Si el archivo no existe, se crea; si existe, se sobrescribe.
 
-<SignatureBlock>writeFileSync(path: string, data: string): Result&lt;void, FsError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">writeFileSync(path: string, data: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
 
 

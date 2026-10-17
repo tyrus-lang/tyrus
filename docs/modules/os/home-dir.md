@@ -7,7 +7,7 @@ description: Read the user's home directory through the native tyrus:os module.
 
 `homeDir` returns the user's home directory.
 
-<SignatureBlock>homeDir(): string</SignatureBlock>
+<SignatureBlock label="Signature">homeDir(): string</SignatureBlock>
 
 
 

@@ -19,7 +19,7 @@ description: Selection and low-level math functions exported by tyrus:math.
 
 Returns the larger of two numbers.
 
-<SignatureBlock>max(a: f64, b: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">max(a: f64, b: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/selection-max.md -->
 
@@ -27,7 +27,7 @@ Returns the larger of two numbers.
 
 Returns the smaller of two numbers.
 
-<SignatureBlock>min(a: f64, b: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">min(a: f64, b: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/selection-min.md -->
 
@@ -35,7 +35,7 @@ Returns the smaller of two numbers.
 
 Restricts a value to a given range.
 
-<SignatureBlock>clamp(value: f64, min: f64, max: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">clamp(value: f64, min: f64, max: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/selection-clamp.md -->
 
@@ -43,7 +43,7 @@ Restricts a value to a given range.
 
 Enforces a minimum value.
 
-<SignatureBlock>clampMin(value: f64, min: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">clampMin(value: f64, min: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/selection-clampMin.md -->
 
@@ -51,7 +51,7 @@ Enforces a minimum value.
 
 Enforces a maximum value.
 
-<SignatureBlock>clampMax(value: f64, max: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">clampMax(value: f64, max: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/selection-clampMax.md -->
 
@@ -59,7 +59,7 @@ Enforces a maximum value.
 
 Performs C-style 32-bit integer multiplication, truncating overflow.
 
-<SignatureBlock>imul(a: i32, b: i32): i32</SignatureBlock>
+<SignatureBlock label="Signature">imul(a: i32, b: i32): i32</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/selection-imul.md -->
 
@@ -67,6 +67,6 @@ Performs C-style 32-bit integer multiplication, truncating overflow.
 
 Counts the leading zero bits in a 32-bit integer.
 
-<SignatureBlock>clz32(x: i32): i32</SignatureBlock>
+<SignatureBlock label="Signature">clz32(x: i32): i32</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/selection-clz32.md -->

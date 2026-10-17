@@ -5,9 +5,9 @@ description: Codificación de bytes en base64 estándar con decodificación can�
 
 # Base64
 
-<SignatureBlock>base64.encode(bytes: u8[]): string</SignatureBlock>
+<SignatureBlock label="Firma">base64.encode(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>base64.decode(text: string): Result&lt;u8[], EncodingError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">base64.decode(text: string): Result&lt;u8[], EncodingError&gt;</SignatureBlock>
 
 Importe `base64` de `tyrus:encoding`. `encode(bytes)` produce la representación base64 estándar RFC 4648 del array de bytes, usando el alfabeto `+/` y el relleno `=` obligatorio, de modo que todo resultado no vacío tenga una longitud divisible por 4. `decode(text)` invierte la codificación estrictamente: solo se acepta la forma canónica.
 

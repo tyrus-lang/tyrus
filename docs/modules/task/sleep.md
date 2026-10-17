@@ -7,7 +7,7 @@ description: Block the current thread through tyrus:task.
 
 `sleep` blocks the current thread for the requested number of milliseconds.
 
-<SignatureBlock>sleep(ms: u64): void</SignatureBlock>
+<SignatureBlock label="Signature">sleep(ms: u64): void</SignatureBlock>
 
 Use `sleep` in command-line programs, simple scripts, and tests where blocking the current thread is intended. In an async program with one worker thread, it blocks the entire runtime.
 

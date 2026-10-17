@@ -54,7 +54,7 @@ Each validator family enforces specific constraints on the values it decorates. 
 
 Enforces that the value is at least the specified minimum.
 
-<SignatureBlock>@min(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@min(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/min.md -->
 
@@ -62,7 +62,7 @@ Enforces that the value is at least the specified minimum.
 
 Enforces that the value is at most the specified maximum.
 
-<SignatureBlock>@max(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@max(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/max.md -->
 
@@ -70,7 +70,7 @@ Enforces that the value is at most the specified maximum.
 
 Enforces that the value falls within the specified inclusive range.
 
-<SignatureBlock>@range(min: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, max: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@range(min: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, max: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/range.md -->
 
@@ -78,7 +78,7 @@ Enforces that the value falls within the specified inclusive range.
 
 Enforces that the value is greater than zero.
 
-<SignatureBlock>@positive(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@positive(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/positive.md -->
 
@@ -86,7 +86,7 @@ Enforces that the value is greater than zero.
 
 Enforces that the value is less than zero.
 
-<SignatureBlock>@negative(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@negative(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/negative.md -->
 
@@ -94,7 +94,7 @@ Enforces that the value is less than zero.
 
 Enforces that the value is zero or greater.
 
-<SignatureBlock>@nonNegative(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@nonNegative(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/nonNegative.md -->
 
@@ -102,7 +102,7 @@ Enforces that the value is zero or greater.
 
 Enforces that the value is zero or less.
 
-<SignatureBlock>@nonPositive(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@nonPositive(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/nonPositive.md -->
 
@@ -110,7 +110,7 @@ Enforces that the value is zero or less.
 
 Enforces that the value is a multiple of the given divisor.
 
-<SignatureBlock>@multipleOf(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@multipleOf(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/multipleOf.md -->
 
@@ -118,7 +118,7 @@ Enforces that the value is a multiple of the given divisor.
 
 Enforces that the value is a power of two.
 
-<SignatureBlock>@powerOfTwo(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@powerOfTwo(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/powerOfTwo.md -->
 
@@ -126,7 +126,7 @@ Enforces that the value is a power of two.
 
 Enforces that a floating-point value has no fractional part.
 
-<SignatureBlock>@integer(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@integer(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/integer.md -->
 
@@ -134,7 +134,7 @@ Enforces that a floating-point value has no fractional part.
 
 Enforces that the integer value is within the safe integer range ±2⁵³.
 
-<SignatureBlock>@safeInteger(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@safeInteger(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/safeInteger.md -->
 
@@ -142,7 +142,7 @@ Enforces that the integer value is within the safe integer range ±2⁵³.
 
 Enforces that the value is a registered port number between 1024 and 49151.
 
-<SignatureBlock>@port(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@port(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/port.md -->
 
@@ -150,7 +150,7 @@ Enforces that the value is a registered port number between 1024 and 49151.
 
 Enforces that the value is a valid HTTP status code between 100 and 599.
 
-<SignatureBlock>@statusCode(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@statusCode(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/statusCode.md -->
 
@@ -160,7 +160,7 @@ Enforces that the value is a valid HTTP status code between 100 and 599.
 
 Enforces that the string contains at least the specified number of characters.
 
-<SignatureBlock>@minLength(value: i64, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@minLength(value: i64, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/minLength.md -->
 
@@ -168,7 +168,7 @@ Enforces that the string contains at least the specified number of characters.
 
 Enforces that the string contains at most the specified number of characters.
 
-<SignatureBlock>@maxLength(value: i64, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@maxLength(value: i64, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/maxLength.md -->
 
@@ -176,7 +176,7 @@ Enforces that the string contains at most the specified number of characters.
 
 Enforces that the string has exactly the specified length.
 
-<SignatureBlock>@length(value: i64, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@length(value: i64, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/length.md -->
 
@@ -184,7 +184,7 @@ Enforces that the string has exactly the specified length.
 
 Enforces that the string is not empty.
 
-<SignatureBlock>@notEmpty(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@notEmpty(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/notEmpty.md -->
 
@@ -192,7 +192,7 @@ Enforces that the string is not empty.
 
 Enforces that the string contains at least one non-whitespace character.
 
-<SignatureBlock>@notBlank(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@notBlank(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/notBlank.md -->
 
@@ -200,7 +200,7 @@ Enforces that the string contains at least one non-whitespace character.
 
 Enforces that the string has no leading or trailing whitespace.
 
-<SignatureBlock>@isTrimmed(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@isTrimmed(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/isTrimmed.md -->
 
@@ -208,7 +208,7 @@ Enforces that the string has no leading or trailing whitespace.
 
 Enforces that the string contains only lowercase characters.
 
-<SignatureBlock>@isLowercase(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@isLowercase(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/isLowercase.md -->
 
@@ -216,7 +216,7 @@ Enforces that the string contains only lowercase characters.
 
 Enforces that the string contains only uppercase characters.
 
-<SignatureBlock>@isUppercase(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@isUppercase(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/isUppercase.md -->
 
@@ -224,7 +224,7 @@ Enforces that the string contains only uppercase characters.
 
 Enforces that the string begins with the given prefix.
 
-<SignatureBlock>@startsWith(value: string, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@startsWith(value: string, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/startsWith.md -->
 
@@ -232,7 +232,7 @@ Enforces that the string begins with the given prefix.
 
 Enforces that the string ends with the given suffix.
 
-<SignatureBlock>@endsWith(value: string, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@endsWith(value: string, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/endsWith.md -->
 
@@ -240,7 +240,7 @@ Enforces that the string ends with the given suffix.
 
 Enforces that the string contains the given substring.
 
-<SignatureBlock>@includes(value: string, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@includes(value: string, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/includes.md -->
 
@@ -248,7 +248,7 @@ Enforces that the string contains the given substring.
 
 Enforces that the string matches the given regular expression.
 
-<SignatureBlock>@regex(value: Regex, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@regex(value: Regex, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/regex.md -->
 
@@ -258,7 +258,7 @@ Enforces that the string matches the given regular expression.
 
 Enforces that the value is a valid e-mail address.
 
-<SignatureBlock>@email(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@email(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/email.md -->
 
@@ -266,7 +266,7 @@ Enforces that the value is a valid e-mail address.
 
 Enforces that the value is a valid URL.
 
-<SignatureBlock>@url(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@url(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/url.md -->
 
@@ -274,7 +274,7 @@ Enforces that the value is a valid URL.
 
 Enforces that the value is a valid UUID.
 
-<SignatureBlock>@uuid(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@uuid(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/uuid.md -->
 
@@ -282,7 +282,7 @@ Enforces that the value is a valid UUID.
 
 Enforces that the value is a valid IP address (v4 or v6).
 
-<SignatureBlock>@ip(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@ip(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/ip.md -->
 
@@ -290,7 +290,7 @@ Enforces that the value is a valid IP address (v4 or v6).
 
 Enforces that the value is a valid IPv4 address.
 
-<SignatureBlock>@ipv4(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@ipv4(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/ipv4.md -->
 
@@ -298,7 +298,7 @@ Enforces that the value is a valid IPv4 address.
 
 Enforces that the value is a valid IPv6 address.
 
-<SignatureBlock>@ipv6(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@ipv6(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/ipv6.md -->
 
@@ -306,7 +306,7 @@ Enforces that the value is a valid IPv6 address.
 
 Enforces that the value is a valid E.164 phone number.
 
-<SignatureBlock>@e164(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@e164(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/e164.md -->
 
@@ -314,7 +314,7 @@ Enforces that the value is a valid E.164 phone number.
 
 Enforces that the value is a valid Brazilian postal code (CEP).
 
-<SignatureBlock>@cep(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@cep(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/cep.md -->
 
@@ -322,7 +322,7 @@ Enforces that the value is a valid Brazilian postal code (CEP).
 
 Enforces that the value is a valid Brazilian CPF.
 
-<SignatureBlock>@cpf(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@cpf(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/cpf.md -->
 
@@ -330,7 +330,7 @@ Enforces that the value is a valid Brazilian CPF.
 
 Enforces that the value is a valid Brazilian CNPJ.
 
-<SignatureBlock>@cnpj(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@cnpj(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/format/cnpj.md -->
 
@@ -340,7 +340,7 @@ Enforces that the value is a valid Brazilian CNPJ.
 
 Enforces that the array contains at least the specified number of items.
 
-<SignatureBlock>@minItems(value: i64, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@minItems(value: i64, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/array/minItems.md -->
 
@@ -348,7 +348,7 @@ Enforces that the array contains at least the specified number of items.
 
 Enforces that the array contains at most the specified number of items.
 
-<SignatureBlock>@maxItems(value: i64, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@maxItems(value: i64, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/array/maxItems.md -->
 
@@ -356,7 +356,7 @@ Enforces that the array contains at most the specified number of items.
 
 Enforces that the array has exactly the specified length.
 
-<SignatureBlock>@lengthItems(value: i64, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@lengthItems(value: i64, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/array/lengthItems.md -->
 
@@ -364,7 +364,7 @@ Enforces that the array has exactly the specified length.
 
 Enforces that the array is not empty.
 
-<SignatureBlock>@notEmptyItems(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@notEmptyItems(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/array/notEmptyItems.md -->
 
@@ -372,7 +372,7 @@ Enforces that the array is not empty.
 
 Enforces that all items in the array are distinct.
 
-<SignatureBlock>@unique(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@unique(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/array/unique.md -->
 
@@ -382,7 +382,7 @@ Enforces that all items in the array are distinct.
 
 Enforces that the value equals the given literal.
 
-<SignatureBlock>@equal(value: T, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@equal(value: T, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/equality-membership/equal.md -->
 
@@ -390,7 +390,7 @@ Enforces that the value equals the given literal.
 
 Enforces that the value differs from the given literal.
 
-<SignatureBlock>@notEqual(value: T, message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@notEqual(value: T, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/equality-membership/notEqual.md -->
 
@@ -398,7 +398,7 @@ Enforces that the value differs from the given literal.
 
 Enforces that the value is one of the specified options.
 
-<SignatureBlock>@in(value: T[], message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@in(value: T[], message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/equality-membership/in.md -->
 
@@ -406,7 +406,7 @@ Enforces that the value is one of the specified options.
 
 Enforces that the value is not one of the specified options.
 
-<SignatureBlock>@notIn(value: T[], message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@notIn(value: T[], message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/equality-membership/notIn.md -->
 
@@ -416,7 +416,7 @@ Enforces that the value is not one of the specified options.
 
 Enforces that an optional target carries a value.
 
-<SignatureBlock>@notNull(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@notNull(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/nullability-presence/notNull.md -->
 
@@ -424,7 +424,7 @@ Enforces that an optional target carries a value.
 
 Marks a field or parameter as explicitly optional.
 
-<SignatureBlock>@optional(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@optional(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/nullability-presence/optional.md -->
 
@@ -432,7 +432,7 @@ Marks a field or parameter as explicitly optional.
 
 Enforces that the target has a value.
 
-<SignatureBlock>@required(message?: string)</SignatureBlock>
+<SignatureBlock label="Signature">@required(message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/nullability-presence/required.md -->
 

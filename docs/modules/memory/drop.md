@@ -5,9 +5,9 @@ description: Release an owned value before scope exit.
 
 # drop
 
-<SignatureBlock>drop(value: string): void</SignatureBlock>
+<SignatureBlock label="Signature">drop(value: string): void</SignatureBlock>
 
-<SignatureBlock>drop&lt;T&gt;(value: T[]): void</SignatureBlock>
+<SignatureBlock label="Signature">drop&lt;T&gt;(value: T[]): void</SignatureBlock>
 
 `drop(value)` consumes a local `string`, array, collection, or native handle and releases its resources immediately. Static values need no release. The binding cannot be used afterward.
 

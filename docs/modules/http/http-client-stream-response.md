@@ -7,7 +7,7 @@ description: HTTP client response whose body is read progressively.
 
 `HttpClientStreamResponse` is the successful value in `await fetch.stream(url, options?)`. The promise returns `Err(HttpError)` if the request fails before the status and headers arrive; after that, stream failures are reported through `StreamError`.
 
-<SignatureBlock>HttpClientStreamResponse</SignatureBlock>
+<SignatureBlock label="Signature">HttpClientStreamResponse</SignatureBlock>
 
 ## Methods
 

@@ -7,7 +7,7 @@ description: Controla un proceso hijo y transporta sus streams estándar.
 
 `ChildProcess` posee un programa externo iniciado y expone sus descriptores estándar como streams separados por capacidad.
 
-<SignatureBlock>ChildProcess</SignatureBlock>
+<SignatureBlock label="Firma">ChildProcess</SignatureBlock>
 
 ## Miembros
 

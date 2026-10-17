@@ -9,7 +9,7 @@ description: Resolve a host name through the system resolver.
 
 Resolution runs asynchronously and accepts an optional timeout in milliseconds. Network failures fulfill the promise with `Err(NetError)`.
 
-<SignatureBlock>resolve(host: string, timeoutMs?: u64): Promise&lt;Result&lt;string[], NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Signature">resolve(host: string, timeoutMs?: u64): Promise&lt;Result&lt;string[], NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/net/resolve/resolve.md -->
 

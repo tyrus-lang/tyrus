@@ -19,7 +19,7 @@ description: Funções de seleção e baixo nível exportadas por tyrus:math.
 
 Retorna o maior entre dois números.
 
-<SignatureBlock>max(a: f64, b: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">max(a: f64, b: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-max.md -->
 
@@ -27,7 +27,7 @@ Retorna o maior entre dois números.
 
 Retorna o menor entre dois números.
 
-<SignatureBlock>min(a: f64, b: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">min(a: f64, b: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-min.md -->
 
@@ -35,7 +35,7 @@ Retorna o menor entre dois números.
 
 Restringe um valor a um intervalo dado.
 
-<SignatureBlock>clamp(value: f64, min: f64, max: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">clamp(value: f64, min: f64, max: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-clamp.md -->
 
@@ -43,7 +43,7 @@ Restringe um valor a um intervalo dado.
 
 Garante um valor mínimo.
 
-<SignatureBlock>clampMin(value: f64, min: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">clampMin(value: f64, min: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-clampMin.md -->
 
@@ -51,7 +51,7 @@ Garante um valor mínimo.
 
 Garante um valor máximo.
 
-<SignatureBlock>clampMax(value: f64, max: f64): f64</SignatureBlock>
+<SignatureBlock label="Assinatura">clampMax(value: f64, max: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-clampMax.md -->
 
@@ -59,7 +59,7 @@ Garante um valor máximo.
 
 Realiza multiplicação inteira C-style de 32 bits, truncando o overflow.
 
-<SignatureBlock>imul(a: i32, b: i32): i32</SignatureBlock>
+<SignatureBlock label="Assinatura">imul(a: i32, b: i32): i32</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-imul.md -->
 
@@ -67,6 +67,6 @@ Realiza multiplicação inteira C-style de 32 bits, truncando o overflow.
 
 Conta os bits zero à esquerda em um inteiro de 32 bits.
 
-<SignatureBlock>clz32(x: i32): i32</SignatureBlock>
+<SignatureBlock label="Assinatura">clz32(x: i32): i32</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/selection-clz32.md -->

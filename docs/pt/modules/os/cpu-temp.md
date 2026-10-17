@@ -7,7 +7,7 @@ description: Leia a temperatura da CPU através do módulo nativo tyrus:os.
 
 `cpuTemp` devolve a maior temperatura de sensor reportada, uma aproximação da temperatura do pacote da CPU, já que os sensores não são rotulados de forma consistente como "CPU" entre plataformas.
 
-<SignatureBlock>cpuTemp(unit?: "celsius" | "fahrenheit"): f32?</SignatureBlock>
+<SignatureBlock label="Assinatura">cpuTemp(unit?: "celsius" | "fahrenheit"): f32?</SignatureBlock>
 
 
 

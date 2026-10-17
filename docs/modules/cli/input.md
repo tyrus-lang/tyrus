@@ -7,7 +7,7 @@ description: Read text input through tyrus:cli.
 
 `input` reads a text value from the terminal.
 
-<SignatureBlock>input(options: InputOptions): string</SignatureBlock>
+<SignatureBlock label="Signature">input(options: InputOptions): string</SignatureBlock>
 
 
 <!-- @include: ../../.fragments/modules/cli/input/input.md -->

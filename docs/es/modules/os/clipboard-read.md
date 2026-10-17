@@ -7,7 +7,7 @@ description: Lee el texto actual del portapapeles del sistema mediante el módul
 
 `clipboardRead` lee el texto actual del portapapeles del sistema.
 
-<SignatureBlock>clipboardRead(): string?</SignatureBlock>
+<SignatureBlock label="Firma">clipboardRead(): string?</SignatureBlock>
 
 
 

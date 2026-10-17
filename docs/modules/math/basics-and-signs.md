@@ -16,7 +16,7 @@ description: Basic math functions exported by tyrus:math.
 
 Returns the absolute value of a number.
 
-<SignatureBlock>abs(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">abs(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/basics-abs.md -->
 
@@ -24,7 +24,7 @@ Returns the absolute value of a number.
 
 Returns the sign of a number: `1.0` for positive, `-1.0` for negative, or `0.0` for zero.
 
-<SignatureBlock>sign(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">sign(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/basics-sign.md -->
 
@@ -32,7 +32,7 @@ Returns the sign of a number: `1.0` for positive, `-1.0` for negative, or `0.0` 
 
 Returns the square root of a number. Negative inputs panic at runtime.
 
-<SignatureBlock>sqrt(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">sqrt(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/basics-sqrt.md -->
 
@@ -40,6 +40,6 @@ Returns the square root of a number. Negative inputs panic at runtime.
 
 Returns the cube root of a number. Negative inputs are valid.
 
-<SignatureBlock>cbrt(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">cbrt(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/basics-cbrt.md -->

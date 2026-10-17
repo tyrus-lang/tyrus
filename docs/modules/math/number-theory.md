@@ -16,7 +16,7 @@ description: Number theory math functions exported by tyrus:math.
 
 Returns `true` if `n` is prime.
 
-<SignatureBlock>isPrime(n: u64): boolean</SignatureBlock>
+<SignatureBlock label="Signature">isPrime(n: u64): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/numbertheory-isPrime.md -->
 
@@ -24,7 +24,7 @@ Returns `true` if `n` is prime.
 
 Returns the smallest prime strictly greater than `n`.
 
-<SignatureBlock>nextPrime(n: u64): u64</SignatureBlock>
+<SignatureBlock label="Signature">nextPrime(n: u64): u64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/numbertheory-nextPrime.md -->
 
@@ -32,7 +32,7 @@ Returns the smallest prime strictly greater than `n`.
 
 Returns the prime factors of `n`.
 
-<SignatureBlock>primeFactors(n: u64): u64[]</SignatureBlock>
+<SignatureBlock label="Signature">primeFactors(n: u64): u64[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/numbertheory-primeFactors.md -->
 
@@ -40,6 +40,6 @@ Returns the prime factors of `n`.
 
 Returns the `n`-th Fibonacci number.
 
-<SignatureBlock>fibonacci(n: u64): u64</SignatureBlock>
+<SignatureBlock label="Signature">fibonacci(n: u64): u64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/numbertheory-fibonacci.md -->

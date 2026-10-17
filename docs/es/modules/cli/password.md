@@ -7,7 +7,7 @@ description: Lee entrada secreta oculta mediante tyrus:cli.
 
 `password` lee entrada oculta del terminal y puede pedir confirmación.
 
-<SignatureBlock>password(options: PasswordOptions): string</SignatureBlock>
+<SignatureBlock label="Firma">password(options: PasswordOptions): string</SignatureBlock>
 
 
 <!-- @include: ../../../.fragments/modules/cli/password/password.md -->

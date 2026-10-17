@@ -17,7 +17,7 @@ Uma rota lê um corpo `multipart/form-data` declarando `body: MultipartBody`, e 
 
 <!-- @include: ../../../.fragments/modules/http/create-router/createrouter.md -->
 
-<SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
+<SignatureBlock label="Assinatura">createRouter(): HttpRouter</SignatureBlock>
 
 ## HttpRouter
 

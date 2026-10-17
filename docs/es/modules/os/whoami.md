@@ -7,7 +7,7 @@ description: Lee el nombre real del usuario activo mediante el módulo nativo ty
 
 `whoami` devuelve el nombre real (no el login) del dueño del proceso, ej.: `"Ada Lovelace"` en lugar de `"ada"`.
 
-<SignatureBlock>whoami(): string?</SignatureBlock>
+<SignatureBlock label="Firma">whoami(): string?</SignatureBlock>
 
 
 

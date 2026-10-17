@@ -7,7 +7,7 @@ description: Toque o bell do terminal para chamar a atenção do usuário atrav�
 
 `requestAttention` toca o bell do terminal (`BEL`, `\x07`) no stderr, programas Tyrus são binários de CLI/servidor sem janela GUI própria pra piscar um ícone na barra de tarefas, então o bell é o equivalente cross-platform mais próximo.
 
-<SignatureBlock>requestAttention(critical: boolean): void</SignatureBlock>
+<SignatureBlock label="Assinatura">requestAttention(critical: boolean): void</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: Searches for files matching a pattern.
 
 Searches for files matching a glob pattern, optionally recursively.
 
-<SignatureBlock>search(pattern: string, options?: SearchOptions): Result&lt;string[], FsError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">search(pattern: string, options?: SearchOptions): Result&lt;string[], FsError&gt;</SignatureBlock>
 
 ## Options
 

@@ -5,9 +5,9 @@ description: Ejecuta consultas relacionales tipadas y mutaciones parametrizadas.
 
 # db.query
 
-<SignatureBlock>query&lt;T&gt;(sql: string, parameters: unknown[]): Promise&lt;Result&lt;T[], DbError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">query&lt;T&gt;(sql: string, parameters: unknown[]): Promise&lt;Result&lt;T[], DbError&gt;&gt;</SignatureBlock>
 
-<SignatureBlock>query(sql: string, parameters: unknown[]): Promise&lt;Result&lt;void, DbError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">query(sql: string, parameters: unknown[]): Promise&lt;Result&lt;void, DbError&gt;&gt;</SignatureBlock>
 
 `db.query<T>` devuelve `Promise<Result<T[], DbError>>` para instrucciones `SELECT` validadas y decodifica cada fila devuelta en la interfaz `T`, que debe indicarse explícitamente. Espera cada llamada a la base; una consulta sin filas coincidentes se resuelve como un array vacío dentro de `Ok`. Para `INSERT`, `UPDATE` y `DELETE`, llama a `db.query` sin argumento de tipo; una mutación correcta se resuelve como `void` dentro de `Ok`.
 

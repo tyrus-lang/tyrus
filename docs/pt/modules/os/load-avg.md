@@ -7,7 +7,7 @@ description: Leia as médias de carga do sistema através do módulo nativo tyru
 
 `loadAvg` devolve as médias de carga de 1/5/15 minutos como `[um, cinco, quinze]`.
 
-<SignatureBlock>loadAvg(): f64[]</SignatureBlock>
+<SignatureBlock label="Assinatura">loadAvg(): f64[]</SignatureBlock>
 
 
 

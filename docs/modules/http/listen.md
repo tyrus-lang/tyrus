@@ -7,7 +7,7 @@ description: Start an HTTP server and handle startup errors.
 
 `app.listen(port, options?)` binds the router and returns `Result<HttpServer, HttpError>`. The server starts accepting requests immediately, and `main` can continue running setup code. Use `onfail` to handle a bind or TLS startup error; in a `void` function the failure branch returns from that function.
 
-<SignatureBlock>app.listen(port: i32, options?: ServerOptions): Result&lt;HttpServer, HttpError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">app.listen(port: i32, options?: ServerOptions): Result&lt;HttpServer, HttpError&gt;</SignatureBlock>
 
 ## Print the bound port
 

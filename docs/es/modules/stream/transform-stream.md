@@ -7,7 +7,7 @@ description: Combina capacidades de entrada y salida con tipos distintos.
 
 `TransformStream<TInput, TOutput>` expone una entrada escribible y una salida legible con tipos de payload independientes. No contiene un códec ni una función de transformación implícita. Las transformaciones nativas que sí lo tienen, como [`compressionStream`](../compress/compression-stream.md) y [`decompressionStream`](../compress/decompression-stream.md), devuelven un `TransformStream<u8[], u8[]>` cuya salida es la entrada transformada.
 
-<SignatureBlock>TransformStream&lt;TInput, TOutput&gt;</SignatureBlock>
+<SignatureBlock label="Firma">TransformStream&lt;TInput, TOutput&gt;</SignatureBlock>
 
 ## Miembros
 

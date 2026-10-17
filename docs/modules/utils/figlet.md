@@ -7,7 +7,7 @@ description: FIGlet banner rendering through the native tyrus:utils module.
 
 `figlet` renders text into FIGlet ASCII-art banners.
 
-<SignatureBlock>figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string</SignatureBlock>
+<SignatureBlock label="Signature">figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string</SignatureBlock>
 
 
 

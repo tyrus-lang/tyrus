@@ -9,7 +9,7 @@ description: Lê as entradas de um arquivo sem extraí-lo.
 
 Use-o para inspecionar um arquivo não confiável antes de extraí-lo: entradas que o `unpack` recusaria, como links, aparecem com seu tipo, e os nomes são informados exatamente como o arquivo os guarda.
 
-<SignatureBlock>list(archive: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveEntry[], ArchiveError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">list(archive: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveEntry[], ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Exemplo mínimo
 

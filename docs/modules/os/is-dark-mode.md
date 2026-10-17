@@ -7,7 +7,7 @@ description: Detect whether the desktop is in dark mode through the native tyrus
 
 `isDarkMode` returns whether the desktop is currently in dark mode.
 
-<SignatureBlock>isDarkMode(): boolean</SignatureBlock>
+<SignatureBlock label="Signature">isDarkMode(): boolean</SignatureBlock>
 
 
 

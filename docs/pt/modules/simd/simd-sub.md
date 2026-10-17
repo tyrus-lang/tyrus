@@ -7,7 +7,7 @@ description: Subtração vetorizada elemento a elemento de arrays numéricos do 
 
 `simdSub` subtrai cada elemento do array à direita do elemento correspondente do array à esquerda e retorna um novo array em `Result<T[], SimdError>`.
 
-<SignatureBlock>simdSub&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">simdSub&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/simd/sub.md -->
 

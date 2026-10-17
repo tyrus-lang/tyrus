@@ -7,7 +7,7 @@ description: Run an async task concurrently and get back a JoinHandle to await i
 
 `spawn` runs an `async` task concurrently with its caller and returns a `JoinHandle<T>` for it.
 
-<SignatureBlock>spawn&lt;T&gt;(task: () =&gt; Promise&lt;T&gt;): JoinHandle&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">spawn&lt;T&gt;(task: () =&gt; Promise&lt;T&gt;): JoinHandle&lt;T&gt;</SignatureBlock>
 
 `JoinHandle<T>.join(): Promise<T>` resolves to the task's result, and `JoinHandle<T>.abort(): void` cooperatively cancels it through the same mechanism as `cancel`. `.join()` consumes the handle, mirroring Rust's own `JoinHandle::join(self)`, so joining the same handle twice, or calling `.abort()` after `.join()`, is rejected at compile time (`E3033`); `.abort()` itself does not consume the handle, so it may be called any number of times before `.join()`. A thrown error inside a spawned task rejects the `Promise<T>` `join()` returns, exactly like any other async function. Like `Promise<T>`, `JoinHandle<T>` is a native type and never needs to be imported.
 

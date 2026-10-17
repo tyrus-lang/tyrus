@@ -7,7 +7,7 @@ description: Detect whether the screensaver/lock screen is active through the na
 
 `isScreenLocked` returns whether the screensaver/lock screen is currently active.
 
-<SignatureBlock>isScreenLocked(): boolean</SignatureBlock>
+<SignatureBlock label="Signature">isScreenLocked(): boolean</SignatureBlock>
 
 
 

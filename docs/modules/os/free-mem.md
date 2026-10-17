@@ -7,7 +7,7 @@ description: Read the free system memory through the native tyrus:os module.
 
 `freeMem` returns the free system memory, in bytes.
 
-<SignatureBlock>freeMem(): u64</SignatureBlock>
+<SignatureBlock label="Signature">freeMem(): u64</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: Revierte preventSleep mediante el módulo nativo tyrus:os.
 
 `allowSleep` revierte [`preventSleep`](./prevent-sleep.md), dejando que el sistema vuelva a suspenderse normalmente.
 
-<SignatureBlock>allowSleep(): Result&lt;void, OsError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">allowSleep(): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 

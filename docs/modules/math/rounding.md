@@ -17,7 +17,7 @@ description: Rounding functions exported by tyrus:math.
 
 Rounds a number down to the nearest integer.
 
-<SignatureBlock>floor(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">floor(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/rounding-floor.md -->
 
@@ -25,7 +25,7 @@ Rounds a number down to the nearest integer.
 
 Rounds a number up to the nearest integer.
 
-<SignatureBlock>ceil(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">ceil(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/rounding-ceil.md -->
 
@@ -33,7 +33,7 @@ Rounds a number up to the nearest integer.
 
 Truncates a number toward zero, removing the fractional part.
 
-<SignatureBlock>trunc(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">trunc(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/rounding-trunc.md -->
 
@@ -41,7 +41,7 @@ Truncates a number toward zero, removing the fractional part.
 
 Rounds a number to the nearest integer.
 
-<SignatureBlock>round(x: f64): f64</SignatureBlock>
+<SignatureBlock label="Signature">round(x: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/rounding-round.md -->
 
@@ -49,6 +49,6 @@ Rounds a number to the nearest integer.
 
 Rounds a number to a specified number of decimal places.
 
-<SignatureBlock>roundTo(x: f64, decimals: i32): f64</SignatureBlock>
+<SignatureBlock label="Signature">roundTo(x: f64, decimals: i32): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/rounding-roundTo.md -->

@@ -7,7 +7,7 @@ description: Element-wise vectorized multiplication for equal-length numeric arr
 
 `simdMul` multiplies corresponding elements from two equal-length arrays and returns a new array inside `Result<T[], SimdError>`.
 
-<SignatureBlock>simdMul&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+<SignatureBlock label="Signature">simdMul&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/simd/mul.md -->
 

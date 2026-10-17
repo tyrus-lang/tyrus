@@ -5,7 +5,7 @@ description: Recoverable secure-erasure failures.
 
 # MemoryError
 
-<SignatureBlock>interface MemoryError { readonly code: string; readonly message: string; }</SignatureBlock>
+<SignatureBlock label="Signature">interface MemoryError { readonly code: string; readonly message: string; }</SignatureBlock>
 
 `zeroize` returns `MemoryError` in the `Err` variant of `Result<void, MemoryError>`. Inspect it with `match` or propagate it with `?`.
 

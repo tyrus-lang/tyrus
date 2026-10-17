@@ -9,7 +9,7 @@ description: Analiza una dirección de socket IPv4 o IPv6 sin realizar I/O.
 
 La función valida toda la entrada sin abrir un socket. El texto inválido produce un opcional ausente.
 
-<SignatureBlock>parseSocketAddress(value: string): SocketAddress?</SignatureBlock>
+<SignatureBlock label="Firma">parseSocketAddress(value: string): SocketAddress?</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/parse-socket-address/parsesocketaddress.md -->
 

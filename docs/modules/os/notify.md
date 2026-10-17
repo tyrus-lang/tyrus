@@ -7,7 +7,7 @@ description: Show a native desktop notification through the native tyrus:os modu
 
 `notify` shows a native desktop notification.
 
-<SignatureBlock>notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
+<SignatureBlock label="Signature">notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
 
 
 

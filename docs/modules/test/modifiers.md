@@ -5,15 +5,15 @@ description: Skip, focus, and plan tests.
 
 # Modifiers
 
-<SignatureBlock>test.skip(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">test.skip(name: string, callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>test.only(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">test.only(name: string, callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>test.todo(name: string): void</SignatureBlock>
+<SignatureBlock label="Signature">test.todo(name: string): void</SignatureBlock>
 
-<SignatureBlock>describe.skip(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">describe.skip(name: string, callback: () =&gt; void): void</SignatureBlock>
 
-<SignatureBlock>describe.only(name: string, callback: () =&gt; void): void</SignatureBlock>
+<SignatureBlock label="Signature">describe.only(name: string, callback: () =&gt; void): void</SignatureBlock>
 
 `test.skip` lists a test as skipped without running it; its callback still has to compile. `describe.skip` skips every test in the suite, and the suite hooks do not run.
 

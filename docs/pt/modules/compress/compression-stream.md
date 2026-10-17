@@ -7,7 +7,7 @@ description: Comprime uma stream de bytes de qualquer tamanho com memória const
 
 `compressionStream` retorna um `TransformStream<u8[], u8[]>`: os bytes escritos no lado `writable` saem comprimidos pelo lado `readable`, no formato informado. Ela nunca guarda a entrada nem a saída inteiras, então um arquivo de qualquer tamanho é comprimido com memória constante, e um leitor lento segura o escritor em vez de deixar os dados se acumularem.
 
-<SignatureBlock>compressionStream(format: CompressFormat, options?: CompressOptions): TransformStream&lt;u8[], u8[]&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">compressionStream(format: CompressFormat, options?: CompressOptions): TransformStream&lt;u8[], u8[]&gt;</SignatureBlock>
 
 ## Exemplo mínimo
 

@@ -7,7 +7,7 @@ description: Read the POSIX-style operating system name through the native tyrus
 
 `systemName` returns the POSIX-style (`uname -s`) system name: `"Linux"`, `"Darwin"`, or `"Windows"`.
 
-<SignatureBlock>systemName(): string</SignatureBlock>
+<SignatureBlock label="Signature">systemName(): string</SignatureBlock>
 
 
 

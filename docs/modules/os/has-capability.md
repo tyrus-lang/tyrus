@@ -7,7 +7,7 @@ description: Check whether a system capability is available through the native t
 
 `hasCapability` checks whether a `SystemCapability` is available on this system.
 
-<SignatureBlock>hasCapability(cap: SystemCapability): boolean</SignatureBlock>
+<SignatureBlock label="Signature">hasCapability(cap: SystemCapability): boolean</SignatureBlock>
 
 
 

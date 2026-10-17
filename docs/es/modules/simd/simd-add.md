@@ -7,7 +7,7 @@ description: Suma vectorizada elemento a elemento de arrays numéricos del mismo
 
 `simdAdd` suma los elementos correspondientes de dos arrays del mismo tamaño y devuelve un array nuevo dentro de `Result<T[], SimdError>`.
 
-<SignatureBlock>simdAdd&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">simdAdd&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/simd/add.md -->
 

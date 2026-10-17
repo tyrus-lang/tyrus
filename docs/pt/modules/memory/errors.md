@@ -5,7 +5,7 @@ description: Falhas recuperáveis de apagamento seguro.
 
 # MemoryError
 
-<SignatureBlock>interface MemoryError { readonly code: string; readonly message: string; }</SignatureBlock>
+<SignatureBlock label="Assinatura">interface MemoryError { readonly code: string; readonly message: string; }</SignatureBlock>
 
 `MemoryError` é retornado na variante `Err` de `Result<void, MemoryError>` e pode ser inspecionado por `match` ou propagado com `?`.
 

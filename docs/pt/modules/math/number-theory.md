@@ -16,7 +16,7 @@ description: Funções de teoria dos números exportadas por tyrus:math.
 
 Retorna `true` se `n` é primo.
 
-<SignatureBlock>isPrime(n: u64): boolean</SignatureBlock>
+<SignatureBlock label="Assinatura">isPrime(n: u64): boolean</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/numbertheory-isPrime.md -->
 
@@ -24,7 +24,7 @@ Retorna `true` se `n` é primo.
 
 Retorna o menor primo estritamente maior que `n`.
 
-<SignatureBlock>nextPrime(n: u64): u64</SignatureBlock>
+<SignatureBlock label="Assinatura">nextPrime(n: u64): u64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/numbertheory-nextPrime.md -->
 
@@ -32,7 +32,7 @@ Retorna o menor primo estritamente maior que `n`.
 
 Retorna os fatores primos de `n`.
 
-<SignatureBlock>primeFactors(n: u64): u64[]</SignatureBlock>
+<SignatureBlock label="Assinatura">primeFactors(n: u64): u64[]</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/numbertheory-primeFactors.md -->
 
@@ -40,6 +40,6 @@ Retorna os fatores primos de `n`.
 
 Retorna o `n`-ésimo número de Fibonacci.
 
-<SignatureBlock>fibonacci(n: u64): u64</SignatureBlock>
+<SignatureBlock label="Assinatura">fibonacci(n: u64): u64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/numbertheory-fibonacci.md -->

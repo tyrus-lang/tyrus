@@ -7,7 +7,7 @@ description: Muestra una notificación nativa del sistema mediante el módulo na
 
 `notify` muestra una notificación nativa del sistema.
 
-<SignatureBlock>notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
+<SignatureBlock label="Firma">notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
 
 
 

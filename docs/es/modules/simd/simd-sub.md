@@ -7,7 +7,7 @@ description: Resta vectorizada elemento a elemento de arrays numéricos del mism
 
 `simdSub` resta cada elemento del array derecho del elemento correspondiente del array izquierdo y devuelve un array nuevo dentro de `Result<T[], SimdError>`.
 
-<SignatureBlock>simdSub&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+<SignatureBlock label="Firma">simdSub&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/simd/sub.md -->
 

@@ -7,7 +7,7 @@ description: Inspect recoverable errors from tyrus:db operations.
 
 `DbError` is the structured error type for recoverable database failures.
 
-<SignatureBlock>interface DbError { readonly code: string; readonly message: string }</SignatureBlock>
+<SignatureBlock label="Signature">interface DbError { readonly code: string; readonly message: string }</SignatureBlock>
 
 ## Fields
 

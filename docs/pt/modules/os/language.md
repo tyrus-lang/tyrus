@@ -7,7 +7,7 @@ description: Leia o subtag de idioma do locale atual através do módulo nativo 
 
 `language` devolve o subtag de idioma do locale atual (ex.: `"en"`, `"pt"`), a parte inicial do código completo de [`locale`](./locale.md).
 
-<SignatureBlock>language(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">language(): string</SignatureBlock>
 
 
 

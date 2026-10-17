@@ -7,7 +7,7 @@ description: Bloqueia a thread atual através de tyrus:task.
 
 `sleep` bloqueia a thread atual pela quantidade solicitada de milissegundos.
 
-<SignatureBlock>sleep(ms: u64): void</SignatureBlock>
+<SignatureBlock label="Assinatura">sleep(ms: u64): void</SignatureBlock>
 
 Use `sleep` em programas de linha de comando, scripts simples e testes nos quais bloquear a thread atual é intencional. Em um programa assíncrono com uma única thread de trabalho, ele bloqueia todo o runtime.
 

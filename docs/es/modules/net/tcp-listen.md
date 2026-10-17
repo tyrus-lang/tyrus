@@ -9,7 +9,7 @@ description: Vincula un listener TCP asíncrono.
 
 Usa `accept` para recibir conexiones. El timeout opcional se aplica al bind y se expresa en milisegundos.
 
-<SignatureBlock>tcpListen(address: string, timeoutMs?: u64): Promise&lt;Result&lt;TcpListener, NetError&gt;&gt;</SignatureBlock>
+<SignatureBlock label="Firma">tcpListen(address: string, timeoutMs?: u64): Promise&lt;Result&lt;TcpListener, NetError&gt;&gt;</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/net/tcp-listen/tcplisten.md -->
 

@@ -7,7 +7,7 @@ description: Leia o hostname de rede da máquina através do módulo nativo tyru
 
 `hostname` devolve o hostname de rede da máquina.
 
-<SignatureBlock>hostname(): string</SignatureBlock>
+<SignatureBlock label="Assinatura">hostname(): string</SignatureBlock>
 
 
 

@@ -7,7 +7,7 @@ description: Receive a bounded sequence of values progressively.
 
 `ReadableStream<T>` is a read-only capability returned by native adapters such as file reads and child-process output.
 
-<SignatureBlock>ReadableStream&lt;T&gt;</SignatureBlock>
+<SignatureBlock label="Signature">ReadableStream&lt;T&gt;</SignatureBlock>
 
 ## Methods
 

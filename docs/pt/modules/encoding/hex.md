@@ -5,9 +5,9 @@ description: Codificação hexadecimal de bytes em minúsculas e decodificação
 
 # Hexadecimal
 
-<SignatureBlock>hex.encode(bytes: u8[]): string</SignatureBlock>
+<SignatureBlock label="Assinatura">hex.encode(bytes: u8[]): string</SignatureBlock>
 
-<SignatureBlock>hex.decode(text: string): Result&lt;u8[], EncodingError&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">hex.decode(text: string): Result&lt;u8[], EncodingError&gt;</SignatureBlock>
 
 Importe `hex` de `tyrus:encoding`. `encode(bytes)` produz a representação hexadecimal canônica em minúsculas do array de bytes, sem prefixo `0x`. `decode(text)` aceita somente pares completos de dígitos ASCII hexadecimais; comprimento ímpar, prefixo `0x`, espaços e caracteres inválidos retornam `Err(EncodingError)`. O decoder aceita somente o alfabeto canônico em minúsculas, portanto dígitos em maiúsculas são rejeitados em vez de normalizados silenciosamente.
 
