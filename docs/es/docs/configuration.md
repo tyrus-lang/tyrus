@@ -19,7 +19,17 @@ Un proyecto tyrus generado tiene un manifiesto pequeño, un punto de entrada, ar
 
 `project` describe metadata del paquete. `build.optimize` selecciona el modo de optimización predeterminado. `development.https` hace que un servidor arrancado sin `tls` sirva HTTPS en `localhost` mientras el programa se ejecuta con `TYRUS_ENV=development`, y no hace nada en cualquier otro entorno; consulta [createRouter](../modules/http/create-router.md). `runtime.workerThreads` limita cuántos hilos de trabajo puede usar el runtime asíncrono y, si se omite, adopta el número de CPUs lógicas. `security.envFile` habilita análisis tipado de entorno. `security.envSealed` cambia la carga de entorno en runtime por un artefacto sealed cifrado.
 
-`scripts` asigna nombres de scripts del proyecto a comandos de shell que se ejecutan con `tyrus run <name>`. `tyrus --init` conserva los scripts personalizados al agregar los valores predeterminados que faltan; `tyrus --default` restablece el manifiesto con los valores predeterminados generados para el proyecto.
+`scripts` asigna nombres de scripts del proyecto a comandos de shell. Añade un script personalizado como valor string y ejecútalo por su nombre con `tyrus run <name>`. Por ejemplo, esta entrada hace que `tyrus run example` ejecute `tyrus run example.tyr` desde el directorio del proyecto:
+
+```json
+{
+  "scripts": {
+    "example": "tyrus run example.tyr"
+  }
+}
+```
+
+Los argumentos para el comando configurado van después de `--`, como en `tyrus run example -- --verbose`. `tyrus --init` conserva los scripts personalizados al agregar los valores predeterminados que faltan; `tyrus --default` restablece el manifiesto con los valores predeterminados generados para el proyecto y elimina los scripts personalizados.
 
 ## Sitio de Documentación
 
