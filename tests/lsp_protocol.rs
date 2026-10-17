@@ -1064,6 +1064,65 @@ fn lint_config_changes_reuse_semantic_analysis_and_refresh_diagnostics() {
 }
 
 #[test]
+fn lsp_stays_alive_while_reanalyzing_documents_with_type_errors() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let mut lsp = LspProcess::start(workspace.path());
+    let uri = file_uri(&source_path);
+
+    for version in 1..=5 {
+        let source = format!(
+            "interface Score {{ name: string; points: i32; }}\n\
+             const main = (): void => {{\n\
+                 let scores1: Score[] = [{{ name: \"Ada\", points: 30 }}];\n\
+                 scores1.sortBy(\"points\");\n\
+                 print(scores);\n\
+             }};\n"
+        );
+        if version == 1 {
+            lsp.open(&source_path, version, &source);
+        } else {
+            lsp.notify(
+                "textDocument/didChange",
+                json!({
+                    "textDocument": {"uri": uri, "version": version},
+                    "contentChanges": [{"text": source}],
+                }),
+            );
+        }
+
+        loop {
+            let message = lsp.receive();
+            if message["method"] == "textDocument/publishDiagnostics"
+                && message["params"]["uri"] == uri
+                && message["params"]["version"] == version
+                && message["params"]["diagnostics"]
+                    .as_array()
+                    .is_some_and(|diagnostics| {
+                        diagnostics
+                            .iter()
+                            .any(|diagnostic| diagnostic["code"] == "E0425")
+                    })
+            {
+                break;
+            }
+        }
+    }
+
+    let response = lsp.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 3, "character": 20},
+        }),
+    );
+    assert!(
+        !response.is_null(),
+        "LSP should keep serving requests: {response}"
+    );
+}
+
+#[test]
 fn lint_config_changes_invalidate_only_documents_in_their_project() {
     let workspace = temp_workspace();
     let mut documents = Vec::new();
