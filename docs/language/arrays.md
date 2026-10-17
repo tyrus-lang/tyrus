@@ -54,6 +54,36 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 <!-- @include: ../.fragments/language/collections/const-mutate-error.md -->
 :::
 
+## Properties
+
+| Member | Type | Behavior |
+| --- | --- | --- |
+| `length` | `usize` | Current number of elements. |
+| `capacity` | `usize` | Reserved native storage; this is a Tyrus extension. |
+
+## Mutable methods
+
+These methods change the array and therefore require a mutable `let` binding. `pop()` and `shift()` return `T?`, so an empty array produces absence.
+
+| Method | Signature | Behavior |
+| --- | --- | --- |
+| `push` | `push(...items: T[]): usize` | Appends values and returns the new length. |
+| `pop` | `pop(): T?` | Removes and returns the last value, or absence. |
+| `unshift` | `unshift(...items: T[]): usize` | Prepends values and returns the new length. |
+| `shift` | `shift(): T?` | Removes and returns the first value, or absence. |
+| `splice` | `splice(start: i64, deleteCount?: i64, ...items: T[]): T[]` | Removes, replaces, or inserts values and returns the removed values. |
+
+`sort`, `reverse`, `rotate`, `fill`, and `copyWithin` also mutate the receiver. Their behavior is covered in [Functional Methods](#functional-methods).
+
+## Static methods
+
+| Method | Signature | Behavior |
+| --- | --- | --- |
+| `Array.of` | `Array.of(...items: T[]): T[]` | Creates an array from its arguments. |
+| `Array.from` | `Array.from(items: T[]): T[]` | Copies an array into a dynamically sized array. |
+| `Array.withCapacity` | `Array.withCapacity(capacity: usize): T[]` | Creates an empty array with reserved capacity. |
+| `Array.isArray` | `Array.isArray(value: unknown): boolean` | Checks whether a value is an array. |
+
 ## Functional Methods
 
 | Category | Methods |

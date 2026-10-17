@@ -1,15 +1,26 @@
 ---
 title: Map
-description: Colecciones Map y el tipo de utilidad Record.
+description: Colecciones Map y sus métodos nativos.
 ---
 
 # Map
 
-`Record<K, V>` se resuelve como un tipo de objeto fijo cuando `K` es una unión de claves literales string y como un `Map<K, V>` dinámico cuando `K` es abierto, como `string`.
 
-## Record
 
-<!-- @include: ../../.fragments/language/collections/record.md -->
+
+## Métodos y propiedades nativos
+
+| Miembro | Firma | Comportamiento |
+| --- | --- | --- |
+| `size` | `usize` | Cantidad de pares clave-valor. |
+| `set` | `set(key: K, value: V): Map<K, V>` | Inserta o reemplaza el valor de una clave y devuelve el map. |
+| `get` | `get(key: K): V?` | Devuelve el valor o ausencia si la clave no existe. |
+| `getOrInsert` | `getOrInsert(key: K, fallback: V): V` | Devuelve una referencia mutable al valor almacenado e inserta el fallback solo si la clave no existe. |
+| `has` | `has(key: K): boolean` | Comprueba si una clave está presente. |
+| `delete` | `delete(key: K): boolean` | Elimina una clave e indica si estaba presente. |
+| `keys` | `keys(): K[]` | Devuelve las claves como un array. |
+| `values` | `values(): V[]` | Devuelve los valores como un array. |
+| `entries` | `entries(): [K, V][]` | Devuelve los pares clave-valor como un array; también se puede recorrer con `for...of`. |
 
 ## Map
 

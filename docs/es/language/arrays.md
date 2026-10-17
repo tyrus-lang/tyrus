@@ -54,6 +54,36 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 <!-- @include: ../../.fragments/language/collections/const-mutate-error.md -->
 :::
 
+## Propiedades
+
+| Miembro | Tipo | Comportamiento |
+| --- | --- | --- |
+| `length` | `usize` | Cantidad actual de elementos. |
+| `capacity` | `usize` | Almacenamiento nativo reservado; es una extensión de Tyrus. |
+
+## Métodos mutables
+
+Estos métodos modifican el array y, por eso, requieren un binding `let` mutable. `pop()` y `shift()` devuelven `T?`, así que un array vacío produce ausencia.
+
+| Método | Firma | Comportamiento |
+| --- | --- | --- |
+| `push` | `push(...items: T[]): usize` | Añade valores al final y devuelve la nueva longitud. |
+| `pop` | `pop(): T?` | Elimina y devuelve el último valor, o ausencia. |
+| `unshift` | `unshift(...items: T[]): usize` | Añade valores al inicio y devuelve la nueva longitud. |
+| `shift` | `shift(): T?` | Elimina y devuelve el primer valor, o ausencia. |
+| `splice` | `splice(start: i64, deleteCount?: i64, ...items: T[]): T[]` | Elimina, reemplaza o inserta valores y devuelve los valores eliminados. |
+
+`sort`, `reverse`, `rotate`, `fill` y `copyWithin` también modifican el receiver. Su comportamiento se explica en [Métodos funcionales](#metodos-funcionales).
+
+## Métodos estáticos
+
+| Método | Firma | Comportamiento |
+| --- | --- | --- |
+| `Array.of` | `Array.of(...items: T[]): T[]` | Crea un array con sus argumentos. |
+| `Array.from` | `Array.from(items: T[]): T[]` | Copia un array en un array de tamaño dinámico. |
+| `Array.withCapacity` | `Array.withCapacity(capacity: usize): T[]` | Crea un array vacío con capacidad reservada. |
+| `Array.isArray` | `Array.isArray(value: unknown): boolean` | Comprueba si un valor es un array. |
+
 ## Métodos Funcionales
 
 | Categoría | Métodos |

@@ -276,9 +276,9 @@ Extracts the keys of a type as a string literal union.
 
 #### `Record<K, T>`
 
-Creates an object type with key type `K` and value type `T`, every key must be present.
+`Record<K, T>` is a built-in type utility, like `Pick<T, K>` and `Omit<T, K>`. It is resolved by the compiler and does not create a runtime `Record` class. When `K` is a finite union of string literal keys, Tyrus produces an object type with one required field per key. When `K` is open, such as `string`, Tyrus resolves it to `Map<K, T>` for dynamic keys.
 
-<SignatureBlock>Record&lt;K extends string, T&gt; = { [P in K]: T }</SignatureBlock>
+<SignatureBlock>Record&lt;K extends string, T&gt; = required object fields for finite literal K; Map&lt;K, T&gt; for open K</SignatureBlock>
 
 <!-- @include: ../.fragments/language/objects/type-utilities/record.md -->
 

@@ -276,9 +276,9 @@ Extrae las claves de un tipo como una unión literal de string.
 
 #### `Record<K, T>`
 
-Crea un tipo objeto con clave `K` y valor `T`, toda clave debe estar presente.
+`Record<K, T>` es un tipo de utilidad integrado, como `Pick<T, K>` y `Omit<T, K>`. El compilador lo resuelve y no crea una clase `Record` en runtime. Cuando `K` es una unión finita de claves string literales, Tyrus produce un tipo objeto con un campo obligatorio por clave. Cuando `K` es abierto, como `string`, Tyrus lo resuelve como `Map<K, T>`, adecuado para claves dinámicas.
 
-<SignatureBlock>Record&lt;K extends string, T&gt; = { [P in K]: T }</SignatureBlock>
+<SignatureBlock>Record&lt;K extends string, T&gt; = campos obligatorios de objeto para K literal finito; Map&lt;K, T&gt; para K abierto</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/record.md -->
 

@@ -5,6 +5,17 @@ description: Fixed-size tuple types, indexing, and destructuring.
 
 # Tuples
 
+
+## Native tuple operations
+
+| Operation | Behavior |
+| --- | --- |
+| `length` | Read-only compile-time tuple length. |
+| `tuple[index]` | Reads or writes an element using an integer literal index; the element type is determined by that position. |
+| Destructuring | Extracts tuple elements into local bindings; `_` discards an element. |
+| Mutating array methods | Methods that change elements or length are rejected because a tuple has a fixed layout. |
+
+Methods that return a new array can be used where their signatures accept a sequence; see [Array](./arrays).
 <!-- @include: ../.fragments/language/collections/tuples.md -->
 
 Tuples lower to native structs, not JavaScript arrays. Tuple indexes must be integer literals, so out-of-range access is a compile error.
