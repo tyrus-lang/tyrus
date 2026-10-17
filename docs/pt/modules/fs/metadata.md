@@ -1,30 +1,30 @@
 ---
 title: metadata
-description: Gets detailed file metadata.
+description: Obtém metadados detalhados de arquivos.
 ---
 
 # metadata
 
-Returns detailed metadata about a file or directory. Unlike `stat`, this function follows symbolic links and returns `Err(FsError)` on failure.
+Retorna metadados detalhados de um arquivo ou diretório. Ao contrário de `stat`, esta função segue links simbólicos e retorna `Err(FsError)` em caso de falha.
 
 <SignatureBlock label="Assinatura">metadata(path: string): Result&lt;Metadata, FsError&gt;</SignatureBlock>
 
-## Fields
+## Campos
 
-| Field | Type | Description |
+| Campo | Tipo | Descrição |
 |-------|------|-------------|
-| `size` | `u64` | File size in bytes. |
-| `isFile` | `boolean` | True if the path is a file. |
-| `isDirectory` | `boolean` | True if the path is a directory. |
-| `isSymlink` | `boolean` | True if the path is a symbolic link. |
-| `modified` | `u64` | Last modification time (Unix epoch seconds). |
-| `created` | `u64` | Creation time (Unix epoch seconds). |
-| `accessed` | `u64` | Last access time (Unix epoch seconds). |
-| `permissions` | `u32` | File permission bits. |
-| `uid` | `u32` | User ID of the file owner. |
-| `gid` | `u32` | Group ID of the file owner. |
-| `mode` | `u32` | File type and permission mode. |
+| `size` | `u64` | Tamanho do arquivo em bytes. |
+| `isFile` | `boolean` | `true` se o caminho for um arquivo. |
+| `isDirectory` | `boolean` | `true` se o caminho for um diretório. |
+| `isSymlink` | `boolean` | `true` se o caminho for um link simbólico. |
+| `modified` | `u64` | Horário da última modificação (segundos desde a época Unix). |
+| `created` | `u64` | Horário de criação (segundos desde a época Unix). |
+| `accessed` | `u64` | Horário do último acesso (segundos desde a época Unix). |
+| `permissions` | `u32` | Bits de permissões do arquivo. |
+| `uid` | `u32` | ID de usuário do proprietário do arquivo. |
+| `gid` | `u32` | ID do grupo do proprietário do arquivo. |
+| `mode` | `u32` | Tipo de arquivo e modo de permissões. |
 
-## Error handling
+## Tratamento de erros
 
 <!-- @include: ../../../.fragments/modules/fs/metadata/error-handling.md -->

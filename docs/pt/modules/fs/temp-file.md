@@ -1,14 +1,14 @@
 ---
 title: tempFile
-description: Creates a temporary file and returns its path.
+description: Cria um arquivo temporário e retorna seu caminho.
 ---
 
 # tempFile
 
-Creates a new temporary file and returns its path. The file exists (empty) on return and is not automatically cleaned up.
+Cria um arquivo temporário e retorna seu caminho. O arquivo já existe e está vazio quando a função retorna, e não é removido automaticamente.
 
 <SignatureBlock label="Assinatura">tempFile(): Result&lt;string, FsError&gt;</SignatureBlock>
 
-## Example
+## Exemplo
 
 <!-- @include: ../../../.fragments/modules/fs/temp-file/example.md -->

@@ -1,6 +1,6 @@
 ---
 title: chown
-description: Changes file ownership.
+description: Altera o proprietário de um arquivo.
 ---
 
 # chown
@@ -9,12 +9,12 @@ Altera o proprietário e o grupo de um arquivo ou diretório. Em plataformas que
 
 <SignatureBlock label="Assinatura">chown(path: string, uid: u32, gid: u32): Result&lt;void, FsError&gt;</SignatureBlock>
 
-## Parameters
+## Parâmetros
 
-- `path`, the file path to change.
-- `uid`, the new user ID.
-- `gid`, the new group ID.
+- `path`: caminho do arquivo a alterar.
+- `uid`: novo ID de usuário.
+- `gid`: novo ID de grupo.
 
-## Example
+## Exemplo
 
 <!-- @include: ../../../.fragments/modules/fs/chown/example.md -->

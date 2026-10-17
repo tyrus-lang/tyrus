@@ -1,14 +1,14 @@
 ---
 title: mkdir
-description: Creates a new directory.
+description: Crea un directorio.
 ---
 
 # mkdir
 
-Creates a new directory at the given path. The path is resolved transparently before reaching the operating system.
+Crea un directorio en la ruta indicada. La ruta se resuelve automáticamente antes de enviarse al sistema operativo.
 
 <SignatureBlock label="Firma">mkdir(path: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/mkdir/basic-usage.md -->

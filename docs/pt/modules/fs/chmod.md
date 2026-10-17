@@ -1,17 +1,17 @@
 ---
 title: chmod
-description: Changes file permissions.
+description: Altera as permissões de um arquivo.
 ---
 
 # chmod
 
-Changes the permissions of a file or directory. The `mode` parameter is a `FileMode` enum value.
+Altera as permissões de um arquivo ou diretório. O parâmetro `mode` recebe um valor do enum `FileMode`.
 
 <SignatureBlock label="Assinatura">chmod(path: string, mode: FileMode): Result&lt;void, FsError&gt;</SignatureBlock>
 
-## FileMode members
+## Membros de FileMode
 
-| Member | Value | Octal |
+| Membro | Valor | Octal |
 |--------|-------|-------|
 | `Read` | 256 | 0o400 |
 | `Write` | 128 | 0o200 |
@@ -33,6 +33,6 @@ Changes the permissions of a file or directory. The `mode` parameter is a `FileM
 | `FullOther` | 7 | 0o007 |
 | `Full` | 511 | 0o777 |
 
-## Example
+## Exemplo
 
 <!-- @include: ../../../.fragments/modules/fs/chmod/example.md -->

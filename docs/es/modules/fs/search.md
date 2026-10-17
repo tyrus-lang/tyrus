@@ -1,23 +1,22 @@
 ---
 title: search
-description: Searches for files matching a pattern.
+description: Busca archivos que coinciden con un patrón.
 ---
 
 # search
 
-Searches for files matching a glob pattern, optionally recursively.
+Busca archivos que coinciden con un patrón glob, opcionalmente de forma recursiva.
 
 <SignatureBlock label="Firma">search(pattern: string, options?: SearchOptions): Result&lt;string[], FsError&gt;</SignatureBlock>
 
-## Options
+## Opciones
 
-`SearchOptions` is an interface with two optional fields:
+`SearchOptions` es una interfaz con dos campos opcionales:
 
-- `recursive?: boolean`, when `true`, searches subdirectories recursively.
-Defaults to `false`.
-- `maxResults?: u32`, maximum number of results to return. Defaults to no
-limit.
+- `recursive?: boolean`: cuando es `true`, busca en los subdirectorios de forma recursiva. El valor predeterminado es `false`.
+- `maxResults?: u32`: número máximo de resultados devueltos. De forma predeterminada, no hay límite.
 
-## Example
+
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/search/example.md -->

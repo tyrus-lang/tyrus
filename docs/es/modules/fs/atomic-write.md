@@ -1,14 +1,14 @@
 ---
 title: atomicWrite
-description: Writes a file atomically.
+description: Escribe un archivo de forma atómica.
 ---
 
 # atomicWrite
 
-Writes data to a file atomically by first writing to a temporary file and then renaming it to the target path. This prevents partial writes in case of failure.
+Escribe datos en un archivo de forma atómica: primero en un archivo temporal y luego lo renombra a la ruta de destino. Así se evitan escrituras parciales en caso de fallo.
 
 <SignatureBlock label="Firma">atomicWrite(path: string, data: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/atomic-write/example.md -->

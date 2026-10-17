@@ -1,26 +1,26 @@
 ---
 title: stat
-description: Gets file statistics.
+description: Obtém estatísticas de um arquivo.
 ---
 
 # stat
 
-Returns statistics about a file or directory. If the path does not exist or cannot be accessed, a zeroed `FileStats` struct is returned (no error thrown).
+Retorna estatísticas de um arquivo ou diretório. Se o caminho não existir ou não puder ser acessado, retorna uma struct `FileStats` zerada (nenhum erro é lançado).
 
 <SignatureBlock label="Assinatura">stat(path: string): FileStats</SignatureBlock>
 
-## Fields
+## Campos
 
-| Field | Type | Description |
+| Campo | Tipo | Descrição |
 |-------|------|-------------|
-| `size` | `u64` | File size in bytes. |
-| `isFile` | `boolean` | True if the path is a file. |
-| `isDirectory` | `boolean` | True if the path is a directory. |
-| `isSymlink` | `boolean` | True if the path is a symbolic link. |
-| `modified` | `u64` | Last modification time (Unix epoch seconds). |
-| `created` | `u64` | Creation time (Unix epoch seconds). |
-| `permissions` | `u32` | File permission bits. |
+| `size` | `u64` | Tamanho do arquivo em bytes. |
+| `isFile` | `boolean` | `true` se o caminho for um arquivo. |
+| `isDirectory` | `boolean` | `true` se o caminho for um diretório. |
+| `isSymlink` | `boolean` | `true` se o caminho for um link simbólico. |
+| `modified` | `u64` | Horário da última modificação (segundos desde a época Unix). |
+| `created` | `u64` | Horário de criação (segundos desde a época Unix). |
+| `permissions` | `u32` | Bits de permissões do arquivo. |
 
-## Example
+## Exemplo
 
 <!-- @include: ../../../.fragments/modules/fs/stat/example.md -->

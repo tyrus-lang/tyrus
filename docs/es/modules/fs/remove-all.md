@@ -1,16 +1,16 @@
 ---
 title: removeAll
-description: Recursively removes a directory and all its contents.
+description: Elimina recursivamente un directorio y todo su contenido.
 ---
 
 # removeAll
 
-Recursively removes a directory and all of its contents. This is equivalent to `rm(path, { recursive: true })` but does not accept options.
+Elimina recursivamente un directorio y todo su contenido. Equivale a `rm(path, { recursive: true })`, pero no acepta opciones.
 
 <SignatureBlock label="Firma">removeAll(path: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
 La operación devuelve `Err(FsError)` si falla; inspecciónela con `match` o propáguela con `?`.
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/remove-all/basic-usage.md -->

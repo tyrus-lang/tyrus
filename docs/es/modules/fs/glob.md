@@ -1,14 +1,14 @@
 ---
 title: glob
-description: Finds files matching a glob pattern.
+description: Encuentra archivos que coinciden con un patrón glob.
 ---
 
 # glob
 
-Matches file and directory names against a glob pattern. The pattern is resolved transparently before matching. Supports `*` (matches any characters except `/`) and `**` (matches any number of directories).
+Compara nombres de archivos y directorios con un patrón glob. El patrón se resuelve automáticamente antes de comparar. Admite `*` (coincide con cualquier carácter excepto `/`) y `**` (coincide con cualquier cantidad de directorios).
 
 <SignatureBlock label="Firma">glob(pattern: string): string[]</SignatureBlock>
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/glob/example.md -->

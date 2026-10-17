@@ -7,7 +7,7 @@ description: APIs nativas de filesystem com suporte a async, respaldadas pelo ru
 
 `tyrus:fs` expõe operações nativas de filesystem baseadas em Rust `std::fs`. Ele fornece variantes síncronas e assíncronas com `FsError` recuperável.
 
-## Imports
+## Importações
 
 <!-- @include: ../../../.fragments/modules/fs/imports.md -->
 

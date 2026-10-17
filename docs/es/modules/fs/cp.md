@@ -1,23 +1,23 @@
 ---
 title: cp
-description: Copies a file or directory.
+description: Copia un archivo o directorio.
 ---
 
 # cp
 
-Copies a file or directory from `src` to `dest`. For directories, use `{ recursive: true }`.
+Copia un archivo o directorio de `src` a `dest`. Para los directorios, usa `{ recursive: true }`.
 
 <SignatureBlock label="Firma">cp(src: string, dest: string, options?: CpOptions): Result&lt;void, FsError&gt;</SignatureBlock>
 
 La operación devuelve `Err(FsError)` si falla; inspecciónela con `match` o propáguela con `?`.
 
-## Options
+## Opciones
 
-`CpOptions` is an interface with two optional fields:
+`CpOptions` es una interfaz con dos campos opcionales:
 
-- `recursive?: boolean`, when `true`, copies directories recursively. Required for directory sources. Defaults to `false`.
-- `force?: boolean`, when `true`, overwrites existing files at the destination. Defaults to `false`.
+- `recursive?: boolean`: cuando es `true`, copia directorios de forma recursiva. Es obligatorio para los directorios de origen. El valor predeterminado es `false`.
+- `force?: boolean`: cuando es `true`, sobrescribe los archivos existentes en el destino. El valor predeterminado es `false`.
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/cp/basic-usage.md -->

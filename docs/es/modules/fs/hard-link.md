@@ -1,14 +1,14 @@
 ---
 title: hardLink
-description: Creates a hard link.
+description: Crea un enlace duro.
 ---
 
 # hardLink
 
-Creates a hard link at `link` pointing to `original`. Hard links share the same inode as the original file.
+Crea un enlace duro en `link` que apunta a `original`. Los enlaces duros comparten el mismo inode que el archivo original.
 
 <SignatureBlock label="Firma">hardLink(original: string, link: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/hard-link/example.md -->

@@ -1,14 +1,14 @@
 ---
 title: readlink
-description: Reads a symbolic link target.
+description: Lee el destino de un enlace simbólico.
 ---
 
 # readlink
 
-Returns the target path that a symbolic link points to. If the path is not a symbolic link or cannot be read, returns an empty string (no error thrown).
+Devuelve la ruta de destino a la que apunta un enlace simbólico. Si la ruta no es un enlace simbólico o no se puede leer, devuelve una cadena vacía (no se produce ningún error).
 
 <SignatureBlock label="Firma">readlink(path: string): string</SignatureBlock>
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/readlink/example.md -->

@@ -1,6 +1,6 @@
 ---
 title: mime
-description: Gets MIME type from file extension.
+description: Obtém o tipo MIME pela extensão do arquivo.
 ---
 
 # mime
@@ -9,6 +9,6 @@ Retorna o tipo MIME de um arquivo com base na extensão. Não retorna valor quan
 
 <SignatureBlock label="Assinatura">mime(path: string): string?</SignatureBlock>
 
-## Example
+## Exemplo
 
 <!-- @include: ../../../.fragments/modules/fs/mime/example.md -->

@@ -1,20 +1,20 @@
 ---
 title: tempDir
-description: Returns the system temp directory.
+description: Devuelve el directorio temporal del sistema.
 ---
 
 # tempDir
 
-Returns a `TempDir` struct with a `path` field containing the system's temporary directory path.
+Devuelve una struct `TempDir` con un campo `path` que contiene la ruta del directorio temporal del sistema.
 
 <SignatureBlock label="Firma">tempDir(): TempDir</SignatureBlock>
 
-## TempDir fields
+## Campos de TempDir
 
-| Field | Type | Description |
+| Campo | Tipo | Descripción |
 |-------|------|-------------|
-| `path` | `string` | The path to the system temp directory. |
+| `path` | `string` | Ruta al directorio temporal del sistema. |
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/temp-dir/example.md -->

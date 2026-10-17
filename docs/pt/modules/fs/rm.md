@@ -1,23 +1,23 @@
 ---
 title: rm
-description: Removes a file or directory.
+description: Remove um arquivo ou diretório.
 ---
 
 # rm
 
-Removes a file or directory. For directories, use `{ recursive: true }` to remove all contents.
+Remove um arquivo ou diretório. Para diretórios, use `{ recursive: true }` para remover todo o conteúdo.
 
 <SignatureBlock label="Assinatura">rm(path: string, options?: RmOptions): Result&lt;void, FsError&gt;</SignatureBlock>
 
 A operação retorna `Err(FsError)` quando falha; inspecione com `match` ou propague com `?`.
 
-## Options
+## Opções
 
-`RmOptions` is an interface with two optional fields:
+`RmOptions` é uma interface com dois campos opcionais:
 
-- `recursive?: boolean`, when `true`, removes directories and all their contents recursively. Defaults to `false`.
-- `force?: boolean`, when `true`, silently ignores non-existent paths. Defaults to `false`.
+- `recursive?: boolean`: quando `true`, remove diretórios e todo o conteúdo recursivamente. O padrão é `false`.
+- `force?: boolean`: quando `true`, ignora caminhos inexistentes sem emitir erro. O padrão é `false`.
 
-## Example
+## Exemplo
 
 <!-- @include: ../../../.fragments/modules/fs/rm/basic-usage.md -->

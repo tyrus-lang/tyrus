@@ -1,16 +1,16 @@
 ---
 title: mv
-description: Moves (renames) a file or directory.
+description: Mueve (renombra) un archivo o directorio.
 ---
 
 # mv
 
-Moves (renames) a file or directory from `src` to `dest`. This is a rename operation on the same filesystem; for cross-device moves, the file is copied and then deleted.
+Mueve (renombra) un archivo o directorio de `src` a `dest`. La operación lo renombra dentro del mismo sistema de archivos; entre dispositivos, el archivo se copia y luego se elimina.
 
 <SignatureBlock label="Firma">mv(src: string, dest: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
 La operación devuelve `Err(FsError)` si falla; inspecciónela con `match` o propáguela con `?`.
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/mv/basic-usage.md -->

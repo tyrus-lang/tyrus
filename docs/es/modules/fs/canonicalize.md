@@ -1,14 +1,14 @@
 ---
 title: canonicalize
-description: Resolves a path to an absolute path.
+description: Resuelve una ruta a una ruta absoluta.
 ---
 
 # canonicalize
 
-Resolves a path to an absolute, normalized path with all symlinks resolved. Throws `FsError` if the path does not exist.
+Resuelve una ruta a una ruta absoluta y normalizada, resolviendo todos los enlaces simbólicos. Devuelve `FsError` si la ruta no existe.
 
 <SignatureBlock label="Firma">canonicalize(path: string): Result&lt;string, FsError&gt;</SignatureBlock>
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/canonicalize/example.md -->

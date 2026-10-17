@@ -1,23 +1,23 @@
 ---
 title: diff
-description: Compares two files or directories.
+description: Compara dos archivos o directorios.
 ---
 
 # diff
 
-Compares two files or directories and returns a `DiffResult` describing the differences.
+Compara dos archivos o directorios y devuelve un `DiffResult` que describe las diferencias.
 
 <SignatureBlock label="Firma">diff(path1: string, path2: string): Result&lt;DiffResult, FsError&gt;</SignatureBlock>
 
-## DiffResult fields
+## Campos de DiffResult
 
-| Field | Type | Description |
+| Campo | Tipo | Descripción |
 |-------|------|-------------|
-| `added` | `string[]` | Files present in path1 but not path2. |
-| `removed` | `string[]` | Files present in path2 but not path1. |
-| `modified` | `string[]` | Files present in both but with different contents. |
-| `unchanged` | `string[]` | Files present in both with identical contents. |
+| `added` | `string[]` | Archivos presentes en path1, pero no en path2. |
+| `removed` | `string[]` | Archivos presentes en path2, pero no en path1. |
+| `modified` | `string[]` | Archivos presentes en ambos, pero con contenido diferente. |
+| `unchanged` | `string[]` | Archivos presentes en ambos con contenido idéntico. |
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/diff/example.md -->

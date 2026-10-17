@@ -1,29 +1,29 @@
 ---
 title: readdir
-description: Reads the contents of a directory.
+description: Lee el contenido de un directorio.
 ---
 
 # readdir
 
-Reads the contents of a directory and returns an array of `DirEntry` objects.
+Lee el contenido de un directorio y devuelve un array de objetos `DirEntry`.
 
 <SignatureBlock label="Firma">readdir(path: string, options?: ReaddirOptions): Result&lt;DirEntry[], FsError&gt;</SignatureBlock>
 
-## Read options
+## Opciones de lectura
 
-`ReaddirOptions` is an interface with one optional field:
+`ReaddirOptions` es una interfaz con un campo opcional:
 
-- `recursive?: boolean`, when `true`, recursively traverses subdirectories and includes their entries in the result. Defaults to `false`.
+- `recursive?: boolean`: cuando es `true`, recorre los subdirectorios de forma recursiva e incluye sus entradas en el resultado. El valor predeterminado es `false`.
 
 ## Entradas de directorio
 
 Cada `DirEntry` tiene los campos de solo lectura `name: string` y `type: DirEntryType`. `DirEntryType` es un enum con los miembros `File`, `Directory`, `Symlink` y `Other`, que permite identificar el tipo de entrada sin inspeccionar su nombre.
 
-## Example
+## Ejemplo
 
 <!-- @include: ../../../.fragments/modules/fs/readdir/basic-usage.md -->
 
-## Error handling
+## Tratamiento de errores
 
 ::: danger error
 <!-- @include: ../../../.fragments/modules/fs/readdir/error-handling.md -->

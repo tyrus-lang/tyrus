@@ -1,14 +1,14 @@
 ---
 title: symlink
-description: Creates a symbolic link.
+description: Cria um link simbólico.
 ---
 
 # symlink
 
-Creates a symbolic link at `link` pointing to `original`. On Unix, `original` can be a file or directory. On Windows, directories require `symlink_dir`.
+Cria um link simbólico em `link` que aponta para `original`. No Unix, `original` pode ser um arquivo ou diretório. No Windows, diretórios exigem `symlink_dir`.
 
 <SignatureBlock label="Assinatura">symlink(original: string, link: string): Result&lt;void, FsError&gt;</SignatureBlock>
 
-## Example
+## Exemplo
 
 <!-- @include: ../../../.fragments/modules/fs/symlink/example.md -->
