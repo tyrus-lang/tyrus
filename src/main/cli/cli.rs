@@ -9,6 +9,8 @@ Usage:
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus info                Show project metadata
+  tyrus clean [--cache] [--dry-run] [--force]
+                            Remove project build output and optionally the global cache
   tyrus db introspect       Create or refresh the SQLite schema snapshot
   tyrus db check            Compare the SQLite schema with its snapshot
   tyrus db diff             Show Model, snapshot, and database differences
@@ -134,6 +136,7 @@ pub(super) fn run() {
             let dir = env::current_dir().unwrap();
             cmd_info(&dir);
         }
+        Some("clean") => super::clean::run(&args[2..]),
         Some("--init") => {
             let dir = env::current_dir().unwrap();
             cmd_init(&dir);

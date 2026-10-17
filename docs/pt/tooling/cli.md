@@ -34,6 +34,7 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus new [name] [--target script\|cli\|api] [--database none\|sqlite\|postgresql\|mysql\|mongodb]` | Cria um novo projeto, de forma interativa quando faltam informações. |
 | `tyrus --init` | Adiciona chaves default ausentes em `tyrus.json` preservando valores existentes. |
 | `tyrus info` | Imprime metadados do projeto. |
+| `tyrus clean [--cache] [--dry-run] [--force]` | Remove o diretório `target/` do projeto e, opcionalmente, o cache global do Tyrus. |
 | `tyrus check` | Faz parse, type-check e borrow-check sem gerar binário nativo. |
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila o projeto. |
 | `tyrus pgo-merge` | Funde os perfis que uma execução instrumentada escreveu num arquivo só. |
@@ -51,6 +52,8 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus db migrate apply` | Aplica migrations pendentes em transação SQLite/PostgreSQL ou com marcador de recuperação no MySQL, e registra checksums. |
 | `tyrus db seed status [name]` | Lista programas de seed Tyrus aplicados e pendentes sem alterar o banco. |
 | `tyrus db apply <name.tyr>` | Executa um programa de seed de `db/seeds/` e registra seu checksum. |
+
+`tyrus clean` remove somente o diretório `target/` do projeto. O comando pede confirmação em um terminal interativo; use `--force` para ignorar a pergunta, e execuções sem terminal exigem essa opção antes de apagar qualquer coisa. Adicione `--dry-run` para estimar o espaço que seria liberado sem alterar arquivos. Adicione `--cache` para incluir `~/.tyrus/cache/`; o Tyrus avisa que esse cache é compartilhado entre projetos e pede confirmação separadamente.
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 

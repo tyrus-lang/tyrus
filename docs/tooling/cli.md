@@ -34,6 +34,7 @@ Use `--target` when you already know the project shape.
 | `tyrus new [name] [--target script\|cli\|api] [--database none\|sqlite\|postgresql\|mysql\|mongodb]` | Creates a new project, interactively when required information is missing. |
 | `tyrus --init` | Adds missing default keys to `tyrus.json` while keeping existing values. |
 | `tyrus info` | Prints project metadata. |
+| `tyrus clean [--cache] [--dry-run] [--force]` | Removes the project `target/` directory and optionally the global Tyrus cache. |
 | `tyrus check` | Parses, type-checks, and borrow-checks without generating a native binary. |
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compiles the project. |
 | `tyrus pgo-merge` | Fuses the profiles an instrumented run wrote into one file. |
@@ -51,6 +52,8 @@ Use `--target` when you already know the project shape.
 | `tyrus db migrate apply` | Applies pending migrations with a SQLite/PostgreSQL transaction or a MySQL recovery marker, and records checksums. |
 | `tyrus db seed status [name]` | Lists applied and pending Tyrus seed programs without changing the database. |
 | `tyrus db apply <name.tyr>` | Runs one seed program from `db/seeds/` and records its checksum. |
+
+`tyrus clean` removes only the project `target/` directory. It asks for confirmation in an interactive terminal; use `--force` to skip the prompt, and non-interactive runs require that flag before deleting anything. Add `--dry-run` to estimate the space that would be freed without changing files. Add `--cache` to include `~/.tyrus/cache/`; Tyrus warns that this cache is shared across projects and asks for confirmation separately.
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 

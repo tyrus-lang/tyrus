@@ -34,6 +34,7 @@ Usa `--target` cuando ya sabes la forma del proyecto.
 | `tyrus new [name] [--target script\|cli\|api] [--database none\|sqlite\|postgresql\|mysql\|mongodb]` | Crea un nuevo proyecto, de forma interactiva cuando falta información. |
 | `tyrus --init` | Agrega claves default ausentes en `tyrus.json` preservando valores existentes. |
 | `tyrus info` | Imprime metadatos del proyecto. |
+| `tyrus clean [--cache] [--dry-run] [--force]` | Elimina el directorio `target/` del proyecto y, de forma opcional, la caché global de Tyrus. |
 | `tyrus check` | Hace parse, type-check y borrow-check sin generar binario nativo. |
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila el proyecto. |
 | `tyrus pgo-merge` | Fusiona los perfiles que una ejecución instrumentada escribió en un archivo. |
@@ -51,6 +52,8 @@ Usa `--target` cuando ya sabes la forma del proyecto.
 | `tyrus db migrate apply` | Aplica migrations pendientes en una transacción SQLite/PostgreSQL o con un marcador de recuperación en MySQL, y registra sus checksums. |
 | `tyrus db seed status [name]` | Enumera los programas de seed Tyrus aplicados y pendientes sin modificar la base. |
 | `tyrus db apply <name.tyr>` | Ejecuta un programa de seed de `db/seeds/` y registra su checksum. |
+
+`tyrus clean` elimina únicamente el directorio `target/` del proyecto. El comando pide confirmación en una terminal interactiva; usa `--force` para omitir la pregunta, y las ejecuciones sin terminal requieren esa opción antes de borrar archivos. Añade `--dry-run` para estimar el espacio que se liberaría sin cambiar archivos. Añade `--cache` para incluir `~/.tyrus/cache/`; Tyrus avisa que esta caché se comparte entre proyectos y pide confirmación por separado.
 
 Pasa una ruta de fuente a `tyrus run` para ejecutar un archivo separado sin cambiar `src/main.tyr`. Esto es útil para experimentos rápidos y ejemplos que contienen statements de nivel superior:
 

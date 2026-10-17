@@ -613,6 +613,8 @@ So switching `security.envFile` to another name (e.g. `.env.test`) needs no `.gi
 tyrus new <name> [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]
                    # scaffold a project; API projects prompt for a database in interactive mode
 tyrus info          # show name, version, description, and authors
+tyrus clean [--cache] [--dry-run] [--force]
+                   # remove project build output; --cache also removes the shared cache
 tyrus db introspect # write a versioned snapshot of the configured SQL database schema
 tyrus db check      # compare the live SQL schema with the snapshot, read-only
 tyrus db diff       # compare the live database with its snapshot without writing

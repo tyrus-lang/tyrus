@@ -42,6 +42,8 @@ fn cmd_explain(argument: Option<&str>) {
 
 #[path = "main/build/build.rs"]
 mod build_commands;
+#[path = "main/clean/clean.rs"]
+mod clean;
 #[path = "main/cli/cli.rs"]
 mod cli;
 #[path = "main/format/format.rs"]
