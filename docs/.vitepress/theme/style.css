@@ -586,6 +586,15 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   width: 100%;
 }
 
+.vp-doc h2#backend-capability-matrix ~ table {
+  table-layout: fixed;
+}
+
+.vp-doc h2#backend-capability-matrix ~ table th,
+.vp-doc h2#backend-capability-matrix ~ table td {
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 639px) {
   .vp-doc table {
     display: block;
