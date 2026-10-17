@@ -766,11 +766,22 @@ pub enum Token {
     #[regex(r"//[^\n]*", logos::skip, allow_greedy = true)]
     LineComment,
 
-    #[regex(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/", logos::skip)]
+    #[token("/*", skip_block_comment)]
     BlockComment,
 
     #[regex(r"[ \t\n\r]+", logos::skip)]
     Whitespace,
+}
+
+fn skip_block_comment(lexer: &mut logos::Lexer<'_, Token>) -> Result<logos::Skip, ()> {
+    let remainder = lexer.remainder();
+    if let Some(end) = remainder.find("*/") {
+        lexer.bump(end + 2);
+        Ok(logos::Skip)
+    } else {
+        lexer.bump(remainder.len());
+        Err(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -926,6 +937,12 @@ fn lex_spanned_controlled(
                 tokens.push((token, range));
             }
             Err(()) => {
+                if source
+                    .get(range.clone())
+                    .is_some_and(|text| text.starts_with("/*"))
+                {
+                    return Err(LexError { range }.into());
+                }
                 if source
                     .get(range.clone())
                     .is_some_and(is_float_literal_shape)

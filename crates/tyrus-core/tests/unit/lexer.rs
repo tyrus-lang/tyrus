@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn skips_long_unicode_block_comments_without_exhausting_the_stack() {
+    let rule = char::from_u32(0x2500).expect("box drawing character");
+    let source = format!(
+        "/* {} */ const answer = 42;",
+        rule.to_string().repeat(1_521)
+    );
+    let tokens = crate::lexer::lex(&source).expect("lex source after block comment");
+    assert_eq!(tokens.first(), Some(&Token::Const));
+}
+
+#[test]
+fn reports_an_unterminated_block_comment_at_its_source_range() {
+    let source = "const answer = 42; /* unfinished";
+    let error = crate::lexer::lex(source).expect_err("unterminated block comment");
+    assert_eq!(error.range, 19..source.len());
+}
+
+#[test]
 fn accepts_single_and_double_quoted_strings() {
     let source = r#""It's tyrus" 'She said "hello"'"#;
     let tokens = Token::lexer(source).collect::<Result<Vec<_>, _>>().unwrap();

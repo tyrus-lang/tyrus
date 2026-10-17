@@ -624,7 +624,7 @@ fn workspace_completion_reports_progress_for_large_indexes() {
         .expect("write workspace module");
     }
 
-    let mut lsp = LspProcess::start(workspace.path());
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
     lsp.open(&source_path, 1, source);
     let _ = lsp.request(
         "textDocument/completion",
@@ -1155,40 +1155,102 @@ fn lsp_stays_alive_while_reanalyzing_documents_with_type_errors() {
 }
 
 #[test]
-fn completion_after_console_prefix_handles_a_document_with_type_errors() {
+fn lsp_stays_alive_while_reanalyzing_incomplete_console_identifier() {
     let workspace = temp_workspace();
     let source_path = workspace.path().join("src/main.tyr");
-    fs::create_dir_all(workspace.path().join("src/algorithm"))
-        .expect("create sibling source directory");
-    fs::write(
-        workspace.path().join("src/algorithm/examples.tyr"),
-        format!(
-            "/* {} */\nconsole.log(\"algorithm commented\");",
-            "comment\n".repeat(20_000)
-        ),
-    )
-    .expect("write large commented sibling source");
-    let source =
-        "const main = (): void => {\n    const broken: i32 = \"wrong\";\n    console\n};\n";
-    fs::write(&source_path, source).expect("write source");
     let mut lsp = LspProcess::start(workspace.path());
     let uri = file_uri(&source_path);
-    lsp.open(&source_path, 1, source);
-    let response = lsp.request(
-        "textDocument/completion",
-        json!({
-            "textDocument": {"uri": uri},
-            "position": {"line": 2, "character": 11},
-            "context": {"triggerKind": 1},
-        }),
-    );
-    assert!(response.is_array(), "completion response: {response}");
+    let source = "const main = (): void => {\n    con\n};\n";
+
+    for version in 1..=5 {
+        if version == 1 {
+            lsp.open(&source_path, version, source);
+        } else {
+            lsp.notify(
+                "textDocument/didChange",
+                json!({
+                    "textDocument": {"uri": uri, "version": version},
+                    "contentChanges": [{"text": source}],
+                }),
+            );
+        }
+        loop {
+            let message = lsp.receive();
+            if message["method"] == "textDocument/publishDiagnostics"
+                && message["params"]["uri"] == uri
+                && message["params"]["version"] == version
+            {
+                break;
+            }
+        }
+    }
+
+    std::thread::sleep(Duration::from_secs(5));
     assert!(
         lsp.child
             .try_wait()
             .expect("check LSP process status")
             .is_none(),
-        "LSP should survive completion after `console`"
+        "LSP crashed while `con` remained incomplete"
+    );
+}
+
+#[test]
+fn completion_survives_long_unicode_block_comment_in_workspace() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    fs::create_dir_all(workspace.path().join("src/algorithm"))
+        .expect("create sibling source directory");
+    let rule = char::from_u32(0x2500).expect("box drawing character");
+    fs::write(
+        workspace.path().join("src/algorithm/examples.tyr"),
+        format!(
+            "/* {} */\nexport const answer = 42;\n",
+            rule.to_string().repeat(1_521)
+        ),
+    )
+    .expect("write commented sibling source");
+    let source = "const main = (): void => {\n    const broken: i32 = \"wrong\";\n    con\n};\n";
+    fs::write(&source_path, source).expect("write source");
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    let uri = file_uri(&source_path);
+    lsp.open(&source_path, 1, source);
+    let diagnostics = lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "E0425");
+    let diagnostic = diagnostics
+        .as_array()
+        .expect("diagnostics array")
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "E0425")
+        .expect("unresolved identifier diagnostic");
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    assert!(actions.is_array(), "code action response: {actions}");
+    let response = lsp.request(
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 7},
+            "context": {"triggerKind": 1},
+        }),
+    );
+    assert!(response.is_array(), "completion response: {response}");
+    let trace = lsp.drain_trace().join("\n");
+    assert!(
+        trace.contains("workspace_modules_indexed"),
+        "workspace analysis should finish: {trace}"
+    );
+    assert!(
+        lsp.child
+            .try_wait()
+            .expect("check LSP process status")
+            .is_none(),
+        "LSP should survive completion after `con`: {trace}"
     );
 }
 
