@@ -331,6 +331,66 @@ const main = (): void => {
 }
 
 #[test]
+fn sorting_study_results_return_snapshots_and_metrics() {
+    let project = AlgorithmProject::new(
+        r#"import { SortInfo, mergeSortInfo, quickSortInfo, heapSortInfo, countingSortInfo, radixSortInfo, bucketSortInfo, timSortInfo, insertionSortInfo, shellSortInfo, selectionSortInfo, shakerSortInfo } from "tyrus:algorithm";
+
+function check(info: SortInfo): void {
+    console.log(info.originalValues[0], info.originalValues[1], info.originalValues[2], info.originalValues[3]);
+    console.log(info.sortedValues[0], info.sortedValues[1], info.sortedValues[2], info.sortedValues[3]);
+}
+
+const main = (): void => {
+    const values: i32[] = [4, 1, 3, 2];
+    check(mergeSortInfo(values));
+    check(quickSortInfo(values));
+    check(heapSortInfo(values));
+    check(countingSortInfo([4, 1, 3, 2], 4));
+    check(radixSortInfo(values));
+    check(bucketSortInfo(values));
+    check(timSortInfo(values));
+    check(insertionSortInfo(values));
+    check(shellSortInfo(values));
+    check(selectionSortInfo(values));
+    check(shakerSortInfo(values));
+    const merge: SortInfo = mergeSortInfo(values);
+    console.log(merge.comparisonCount, merge.swapCount);
+    const insertion: SortInfo = insertionSortInfo(values);
+    console.log(insertion.comparisonCount, insertion.swapCount);
+    const selection: SortInfo = selectionSortInfo(values);
+    console.log(selection.comparisonCount, selection.swapCount);
+    const counting: SortInfo = countingSortInfo([4, 1, 3, 2], 4);
+    console.log(counting.comparisonCount, counting.swapCount);
+    const radix: SortInfo = radixSortInfo(values);
+    console.log(radix.comparisonCount, radix.swapCount);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.matches("4 1 3 2").count(), 11);
+    assert_eq!(stdout.matches("1 2 3 4").count(), 11);
+    assert!(stdout.contains("5 0\n"), "unexpected output: {stdout}");
+    assert!(stdout.contains("6 4\n"));
+    assert!(stdout.contains("6 2\n"));
+    assert_eq!(stdout.matches("0 0\n").count(), 2);
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn search_and_selection_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { quickselect, binarySearch, interpolationSearch, exponentialSearch } from "tyrus:algorithm";

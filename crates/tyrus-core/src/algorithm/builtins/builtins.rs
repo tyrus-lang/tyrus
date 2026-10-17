@@ -1017,6 +1017,37 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             path_algorithm_export(target, vec![i32_array()], i32_array(), false),
         );
     }
+    for (name, target) in [
+        ("mergeSortInfo", MERGE_SORT_INFO_TARGET),
+        ("quickSortInfo", QUICK_SORT_INFO_TARGET),
+        ("heapSortInfo", HEAP_SORT_INFO_TARGET),
+        ("radixSortInfo", RADIX_SORT_INFO_TARGET),
+        ("bucketSortInfo", BUCKET_SORT_INFO_TARGET),
+        ("timSortInfo", TIM_SORT_INFO_TARGET),
+        ("insertionSortInfo", INSERTION_SORT_INFO_TARGET),
+        ("shellSortInfo", SHELL_SORT_INFO_TARGET),
+        ("selectionSortInfo", SELECTION_SORT_INFO_TARGET),
+        ("shakerSortInfo", SHAKER_SORT_INFO_TARGET),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(
+                target,
+                vec![i32_array()],
+                Type::Named("SortInfo".to_string()),
+                false,
+            ),
+        );
+    }
+    builtins.insert(
+        "countingSortInfo".to_string(),
+        path_algorithm_export(
+            COUNTING_SORT_INFO_TARGET,
+            vec![i32_array(), Type::I32],
+            Type::Named("SortInfo".to_string()),
+            false,
+        ),
+    );
     builtins.insert(
         "kmpSearchInfo".to_string(),
         path_algorithm_export(

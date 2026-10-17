@@ -50,18 +50,18 @@ Import algorithm data structures, direct functions, and study results from `tyru
 | `biconnectedComponents` | Biconnected component decomposition | [biconnectedComponents](./biconnected-components) |
 | `edmondsBlossom` | Maximum general-graph matching | [edmondsBlossom](./edmonds-blossom) |
 | `hungarian` | Minimum-cost assignment | [hungarian](./hungarian) |
-| `mergeSort` | Stable merge sort | [mergeSort](./merge-sort) |
-| `quickSort` | Average-case quick sort | [quickSort](./quick-sort) |
-| `heapSort` | In-place heap sort | [heapSort](./heap-sort) |
-| `countingSort` | Counting sort for bounded non-negative integers | [countingSort](./counting-sort) |
-| `radixSort` | LSD radix sort for signed integers | [radixSort](./radix-sort) |
-| `bucketSort` | Bucket sort for integer distributions | [bucketSort](./bucket-sort) |
-| `timSort` | Hybrid comparison sort | [timSort](./tim-sort) |
-| `insertionSort` | Insertion sort for small arrays | [insertionSort](./insertion-sort) |
-| `shellSort` | Gap-based insertion sort | [shellSort](./shell-sort) |
-| `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
+| `mergeSort` / `mergeSortInfo` | Stable merge sort and its study result | [mergeSort](./merge-sort) |
+| `quickSort` / `quickSortInfo` | Average-case quick sort or its study result | [quickSort](./quick-sort) |
+| `heapSort` / `heapSortInfo` | Heap sort or its study result | [heapSort](./heap-sort) |
+| `countingSort` / `countingSortInfo` | Counting sort or its study result | [countingSort](./counting-sort) |
+| `radixSort` / `radixSortInfo` | Radix sort or its study result | [radixSort](./radix-sort) |
+| `bucketSort` / `bucketSortInfo` | Bucket sort or its study result | [bucketSort](./bucket-sort) |
+| `timSort` / `timSortInfo` | Hybrid comparison sort or its study result | [timSort](./tim-sort) |
+| `insertionSort` / `insertionSortInfo` | Insertion sort or its study result | [insertionSort](./insertion-sort) |
+| `shellSort` / `shellSortInfo` | Shell sort or its study result | [shellSort](./shell-sort) |
+| `selectionSort` / `selectionSortInfo` | Selection sort or its study result | [selectionSort](./selection-sort) |
 | `bubbleSort` / `bubbleSortInfo` | Immediate bubble sort or study result with semantic metrics | [Bubble sort](./bubble-sort) |
-| `shakerSort` | Bidirectional bubble sort | [shakerSort](./shaker-sort) |
+| `shakerSort` / `shakerSortInfo` | Bidirectional bubble sort or its study result | [shakerSort](./shaker-sort) |
 | `quickselect` | Select the k-th smallest value without fully sorting the array | [quickselect](./quickselect) |
 | `binarySearch` | Binary search over an ascending integer array | [binarySearch](./binary-search) |
 | `interpolationSearch` | Distribution-aware search over a uniformly distributed integer array | [interpolationSearch](./interpolation-search) |

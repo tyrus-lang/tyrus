@@ -50,18 +50,18 @@ Importe estructuras de datos, funciones directas y resultados de estudio de `tyr
 | `biconnectedComponents` | Descomposición en componentes biconexos | [biconnectedComponents](./biconnected-components) |
 | `edmondsBlossom` | Emparejamiento máximo en grafo general | [edmondsBlossom](./edmonds-blossom) |
 | `hungarian` | Asignación de coste mínimo | [hungarian](./hungarian) |
-| `mergeSort` | Merge sort estable | [mergeSort](./merge-sort) |
-| `quickSort` | Quick sort de caso medio | [quickSort](./quick-sort) |
-| `heapSort` | Heap sort in-place | [heapSort](./heap-sort) |
-| `countingSort` | Counting sort para enteros no negativos acotados | [countingSort](./counting-sort) |
-| `radixSort` | Radix sort LSD para enteros con signo | [radixSort](./radix-sort) |
-| `bucketSort` | Bucket sort para distribuciones enteras | [bucketSort](./bucket-sort) |
-| `timSort` | Ordenación híbrida por comparación | [timSort](./tim-sort) |
-| `insertionSort` | Insertion sort para arrays pequeños | [insertionSort](./insertion-sort) |
-| `shellSort` | Insertion sort basado en gaps | [shellSort](./shell-sort) |
-| `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
+| `mergeSort` / `mergeSortInfo` | Ordenación merge sort estable y su resultado de estudio | [mergeSort](./merge-sort) |
+| `quickSort` / `quickSortInfo` | Quick sort promedio o su resultado de estudio | [quickSort](./quick-sort) |
+| `heapSort` / `heapSortInfo` | Heap sort o su resultado de estudio | [heapSort](./heap-sort) |
+| `countingSort` / `countingSortInfo` | Counting sort o su resultado de estudio | [countingSort](./counting-sort) |
+| `radixSort` / `radixSortInfo` | Radix sort o su resultado de estudio | [radixSort](./radix-sort) |
+| `bucketSort` / `bucketSortInfo` | Bucket sort o su resultado de estudio | [bucketSort](./bucket-sort) |
+| `timSort` / `timSortInfo` | Ordenación híbrida o su resultado de estudio | [timSort](./tim-sort) |
+| `insertionSort` / `insertionSortInfo` | Insertion sort o su resultado de estudio | [insertionSort](./insertion-sort) |
+| `shellSort` / `shellSortInfo` | Shell sort o su resultado de estudio | [shellSort](./shell-sort) |
+| `selectionSort` / `selectionSortInfo` | Selection sort o su resultado de estudio | [selectionSort](./selection-sort) |
 | `bubbleSort` / `bubbleSortInfo` | Bubble sort inmediato o resultado de estudio con métricas semánticas | [Bubble sort](./bubble-sort) |
-| `shakerSort` | Bubble sort bidireccional | [shakerSort](./shaker-sort) |
+| `shakerSort` / `shakerSortInfo` | Bubble sort bidireccional o su resultado de estudio | [shakerSort](./shaker-sort) |
 | `quickselect` | Selecciona el k-ésimo menor valor sin ordenar todo el array | [quickselect](./quickselect) |
 | `binarySearch` | Búsqueda binaria en un array ascendente de enteros | [binarySearch](./binary-search) |
 | `interpolationSearch` | Búsqueda sensible a la distribución en un array de enteros uniformemente distribuido | [interpolationSearch](./interpolation-search) |

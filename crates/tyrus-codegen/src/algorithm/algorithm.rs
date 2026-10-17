@@ -763,6 +763,92 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
+        let sort_info_runtime = match target {
+            tyrus_core::algorithm::MERGE_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_merge_sort_info")
+            }
+            tyrus_core::algorithm::QUICK_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_quick_sort_info")
+            }
+            tyrus_core::algorithm::HEAP_SORT_INFO_TARGET => Some("tyrus_algorithm_heap_sort_info"),
+            tyrus_core::algorithm::COUNTING_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_counting_sort_info")
+            }
+            tyrus_core::algorithm::RADIX_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_radix_sort_info")
+            }
+            tyrus_core::algorithm::BUCKET_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_bucket_sort_info")
+            }
+            tyrus_core::algorithm::TIM_SORT_INFO_TARGET => Some("tyrus_algorithm_tim_sort_info"),
+            tyrus_core::algorithm::INSERTION_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_insertion_sort_info")
+            }
+            tyrus_core::algorithm::SHELL_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_shell_sort_info")
+            }
+            tyrus_core::algorithm::SELECTION_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_selection_sort_info")
+            }
+            tyrus_core::algorithm::SHAKER_SORT_INFO_TARGET => {
+                Some("tyrus_algorithm_shaker_sort_info")
+            }
+            _ => None,
+        };
+        if let Some(runtime_name) = sort_info_runtime {
+            let counting = target == tyrus_core::algorithm::COUNTING_SORT_INFO_TARGET;
+            if args.len() != if counting { 2 } else { 1 } {
+                return Err(
+                    "error: sorting study function received an invalid argument count".into(),
+                );
+            }
+            let array_ty = Type::Array(Box::new(Type::I32));
+            let input = self.emit_expr_as(&args[0], &array_ty)?;
+            let input_ptr = self
+                .builder
+                .build_alloca(self.llvm_type(&array_ty), "sort_info.input")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(input_ptr, input)
+                .map_err(|error| error.to_string())?;
+            let result_ty = Type::Named("SortInfo".to_string());
+            let llvm_result_ty = self.llvm_type(&result_ty);
+            let output = self
+                .builder
+                .build_alloca(llvm_result_ty, "sort_info.output")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(output, llvm_result_ty.const_zero())
+                .map_err(|error| error.to_string())?;
+            let max_value = if counting {
+                self.emit_expr_as(&args[1], &Type::I32)?
+            } else {
+                self.context.i32_type().const_zero().into()
+            };
+            let function = self.declare_libc_fn(
+                runtime_name,
+                &[
+                    pointer.into(),
+                    self.context.i32_type().into(),
+                    pointer.into(),
+                ],
+                Some(self.context.i32_type().into()),
+            );
+            self.builder
+                .build_call(
+                    function,
+                    &[input_ptr.into(), max_value.into(), output.into()],
+                    "sort_info.call",
+                )
+                .map_err(|error| error.to_string())?;
+            let result = self
+                .builder
+                .build_load(llvm_result_ty, output, "sort_info.result")
+                .map_err(|error| error.to_string())?;
+            self.record_owned_native_result(result, result_ty);
+            return Ok(result);
+        }
+
         if matches!(
             target,
             tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET
@@ -860,7 +946,32 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::SELECTION_SORT_TARGET
                 | tyrus_core::algorithm::BUBBLE_SORT_TARGET
                 | tyrus_core::algorithm::SHAKER_SORT_TARGET
+                | tyrus_core::algorithm::MERGE_SORT_INFO_TARGET
+                | tyrus_core::algorithm::QUICK_SORT_INFO_TARGET
+                | tyrus_core::algorithm::HEAP_SORT_INFO_TARGET
+                | tyrus_core::algorithm::COUNTING_SORT_INFO_TARGET
+                | tyrus_core::algorithm::RADIX_SORT_INFO_TARGET
+                | tyrus_core::algorithm::BUCKET_SORT_INFO_TARGET
+                | tyrus_core::algorithm::TIM_SORT_INFO_TARGET
+                | tyrus_core::algorithm::INSERTION_SORT_INFO_TARGET
+                | tyrus_core::algorithm::SHELL_SORT_INFO_TARGET
+                | tyrus_core::algorithm::SELECTION_SORT_INFO_TARGET
+                | tyrus_core::algorithm::SHAKER_SORT_INFO_TARGET
         ) {
+            if target == tyrus_core::algorithm::MERGE_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::QUICK_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::HEAP_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::COUNTING_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::RADIX_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::BUCKET_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::TIM_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::INSERTION_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::SHELL_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::SELECTION_SORT_INFO_TARGET
+                || target == tyrus_core::algorithm::SHAKER_SORT_INFO_TARGET
+            {
+                return self.emit_algorithm_runtime_call(target, args, None, None);
+            }
             return self.emit_sorting_algorithm_call(target, args);
         }
         if matches!(

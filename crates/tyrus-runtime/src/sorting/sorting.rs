@@ -19,6 +19,14 @@ pub struct TyrusBubbleSortInfo {
     pub passes: usize,
 }
 
+#[repr(C)]
+pub struct TyrusSortInfo {
+    pub original_values: TyrusArray,
+    pub sorted_values: TyrusArray,
+    pub comparisons: usize,
+    pub swaps: usize,
+}
+
 unsafe fn read_i32(source: *const TyrusArray) -> Option<Vec<i32>> {
     unsafe {
         let source = source.as_ref()?;
@@ -279,6 +287,318 @@ fn bubble_sort_info(values: &[i32]) -> (Vec<i32>, usize, usize, usize) {
     }
     (sorted, comparisons, swaps, passes)
 }
+
+fn sort_metrics(values: &[i32], kind: i32) -> (usize, usize) {
+    let mut values = values.to_vec();
+    let (mut comparisons, mut swaps) = (0, 0);
+    match kind {
+        0 => {
+            fn count(values: &[i32], comparisons: &mut usize) -> Vec<i32> {
+                if values.len() < 2 {
+                    return values.to_vec();
+                }
+                let middle = values.len() / 2;
+                let left_values = count(&values[..middle], comparisons);
+                let right_values = count(&values[middle..], comparisons);
+                let (mut left, mut right) = (0, 0);
+                let mut merged = Vec::with_capacity(values.len());
+                while left < left_values.len() && right < right_values.len() {
+                    *comparisons += 1;
+                    if left_values[left] <= right_values[right] {
+                        merged.push(left_values[left]);
+                        left += 1;
+                    } else {
+                        merged.push(right_values[right]);
+                        right += 1;
+                    }
+                }
+                merged.extend_from_slice(&left_values[left..]);
+                merged.extend_from_slice(&right_values[right..]);
+                merged
+            }
+            let _ = count(&values, &mut comparisons);
+        }
+        1 => {
+            let mut stack = vec![(0, values.len())];
+            while let Some((low, high)) = stack.pop() {
+                if high - low < 2 {
+                    continue;
+                }
+                let pivot = values[low + (high - low) / 2];
+                let (mut left, mut right) = (low, high - 1);
+                while left <= right {
+                    while left < high {
+                        comparisons += 1;
+                        if values[left] >= pivot {
+                            break;
+                        }
+                        left += 1;
+                    }
+                    while right >= low {
+                        comparisons += 1;
+                        if values[right] <= pivot {
+                            break;
+                        }
+                        if right == 0 {
+                            break;
+                        }
+                        right -= 1;
+                    }
+                    if left <= right {
+                        if left != right {
+                            swaps += 1;
+                        }
+                        values.swap(left, right);
+                        left += 1;
+                        if right == 0 {
+                            break;
+                        }
+                        right -= 1;
+                    }
+                }
+                if right > low {
+                    stack.push((low, right + 1));
+                }
+                if left < high {
+                    stack.push((left, high));
+                }
+            }
+        }
+        2 => {
+            fn sift(
+                values: &mut [i32],
+                mut root: usize,
+                end: usize,
+                comparisons: &mut usize,
+                swaps: &mut usize,
+            ) {
+                loop {
+                    let child = root * 2 + 1;
+                    if child >= end {
+                        return;
+                    }
+                    let mut candidate = child;
+                    if child + 1 < end {
+                        *comparisons += 1;
+                        if values[child] < values[child + 1] {
+                            candidate += 1;
+                        }
+                    }
+                    *comparisons += 1;
+                    if values[root] >= values[candidate] {
+                        return;
+                    }
+                    *swaps += 1;
+                    values.swap(root, candidate);
+                    root = candidate;
+                }
+            }
+            let len = values.len();
+            for start in (0..len / 2).rev() {
+                sift(&mut values, start, len, &mut comparisons, &mut swaps);
+            }
+            for end in (1..len).rev() {
+                swaps += 1;
+                values.swap(0, end);
+                sift(&mut values, 0, end, &mut comparisons, &mut swaps);
+            }
+        }
+        3 | 4 => {}
+        5 => {
+            if values.len() > 1 {
+                let min = *values.iter().min().unwrap();
+                let max = *values.iter().max().unwrap();
+                if min != max {
+                    let mut buckets = vec![Vec::new(); values.len()];
+                    let range = (max as i64 - min as i64) as usize;
+                    for value in values {
+                        let index =
+                            ((value as i64 - min as i64) as usize * (buckets.len() - 1)) / range;
+                        buckets[index].push(value);
+                    }
+                    for bucket in &mut buckets {
+                        bucket.sort_unstable_by(|left, right| {
+                            comparisons += 1;
+                            left.cmp(right)
+                        });
+                    }
+                }
+            }
+        }
+        6 => {
+            values.sort_by(|left, right| {
+                comparisons += 1;
+                left.cmp(right)
+            });
+        }
+        7 => {
+            for index in 1..values.len() {
+                let mut current = index;
+                while current > 0 {
+                    comparisons += 1;
+                    if values[current] >= values[current - 1] {
+                        break;
+                    }
+                    swaps += 1;
+                    values.swap(current, current - 1);
+                    current -= 1;
+                }
+            }
+        }
+        8 => {
+            let mut gap = values.len() / 2;
+            while gap > 0 {
+                for index in gap..values.len() {
+                    let value = values[index];
+                    let mut current = index;
+                    while current >= gap {
+                        comparisons += 1;
+                        if values[current - gap] <= value {
+                            break;
+                        }
+                        values[current] = values[current - gap];
+                        current -= gap;
+                    }
+                    values[current] = value;
+                }
+                gap /= 2;
+            }
+        }
+        9 => {
+            for index in 0..values.len() {
+                let mut min = index;
+                for candidate in index + 1..values.len() {
+                    comparisons += 1;
+                    if values[candidate] < values[min] {
+                        min = candidate;
+                    }
+                }
+                if min != index {
+                    swaps += 1;
+                    values.swap(index, min);
+                }
+            }
+        }
+        10 => {
+            if values.len() > 1 {
+                let (mut start, mut end) = (0, values.len() - 1);
+                while start < end {
+                    let mut changed = false;
+                    for index in start..end {
+                        comparisons += 1;
+                        if values[index] > values[index + 1] {
+                            swaps += 1;
+                            values.swap(index, index + 1);
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                    end -= 1;
+                    changed = false;
+                    for index in (start + 1..=end).rev() {
+                        comparisons += 1;
+                        if values[index - 1] > values[index] {
+                            swaps += 1;
+                            values.swap(index - 1, index);
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                    start += 1;
+                }
+            }
+        }
+        _ => {}
+    }
+    (comparisons, swaps)
+}
+
+unsafe fn write_sort_info(
+    source: *const TyrusArray,
+    kind: i32,
+    max_value: i32,
+    output: *mut TyrusSortInfo,
+) -> i32 {
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return -1;
+        };
+        let (comparisons, swaps) = sort_metrics(&values, kind);
+        let mut sorted = values.clone();
+        match kind {
+            0 => sorted = merge_sort(&values),
+            1 => quick_sort(&mut sorted),
+            2 => heap_sort(&mut sorted),
+            3 => sorted = counting_sort(&values, max_value),
+            4 => radix_sort(&mut sorted),
+            5 => sorted = bucket_sort(&values),
+            6 => sorted.sort(),
+            7 => insertion_sort(&mut sorted),
+            8 => shell_sort(&mut sorted),
+            9 => selection_sort(&mut sorted),
+            10 => shaker_sort(&mut sorted),
+            _ => return -1,
+        }
+        let mut original_values = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if write_i32(&mut original_values, values) != 0 {
+            return -1;
+        }
+        let mut sorted_values = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if write_i32(&mut sorted_values, sorted) != 0 {
+            free(original_values.data.cast());
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            free(original_values.data.cast());
+            free(sorted_values.data.cast());
+            return -1;
+        };
+        *output = TyrusSortInfo {
+            original_values,
+            sorted_values,
+            comparisons,
+            swaps,
+        };
+        0
+    }
+}
+
+macro_rules! sort_info_export {
+    ($name:ident, $kind:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            source: *const TyrusArray,
+            max_value: i32,
+            output: *mut TyrusSortInfo,
+        ) -> i32 {
+            unsafe { write_sort_info(source, $kind, max_value, output) }
+        }
+    };
+}
+
+sort_info_export!(tyrus_algorithm_merge_sort_info, 0);
+sort_info_export!(tyrus_algorithm_quick_sort_info, 1);
+sort_info_export!(tyrus_algorithm_heap_sort_info, 2);
+sort_info_export!(tyrus_algorithm_counting_sort_info, 3);
+sort_info_export!(tyrus_algorithm_radix_sort_info, 4);
+sort_info_export!(tyrus_algorithm_bucket_sort_info, 5);
+sort_info_export!(tyrus_algorithm_tim_sort_info, 6);
+sort_info_export!(tyrus_algorithm_insertion_sort_info, 7);
+sort_info_export!(tyrus_algorithm_shell_sort_info, 8);
+sort_info_export!(tyrus_algorithm_selection_sort_info, 9);
+sort_info_export!(tyrus_algorithm_shaker_sort_info, 10);
 
 fn shaker_sort(values: &mut [i32]) {
     if values.len() < 2 {

@@ -472,7 +472,18 @@ impl<'ctx> Codegen<'ctx> {
             | tyrus_core::algorithm::BINARY_SEARCH_INFO_TARGET
             | tyrus_core::algorithm::INTERPOLATION_SEARCH_INFO_TARGET
             | tyrus_core::algorithm::EXPONENTIAL_SEARCH_INFO_TARGET
-            | tyrus_core::algorithm::SHAKER_SORT_TARGET => {
+            | tyrus_core::algorithm::SHAKER_SORT_TARGET
+            | tyrus_core::algorithm::MERGE_SORT_INFO_TARGET
+            | tyrus_core::algorithm::QUICK_SORT_INFO_TARGET
+            | tyrus_core::algorithm::HEAP_SORT_INFO_TARGET
+            | tyrus_core::algorithm::COUNTING_SORT_INFO_TARGET
+            | tyrus_core::algorithm::RADIX_SORT_INFO_TARGET
+            | tyrus_core::algorithm::BUCKET_SORT_INFO_TARGET
+            | tyrus_core::algorithm::TIM_SORT_INFO_TARGET
+            | tyrus_core::algorithm::INSERTION_SORT_INFO_TARGET
+            | tyrus_core::algorithm::SHELL_SORT_INFO_TARGET
+            | tyrus_core::algorithm::SELECTION_SORT_INFO_TARGET
+            | tyrus_core::algorithm::SHAKER_SORT_INFO_TARGET => {
                 let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                 return Ok(Some(result));
             }
