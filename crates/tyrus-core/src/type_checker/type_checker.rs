@@ -52,7 +52,7 @@ use functional_arrays::is_functional_array_method;
 pub(super) use support::*;
 pub use support::{
     MAX_ARRAY_REPEAT_COUNT, TupleSequence, const_assertion_type, integer_constant_value,
-    is_array_mutating_method, tuple_sequence,
+    is_array_mutating_method, is_mutating_method, tuple_sequence,
 };
 pub(crate) use support::{
     is_mutex_guard_typed, is_rwlock_read_guard_typed, is_rwlock_write_guard_typed,

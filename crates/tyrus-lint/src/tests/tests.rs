@@ -1326,6 +1326,46 @@ const main = (): void => {
 }
 
 #[test]
+fn prefer_const_recognizes_array_rotation_as_mutation() {
+    let source = r#"
+const main = (): void => {
+    let rotated: i32[] = [1, 2, 3, 4, 5];
+    rotated.rotate(-2);
+    print(rotated);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "rotate mutates the array value: {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn prefer_const_recognizes_sort_by_as_mutation() {
+    let source = r#"
+interface Score {
+    name: string;
+    points: i32;
+}
+const main = (): void => {
+    let scores: Score[] = [
+        { name: "Ada", points: 30 },
+        { name: "Grace", points: 10 },
+        { name: "Linus", points: 20 },
+    ];
+    scores.sortBy("points");
+    print(scores);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "sortBy mutates the array value: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn destructured_object_bindings_count_as_used() {
     let source = r#"
 const main = (): void => {

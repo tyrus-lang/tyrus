@@ -81,6 +81,50 @@ pub(super) fn quick_fixes_for_diagnostics_dispatches_lint_fixes_and_skips_unknow
 }
 
 #[test]
+pub(super) fn rotated_array_binding_does_not_publish_prefer_const() {
+    let source = r#"
+const main = (): void => {
+    let rotated: i32[] = [1, 2, 3, 4, 5];
+    rotated.rotate(-2);
+    print(rotated);
+};
+"#;
+    let diagnostics = tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default());
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "prefer-const"),
+        "rotate mutates the array and must suppress prefer-const: {diagnostics:#?}"
+    );
+}
+
+#[test]
+pub(super) fn sort_by_array_binding_does_not_publish_prefer_const() {
+    let source = r#"
+interface Score {
+    name: string;
+    points: i32;
+}
+const main = (): void => {
+    let scores: Score[] = [
+        { name: "Ada", points: 30 },
+        { name: "Grace", points: 10 },
+        { name: "Linus", points: 20 },
+    ];
+    scores.sortBy("points");
+    print(scores);
+};
+"#;
+    let diagnostics = tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default());
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "prefer-const"),
+        "sortBy mutates the array and must suppress prefer-const: {diagnostics:#?}"
+    );
+}
+
+#[test]
 pub(super) fn defer_control_flow_diagnostics_publish_related_information_without_unsafe_quick_fixes()
  {
     let source = "const run = (): void => { defer { return; } };";

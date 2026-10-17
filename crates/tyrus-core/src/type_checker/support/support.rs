@@ -3635,6 +3635,7 @@ pub(super) const ARRAY_MUTATING_METHODS: &[&str] = &[
     "unshift",
     "splice",
     "sort",
+    "sortBy",
     "reverse",
     "rotate",
     "fill",
@@ -3643,6 +3644,10 @@ pub(super) const ARRAY_MUTATING_METHODS: &[&str] = &[
 
 pub fn is_array_mutating_method(method: &str) -> bool {
     ARRAY_MUTATING_METHODS.contains(&method)
+}
+
+pub fn is_mutating_method(method: &str) -> bool {
+    is_array_mutating_method(method) || matches!(method, "set" | "add" | "delete" | "clear")
 }
 
 pub(super) const LENGTH_PRESERVING_RESULT_METHODS: &[&str] =

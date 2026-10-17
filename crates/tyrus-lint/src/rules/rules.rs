@@ -5,6 +5,7 @@ use tyrus_core::analysis::SymbolKind;
 use tyrus_core::ast::{Expr, ExprKind, ImportKind, Item, Program, Stmt, StmtKind, Type};
 use tyrus_core::collections::HashSet;
 use tyrus_core::lexer::Token;
+use tyrus_core::type_checker::is_mutating_method;
 
 pub fn run_cancellable(
     rule: &str,
@@ -1669,22 +1670,6 @@ fn preceding_let_keyword(
     matches!(previous.token, Token::Let).then(|| previous.range.clone())
 }
 
-const MUTATING_METHODS: &[&str] = &[
-    "push",
-    "pop",
-    "shift",
-    "unshift",
-    "splice",
-    "sort",
-    "reverse",
-    "fill",
-    "copyWithin",
-    "set",
-    "add",
-    "delete",
-    "clear",
-];
-
 fn collect_mutated_names(program: &Program) -> HashSet<String> {
     let mut names = HashSet::default();
     for item in &program.items {
@@ -1875,7 +1860,7 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
             ..
         } => {
             if let ExprKind::Ident(name) = object.as_ref().kind() {
-                if MUTATING_METHODS.contains(&method.as_str()) {
+                if is_mutating_method(method) {
                     names.insert(name.clone());
                 }
             }
