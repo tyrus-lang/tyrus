@@ -76,7 +76,19 @@ impl super::Backend {
         DocumentAnalysis,
         HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
     ) {
-        let env_schema = self.env_schema().await;
+        let cached_env_schema = self.env_schema().await;
+        let env_schema = uri
+            .to_file_path()
+            .ok()
+            .and_then(|file| {
+                let project_root = tyrus_core::project::find_project_root(&file)?;
+                cached_env_schema
+                    .as_ref()
+                    .filter(|schema| schema.file_path.starts_with(&project_root))
+                    .cloned()
+                    .or_else(|| env_schema_for_document(&file))
+            })
+            .or(cached_env_schema);
         let entry_point = is_entry_point_uri(uri);
         let db_backend = self.db_backend_for_uri(uri).await.ok();
         let (db_schema, db_schema_error) = match self.db_schema_for_uri(uri).await {

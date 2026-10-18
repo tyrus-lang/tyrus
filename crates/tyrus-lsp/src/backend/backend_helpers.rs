@@ -442,6 +442,12 @@ pub(crate) fn env_file_missing_diagnostic(root: &Path, message: &str) -> Option<
     })
 }
 
+pub(crate) fn env_schema_for_document(file: &Path) -> Option<tyrus_core::env::EnvSchema> {
+    let root = tyrus_core::project::find_project_root(file)?;
+    let config = tyrus_core::project::load_project(&root).ok()?;
+    Some(tyrus_core::env::load_env_schema(&root, &config).ok()??.0)
+}
+
 pub(crate) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic) -> bool {
     diagnostic.code == tyrus_core::definite_assignment::USE_BEFORE_ASSIGN
         || (diagnostic.code == tyrus_core::definite_assignment::NEVER_ASSIGNED

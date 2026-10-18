@@ -6,14 +6,14 @@ use super::{
     MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT, MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES,
     MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT, MAX_CACHED_WORKSPACE_ROOTS, WorkspaceFilesCacheEntry,
     acquire_cancellable_permit, analysis_is_cancelled, analysis_retry_allowed,
-    automatic_data_call_signature, containing_workspace_root, estimated_document_analysis_weight,
-    estimated_occurrence_cache_entry_weight, estimated_occurrences_weight,
-    estimated_workspace_definition_weight, evict_project_root_cache_entries,
-    evict_workspace_definition_cache_entries, evict_workspace_occurrence_cache_entries,
-    evict_workspace_root_cache_entries, insert_cached_analysis, insert_cached_workspace_analysis,
-    register_implicit_db_error_fields, update_workspace_files_cache_for_root,
-    update_workspace_roots, workspace_content_fingerprint, workspace_export_is_visible,
-    workspace_occurrence_cache_depends_on_root,
+    automatic_data_call_signature, containing_workspace_root, env_schema_for_document,
+    estimated_document_analysis_weight, estimated_occurrence_cache_entry_weight,
+    estimated_occurrences_weight, estimated_workspace_definition_weight,
+    evict_project_root_cache_entries, evict_workspace_definition_cache_entries,
+    evict_workspace_occurrence_cache_entries, evict_workspace_root_cache_entries,
+    insert_cached_analysis, insert_cached_workspace_analysis, register_implicit_db_error_fields,
+    update_workspace_files_cache_for_root, update_workspace_roots, workspace_content_fingerprint,
+    workspace_export_is_visible, workspace_occurrence_cache_depends_on_root,
 };
 use crate::WorkspaceGeneration;
 use crate::{
@@ -27,6 +27,25 @@ use tyrus_core::analysis::DocumentAnalysis;
 use tyrus_core::analysis::SymbolKind;
 use tyrus_core::ast::{DbModelMetadata, Type};
 use tyrus_core::collections::HashMap;
+
+#[test]
+fn env_schema_loads_from_the_document_project_outside_the_workspace_root() {
+    let root = std::env::temp_dir().join(format!("tyrus-lsp-env-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("tyrus.json"),
+        r#"{"project":{"name":"env-project","version":"0.1.0"},"security":{"envFile":".env"}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "PORT=3000\n").unwrap();
+    let document = root.join("unknown.tyr");
+
+    let schema = env_schema_for_document(&document).expect("project env schema should load");
+
+    assert!(schema.vars.iter().any(|variable| variable.name == "PORT"));
+    let _ = std::fs::remove_dir_all(&root);
+}
 
 #[test]
 fn cancelled_analysis_sentinel_is_distinguishable_from_completed_analysis() {
