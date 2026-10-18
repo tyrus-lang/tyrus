@@ -1,9 +1,13 @@
 ```tyrus
-export function main(): void {
-    let number: i32;
-    print(number); // [!code error]
+let total: i32;
 
-    const timeout: i32; // [!code error]
-}
+print(total); // [!code error]
 ```
 
+```text
+error[E0381]: `total` is used before being assigned a value
+at /src/main.tyr:3:7
+print(total);
+      ^^^^^
+help: assign a value to `total` before reading it
+```

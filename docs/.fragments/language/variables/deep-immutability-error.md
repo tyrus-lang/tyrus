@@ -1,15 +1,13 @@
 ```tyrus
-interface ServerConfig {
-    host: string;
-    port: u16;
-}
+const numbers: i32[] = [1, 2, 3];
 
-export function main(): void {
-    const config: ServerConfig = { host: "127.0.0.1", port: 8080 };
-    config.port = 9000; // [!code error]
-
-    const numbers = [1, 2, 3];
-    numbers[0] = 99; // [!code error]
-}
+numbers[0] = 99; // [!code error]
 ```
 
+```text
+error[E0384]: cannot assign through immutable `numbers`
+at /src/main.tyr:3:1
+numbers[0] = 99;
+^^^^^^^
+help: declare `numbers` with `let` to allow assignment
+```

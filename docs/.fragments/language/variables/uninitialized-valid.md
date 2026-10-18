@@ -1,11 +1,8 @@
 ```tyrus
-export function main(): void {
-    let number: i32;
-    number = 42;
-    print(number); // 42
+let total: i32;
+total = 100;
+print(total); // 100
 
-    let status: string?;
-    print(status ?? "default"); // default
-}
+let status: string?;
+print(status ?? "ready"); // ready
 ```
-
