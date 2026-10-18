@@ -14,12 +14,6 @@
   "engines": {
     "vscode": "^1.91.0"
   },
-  "activationEvents": [
-    "onLanguage:tyrus",
-    "onLanguage:tyrus-env",
-    "onLanguage:dotenv",
-    "onCommand:tyrus.restartLanguageServer"
-  ],
   "categories": [
     "Programming Languages",
     "Formatters",

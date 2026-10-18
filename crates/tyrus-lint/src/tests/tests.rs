@@ -352,6 +352,22 @@ fn cancellable_lint_stops_without_publishing_partial_rule_results() {
 }
 
 #[test]
+fn parse_errors_do_not_cancel_lint_when_the_analysis_is_current() {
+    let source = "const isLiquid: boolean;\nisLiquid = true;\nprint(isLiquid);\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    assert!(analysis.program.is_none(), "the source has a parse error");
+    let cancellation = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let diagnostics = crate::lint_rules_source_with_analysis_cancellable(
+        source,
+        &analysis,
+        &LintConfig::default(),
+        cancellation,
+    )
+    .expect("a parse error is not a cancellation");
+    assert!(diagnostics.is_empty());
+}
+
+#[test]
 fn cancellable_lint_dispatch_stops_before_running_cancelled_rules() {
     let source = "import { value } from \"./value\";\nlet item = null;\nprint(value!);\n";
     let analysis = tyrus_core::analysis::analyze(source);

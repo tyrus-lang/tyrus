@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+pub(super) fn reports_assignment_to_const_without_initializer() {
+    let source = "const { PORT, TEST, SECRET } = process.env;\n\nprint(\"PORT:\", PORT);\nprint(TEST);\nprint(SECRET);\n\nconst isLiquid: boolean;\nisLiquid = true;\nprint(isLiquid);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0002")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let declaration_start = source
+        .find("const isLiquid")
+        .expect("declaration is present");
+    let declaration_end = declaration_start
+        + source[declaration_start..]
+            .find(';')
+            .expect("declaration terminator is present");
+    assert_eq!(diagnostic.range, declaration_end..declaration_end + 1);
+}
+
+#[test]
 pub(super) fn quick_fix_code_lenses_mirror_action_titles_and_diagnostic_ranges() {
     let fixed_range = Range {
         start: Position {

@@ -829,7 +829,10 @@ fn lint_rules_with_analysis_cancellable(
                     parsing_started.elapsed().as_secs_f64() * 1000.0
                 );
             }
-            return if cancellation.is_some() {
+            return if cancellation
+                .as_ref()
+                .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+            {
                 None
             } else {
                 Some(Vec::new())
