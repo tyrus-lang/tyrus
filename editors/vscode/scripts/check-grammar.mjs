@@ -81,6 +81,19 @@ const cases = [
     ],
   },
   {
+    line: "type TextFlag = IsText<string>; // comment after a generic type",
+    want: [
+      ["string", "storage.type"],
+      ["// comment after a generic type", "comment.line.double-slash"],
+    ],
+    all: [[">", "entity.name.type.generic.tyr"]],
+  },
+  {
+    line: "const result = parse<Result<string, DbError>>();",
+    want: [["parse", "entity.name.function.tyr"]],
+    all: [[">", "entity.name.type.generic.tyr"]],
+  },
+  {
     line: 'return db.query<UserResponse>("SELECT id, name FROM users WHERE name LIKE ? ORDER BY id", []);',
     want: [
       ["query", "entity.name.function.tyr"],
