@@ -309,15 +309,33 @@ pub(crate) fn run(root: &Path, options: WatchOptions) {
     }
     let ignore = IgnoreRules::load(root);
     let (sender, receiver) = mpsc::channel();
-    let mut watcher = notify::recommended_watcher(move |event| {
-        let _ = sender.send(event);
-    })
-    .unwrap_or_else(|error| {
-        eprintln!("error: could not start watching files: {error}");
-        process::exit(1);
-    });
+    let mut watcher: Box<dyn notify::Watcher> = match notify::recommended_watcher({
+        let sender = sender.clone();
+        move |event| {
+            let _ = sender.send(event);
+        }
+    }) {
+        Ok(watcher) => Box::new(watcher),
+        Err(native_error) => {
+            eprintln!(
+                "warning: native file watching is unavailable ({native_error}); falling back to polling"
+            );
+            let config = notify::Config::default().with_poll_interval(Duration::from_millis(250));
+            match notify::PollWatcher::new(
+                move |event| {
+                    let _ = sender.send(event);
+                },
+                config,
+            ) {
+                Ok(watcher) => Box::new(watcher),
+                Err(error) => {
+                    eprintln!("error: could not start watching files: {error}");
+                    process::exit(1);
+                }
+            }
+        }
+    };
 
-    use notify::Watcher;
     let mut directories = vec![root.join("src")];
     if options.action == WatchAction::Test {
         directories.push(root.join("tests"));
