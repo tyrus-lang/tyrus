@@ -592,14 +592,14 @@ impl LanguageServer for Backend {
                 published_diagnostics: Vec::new(),
             },
         );
-        self.client
-            .publish_diagnostics(document.uri.clone(), Vec::new(), Some(document.version))
-            .await;
         if self.is_env_document(&document.uri).await {
-            self.reload_env_from_buffer(&document.uri, &document.text)
+            self.reload_env_from_buffer(&document.uri, &document.text, document.version)
                 .await;
             return;
         }
+        self.client
+            .publish_diagnostics(document.uri.clone(), Vec::new(), Some(document.version))
+            .await;
         if !is_tyrus_uri(&document.uri) {
             return;
         }
@@ -693,6 +693,15 @@ impl LanguageServer for Backend {
                 published_diagnostics: Vec::new(),
             },
         );
+        if self.is_env_document(&params.text_document.uri).await {
+            self.reload_env_from_buffer(
+                &params.text_document.uri,
+                &source,
+                params.text_document.version,
+            )
+            .await;
+            return;
+        }
         self.client
             .publish_diagnostics(
                 params.text_document.uri.clone(),
@@ -700,11 +709,6 @@ impl LanguageServer for Backend {
                 Some(params.text_document.version),
             )
             .await;
-        if self.is_env_document(&params.text_document.uri).await {
-            self.reload_env_from_buffer(&params.text_document.uri, &source)
-                .await;
-            return;
-        }
         if !is_tyrus_uri(&params.text_document.uri) {
             return;
         }

@@ -1155,7 +1155,7 @@ impl Backend {
         is_env
     }
 
-    pub(super) async fn reload_env_from_buffer(&self, uri: &Url, source: &str) {
+    pub(super) async fn reload_env_from_buffer(&self, uri: &Url, source: &str, version: i32) {
         let config_wait_started = std::time::Instant::now();
         let config_guard = self.env_config.read().await;
         trace_lsp_stage("env_config_lock_wait", config_wait_started);
@@ -1200,7 +1200,7 @@ impl Backend {
         drop(state);
         trace_lsp_stage("env_state_lock_hold", state_hold_started);
         self.client
-            .publish_diagnostics(uri.clone(), lsp_diagnostics, None)
+            .publish_diagnostics(uri.clone(), lsp_diagnostics, Some(version))
             .await;
         self.reanalyze_open_documents().await;
     }
@@ -1272,6 +1272,7 @@ impl Backend {
         let mut next: Option<EnvState> = None;
         let mut env_config: Option<EnvConfig> = None;
         let mut env_diagnostics: Vec<Diagnostic> = Vec::new();
+        let mut env_diagnostic_version = None;
         let mut config_diagnostics: Vec<Diagnostic> = Vec::new();
         let config_uri = root
             .as_ref()
@@ -1291,7 +1292,7 @@ impl Backend {
                     }
                 }
                 match tyrus_core::env::load_env_schema(&root, &config) {
-                    Ok(Some((schema, diagnostics))) => {
+                    Ok(Some((mut schema, mut diagnostics))) => {
                         if let Err(error) = tyrus_core::env::sync_env_example(&schema) {
                             self.client
                                 .log_message(
@@ -1301,6 +1302,21 @@ impl Backend {
                                 .await;
                         }
                         if let Ok(env_uri) = Url::from_file_path(&schema.file_path) {
+                            let open_document = self
+                                .documents
+                                .read()
+                                .await
+                                .get(&env_uri)
+                                .map(|document| (document.text.clone(), document.version));
+                            if let Some((source, version)) = open_document {
+                                let (vars, mut buffer_diagnostics) =
+                                    tyrus_core::env::parse_env_source(&source);
+                                buffer_diagnostics.extend(tyrus_core::env::check_env_schema(&vars));
+                                schema.source = source;
+                                schema.vars = vars;
+                                diagnostics = buffer_diagnostics;
+                                env_diagnostic_version = Some(version);
+                            }
                             env_diagnostics = diagnostics
                                 .iter()
                                 .map(|diagnostic| {
@@ -1343,7 +1359,7 @@ impl Backend {
         }
         if let Some(env_uri) = next_uri {
             self.client
-                .publish_diagnostics(env_uri, env_diagnostics, None)
+                .publish_diagnostics(env_uri, env_diagnostics, env_diagnostic_version)
                 .await;
         }
         if let Some(config_uri) = config_uri {
