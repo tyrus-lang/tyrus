@@ -11,7 +11,9 @@ A generated tyrus project has a small manifest, an entry point, optional typed e
 
 <!-- @include: ../.fragments/docs/configuration-project-structure.md -->
 
-`src/main.tyr` is the required entry file and must declare `const main = (): void => { ... };`. The path and function signature are fixed. `target/<name>.ll` is generated LLVM IR. `target/<name>` is the compiled native binary.
+This is the default `script` project. The `cli` template adds `src/prompts/setup.tyr` and uses `__tests__/example.test.tyr` instead. The `api` template adds `src/controllers/user.tyr`, `src/models/user.tyr`, `src/repositories/user.tyr`, `src/routes/user.tyr`, `src/schemas/user.tyr`, and `src/services/user.tyr`, and also uses `__tests__/example.test.tyr`. The `api` template creates a `data/` directory when SQLite is selected.
+
+`src/main.tyr` is the required entry file and must declare `const main = (): void => { ... };`. The path and function signature are fixed. Build artifacts are written to `target/`.
 
 ## tyrus.json
 

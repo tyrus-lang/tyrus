@@ -6,7 +6,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
   en: {
     docs: 'Docs',
     guideOverview: 'Overview',
-    architecture: 'Architecture',
     configuration: 'Project Configuration',
     environment: 'Environment Variables',
     process: 'Process APIs',
@@ -203,7 +202,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
   pt: {
     docs: 'Docs',
     guideOverview: 'Visão geral',
-    architecture: 'Arquitetura',
     configuration: 'Configuração do projeto',
     environment: 'Variáveis de ambiente',
     process: 'APIs de Processo',
@@ -400,7 +398,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
   es: {
     docs: 'Docs',
     guideOverview: 'Vista general',
-    architecture: 'Arquitectura',
     configuration: 'Configuración del proyecto',
     environment: 'Variables de entorno',
     process: 'APIs de Proceso',
@@ -605,10 +602,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
       text: t.docs,
       collapsed: false,
       items: [
-        { text: t.guideOverview, link: withLocale('/docs/') },
-        { text: t.architecture, link: withLocale('/docs/architecture') },
-        { text: t.configuration, link: withLocale('/docs/configuration') },
         { text: t.gettingStarted, link: withLocale('/docs/getting-started') },
+        { text: t.configuration, link: withLocale('/docs/configuration') },
         { text: t.syntaxOverview, link: withLocale('/docs/syntax') },
         { text: t.changelog, link: withLocale('/changelog') }
       ]
@@ -1154,7 +1149,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.documentation, link: withLocale('/tooling/documentation') },
         { text: t.formatter, link: withLocale('/tooling/formatter') },
         { text: t.linter, link: withLocale('/tooling/linter') },
-        { text: t.vscode, link: withLocale('/tooling/vscode') },
         { text: t.languageServer, link: withLocale('/tooling/lsp') },
         { text: t.repl, link: withLocale('/tooling/repl') },
         { text: t.playground, link: withLocale('/tooling/playground') }

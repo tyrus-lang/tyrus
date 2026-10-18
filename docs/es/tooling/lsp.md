@@ -30,37 +30,33 @@ El server se comunica por stdio. Las integraciones de editor deben iniciar `tyru
 
 Los diagnósticos del compilador y del linter deben preservar códigos estables, rangos precisos, información relacionada y ayuda concreta. Cuando el compilador o linter tenga una edición determinística, el Language Server debe exponerla como code action.
 
-## Diagnóstico de rendimiento
-
-Define `TYRUS_LSP_TRACE=1` en el proceso del server para escribir los tiempos de las etapas en stderr. La salida de trace contiene solamente nombres de etapas y duraciones, incluidos el procesamiento de la solicitud, `initialize`, la configuración de raíces, las opciones de inicialización, la construcción de capabilities, el registro de watchers, la recarga del entorno, los tiempos separados de lexing y parsing, el recuento de tokens retenidos, los tiempos de caché/carga de la configuración del proyecto, del import map y del esquema de base de datos, eventos de caché del análisis del workspace y recuentos de code actions por código de diagnóstico; no incluye texto de documentos ni rutas. Los mensajes LSP siguen usando stdio.
-
-Ejecuta el benchmark de protocolo desde la raíz del repositorio. `--fixture-lines` genera una fixture temporal; `--fixture-profile` selecciona código lineal, anidado, con muchos comentarios o con varios imports; `--fixture-imports` define la cantidad de módulos en el perfil de imports; `--open-documents` abre varios documentos generados en paralelo; y `--trace` habilita los tiempos del server durante la ejecución. `--enforce-budget` exige una fixture generada y falla cuando un provider, diagnostics, completion fría o hover después de un cambio supera el límite inicial de p95. Las fixtures generadas incluyen una variable sin usar determinista para medir code actions frente a los diagnostics publicados, y la salida informa los recuentos de diagnostics y acciones. La salida también separa la creación del proceso de la solicitud `initialize`, muestra la primera latencia, p50 y p95 de los requests, informa los bytes y el recuento de tokens semánticos completos y toma muestras de CPU, pico de RSS y bytes físicos de lectura y escritura del proceso hijo mediante `/proc` cuando está disponible; estos contadores no miden asignaciones ni lecturas servidas desde la caché del filesystem:
-
-```sh
-python3 scripts/bench-lsp.py --workspace . --iterations 30
-python3 scripts/bench-lsp.py --fixture-lines 1000 --iterations 10 --trace
-python3 scripts/bench-lsp.py --fixture-lines 1000 --fixture-profile imports --fixture-imports 32 --iterations 10
-python3 scripts/bench-lsp.py --fixture-lines 300 --fixture-profile imports --fixture-imports 8 --open-documents 16 --iterations 10
-python3 scripts/bench-lsp.py --fixture-lines 300 --fixture-profile imports --fixture-imports 8 --iterations 30 --enforce-budget
-```
-
-Los clientes pueden establecer `initializationOptions.diagnosticDebounceMs` con un valor de 0 a 1000 milisegundos; el valor predeterminado es 120 milisegundos.
-
-Los clientes también pueden establecer `initializationOptions.workspaceMaxFiles` (de 1 a 100000, predeterminado 10000), `workspaceMaxDepth` (de 1 a 256, predeterminado 64) y `workspaceExcludeDirectories` (una lista de nombres de directorios que se deben omitir). Las exclusiones integradas siguen activas. La extensión de VS Code expone estas opciones como `tyrus.workspace.maxFiles`, `tyrus.workspace.maxDepth` y `tyrus.workspace.excludeDirectories`; las opciones de búsqueda se aplican al reiniciar el Language Server. Cuando el escaneo alcanza un límite de archivos o profundidad, el server avisa que los resultados del workspace pueden omitir archivos.
-
 ## Navegación y Quick Fixes
 
 Usa el comando Go to Definition del editor sobre un identificador para navegar a declaraciones locales o importadas. Para aplicar una corrección determinista, invoca Quick Fix sobre un diagnóstico mediante el comando de code action o el icono de bombilla del editor. El server publica las ediciones mediante code actions de LSP, mientras que los atajos dependen del editor.
 
-## Trazado de rendimiento
+## Integraciones de Editores
 
-Define `TYRUS_LSP_TRACE=1` al iniciar `tyrus lsp` o pasa `--trace` al benchmark siguiente. La salida del trace va a stderr e informa la duración de las etapas y los providers sin contenido fuente, valores del entorno ni secretos. El benchmark informa latencia p50/p95 por request y entre edición y diagnóstico, además de muestras de CPU, pico de RSS y bytes físicos de lectura y escritura; `--enforce-budget` comprueba los límites de latencia actuales.
+### VS Code
 
-```sh
-python3 scripts/bench-lsp.py --binary target/release/tyrus --iterations 30 --fixture-lines 300 --fixture-profile imports --fixture-imports 8 --trace --enforce-budget
-```
+Instala la [extensión de VS Code](./vscode.md). Inicia el servidor compartido `tyrus lsp` para archivos `.tyr`.
 
-## Kate
+### Neovim
+
+Configura el cliente LSP de Neovim para ejecutar `tyrus lsp` con el filetype `tyrus`. La integración de Neovim del repositorio proporciona detección de archivos y syntax highlighting.
+
+### Zed
+
+Instala la extensión de desarrollo de Tyrus y configúrala para iniciar `tyrus lsp`. La integración actual de Zed es un scaffold de desarrollo.
+
+### IntelliJ y WebStorm
+
+Instala LSP4IJ, registra `tyrus lsp` como language server y asigna los archivos `*.tyr`. La grammar TextMate de VS Code puede proporcionar syntax highlighting.
+
+### Kate
+
+Habilita el LSP Client integrado de Kate y registra `tyrus lsp`. La configuración detallada de Kate aparece abajo.
+
+## Kate Configuration
 
 Kate soporta el Language Server Protocol a través del plugin LSP Client integrado. Tyrus se integra con Kate mediante el mismo server `tyrus lsp` que usan todos los demás editores.
 

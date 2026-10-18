@@ -1,5 +1,18 @@
 # Contributing to Tyrus
 
+## Architecture and project layout
+
+The compiler pipeline processes source through lexing, parsing, semantic analysis, ownership checking, LLVM IR generation, runtime linkage, and native binary generation. The CLI and Language Server share `tyrus-core` semantic analysis; editor clients use `tyrus lsp` and must not duplicate language rules.
+
+- `crates/tyrus-core`: lexer, parser, AST, semantic analysis, module loading, and borrow checking.
+- `crates/tyrus-codegen`: LLVM IR generation and native code linkage.
+- `crates/tyrus-runtime`: native runtime linked into generated binaries.
+- `crates/tyrus-lsp`: Language Server implementation.
+- `src`: CLI and component integration.
+- `editors`: editor clients and generated syntax assets.
+
+After changing the runtime, rebuild its canonical static library before validating generated native programs. Editor-specific syntax assets are generated from the compiler's keyword definitions; editor clients should consume shared semantics from the Language Server.
+
 ## Public compiler diagnostic codes
 
 Public compiler diagnostics use a unique `E####` code and are registered in `crates/tyrus-core/src/diagnostics/codes.rs`.

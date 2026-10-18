@@ -68,6 +68,9 @@ fn build_generated_project(target: &str) -> (Workspace, PathBuf) {
     let name = format!("generated-{target}");
     let created = workspace.tyrus(&workspace.root, &["new", &name, "--target", target]);
     assert_success(&created, "tyrus new");
+    let created_stdout = String::from_utf8_lossy(&created.stdout);
+    assert!(created_stdout.contains("    tyrus run\n"));
+    assert!(!created_stdout.contains("    tyrus test\n"));
     let project = workspace.root.join(&name);
     let built = workspace.tyrus(&project, &["build"]);
     assert_success(&built, "tyrus build");

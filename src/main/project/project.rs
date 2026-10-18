@@ -396,7 +396,6 @@ pub(super) fn cmd_new(
     println!("  Get started:");
     println!("    cd {name}");
     println!("    tyrus run");
-    println!("    tyrus test");
 }
 
 pub(super) fn write_test_scaffold(root: &Path, target: Target) {

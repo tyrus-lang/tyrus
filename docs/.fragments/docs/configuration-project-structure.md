@@ -1,12 +1,16 @@
 ```text
 my-project/
-├── tyrus.json
+├── __tests__/
+│   └── greeting.test.tyr
+├── src/
+│   ├── greeting.tyr
+│   └── main.tyr
+├── target/
 ├── .env
 ├── .env.example
 ├── .gitignore
-├── src/
-│   └── main.tyr
-└── target/
-    ├── my-project.ll
-    └── my-project
+├── tyrus-fmt.json
+├── tyrus-lint.json
+└── tyrus.json
 ```
+

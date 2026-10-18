@@ -11,7 +11,9 @@ Un proyecto tyrus generado tiene un manifiesto pequeño, un punto de entrada, ar
 
 <!-- @include: ../../.fragments/docs/configuration-project-structure.md -->
 
-`src/main.tyr` es el archivo de entrada obligatorio y debe declarar `const main = (): void => { ... };`. La ruta y la firma de la función son fijas. `target/<name>.ll` es el LLVM IR generado. `target/<name>` es el binario nativo compilado.
+Este es el proyecto `script` predeterminado. La plantilla `cli` agrega `src/prompts/setup.tyr` y usa `__tests__/example.test.tyr` en lugar de la prueba predeterminada. La plantilla `api` agrega `src/controllers/user.tyr`, `src/models/user.tyr`, `src/repositories/user.tyr`, `src/routes/user.tyr`, `src/schemas/user.tyr` y `src/services/user.tyr`, y también usa `__tests__/example.test.tyr`. La plantilla `api` crea el directorio `data/` cuando se selecciona SQLite.
+
+`src/main.tyr` es el archivo de entrada obligatorio y debe declarar `const main = (): void => { ... };`. La ruta y la firma de la función son fijas. Los artefactos de compilación se escriben en `target/`.
 
 ## tyrus.json
 
