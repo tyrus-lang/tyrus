@@ -72,7 +72,7 @@ Esta es la firma que conviene cuando una función lee un valor que no creó: qui
 
 ## `Readonly<T>`
 
-`Readonly<T>` aplica el calificador a todas las propiedades de una interfaz a la vez, en lugar de una por una. Es recursivo, a diferencia del de TypeScript. La descripción completa, con los casos anidado y de array, está en la página [Objetos e interfaces](/es/language/objects#readonly-t).
+`Readonly<T>` aplica el calificador a todas las propiedades de una interfaz a la vez, en lugar de una por una. Es recursivo. La descripción completa, con los casos anidado y de array, está en la página [Objetos e interfaces](/es/language/objects#readonly-t).
 
 ## `as const`
 

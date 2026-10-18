@@ -5,7 +5,7 @@ description: Conditionals, loops, switch, match, return, throw, and try/catch/fi
 
 # Control Flow
 
-Tyrus supports familiar statement forms for branching, looping, and early exits. The syntax is TypeScript-like, while the checker validates initialization, ownership, and return paths.
+Tyrus supports familiar statement forms for branching, looping, and early exits. The checker validates initialization, ownership, and return paths.
 
 ## Conditionals
 

@@ -71,7 +71,7 @@ css: ".swagger-ui .topbar { background: #16324f; } .swagger-ui .info { margin: 2
 
 ## Protect the documentation endpoints
 
-`preHandler` receives the raw `HttpRequest` and must be a literal array of named synchronous functions with the signature `(request: HttpRequest) => HttpResponse | true`. Return `true` to serve the requested documentation resource. Return an `HttpResponse` to stop the request, for example with `HttpStatus.Forbidden`. The same guard protects the HTML page, `/openapi.json`, the stylesheet and the JavaScript bundle.
+`preHandler` receives the raw `HttpRequest` and must be a literal array of named synchronous functions with the signature `(request: HttpRequest) => HttpResponse | true`. Return `true` to serve the requested documentation resource. Return an `HttpResponse` to stop the request, for example with `HttpStatus.Forbidden`. The same guard protects the HTML page, `/openapi.json`, the stylesheet and the script bundle.
 
 Use the application's real session or credential validator inside the guard. This example assumes `isAuthorizedAdmin` is an existing application function; it is not provided by `tyrus:http`.
 

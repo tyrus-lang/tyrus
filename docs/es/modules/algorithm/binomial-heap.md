@@ -5,7 +5,7 @@ description: "Cola de prioridad max-heap binomial de tyrus:algorithm."
 
 # BinomialHeap
 
-`BinomialHeap<T>` implementa una cola de prioridad **max-heap** como un bosque de árboles binomiales implementado de forma nativa en Rust. A diferencia de un binary heap, que mantiene un único array contiguo, el binomial heap guarda sus elementos en una colección de árboles binomiales cuyos tamaños son los dígitos binarios del recuento de elementos, por lo que fusionar dos colas cuesta O(log n) en lugar de reconstruir toda la estructura.
+`BinomialHeap<T>` implementa una cola de prioridad **max-heap** como un bosque de árboles binomiales implementado por el runtime nativo. A diferencia de un binary heap, que mantiene un único array contiguo, el binomial heap guarda sus elementos en una colección de árboles binomiales cuyos tamaños son los dígitos binarios del recuento de elementos, por lo que fusionar dos colas cuesta O(log n) en lugar de reconstruir toda la estructura.
 
 ## Construcción
 

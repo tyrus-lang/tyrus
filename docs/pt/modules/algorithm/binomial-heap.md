@@ -5,7 +5,7 @@ description: "Fila de prioridade max-heap binomial de tyrus:algorithm."
 
 # BinomialHeap
 
-`BinomialHeap<T>` implementa uma fila de prioridade **max-heap** como uma floresta de árvores binomiais implementada nativamente em Rust. Diferente de um binary heap, que mantém um único array contíguo, o binomial heap guarda seus elementos numa coleção de árvores binomiais cujos tamanhos são os dígitos binários da contagem de elementos, então unir duas filas custa O(log n) em vez de reconstruir a estrutura inteira.
+`BinomialHeap<T>` implementa uma fila de prioridade **max-heap** como uma floresta de árvores binomiais implementada pelo runtime nativo. Diferente de um binary heap, que mantém um único array contíguo, o binomial heap guarda seus elementos numa coleção de árvores binomiais cujos tamanhos são os dígitos binários da contagem de elementos, então unir duas filas custa O(log n) em vez de reconstruir a estrutura inteira.
 
 ## Construção
 

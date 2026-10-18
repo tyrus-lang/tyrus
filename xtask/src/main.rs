@@ -162,7 +162,7 @@ fn verify_public_diagnostic_codes() -> Result<(), String> {
 
 fn render_error_codes() -> String {
     let mut output = String::from(
-        "<!-- GENERATED from crates/tyrus-core/src/diagnostics/codes.rs by `cargo run -p xtask` - do not edit. -->\n\n| Code | Title | Category |\n| --- | --- | --- |\n",
+        "<!-- GENERATED from crates/tyrus-core/src/diagnostics/codes.rs by `xtask` - do not edit. -->\n\n| Code | Title | Category |\n| --- | --- | --- |\n",
     );
     for diagnostic in tyrus_core::diagnostics::codes() {
         output.push_str(&format!(

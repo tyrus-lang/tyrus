@@ -1,4 +1,4 @@
-<!-- GENERATED from crates/tyrus-core/src/diagnostics/codes.rs by `cargo run -p xtask` - do not edit. -->
+<!-- GENERATED from crates/tyrus-core/src/diagnostics/codes.rs by `xtask` - do not edit. -->
 
 | Code | Title | Category |
 | --- | --- | --- |

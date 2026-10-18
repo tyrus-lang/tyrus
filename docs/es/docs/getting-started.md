@@ -5,21 +5,14 @@ description: Instala tyrus, crea un pequeño programa y ejecútalo localmente.
 
 # Primeros Pasos
 
-tyrus es un lenguaje compilado nativo con sintaxis TypeScript-like y reglas de seguridad inspiradas en Rust. La documentación actual describe el build del repositorio y el flujo local de la CLI para v0.1.0.
+tyrus es un lenguaje compilado nativo con sintaxis concisa y reglas estrictas de seguridad. Esta documentación describe el build del repositorio y el flujo local de la CLI para v0.1.0.
 
 ## Prerrequisitos
 
-- Rust y Cargo instalados con `rustup`.
 - LLVM 22 y Clang 22.
 - La CLI `tyrus` compilada desde este repositorio.
 
-## Compila el Compilador
-
-<!-- @include: ../../.fragments/docs/cargo-build.md -->
-
-Esto compila los paquetes del repositorio. Después de cambios en el runtime, prefiere un build del workspace para regenerar la biblioteca estática del runtime.
-
-## Ejecuta el Script de Instalación Local
+## Compila e Instala el Compilador
 
 <!-- @include: ../../.fragments/docs/install-script.md -->
 
@@ -49,4 +42,4 @@ La primera línea imprime el valor calculado y la segunda línea imprime el valo
 
 ## Siguiente Paso
 
-Lee la [vista general de la sintaxis](./syntax.md) para ver cómo tyrus mantiene código con forma de TypeScript mientras aplica comprobaciones nativas de seguridad.
+Lee la [vista general de la sintaxis](./syntax.md) para conocer la sintaxis concisa de tyrus y sus comprobaciones nativas de seguridad.

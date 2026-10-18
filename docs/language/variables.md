@@ -32,7 +32,7 @@ Attempting to assign a new value to a `const` binding produces a compile-time er
 
 ## Deep Immutability with const
 
-In Tyrus, `const` guarantees deep immutability. Unlike JavaScript and TypeScript, where `const` only prevents rebinding the variable name, Tyrus prohibits modifying the properties of an object or the elements of an array declared with `const`.
+In Tyrus, `const` guarantees deep immutability: it prevents rebinding and prohibits modifying the properties of an object or the elements of an array declared with `const`.
 
 <!-- @include: ../.fragments/language/variables/deep-immutability-valid.md -->
 

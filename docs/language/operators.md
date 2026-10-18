@@ -56,7 +56,7 @@ The ternary condition must be `boolean` and both branches must have the same typ
 
 ## typeof
 
-The `typeof` operator returns a `string` naming the tyrus type of a value at runtime: the type's own name, not a JavaScript category. Numeric types stay distinct instead of collapsing to `"number"`, an array reports its element type, an interface reports its name, and an optional keeps its `?`. Only two shapes answer with a category, because they have no name to give: an anonymous object type (`"object"`) and a function (`"function"`).
+The `typeof` operator returns a `string` naming the tyrus type of a value at runtime. Numeric types stay distinct instead of collapsing to a general number category, an array reports its element type, an interface reports its name, and an optional keeps its `?`. Only two shapes answer with a category, because they have no name to give: an anonymous object type (`"object"`) and a function (`"function").
 
 <!-- @include: ../.fragments/language/operators/typeof-values.md -->
 
@@ -102,7 +102,7 @@ A numeric assertion preserves the value or aborts; it never wraps. The checks ru
 
 Parsing returns optional values instead of `NaN`, preserving null safety.
 
-The annotation picks the parse width, mirroring Rust's `str::parse::<T>()`. `parseInt` narrows to any integer type and `parseFloat`/`Number` to `f32` or `f64`; with no annotation they stay `i64?` and `f64?`. Text whose value does not fit the target simply does not parse as that type, so the result is absence rather than a truncated value.
+The annotation picks the numeric width used by the parse. `parseInt` narrows to any integer type and `parseFloat`/`Number` to `f32` or `f64`; with no annotation they stay `i64?` and `f64?`. Text whose value does not fit the target simply does not parse as that type, so the result is absence rather than a truncated value.
 
 <!-- @include: ../.fragments/language/operators/parse-width.md -->
 

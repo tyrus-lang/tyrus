@@ -5,7 +5,7 @@ description: Statements switch literais, defaults, diagnósticos de case duplica
 
 # Switch
 
-`switch` é o statement de controle de fluxo familiar em estilo TypeScript-like para comparar um subject com cases literais.
+`switch` compara um subject com cases literais e executa o body do case correspondente.
 
 <!-- @include: ../../.fragments/language/switch/basic-switch.md -->
 
@@ -15,7 +15,7 @@ Use `switch` quando o subject é um valor primitivo e cada branch é uma checage
 
 ## Fallthrough e break
 
-Como no TypeScript, a execução continua do case correspondente para cada body seguinte. Use `break` para sair do `switch` (ou loop) mais próximo. Omiti-lo é útil quando vários cases compartilham comportamento:
+ a execução continua do case correspondente para cada body seguinte. Use `break` para sair do `switch` (ou loop) mais próximo. Omiti-lo é útil quando vários cases compartilham comportamento:
 
 <!-- @include: ../../.fragments/language/switch/fallthrough.md -->
 

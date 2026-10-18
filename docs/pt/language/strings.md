@@ -5,7 +5,7 @@ description: Literais de string, template literals, interpolação, texto multil
 
 # Strings
 
-`string` é o tipo nativo de texto UTF-8 no tyrus. A sintaxe fonte segue formas familiares do TypeScript enquanto a implementação de runtime é nativa.
+`string` é o tipo nativo de texto UTF-8 no tyrus. A sintaxe fonte é concisa, enquanto a implementação de runtime é nativa.
 
 ## Strings com aspas
 

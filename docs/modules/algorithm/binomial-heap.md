@@ -5,7 +5,7 @@ description: "Binomial max-heap priority queue from tyrus:algorithm."
 
 # BinomialHeap
 
-`BinomialHeap<T>` implements a **max-heap** priority queue as a forest of binomial trees backed by native Rust. Unlike a binary heap, which keeps a single contiguous array, the binomial heap stores its elements in a collection of binomial trees whose sizes are the binary digits of the element count, so merging two heaps costs O(log n) instead of rebuilding the whole structure.
+`BinomialHeap<T>` implements a **max-heap** priority queue as a forest of binomial trees implemented in the native runtime. Unlike a binary heap, which keeps a single contiguous array, the binomial heap stores its elements in a collection of binomial trees whose sizes are the binary digits of the element count, so merging two heaps costs O(log n) instead of rebuilding the whole structure.
 
 ## Construction
 

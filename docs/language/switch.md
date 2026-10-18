@@ -5,7 +5,7 @@ description: Literal switch statements, defaults, duplicate-case diagnostics, an
 
 # Switch
 
-`switch` is the familiar TypeScript-like control-flow statement for comparing one subject against literal cases.
+`switch` is a control-flow statement for comparing one subject against literal cases.
 
 <!-- @include: ../.fragments/language/switch/basic-switch.md -->
 
@@ -15,7 +15,7 @@ Use `switch` when the subject is a primitive value and each branch is a literal 
 
 ## Fallthrough and Break
 
-As in TypeScript, execution falls through from a matched case into each following body. Use `break` to exit the nearest `switch` (or loop). Omitting it is useful when multiple cases share behavior:
+Execution falls through from a matched case into each following body. Use `break` to exit the nearest `switch` (or loop). Omitting it is useful when multiple cases share behavior:
 
 <!-- @include: ../.fragments/language/switch/fallthrough.md -->
 

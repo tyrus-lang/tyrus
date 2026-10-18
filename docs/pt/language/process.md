@@ -21,7 +21,7 @@ Um binário compilado não tem interpretador na frente, então o primeiro argume
 
 ## Informações do Processo
 
-`process.pid` e `process.ppid` são o PID do processo atual e o PID do seu pai, ambos `u32`. `process.cwd()` devolve o diretório de trabalho atual como `string`. `process.uptime()` devolve há quantos milissegundos o processo está em execução, como `u64`. `process.memoryUsage()` devolve um `MemoryInfo` com o tamanho residente do processo em bytes (`rss: u64`), o tyrus compila para código nativo e aloca direto pelo alocador da libc, então não existe um heap gerenciado separado para reportar como o Node faz sobre o V8. `process.cpuUsage()` devolve um `CpuUsage` com tempo de CPU de usuário/sistema acumulado em microssegundos desde que o processo começou (`user: u64`, `system: u64`), igual ao `process.cpuUsage()` real do Node em vez de uma porcentagem instantânea; em alvos não-Unix devolve `{ user: 0, system: 0 }`.
+`process.pid` e `process.ppid` são o PID do processo atual e o PID do seu pai, ambos `u32`. `process.cwd()` devolve o diretório de trabalho atual como `string`. `process.uptime()` devolve há quantos milissegundos o processo está em execução, como `u64`. `process.memoryUsage()` devolve um `MemoryInfo` com o tamanho residente do processo em bytes (`rss: u64`), o tyrus compila para código nativo e aloca memória pelo alocador da libc, sem heap gerenciado separado. `process.cpuUsage()` devolve um `CpuUsage` com tempo de CPU de usuário/sistema acumulado em microssegundos desde que o processo começou (`user: u64`, `system: u64`), como tempo acumulado, em vez de uma porcentagem instantânea; em alvos não-Unix devolve `{ user: 0, system: 0 }`.
 
 <!-- @include: ../../.fragments/docs/environment/process-info.md -->
 

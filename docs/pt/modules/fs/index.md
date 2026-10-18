@@ -5,7 +5,7 @@ description: APIs nativas de filesystem com suporte a async, respaldadas pelo ru
 
 # tyrus:fs
 
-`tyrus:fs` expõe operações nativas de filesystem baseadas em Rust `std::fs`. Ele fornece variantes síncronas e assíncronas com `FsError` recuperável.
+`tyrus:fs` expõe operações nativas de filesystem fornecidas pelo runtime nativo. Ele fornece variantes síncronas e assíncronas com `FsError` recuperável.
 
 ## Importações
 
@@ -58,7 +58,7 @@ Todo caminho passado a qualquer função `fs` é resolvido de forma transparente
 - **Separadores**: uma contrabarra escrita no estilo Windows (`"data\\file.txt"`) é normalizada para barra normal no Linux/macOS. O próprio Windows já aceita nativamente as duas formas, então nada muda lá.
 - **Segmentos relativos**: `./` e `../` são resolvidos contra o diretório de trabalho atual, `sub/../file.txt` e `file.txt` apontam para o mesmo lugar, e nenhum dos dois exige que `sub` de fato exista no disco.
 
-Esta é uma resolução **lexical**, a mesma semântica de `path.resolve` do Node, não uma canonicalização de sistema de arquivos: ela nunca toca o sistema de arquivos e nunca exige que o caminho já exista. Exigir existência quebraria toda chamada que cria um arquivo novo, que é o caso comum de `writeFileSync`.
+Esta é uma resolução **lexical**, uma resolução lexical de caminhos, não uma canonicalização de sistema de arquivos: ela nunca toca o sistema de arquivos e nunca exige que o caminho já exista. Exigir existência quebraria toda chamada que cria um arquivo novo, que é o caso comum de `writeFileSync`.
 
 ## Exemplo
 

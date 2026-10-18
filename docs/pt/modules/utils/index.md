@@ -5,7 +5,7 @@ description: Helpers nativos de texto expostos pelo tyrus.
 
 # tyrus:utils
 
-`tyrus:utils` expõe helpers nativos de texto validados pelo compilador e implementados sem Node.js.
+`tyrus:utils` expõe helpers nativos de texto validados pelo compilador e implementados no runtime nativo.
 
 ## Imports
 

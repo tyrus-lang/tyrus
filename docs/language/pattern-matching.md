@@ -5,7 +5,7 @@ description: match expressions, guarded arms, wildcard arms, union narrowing, an
 
 # Pattern Matching
 
-`match` is a native tyrus control-flow form. It is intentionally different from TypeScript, which has no built-in pattern matching syntax.
+`match` is a native tyrus control-flow form that checks whether every possible case is handled.
 
 Arms use `pattern => body` directly. For a single returned expression, use the compact form `pattern => expression;`; its semicolon is required. Block arms remain supported, and their trailing semicolon is optional. Parentheses around a pattern are optional for every supported pattern, so both `"ready" =>` and `("ready") =>` are equivalent.
 

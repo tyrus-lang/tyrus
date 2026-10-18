@@ -19,7 +19,7 @@ hero:
       link: /es/modules/
 features:
   - title: Binarios nativos
-    details: Compilación basada en LLVM para archivos .tyr con runtime nativo y sin dependencia de Node.js.
+    details: Compilación basada en LLVM para archivos .tyr con runtime nativo sin dependencias externas.
   - title: Seguridad por default
     details: Ownership, borrowing, Non-Lexical Lifetimes, límites numéricos, validadores y exhaustividad antes de producción.
   - title: Tooling enterprise para APIs
@@ -28,12 +28,12 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split">
 <div>
-<p class="tyrus-home-eyebrow">Lenguaje backend compilado para equipos TypeScript</p>
+<p class="tyrus-home-eyebrow">Lenguaje backend compilado</p>
 <h2>Escribe código familiar en .tyr. Entrega services nativos.</h2>
-<p>Tyrus conserva la forma de sintaxis que los desarrolladores TypeScript ya conocen en archivos <code>.tyr</code> y agrega ejecución nativa, semántica de memoria determinística con NLL, diagnósticos precisos y tooling enfocado en backend.</p>
+<p>Tyrus usa sintaxis concisa en archivos <code>.tyr</code> y agrega ejecución nativa, semántica de memoria determinística con NLL, diagnósticos precisos y tooling enfocado en backend.</p>
 <div class="tyrus-home-counters">
 <StatCounter :value="0" label="Garbage Collector" suffix="" />
-<StatCounter :value="0" label="Node.js requerido" suffix="" />
+<StatCounter :value="0" label="Runtime externo requerido" suffix="" />
 <StatCounter :value="100" label="Cobertura LSP" suffix="%" />
 </div>
 </div>
@@ -87,7 +87,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Pattern matching exhaustivo</p>
 <h2>Cualquier forma. Cada rama estrechada.</h2>
-<p>Unions marcadas, variantes de enums algebraicos y <code>match</code> con guard clauses dan control de grado Rust en sintaxis TypeScript. El compilador garantiza que cada variante se maneja y estrecha los tipos en cada brazo.</p>
+<p>Unions marcadas, variantes de enums algebraicos y <code>match</code> con guard clauses dan flujo de control exhaustivo. El compilador garantiza que cada variante se maneja y estrecha los tipos en cada brazo.</p>
 </div>
 <div>
 

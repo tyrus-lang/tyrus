@@ -5,7 +5,7 @@ description: Primitive, numeric, optional, object, array, tuple, union, and func
 
 # Types
 
-Tyrus uses TypeScript-shaped type annotations with native semantics enforced by the compiler. Values can often be inferred from initializers, but explicit annotations are encouraged at API boundaries and when numeric width matters.
+Tyrus uses familiar type annotations with native semantics enforced by the compiler. Values can often be inferred from initializers, but explicit annotations are encouraged at API boundaries and when numeric width matters.
 
 ::: tip Inference is local and predictable
 `const answer = 42;` is inferred from the literal. Use `const answer: i64 = 42;` when the width is part of the contract.

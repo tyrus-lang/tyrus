@@ -15,7 +15,7 @@ Los patrones y las flags se validan durante la comprobación de tipos. `new` no 
 
 ## Flags
 
-Las flags admitidas son `i` para coincidencia sin distinción entre mayúsculas y minúsculas, `m` para anclas multilínea, `s` para dot-all y `x` para el modo free-spacing. Las flags `g`, `u`, `y` y `d` de JavaScript no se admiten de forma intencional.
+Las flags admitidas son `i` para coincidencia sin distinción entre mayúsculas y minúsculas, `m` para anclas multilínea, `s` para dot-all y `x` para el modo free-spacing. Las flags `g`, `u`, `y` y `d` no se admiten.
 
 ## Métodos
 

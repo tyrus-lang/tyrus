@@ -5,7 +5,7 @@ description: Escrevendo em stdout e stderr com console.log, console.error, conso
 
 # Console / Print
 
-O Tyrus oferece duas formas equivalentes de escrever no terminal: o objeto `console`, familiar de TypeScript/JavaScript, e as funções ambientes `print`/`printError`/`printWarn`/`printRaw`/`printCR`, disponíveis sem nenhum import.
+O Tyrus oferece duas formas equivalentes de escrever no terminal: o objeto `console`, e as funções ambientes `print`/`printError`/`printWarn`/`printRaw`/`printCR`, disponíveis sem nenhum import.
 
 ## console.log
 

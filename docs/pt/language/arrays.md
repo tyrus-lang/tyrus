@@ -7,7 +7,7 @@ description: Literais de array, indexação, métodos funcionais e comportamento
 
 <!-- @include: ../../.fragments/language/collections/arrays-overview.md -->
 
-Ambas as formas `T[]` e `Array<T>` são aceitas. Leituras e escritas indexadas realizam checagens de limite em tempo de execução. Métodos mutantes exigem um receiver `let`. `length` segue a API do TypeScript, enquanto `capacity` é uma extensão do tyrus somente leitura que expõe o armazenamento nativo reservado.
+Ambas as formas `T[]` e `Array<T>` são aceitas. Leituras e escritas indexadas realizam checagens de limite em tempo de execução. Métodos mutantes exigem um receiver `let`. `length` informa a quantidade de elementos, enquanto `capacity` é uma extensão do tyrus somente leitura que expõe o armazenamento nativo reservado.
 
 ### Literais de array e valores repetidos
 

@@ -7,7 +7,7 @@ description: Array literals, indexing, functional methods, and native array beha
 
 <!-- @include: ../.fragments/language/collections/arrays-overview.md -->
 
-Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
+Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` reports the element count, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
 ### Array literals and repeated values
 

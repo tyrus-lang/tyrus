@@ -5,7 +5,7 @@ description: Entry point for learning tyrus from installation to the first usefu
 
 # Docs
 
-This section introduces tyrus from a practical starting point: installing the compiler, creating a small program, running it, and understanding the syntax choices that differ from TypeScript and Rust.
+This section introduces tyrus from a practical starting point: installing the compiler, creating a small program, running it, and understanding its syntax and safety guarantees.
 
 ## Start Here
 

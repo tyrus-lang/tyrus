@@ -15,7 +15,7 @@ Padrões e flags são validados durante a checagem de tipos. `new` não faz part
 
 ## Flags
 
-As flags suportadas são `i` para correspondência sem distinção entre maiúsculas e minúsculas, `m` para âncoras multilinha, `s` para dot-all e `x` para o modo free-spacing. As flags `g`, `u`, `y` e `d` do JavaScript não são suportadas intencionalmente.
+As flags suportadas são `i` para correspondência sem distinção entre maiúsculas e minúsculas, `m` para âncoras multilinha, `s` para dot-all e `x` para o modo free-spacing. As flags `g`, `u`, `y` e `d` não são suportadas.
 
 ## Métodos
 

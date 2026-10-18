@@ -11,7 +11,7 @@ tyrus se implementa como un pipeline de compilador nativo. El código fuente pas
 
 <!-- @include: ../../.fragments/docs/architecture/compiler-pipeline.md -->
 
-El lexer transforma texto fuente en tokens. El parser construye la AST. El type checker resuelve scopes, imports, tipos inferidos, assignability, generics, formas de objeto y diagnósticos. El borrow checker aplica ownership y borrowing inspirados en Rust. Codegen emite LLVM IR y llama al runtime nativo para console I/O, HTTP, filesystem, prompts, validación y otras APIs standard.
+El lexer transforma texto fuente en tokens. El parser construye la AST. El type checker resuelve scopes, imports, tipos inferidos, assignability, generics, formas de objeto y diagnósticos. El borrow checker aplica las reglas de ownership y borrowing. Codegen emite LLVM IR y llama al runtime nativo para console I/O, HTTP, filesystem, prompts, validación y otras APIs standard.
 
 ## Workspace
 
@@ -21,7 +21,7 @@ El lexer transforma texto fuente en tokens. El parser construye la AST. El type 
 
 ## Enlace del Runtime
 
-Los binarios generados enlazan la biblioteca estática canónica `target/<profile>/libtyrus_runtime.a`. Después de cambiar `crates/tyrus-runtime`, ejecuta un build del workspace o `cargo build -p tyrus-runtime` antes de compilar programas generados para que la biblioteca estática se actualice.
+Los binarios generados enlazan la biblioteca estática canónica `target/<profile>/libtyrus_runtime.a`. Después de cambiar el runtime, ejecuta el script de build del repositorio antes de compilar programas generados para actualizar la biblioteca estática.
 
 ## Diagnósticos
 

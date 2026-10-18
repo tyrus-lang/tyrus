@@ -5,7 +5,7 @@ description: Runtime APIs exposed through stable tyrus:* import paths.
 
 # Native Modules
 
-Native modules expose runtime functionality through stable `tyrus:*` import paths. They keep the source-level API TypeScript-like while the implementation is backed by Rust and linked into native binaries. Every module is part of the standard distribution, no package manager, no npm install, no external runtime.
+Native modules expose runtime functionality through stable `tyrus:*` import paths. Their APIs are concise, and their implementations are linked into native binaries. Every module is part of the standard distribution, no package manager, no npm install, no external runtime.
 
 ## Available Modules
 
@@ -36,7 +36,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 
 <!-- @include: ../.fragments/modules/import-style.md -->
 
-`tyrus:*` imports are resolved by the compiler. They are not npm packages and they do not require Node.js.
+`tyrus:*` imports are resolved by the compiler as built-in modules.
 
 ## Using Modules Together
 

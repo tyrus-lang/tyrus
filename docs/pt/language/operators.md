@@ -56,7 +56,7 @@ A condição ternária deve ser `boolean` e os dois branches devem ter o mesmo t
 
 ## typeof
 
-O operador `typeof` retorna uma `string` com o nome do tipo tyrus do valor em runtime: o nome do próprio tipo, não uma categoria do JavaScript. Os tipos numéricos continuam distintos em vez de colapsar em `"number"`, um array informa o tipo do elemento, uma interface informa o próprio nome e um opcional mantém o `?`. Só duas formas respondem com uma categoria, por não terem nome a dar: um tipo de objeto anônimo (`"object"`) e uma função (`"function"`).
+O operador `typeof` retorna uma `string` com o nome do tipo tyrus do valor em runtime: o nome do próprio tipo, não uma categoria genérica. Os tipos numéricos continuam distintos em vez de colapsar em `"number"`, um array informa o tipo do elemento, uma interface informa o próprio nome e um opcional mantém o `?`. Só duas formas respondem com uma categoria, por não terem nome a dar: um tipo de objeto anônimo (`"object"`) e uma função (`"function"`).
 
 <!-- @include: ../../.fragments/language/operators/typeof-values.md -->
 
@@ -102,7 +102,7 @@ Uma assertion numérica preserva o valor ou aborta; ela nunca wrappa. As checage
 
 Parsing retorna valores opcionais em vez de `NaN`, preservando null safety.
 
-A anotação escolhe a largura do parse, espelhando o `str::parse::<T>()` do Rust. `parseInt` estreita para qualquer tipo inteiro e `parseFloat`/`Number` para `f32` ou `f64`; sem anotação, permanecem `i64?` e `f64?`. Um texto cujo valor não cabe no tipo alvo simplesmente não parseia como aquele tipo, então o resultado é ausência em vez de um valor truncado.
+A anotação escolhe a largura do parse, com a largura escolhida pela anotação. `parseInt` estreita para qualquer tipo inteiro e `parseFloat`/`Number` para `f32` ou `f64`; sem anotação, permanecem `i64?` e `f64?`. Um texto cujo valor não cabe no tipo alvo simplesmente não parseia como aquele tipo, então o resultado é ausência em vez de um valor truncado.
 
 <!-- @include: ../../.fragments/language/operators/parse-width.md -->
 

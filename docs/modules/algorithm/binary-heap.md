@@ -5,7 +5,7 @@ description: "Binary max-heap priority queue from tyrus:algorithm."
 
 # BinaryHeap
 
-`BinaryHeap<T>` implements a binary **max-heap** priority queue backed by native Rust. Elements are stored in a contiguous array and ordered by value, with the largest element always at the top.
+`BinaryHeap<T>` implements a binary **max-heap** priority queue implemented in the native runtime. Elements are stored in a contiguous array and ordered by value, with the largest element always at the top.
 
 ## Construction
 

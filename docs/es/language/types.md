@@ -5,7 +5,7 @@ description: Tipos primitivos, numéricos, opcionales, objeto, array, tupla, uni
 
 # Tipos
 
-Tyrus usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada por el compilador. Los valores normalmente pueden inferirse desde los inicializadores, pero las anotaciones explícitas son recomendables en fronteras de API y cuando el ancho numérico importa.
+Tyrus usa anotaciones de tipo y semántica nativa aplicada por el compilador. Los valores normalmente pueden inferirse desde los inicializadores, pero las anotaciones explícitas son recomendables en fronteras de API y cuando el ancho numérico importa.
 
 ::: tip La inferencia es local y predecible
 `const answer = 42;` se infiere desde el literal. Usa `const answer: i64 = 42;` cuando el ancho forma parte del contrato.

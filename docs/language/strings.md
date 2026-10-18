@@ -5,7 +5,7 @@ description: String literals, template literals, interpolation, multiline text, 
 
 # Strings
 
-`string` is the native UTF-8 text type in tyrus. Source syntax follows familiar TypeScript shapes while the runtime implementation is native.
+`string` is the native UTF-8 text type in tyrus. Source syntax is concise and statically checked, while the runtime implementation is native.
 
 ## Quoted Strings
 

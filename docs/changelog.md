@@ -25,4 +25,4 @@ Initial documentation target for the tyrus language and tooling.
 
 ### Runtime and Language
 
-- Documented current stable and experimental behavior without claiming full TypeScript compatibility.
+- Documented current stable and experimental behavior without claiming complete syntax compatibility.

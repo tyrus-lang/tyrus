@@ -71,7 +71,7 @@ css: ".swagger-ui .topbar { background: #16324f; } .swagger-ui .info { margin: 2
 
 ## Proteja os endpoints da documentação
 
-`preHandler` recebe o `HttpRequest` bruto e deve ser um array literal de funções síncronas nomeadas com a assinatura `(request: HttpRequest) => HttpResponse | true`. Retorne `true` para servir o recurso de documentação solicitado. Retorne um `HttpResponse` para interromper a requisição, por exemplo com `HttpStatus.Forbidden`. O mesmo guard protege a página HTML, `/openapi.json`, a folha de estilos e o bundle JavaScript.
+`preHandler` recebe o `HttpRequest` bruto e deve ser um array literal de funções síncronas nomeadas com a assinatura `(request: HttpRequest) => HttpResponse | true`. Retorne `true` para servir o recurso de documentação solicitado. Retorne um `HttpResponse` para interromper a requisição, por exemplo com `HttpStatus.Forbidden`. O mesmo guard protege a página HTML, `/openapi.json`, a folha de estilos e o bundle de scripts.
 
 Use dentro do guard o validador de sessão ou credenciais real da aplicação. Este exemplo pressupõe que `isAuthorizedAdmin` é uma função já existente na aplicação; ela não é fornecida por `tyrus:http`.
 

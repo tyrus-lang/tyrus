@@ -90,7 +90,7 @@ Adicione uma entrada para o Tyrus:
 | Campo | Finalidade |
 |---|---|
 | `command` | Binário e subcomando que iniciam o LSP. |
-| `path` | Caminhos adicionais para procurar executáveis. Isso permite que o Kate iniciado pela interface encontre o binário do Tyrus instalado pelo Cargo mesmo quando o `PATH` herdado não inclui `$HOME/.cargo/bin`. |
+| `path` | Caminhos adicionais para procurar executáveis. Isso permite que o Kate iniciado pela interface encontre o binário do Tyrus mesmo quando o `PATH` herdado não inclui o diretório de instalação. |
 | `highlightingModeRegex` | Deve corresponder ao nome da definição de syntax highlighting do Tyrus instalada no Kate. |
 | `rootIndicationFileNames` | Arquivos que sinalizam a raiz do projeto. O Kate percorre a árvore de diretórios procurando por um deles. |
 

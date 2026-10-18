@@ -5,7 +5,7 @@ description: Move semantics, Copy values, immutable and mutable borrows, lifetim
 
 # Ownership and Borrowing
 
-Tyrus keeps TypeScript-like syntax but enforces Rust-inspired ownership rules at compile time.
+Tyrus uses concise syntax and enforces ownership rules at compile time.
 
 ## Move and Copy
 
@@ -23,7 +23,7 @@ Primitive values such as `i32`, `i64`, `f32`, `f64`, and `boolean` are Copy and 
 
 <!-- @include: ../.fragments/language/ownership/copy-primitives.md -->
 
-Function calls pass read-only arguments without consuming ordinary non-Copy caller bindings, keeping common APIs close to TypeScript. Explicit references are available when an API needs to expose borrowing.
+Function calls pass read-only arguments without consuming ordinary non-Copy caller bindings. Explicit references are available when an API needs to expose borrowing.
 
 ## Borrowing
 

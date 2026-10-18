@@ -5,7 +5,7 @@ description: "Cola de prioridad max-heap binaria de tyrus:algorithm."
 
 # BinaryHeap
 
-`BinaryHeap<T>` implementa una cola de prioridad **max-heap** binaria implementada nativamente en Rust. Los elementos se ordenan por valor usando un comparador nativo generado por tipo de elemento; el elemento más grande siempre está en la cima.
+`BinaryHeap<T>` implementa una cola de prioridad **max-heap** binaria implementada por el runtime nativo. Los elementos se ordenan por valor usando un comparador nativo generado por tipo de elemento; el elemento más grande siempre está en la cima.
 
 ## Construcción
 

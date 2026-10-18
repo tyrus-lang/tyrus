@@ -1,11 +1,11 @@
 ---
 title: Visão Geral da Sintaxe
-description: Uma visão geral curta da sintaxe TypeScript-like usada pelo tyrus.
+description: Uma visão geral curta da sintaxe usada pelo tyrus.
 ---
 
 # Visão Geral da Sintaxe
 
-tyrus mantém sintaxe familiar de TypeScript onde isso não enfraquece as garantias da linguagem. O parser aceita uma superfície com formato TypeScript, enquanto a análise semântica aplica checagens nativas de inicialização, nullability, ownership e fluxo de controle.
+tyrus usa sintaxe concisa enquanto preserva as garantias da linguagem. A análise semântica aplica checagens nativas de inicialização, nullability, ownership e fluxo de controle.
 
 ## Variáveis
 
@@ -58,7 +58,7 @@ Um módulo também pode encaminhar os exports de outro módulo sem ligá-los loc
 <!-- @include: ../../.fragments/docs/syntax/module-reexports.md -->
 
 ::: warning `export *` nunca encaminha um default
-`export *` encaminha apenas exports nomeados. O export default do módulo de origem fica para trás, como no ECMAScript. Dois exports publicando o mesmo nome público são erro de compilação, e não um último-vence silencioso.
+`export *` encaminha apenas exports nomeados. O export default do módulo de origem fica privado. Dois exports publicando o mesmo nome público são erro de compilação, e não um último-vence silencioso.
 :::
 
 APIs nativas de runtime são importadas por nomes de módulo estáveis `tyrus:*` quando a superfície está implementada. Imports são resolvidos recursivamente em tempo de compilação; imports circulares, nomes duplicados e imports de símbolos não exportados são erros de compilação.
@@ -70,9 +70,8 @@ APIs nativas de runtime são importadas por nomes de módulo estáveis `tyrus:*`
 - A ausência é representada explicitamente por `None` e por tipos opcionais como `string?`; `null` nunca é um valor.
 - Valores non-Copy seguem regras de ownership e move.
 
-## Diferenças Intencionais em Relação ao TypeScript
+## Execução Nativa e Cobertura da Linguagem
 
-- tyrus não depende de Node.js nem do compilador TypeScript em runtime.
-- APIs de runtime como filesystem, HTTP e futuros helpers com formato ECMAScript são recursos nativos do runtime.
+- APIs de runtime como filesystem e HTTP são recursos nativos linkados ao programa gerado.
 - Valores opcionais usam a sintaxe familiar `T?`, `None`, `??` e narrowing; `null` não é um valor e `Optional<T>` é a forma equivalente por extenso.
-- Algumas sintaxes compatíveis com TypeScript são parseadas antes de terem lowering completo para código nativo; páginas experimentais apontam isso explicitamente.
+- Algumas sintaxes são parseadas antes de terem lowering completo para código nativo; páginas experimentais apontam isso explicitamente.

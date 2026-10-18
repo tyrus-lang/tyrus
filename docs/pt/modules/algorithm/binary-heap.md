@@ -5,7 +5,7 @@ description: "Fila de prioridade max-heap binária de tyrus:algorithm."
 
 # BinaryHeap
 
-`BinaryHeap<T>` implementa uma fila de prioridade **max-heap** binária implementada nativamente em Rust. Os elementos são ordenados por valor usando um comparador nativo gerado por tipo de elemento; o maior elemento está sempre no topo.
+`BinaryHeap<T>` implementa uma fila de prioridade **max-heap** binária implementada pelo runtime nativo. Os elementos são ordenados por valor usando um comparador nativo gerado por tipo de elemento; o maior elemento está sempre no topo.
 
 ## Construção
 

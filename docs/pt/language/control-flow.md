@@ -5,7 +5,7 @@ description: Condicionais, loops, switch, match, return, throw e try/catch/final
 
 # Fluxo de controle
 
-Tyrus suporta formas familiares de statements para branches, loops e saídas antecipadas. A sintaxe é TypeScript-like, enquanto o checker valida inicialização, ownership e caminhos de retorno.
+Tyrus suporta formas familiares de statements para branches, loops e saídas antecipadas. A sintaxe é concisa, enquanto o checker valida inicialização, ownership e caminhos de retorno.
 
 ## Condicionais
 

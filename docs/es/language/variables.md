@@ -32,7 +32,7 @@ Intentar asignar un nuevo valor a un binding `const` produce un error en tiempo 
 
 ## Inmutabilidad profunda con const
 
-En Tyrus, `const` garantiza una inmutabilidad profunda. A diferencia de JavaScript y TypeScript, donde `const` solo protege la referencia de la variable, Tyrus prohíbe modificar las propiedades de un objeto o los elementos de un array declarados con `const`.
+En Tyrus, `const` garantiza una inmutabilidad profunda. En Tyrus prohíbe modificar las propiedades de un objeto o los elementos de un array declarados con `const`.
 
 <!-- @include: ../../.fragments/language/variables/deep-immutability-valid.md -->
 

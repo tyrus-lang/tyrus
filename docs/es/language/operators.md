@@ -56,7 +56,7 @@ La condición ternaria debe ser `boolean` y ambos branches deben tener el mismo 
 
 ## typeof
 
-El operador `typeof` retorna una `string` con el nombre del tipo tyrus del valor en runtime: el nombre del tipo mismo, no una categoría de JavaScript. Los tipos numéricos siguen distintos en lugar de colapsar a `"number"`, un array informa el tipo de su elemento, una interfaz informa su propio nombre y un opcional conserva su `?`. Solo dos formas responden con una categoría, por no tener nombre que dar: un tipo de objeto anónimo (`"object"`) y una función (`"function"`).
+El operador `typeof` retorna una `string` con el nombre del tipo tyrus del valor en runtime: el nombre del tipo mismo, no una categoría genérica. Los tipos numéricos siguen distintos en lugar de colapsar a `"number"`, un array informa el tipo de su elemento, una interfaz informa su propio nombre y un opcional conserva su `?`. Solo dos formas responden con una categoría, por no tener nombre que dar: un tipo de objeto anónimo (`"object"`) y una función (`"function"`).
 
 <!-- @include: ../../.fragments/language/operators/typeof-values.md -->
 
@@ -102,7 +102,7 @@ Una assertion numérica preserva el valor o aborta; nunca wrappea. Las comprobac
 
 Parsing retorna valores opcionales en vez de `NaN`, preservando null safety.
 
-La anotación elige el ancho del parseo, reflejando el `str::parse::<T>()` de Rust. `parseInt` estrecha a cualquier tipo entero y `parseFloat`/`Number` a `f32` o `f64`; sin anotación, permanecen `i64?` y `f64?`. Un texto cuyo valor no cabe en el tipo objetivo simplemente no parsea como ese tipo, por lo que el resultado es ausencia en vez de un valor truncado.
+La anotación elige el ancho del parseo, con el ancho elegido por la anotación. `parseInt` estrecha a cualquier tipo entero y `parseFloat`/`Number` a `f32` o `f64`; sin anotación, permanecen `i64?` y `f64?`. Un texto cuyo valor no cabe en el tipo objetivo simplemente no parsea como ese tipo, por lo que el resultado es ausencia en vez de un valor truncado.
 
 <!-- @include: ../../.fragments/language/operators/parse-width.md -->
 

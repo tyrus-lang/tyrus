@@ -5,7 +5,7 @@ description: Expressões match, arms com guard, wildcard, narrowing de unions e 
 
 # Pattern Matching
 
-`match` é uma forma nativa de fluxo de controle do tyrus. Ela é intencionalmente diferente de TypeScript, que não tem sintaxe nativa de pattern matching.
+`match` é uma forma nativa de fluxo de controle do tyrus. O checker garante que todos os padrões sejam cobertos ou que exista um caso padrão.
 
 Arms usam diretamente `pattern => body`. Para uma única expressão retornada, use a forma compacta `pattern => expression;`; o ponto e vírgula é obrigatório. Arms com bloco continuam suportadas, e seu ponto e vírgula final é opcional. Parênteses ao redor de um padrão são opcionais para todos os padrões suportados, portanto `"ready" =>` e `("ready") =>` são equivalentes.
 

@@ -66,8 +66,8 @@ tagged.tags.push("b");
 ```
 :::
 
-::: warning Different from TypeScript
-`Readonly<T>` is shallow in TypeScript: it freezes the first level and leaves nested objects mutable. In tyrus it is recursive, and that is deliberate, a guarantee that stops one level down is one you cannot rely on.
+::: warning Deeply recursive
+`Readonly<T>` applies recursively to nested objects and arrays, so values cannot be mutated through a nested property.
 :::
 
 The examples above use `let`. With `const` the binding is already deeply immutable on its own, so the rejection would come from the binding rather than from the type, and would not show what `Readonly<T>` adds.

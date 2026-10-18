@@ -1,11 +1,11 @@
 ---
 title: Syntax Overview
-description: A short overview of the TypeScript-like syntax used by tyrus.
+description: A short overview of the syntax used by tyrus.
 ---
 
 # Syntax Overview
 
-tyrus keeps familiar TypeScript syntax where it does not weaken the language guarantees. The parser accepts a TypeScript-shaped surface, while semantic analysis applies native checks for initialization, nullability, ownership, and control flow.
+tyrus uses concise, familiar syntax while preserving its language guarantees. Semantic analysis applies native checks for initialization, nullability, ownership, and control flow.
 
 ## Variables
 
@@ -58,7 +58,7 @@ A module can also forward another module's exports without binding them locally.
 <!-- @include: ../.fragments/docs/syntax/module-reexports.md -->
 
 ::: warning `export *` never forwards a default
-`export *` forwards named exports only. The source module's default export stays behind, matching ECMAScript. Two exports publishing the same public name are a compile error, not a silent last-one-wins.
+`export *` forwards named exports only; the source module's default export stays private. Two exports publishing the same public name are a compile error, not a silent last-one-wins.
 :::
 
 Native runtime APIs are imported through stable `tyrus:*` module names when the surface is implemented. Imports are resolved recursively at compile time; circular imports, duplicate names and imports of non-exported symbols are compilation errors.
@@ -70,9 +70,8 @@ Native runtime APIs are imported through stable `tyrus:*` module names when the 
 - Absence is represented explicitly by `None` and by optional types like `string?`; `null` is never a value.
 - Non-Copy values follow ownership and move rules.
 
-## Intentional TypeScript Differences
+## Native Execution and Language Coverage
 
-- tyrus does not depend on Node.js or the TypeScript compiler at runtime.
-- Runtime APIs such as filesystem, HTTP, and future ECMAScript-shaped helpers are native runtime features.
+- Runtime APIs such as filesystem and HTTP are native features linked into the generated program.
 - Optional values use familiar `T?`, `None`, `??`, and narrowing syntax; `null` is not a value and `Optional<T>` is the equivalent long form.
-- Some TypeScript-compatible syntax is parsed before it is fully lowered to native code; experimental pages call this out explicitly.
+- Some syntax is parsed before it is fully lowered to native code; experimental pages call this out explicitly.

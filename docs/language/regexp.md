@@ -15,7 +15,7 @@ Patterns and flags are validated during type checking. `new` is not part of Rege
 
 ## Flags
 
-Supported flags are `i` for case-insensitive matching, `m` for multiline anchors, `s` for dot-all and `x` for free-spacing mode. The JavaScript flags `g`, `u`, `y` and `d` are intentionally not supported.
+Supported flags are `i` for case-insensitive matching, `m` for multiline anchors, `s` for dot-all and `x` for free-spacing mode. The flags `g`, `u`, `y` and `d` are not supported.
 
 ## Methods
 

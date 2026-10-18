@@ -19,7 +19,7 @@ hero:
       link: /modules/
 features:
   - title: Native binaries
-    details: LLVM-backed compilation for .tyr files with a native runtime and zero dependency on Node.js.
+    details: LLVM-backed compilation for .tyr files with a native runtime and no external runtime dependency.
   - title: Safety by default
     details: Ownership, borrowing, Non-Lexical Lifetimes, numeric bounds, validators, and exhaustiveness enforced before production.
   - title: Enterprise API tooling
@@ -28,12 +28,12 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split">
 <div>
-<p class="tyrus-home-eyebrow">Compiled backend language for TypeScript teams</p>
+<p class="tyrus-home-eyebrow">Compiled backend language</p>
 <h2>Write familiar .tyr code. Ship native services.</h2>
-<p>Tyrus keeps the syntax shape that TypeScript developers already know in <code>.tyr</code> files, then gives it native execution, deterministic memory semantics with NLL, precise diagnostics, and backend-focused tooling.</p>
+<p>Tyrus uses concise syntax in <code>.tyr</code> files, then gives it native execution, deterministic memory semantics with NLL, precise diagnostics, and backend-focused tooling.</p>
 <div class="tyrus-home-counters">
 <StatCounter :value="0" label="Garbage Collector" suffix="" />
-<StatCounter :value="0" label="Node.js required" suffix="" />
+<StatCounter :value="0" label="External runtime required" suffix="" />
 <StatCounter :value="100" label="LSP coverage" suffix="%" />
 </div>
 </div>
@@ -87,7 +87,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Exhaustive pattern matching</p>
 <h2>Match any shape. Narrow every branch.</h2>
-<p>Tagged unions, algebraic enum variants, and <code>match</code> with guard clauses give you Rust-grade control flow in TypeScript syntax. The compiler ensures every variant is handled and narrows types inside each arm.</p>
+<p>Tagged unions, algebraic enum variants, and <code>match</code> with guard clauses give you exhaustive control flow. The compiler ensures every variant is handled and narrows types inside each arm.</p>
 </div>
 <div>
 

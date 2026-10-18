@@ -5,7 +5,7 @@ description: Interfaces, type aliases, campos opcionais e readonly, updates de o
 
 # Objetos e Interfaces
 
-Tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e aliases de objeto fazem lowering para layouts de struct nativos.
+Tyrus usa sintaxe concisa para objetos, e interfaces nomeadas e aliases de objeto fazem lowering para layouts de struct nativos.
 
 ## Interfaces
 
@@ -127,7 +127,7 @@ Todo operando precisa ser um tipo de objeto. Um operando que seja um primitivo, 
 
 ## Layout Nativo Nominal
 
-Diferente de TypeScript, tyrus não trata todo formato de objeto compatível como intercambiável. Interfaces são tipos produto nativos nomeados, então passar um `CompleteUser` onde `SummaryUser` é esperado exige um objeto de conversão explícito.
+No tyrus não trata todo formato de objeto compatível como intercambiável. Interfaces são tipos produto nativos nomeados, então passar um `CompleteUser` onde `SummaryUser` é esperado exige um objeto de conversão explícito.
 
 <!-- @include: ../../.fragments/language/objects/nominal-native-layout.md -->
 

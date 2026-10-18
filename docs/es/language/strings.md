@@ -5,7 +5,7 @@ description: Literales de cadena, template literals, interpolación, texto multi
 
 # Cadenas de texto
 
-`string` es el tipo nativo de texto UTF-8 en tyrus. La sintaxis fuente sigue formas familiares de TypeScript mientras que la implementación de runtime es nativa.
+`string` es el tipo nativo de texto UTF-8 en tyrus. La sintaxis fuente es concisa, mientras que la implementación de runtime es nativa.
 
 ## Cadenas con comillas
 

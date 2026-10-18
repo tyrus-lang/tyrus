@@ -19,7 +19,7 @@ hero:
       link: /pt/modules/
 features:
   - title: Binários nativos
-    details: Compilação baseada em LLVM para arquivos .tyr com runtime nativo e sem dependência de Node.js.
+    details: Compilação baseada em LLVM para arquivos .tyr com runtime nativo sem dependências externas.
   - title: Segurança por default
     details: Ownership, borrowing, Non-Lexical Lifetimes, limites numéricos, validadores e exaustividade antes de produção.
   - title: Tooling enterprise para APIs
@@ -28,12 +28,12 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split">
 <div>
-<p class="tyrus-home-eyebrow">Linguagem backend compilada para times TypeScript</p>
+<p class="tyrus-home-eyebrow">Linguagem backend compilada</p>
 <h2>Escreva código familiar em .tyr. Entregue services nativos.</h2>
-<p>Tyrus mantém a forma de sintaxe que desenvolvedores TypeScript já conhecem em arquivos <code>.tyr</code> e adiciona execução nativa, semântica de memória determinística com NLL, diagnósticos precisos e tooling focado em backend.</p>
+<p>Tyrus usa sintaxe concisa em arquivos <code>.tyr</code> e adiciona execução nativa, semântica de memória determinística com NLL, diagnósticos precisos e tooling focado em backend.</p>
 <div class="tyrus-home-counters">
 <StatCounter :value="0" label="Garbage Collector" suffix="" />
-<StatCounter :value="0" label="Node.js necessário" suffix="" />
+<StatCounter :value="0" label="Runtime externo necessário" suffix="" />
 <StatCounter :value="100" label="Cobertura LSP" suffix="%" />
 </div>
 </div>
@@ -87,7 +87,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Pattern matching exaustivo</p>
 <h2>Combine qualquer forma. Estreite cada branch.</h2>
-<p>Unions marcadas, variantes de enums algébricos e <code>match</code> com guard clauses dão controle Rust-grade em sintaxe TypeScript. O compilador garante que toda variante é tratada e estreita os tipos em cada ramo.</p>
+<p>Unions marcadas, variantes de enums algébricos e <code>match</code> com guard clauses dão controle de fluxo exaustivo. O compilador garante que toda variante é tratada e estreita os tipos em cada ramo.</p>
 </div>
 <div>
 

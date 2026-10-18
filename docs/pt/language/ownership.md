@@ -5,7 +5,7 @@ description: Semântica de move, valores Copy, borrows imutáveis e mutáveis, l
 
 # Ownership e Borrowing
 
-Tyrus mantém sintaxe TypeScript-like, mas aplica regras de ownership inspiradas em Rust em tempo de compilação.
+Tyrus aplica regras de ownership em tempo de compilação, mantendo uma sintaxe concisa.
 
 ## Move e Copy
 
@@ -23,7 +23,7 @@ Valores primitivos como `i32`, `i64`, `f32`, `f64` e `boolean` são Copy e conti
 
 <!-- @include: ../../.fragments/language/ownership/copy-primitives.md -->
 
-Chamadas de função passam argumentos read-only sem consumir bindings comuns non-Copy do chamador, mantendo APIs usuais próximas de TypeScript. Referências explícitas estão disponíveis quando uma API precisa expor borrowing.
+Chamadas de função passam argumentos read-only sem consumir bindings comuns non-Copy do chamador, mantendo APIs usuais concisas. Referências explícitas estão disponíveis quando uma API precisa expor borrowing.
 
 ## Borrowing
 

@@ -72,7 +72,7 @@ Esta é a assinatura a escolher quando uma função lê um valor que não criou:
 
 ## `Readonly<T>`
 
-`Readonly<T>` aplica o qualificador a todas as propriedades de uma interface de uma vez, em vez de uma por uma. É recursivo, diferente do TypeScript. A descrição completa, com os casos aninhado e de array, está na página [Objetos e interfaces](/pt/language/objects#readonly-t).
+`Readonly<T>` aplica o qualificador a todas as propriedades de uma interface de uma vez, em vez de uma por uma. É recursivo. A descrição completa, com os casos aninhado e de array, está na página [Objetos e interfaces](/pt/language/objects#readonly-t).
 
 ## `as const`
 

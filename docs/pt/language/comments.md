@@ -5,7 +5,7 @@ description: Comentários de linha, comentários de bloco e documentation commen
 
 # Comentários
 
-Tyrus suporta comentários em estilo TypeScript. Comentários são descartados pelo lexer e não afetam análise semântica nem geração de código nativo.
+Tyrus suporta comentários de linha e de bloco. Comentários são descartados pelo lexer e não afetam análise semântica nem geração de código nativo.
 
 ## Comentários de linha
 

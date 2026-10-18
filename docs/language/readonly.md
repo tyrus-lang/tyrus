@@ -72,7 +72,7 @@ This is the signature to reach for when a function reads a value it did not crea
 
 ## `Readonly<T>`
 
-`Readonly<T>` applies the qualifier to every property of an interface at once, instead of one property at a time. It is recursive, unlike TypeScript's. The full description, with the nested and array cases, is on the [Objects and Interfaces](/language/objects#readonly-t) page.
+`Readonly<T>` applies the qualifier to every property of an interface at once, instead of one property at a time. It is recursive, including for nested objects and arrays. The full description is on the [Objects and Interfaces](/language/objects#readonly-t) page.
 
 ## `as const`
 
