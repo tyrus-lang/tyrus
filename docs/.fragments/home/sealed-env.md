@@ -10,15 +10,15 @@
 ```text
 # .env (local secrets)         # .env.example (mirrored & committed)
 @type(u16)                     @type(u16)
-@port                          @port
+@port()                        @port()
 PORT=8080                      PORT=
 
 @type(string)                  @type(string)
-@notEmpty                      @notEmpty
+@startsWith("postgres://")     @startsWith("postgres://")
 DATABASE_URL=postgres://...    DATABASE_URL=
 
 @type(string)                  @type(string)
-@notEmpty                      @notEmpty
-API_SECRET=super_secret        API_SECRET=
+@minLength(16)                 @minLength(16)
+API_SECRET=super_secret_value  API_SECRET=
 ```
 

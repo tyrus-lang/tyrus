@@ -19,7 +19,7 @@ Tyrus acepta Validator Decorations en archivos `.env` con o sin `#` al inicio. U
 
 ```dotenv
 # @type(u16)
-# @port
+# @port()
 PORT=8080
 ```
 

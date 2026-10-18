@@ -19,7 +19,7 @@ Validator Decorations em arquivos `.env` podem ser escritas sem `#` ou com `#` n
 
 ```dotenv
 # @type(u16)
-# @port
+# @port()
 PORT=8080
 ```
 
