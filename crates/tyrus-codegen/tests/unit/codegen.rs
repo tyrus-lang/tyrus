@@ -8207,10 +8207,10 @@ fn no_stack_slot_is_allocated_inside_a_loop() {
         let trimmed = line.trim();
         if let Some(name) = trimmed.strip_suffix(':') {
             label = name;
-        } else if let Some(name) = trimmed.split_once(':').map(|(name, _)| name) {
-            if trimmed.contains("; preds =") {
-                label = name;
-            }
+        } else if let Some(name) = trimmed.split_once(':').map(|(name, _)| name)
+            && trimmed.contains("; preds =")
+        {
+            label = name;
         }
         if trimmed.contains(" = alloca ") && label != "entry" {
             offenders.push(format!("{label}: {trimmed}"));
@@ -8589,14 +8589,13 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
                 if !label.contains(char::is_whitespace) {
                     block = label.to_string();
                 }
-            } else if let Some(label) = trimmed.split_once(':').map(|(head, _)| head) {
-                if !label.is_empty()
-                    && !label.starts_with(' ')
-                    && trimmed.contains("; preds =")
-                    && !label.contains(char::is_whitespace)
-                {
-                    block = label.to_string();
-                }
+            } else if let Some(label) = trimmed.split_once(':').map(|(head, _)| head)
+                && !label.is_empty()
+                && !label.starts_with(' ')
+                && trimmed.contains("; preds =")
+                && !label.contains(char::is_whitespace)
+            {
+                block = label.to_string();
             }
             if line.contains(" = alloca ") && block != "entry" {
                 offenders.push(format!("{name} [{block}] {}", line.trim()));

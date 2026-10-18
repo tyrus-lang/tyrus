@@ -135,12 +135,12 @@ pub struct AlgorithmErrorTaken {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_take_error(out: *mut AlgorithmErrorTaken) {
     LAST_ALGORITHM_ERROR.with(|slot| {
-        if let Some((code, message)) = slot.take() {
-            if !out.is_null() {
-                unsafe {
-                    (*out).code = TyrusString::literal(code);
-                    (*out).message = TyrusString::literal(message);
-                }
+        if let Some((code, message)) = slot.take()
+            && !out.is_null()
+        {
+            unsafe {
+                (*out).code = TyrusString::literal(code);
+                (*out).message = TyrusString::literal(message);
             }
         }
     });

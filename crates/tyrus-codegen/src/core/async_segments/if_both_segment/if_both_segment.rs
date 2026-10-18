@@ -111,42 +111,42 @@ impl<'ctx> Codegen<'ctx> {
                     async_for_of_slots,
                 )?;
             }
-            if let Some(context) = try_context {
-                if !self.current_block_terminated() {
-                    if let Some(finally_group) = finally_await_groups
+            if let Some(context) = try_context
+                && !self.current_block_terminated()
+            {
+                if let Some(finally_group) = finally_await_groups
+                    .iter()
+                    .find(|group| group.outer_index == await_site.outer_index)
+                {
+                    let preceding = finally_await_groups
                         .iter()
-                        .find(|group| group.outer_index == await_site.outer_index)
-                    {
-                        let preceding = finally_await_groups
-                            .iter()
-                            .take_while(|candidate| {
-                                candidate.mode_storage != finally_group.mode_storage
-                            })
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let finally_state =
-                            await_sites.len() + catch_resume_blocks.len() + preceding + 1;
-                        self.emit_async_begin_finally(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            finally_state as u64,
-                            finally_group,
-                            None,
-                        )?;
-                        let recovered = blocks
-                            .try_blocks
-                            .get(&await_site.outer_index)
-                            .copied()
-                            .ok_or_else(|| {
-                                "internal: async finally has no recovered block".to_string()
-                            })?;
-                        self.builder.position_at_end(recovered);
-                    } else if !context.finally_body.is_empty() {
-                        for statement in &context.finally_body {
-                            self.emit_stmt(statement, poll)?;
-                        }
+                        .take_while(|candidate| {
+                            candidate.mode_storage != finally_group.mode_storage
+                        })
+                        .map(|candidate| candidate.sites.len())
+                        .sum::<usize>();
+                    let finally_state =
+                        await_sites.len() + catch_resume_blocks.len() + preceding + 1;
+                    self.emit_async_begin_finally(
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        finally_state as u64,
+                        finally_group,
+                        None,
+                    )?;
+                    let recovered = blocks
+                        .try_blocks
+                        .get(&await_site.outer_index)
+                        .copied()
+                        .ok_or_else(|| {
+                            "internal: async finally has no recovered block".to_string()
+                        })?;
+                    self.builder.position_at_end(recovered);
+                } else if !context.finally_body.is_empty() {
+                    for statement in &context.finally_body {
+                        self.emit_stmt(statement, poll)?;
                     }
                 }
             }

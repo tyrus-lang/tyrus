@@ -646,31 +646,31 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_graph_edges(handle, node, weight)
                 })());
             }
-            if method == "mapEdges" {
-                if let Some(callback) = args.first() {
-                    return Some((|| {
-                        let handle = self.emit_expr(object)?.into_pointer_value();
-                        let new_weight = self
-                            .infer_callback_return_type(callback, &[(**weight).clone()])
-                            .ok_or_else(|| {
-                                "error: cannot infer `mapEdges` callback return type".to_string()
-                            })?;
-                        self.emit_graph_map_edges(handle, node, weight, &new_weight, callback)
-                    })());
-                }
+            if method == "mapEdges"
+                && let Some(callback) = args.first()
+            {
+                return Some((|| {
+                    let handle = self.emit_expr(object)?.into_pointer_value();
+                    let new_weight = self
+                        .infer_callback_return_type(callback, &[(**weight).clone()])
+                        .ok_or_else(|| {
+                            "error: cannot infer `mapEdges` callback return type".to_string()
+                        })?;
+                    self.emit_graph_map_edges(handle, node, weight, &new_weight, callback)
+                })());
             }
-            if method == "mapNodes" {
-                if let Some(callback) = args.first() {
-                    return Some((|| {
-                        let handle = self.emit_expr(object)?.into_pointer_value();
-                        let new_node = self
-                            .infer_callback_return_type(callback, &[(**node).clone()])
-                            .ok_or_else(|| {
-                                "error: cannot infer `mapNodes` callback return type".to_string()
-                            })?;
-                        self.emit_graph_map_nodes(handle, node, weight, &new_node, callback)
-                    })());
-                }
+            if method == "mapNodes"
+                && let Some(callback) = args.first()
+            {
+                return Some((|| {
+                    let handle = self.emit_expr(object)?.into_pointer_value();
+                    let new_node = self
+                        .infer_callback_return_type(callback, &[(**node).clone()])
+                        .ok_or_else(|| {
+                            "error: cannot infer `mapNodes` callback return type".to_string()
+                        })?;
+                    self.emit_graph_map_nodes(handle, node, weight, &new_node, callback)
+                })());
             }
         }
         if let Some(target) = tyrus_core::algorithm::algorithm_method_target(&ty_name, method) {
@@ -693,10 +693,9 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::BIT_SET_INTERSECTION_TARGET
                     | tyrus_core::algorithm::BIT_SET_DIFFERENCE_TARGET
                     | tyrus_core::algorithm::BIT_SET_COMPLEMENT_TARGET
-            ) {
-                if let Ok(value) = result {
-                    self.record_owned_native_result(value, Type::BitSet);
-                }
+            ) && let Ok(value) = result
+            {
+                self.record_owned_native_result(value, Type::BitSet);
             }
             let optional_ty = if matches!(
                 target,
@@ -738,14 +737,10 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 None
             };
-            if let Some(optional_ty) = optional_ty {
-                if let Ok(value) = result {
-                    self.record_owned_native_result_with(
-                        value,
-                        optional_ty,
-                        crate::ReleasePlan::Value,
-                    );
-                }
+            if let Some(optional_ty) = optional_ty
+                && let Ok(value) = result
+            {
+                self.record_owned_native_result_with(value, optional_ty, crate::ReleasePlan::Value);
             }
             return Some(result);
         }

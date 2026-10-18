@@ -184,11 +184,11 @@ impl ModuleLoader<'_> {
             let dependency =
                 resolve_import_path_in_project(&self.root, &self.imports, path, &import.source)?;
             let exports = self.resolve_module(&dependency, false)?;
-            if let Some(export) = exports.get(&specifier.imported) {
-                if let Some(fields) = &export.interface_fields {
-                    targets.insert(name.clone(), export.target.clone());
-                    interfaces.insert(name, fields.clone());
-                }
+            if let Some(export) = exports.get(&specifier.imported)
+                && let Some(fields) = &export.interface_fields
+            {
+                targets.insert(name.clone(), export.target.clone());
+                interfaces.insert(name, fields.clone());
             }
         }
         Ok(Some(HandlerContext {

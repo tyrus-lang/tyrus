@@ -447,9 +447,7 @@ pub unsafe extern "C" fn tyrus_net_tcp_connect(
                     fulfill_tcp_result::<*mut c_void>(promise, Err(code), TcpResultKind::Stream);
                 }
             }
-            {
-                crate::tyrus_promise_free(promise)
-            };
+            crate::tyrus_promise_free(promise);
         });
         promise
     }
@@ -541,9 +539,7 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_read(
                     TcpResultKind::Bytes,
                 ),
             }
-            {
-                crate::tyrus_promise_free(promise)
-            };
+            crate::tyrus_promise_free(promise);
         });
         promise
     }

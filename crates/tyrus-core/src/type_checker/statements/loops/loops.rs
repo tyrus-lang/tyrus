@@ -59,18 +59,18 @@ impl TypeChecker {
                 body,
             } => {
                 let iterable_ty = self.check_expr(iterable);
-                if let Some(elements) = tuple_positions(&iterable_ty) {
-                    if matches!(tuple_sequence(elements), TupleSequence::Mixed { .. }) {
-                        self.error(
-                            "E0277",
-                            format!(
-                                "cannot iterate `{}`: its positions have different types",
-                                iterable_ty.display()
-                            ),
-                            expression_subject(iterable),
-                        );
-                        return;
-                    }
+                if let Some(elements) = tuple_positions(&iterable_ty)
+                    && matches!(tuple_sequence(elements), TupleSequence::Mixed { .. })
+                {
+                    self.error(
+                        "E0277",
+                        format!(
+                            "cannot iterate `{}`: its positions have different types",
+                            iterable_ty.display()
+                        ),
+                        expression_subject(iterable),
+                    );
+                    return;
                 }
                 let element_ty = match &iterable_ty {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),

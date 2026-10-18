@@ -468,14 +468,13 @@ fn collect_arrow_assignments(program: &Program, found: &mut Vec<String>) {
             if let StmtKind::VarDecl {
                 value: Some(value), ..
             } = stmt.kind()
+                && let ExprKind::ArrowFn { params, body, .. } = value.kind()
             {
-                if let ExprKind::ArrowFn { params, body, .. } = value.kind() {
-                    found.extend(
-                        closure_assigned_captures(params, body)
-                            .into_iter()
-                            .map(|(name, _)| name),
-                    );
-                }
+                found.extend(
+                    closure_assigned_captures(params, body)
+                        .into_iter()
+                        .map(|(name, _)| name),
+                );
             }
             for nested in nested_bodies(stmt) {
                 from_stmts(nested, found);

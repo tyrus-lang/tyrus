@@ -28,12 +28,11 @@ impl<'ctx> Codegen<'ctx> {
         };
         self.builder.position_at_end(right_block);
         self.push_scope();
-        if matches!(op, BinOp::And) {
-            if let Some(name) = Self::detect_optional_presence_narrowing(left) {
-                if let Some(concrete) = self.optional_present_type(&name) {
-                    self.store_concrete_type(&name, concrete);
-                }
-            }
+        if matches!(op, BinOp::And)
+            && let Some(name) = Self::detect_optional_presence_narrowing(left)
+            && let Some(concrete) = self.optional_present_type(&name)
+        {
+            self.store_concrete_type(&name, concrete);
         }
         self.emit_expr_for_side_effects(right, fn_val)?;
         self.pop_scope();
@@ -59,10 +58,10 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(op, BinOp::NullCoalesce) {
             return self.emit_null_coalesce(left, right);
         }
-        if matches!(op, BinOp::Add) {
-            if let Some(parts) = self.collect_string_concat_chain(left, right) {
-                return self.emit_string_concat_chain(&parts);
-            }
+        if matches!(op, BinOp::Add)
+            && let Some(parts) = self.collect_string_concat_chain(left, right)
+        {
+            return self.emit_string_concat_chain(&parts);
         }
 
         let hint = self

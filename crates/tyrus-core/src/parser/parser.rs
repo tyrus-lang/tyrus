@@ -1051,10 +1051,10 @@ impl Parser {
                 } else {
                     None
                 };
-                if let Some(span) = protect_span {
-                    if matches!(self.peek(), Some(Token::Default)) {
-                        return Err(self.stash_protect_default_error(span));
-                    }
+                if let Some(span) = protect_span
+                    && matches!(self.peek(), Some(Token::Default))
+                {
+                    return Err(self.stash_protect_default_error(span));
                 }
 
                 if let Some(clause) = self.parse_export_clause(visibility, protect_span)? {
@@ -2761,10 +2761,11 @@ impl Parser {
                 found_rest = true;
             }
         }
-        if let Some(last) = params.last() {
-            if params.iter().any(|p| p.rest) && !last.rest {
-                return Err("Rest parameter must be last".to_string());
-            }
+        if let Some(last) = params.last()
+            && params.iter().any(|p| p.rest)
+            && !last.rest
+        {
+            return Err("Rest parameter must be last".to_string());
         }
 
         Ok(params)

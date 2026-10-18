@@ -1007,7 +1007,7 @@ const main = (): void => {};
     );
     let (row, obsolete_columns): ((i64, String), i64) = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(&project.database()),
+            &SqliteConnectOptions::new().filename(project.database()),
         )
         .await
         .unwrap();
@@ -1075,7 +1075,7 @@ const main = (): void => {};
     );
     let index_exists: i64 = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(&project.database()),
+            &SqliteConnectOptions::new().filename(project.database()),
         )
         .await
         .unwrap();
@@ -1180,7 +1180,7 @@ const main = (): void => {};
 
     let (rows, duplicate_insert_succeeded): (i64, bool) = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(&project.database()),
+            &SqliteConnectOptions::new().filename(project.database()),
         )
         .await
         .unwrap();
@@ -1208,7 +1208,7 @@ fn migrate_generate_rebuilds_a_primary_key_and_preserves_rows() {
     runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
             &SqliteConnectOptions::new()
-                .filename(&project.database())
+                .filename(project.database())
                 .create_if_missing(true),
         )
         .await
@@ -1267,7 +1267,7 @@ const main = (): void => {};
 
     let (rows, primary_column, trigger_value): (i64, String, i64) = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(&project.database()),
+            &SqliteConnectOptions::new().filename(project.database()),
         )
         .await
         .unwrap();
@@ -1353,7 +1353,7 @@ const main = (): void => {};
 
     let (row_count, foreign_key_count): (i64, i64) = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(&project.database()),
+            &SqliteConnectOptions::new().filename(project.database()),
         )
         .await
         .unwrap();
@@ -1475,7 +1475,7 @@ const main = (): void => {};
     );
     let view_value: i64 = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(&project.database()),
+            &SqliteConnectOptions::new().filename(project.database()),
         )
         .await
         .unwrap();
@@ -1664,7 +1664,7 @@ const main = (): void => {};
 
     let (rows, unique_indexes): (i64, i64) = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(&project.database()),
+            &SqliteConnectOptions::new().filename(project.database()),
         )
         .await
         .unwrap();
@@ -1791,7 +1791,7 @@ fn migrate_apply_is_atomic_and_can_retry_after_a_failed_batch() {
     assert!(!failed.status.success());
     let users: i64 = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(&project.database()),
+            &SqliteConnectOptions::new().filename(project.database()),
         )
         .await
         .unwrap();

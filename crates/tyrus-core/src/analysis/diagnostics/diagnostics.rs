@@ -74,22 +74,21 @@ pub(crate) fn push_checker_diagnostic(
     };
     let quoted = field_move.or(moved_path).unwrap_or(quoted);
     let mut related = checker_related_information(&message, references);
-    if code == "E3082" {
-        if let Some(await_range) = locate_token_after(Token::Await, tokens, quoted.end) {
-            related.push(AnalysisRelatedInformation {
-                range: await_range,
-                message: "borrow is still live at this suspension point".to_string(),
-            });
-        }
+    if code == "E3082"
+        && let Some(await_range) = locate_token_after(Token::Await, tokens, quoted.end)
+    {
+        related.push(AnalysisRelatedInformation {
+            range: await_range,
+            message: "borrow is still live at this suspension point".to_string(),
+        });
     }
-    if message.contains("captured by a pending finalizer") {
-        if let Some(finalizer) = locate_finalizer_keyword_before(tokens, quoted.end) {
-            related.push(AnalysisRelatedInformation {
-                range: finalizer,
-                message: "this finalizer keeps the captured value live until scope exit"
-                    .to_string(),
-            });
-        }
+    if message.contains("captured by a pending finalizer")
+        && let Some(finalizer) = locate_finalizer_keyword_before(tokens, quoted.end)
+    {
+        related.push(AnalysisRelatedInformation {
+            range: finalizer,
+            message: "this finalizer keeps the captured value live until scope exit".to_string(),
+        });
     }
     let help = checker_help(&code, &message, &related, symbols);
     diagnostics.push(AnalysisDiagnostic {

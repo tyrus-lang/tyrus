@@ -295,10 +295,10 @@ pub unsafe extern "C" fn __tyrus_cli_select(options: *const SelectOpts) -> Tyrus
         let page_size = read_opt(options.page_size).map(|value| value.max(1) as usize);
 
         let mut prompt = Select::new(&message, items.clone());
-        if let Some(default) = default.as_deref() {
-            if let Some(index) = items.iter().position(|item| item == default) {
-                prompt = prompt.with_starting_cursor(index);
-            }
+        if let Some(default) = default.as_deref()
+            && let Some(index) = items.iter().position(|item| item == default)
+        {
+            prompt = prompt.with_starting_cursor(index);
         }
         if let Some(page_size) = page_size {
             prompt = prompt.with_page_size(page_size);
@@ -378,17 +378,17 @@ pub unsafe extern "C" fn __tyrus_cli_number(options: *const NumberOpts) -> f64 {
         }
         if min.is_some() || max.is_some() {
             prompt = prompt.with_validator(move |value: &f64| {
-                if let Some(min) = min {
-                    if *value < min {
-                        return Ok(Validation::Invalid(
-                            format!("must be at least {min}").into(),
-                        ));
-                    }
+                if let Some(min) = min
+                    && *value < min
+                {
+                    return Ok(Validation::Invalid(
+                        format!("must be at least {min}").into(),
+                    ));
                 }
-                if let Some(max) = max {
-                    if *value > max {
-                        return Ok(Validation::Invalid(format!("must be at most {max}").into()));
-                    }
+                if let Some(max) = max
+                    && *value > max
+                {
+                    return Ok(Validation::Invalid(format!("must be at most {max}").into()));
                 }
                 Ok(Validation::Valid)
             });
@@ -418,17 +418,17 @@ pub unsafe extern "C" fn __tyrus_cli_integer(options: *const IntegerOpts) -> i64
         }
         if min.is_some() || max.is_some() {
             prompt = prompt.with_validator(move |value: &i64| {
-                if let Some(min) = min {
-                    if *value < min {
-                        return Ok(Validation::Invalid(
-                            format!("must be at least {min}").into(),
-                        ));
-                    }
+                if let Some(min) = min
+                    && *value < min
+                {
+                    return Ok(Validation::Invalid(
+                        format!("must be at least {min}").into(),
+                    ));
                 }
-                if let Some(max) = max {
-                    if *value > max {
-                        return Ok(Validation::Invalid(format!("must be at most {max}").into()));
-                    }
+                if let Some(max) = max
+                    && *value > max
+                {
+                    return Ok(Validation::Invalid(format!("must be at most {max}").into()));
                 }
                 Ok(Validation::Valid)
             });

@@ -569,16 +569,16 @@ pub unsafe extern "C" fn tyrus_regex_new(pattern: TyrusString, flags: TyrusStrin
 }
 
 fn parse_regex_compiled(pattern: &str) -> (&str, &str) {
-    if let Some(rest) = pattern.strip_prefix("(?") {
-        if let Some(end) = rest.find(')') {
-            let flags = &rest[..end];
-            if !flags.is_empty()
-                && flags
-                    .bytes()
-                    .all(|b| matches!(b, b'i' | b'm' | b's' | b'x'))
-            {
-                return (&rest[end + 1..], flags);
-            }
+    if let Some(rest) = pattern.strip_prefix("(?")
+        && let Some(end) = rest.find(')')
+    {
+        let flags = &rest[..end];
+        if !flags.is_empty()
+            && flags
+                .bytes()
+                .all(|b| matches!(b, b'i' | b'm' | b's' | b'x'))
+        {
+            return (&rest[end + 1..], flags);
         }
     }
     (pattern, "")

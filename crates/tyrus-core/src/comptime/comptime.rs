@@ -285,17 +285,17 @@ impl<'a> Analyzer<'a> {
                     span: async_span,
                 });
             }
-            if let Some(Item::FnDecl { throws, .. }) = declaration {
-                if !throws.is_empty() {
-                    let throws_span = self.keyword_span(declaration_span, "throws");
-                    self.entities[index].violations.push(Violation {
-                        code: FORBIDDEN_EFFECT,
-                        message: format!(
-                            "comptime entity `{entity_name}` cannot declare thrown errors"
-                        ),
-                        span: throws_span,
-                    });
-                }
+            if let Some(Item::FnDecl { throws, .. }) = declaration
+                && !throws.is_empty()
+            {
+                let throws_span = self.keyword_span(declaration_span, "throws");
+                self.entities[index].violations.push(Violation {
+                    code: FORBIDDEN_EFFECT,
+                    message: format!(
+                        "comptime entity `{entity_name}` cannot declare thrown errors"
+                    ),
+                    span: throws_span,
+                });
             }
         }
         let mut scanner = EntityScanner {
@@ -1222,10 +1222,10 @@ impl<'a> Analyzer<'a> {
             }
             visiting.push(name.to_string());
             for dependency in dependencies {
-                if analyzer.top_bindings.contains_key(&dependency) {
-                    if let Some(cycle) = visit(analyzer, &dependency, visiting, visited) {
-                        return Some(cycle);
-                    }
+                if analyzer.top_bindings.contains_key(&dependency)
+                    && let Some(cycle) = visit(analyzer, &dependency, visiting, visited)
+                {
+                    return Some(cycle);
                 }
             }
             visiting.pop();

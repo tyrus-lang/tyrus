@@ -955,6 +955,33 @@ pub fn validate_select_against_snapshot_with_mappings(
             ));
         }
     }
+    let grouped_columns = validate_grouping(&tables, query)?;
+    let selected = select_result_columns(
+        snapshot,
+        query,
+        result_fields,
+        field_columns,
+        &tables,
+        &table_nullability,
+    )?;
+    let decoder_fields = build_decoder_fields(query, result_fields, &selected, &tables)?;
+    validate_select_filters_and_order(snapshot, query, &tables, parameter_types, &grouped_columns)?;
+    Ok(ValidatedSqlSelect {
+        table: query.table.clone(),
+        output_fields: result_fields.to_vec(),
+        selected_columns: selected.into_iter().map(|(_, column)| column).collect(),
+        decoder_fields,
+    })
+}
+
+fn select_result_columns(
+    snapshot: &DbSchemaSnapshot,
+    query: &SqlSelect,
+    result_fields: &[Field],
+    field_columns: &crate::collections::HashMap<String, String>,
+    tables: &[SqlTableBinding<'_>],
+    table_nullability: &[bool],
+) -> Result<Vec<(usize, super::schema::DbColumnSchema)>, SqlParseError> {
     let mut selected: Vec<(usize, super::schema::DbColumnSchema)> = Vec::new();
     let mut selected_output_names = crate::collections::HashSet::default();
     if query
@@ -962,19 +989,16 @@ pub fn validate_select_against_snapshot_with_mappings(
         .iter()
         .any(|projection| projection.aggregate.is_some())
         && query.groups.is_empty()
-    {
-        if let Some(column) = query
+        && let Some(column) = query
             .projections
             .iter()
             .find(|projection| projection.aggregate.is_none())
-        {
-            return Err(sql_error(
-                "columns and aggregates cannot be mixed without GROUP BY",
-                column.span.clone(),
-            ));
-        }
+    {
+        return Err(sql_error(
+            "columns and aggregates cannot be mixed without GROUP BY",
+            column.span.clone(),
+        ));
     }
-    let grouped_columns = validate_grouping(&tables, query)?;
     if query.select_all {
         for field in result_fields {
             let column_name = field_columns
@@ -1047,6 +1071,15 @@ pub fn validate_select_against_snapshot_with_mappings(
             }
         }
     }
+    Ok(selected)
+}
+
+fn build_decoder_fields(
+    query: &SqlSelect,
+    result_fields: &[Field],
+    selected: &[(usize, super::schema::DbColumnSchema)],
+    tables: &[SqlTableBinding<'_>],
+) -> Result<Vec<SqlDecoderField>, SqlParseError> {
     let mut decoder_fields = Vec::with_capacity(result_fields.len());
     for (field_index, field) in result_fields.iter().enumerate() {
         let selected_entry = selected
@@ -1134,6 +1167,16 @@ pub fn validate_select_against_snapshot_with_mappings(
             result_ordinal,
         });
     }
+    Ok(decoder_fields)
+}
+
+fn validate_select_filters_and_order(
+    snapshot: &DbSchemaSnapshot,
+    query: &SqlSelect,
+    tables: &[SqlTableBinding<'_>],
+    parameter_types: &[Type],
+    grouped_columns: &[(usize, &str)],
+) -> Result<(), SqlParseError> {
     for predicate in &query.predicates {
         let (_, column) =
             resolve_select_column(&tables, &predicate.column, predicate.span.clone())?;
@@ -1188,7 +1231,7 @@ pub fn validate_select_against_snapshot_with_mappings(
         let expected = if let Some(projection) =
             find_projection_alias(query, &predicate.column, predicate.span.clone())?
         {
-            if let Some(_) = projection.aggregate {
+            if projection.aggregate.is_some() {
                 match aggregate_projection_type(snapshot, query, projection)? {
                     Type::Optional(inner) => *inner,
                     other => other,
@@ -1247,26 +1290,26 @@ pub fn validate_select_against_snapshot_with_mappings(
             .placeholder
             .map(|index| parameter_types[index].clone())
             .or_else(|| predicate.literal_type.map(SqlLiteralType::logical_type));
-        if let Some(actual) = actual {
-            if !types_compatible(&expected, &actual) {
-                let subject = predicate.placeholder.map_or_else(
-                    || format!("literal in HAVING expression `{}`", predicate.column),
-                    |index| {
-                        format!(
-                            "parameter {} for HAVING expression `{}`",
-                            index + 1,
-                            predicate.column
-                        )
-                    },
-                );
-                return Err(sql_error(
-                    &format!("{subject} expects `{expected}`, found `{actual}`"),
-                    predicate
-                        .placeholder_span
-                        .clone()
-                        .unwrap_or_else(|| predicate.span.clone()),
-                ));
-            }
+        if let Some(actual) = actual
+            && !types_compatible(&expected, &actual)
+        {
+            let subject = predicate.placeholder.map_or_else(
+                || format!("literal in HAVING expression `{}`", predicate.column),
+                |index| {
+                    format!(
+                        "parameter {} for HAVING expression `{}`",
+                        index + 1,
+                        predicate.column
+                    )
+                },
+            );
+            return Err(sql_error(
+                &format!("{subject} expects `{expected}`, found `{actual}`"),
+                predicate
+                    .placeholder_span
+                    .clone()
+                    .unwrap_or_else(|| predicate.span.clone()),
+            ));
         }
     }
     for index in [query.limit_placeholder, query.offset_placeholder]
@@ -1312,12 +1355,7 @@ pub fn validate_select_against_snapshot_with_mappings(
             ));
         }
     }
-    Ok(ValidatedSqlSelect {
-        table: query.table.clone(),
-        output_fields: result_fields.to_vec(),
-        selected_columns: selected.into_iter().map(|(_, column)| column).collect(),
-        decoder_fields,
-    })
+    Ok(())
 }
 
 fn find_projection_alias<'a>(

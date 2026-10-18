@@ -24,7 +24,7 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|error| error.to_string())?;
                 let function = self.declare_libc_fn(
                     "tyrus_crypto_digest_create_result",
-                    &[self.string_abi_type().into(), pointer.into()],
+                    &[self.string_abi_type(), pointer.into()],
                     None,
                 );
                 self.builder

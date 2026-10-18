@@ -142,10 +142,10 @@ fn request_once(port: u16, read_timeout: Duration) -> Option<String> {
 fn wait_until_serving(port: u16) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        if let Some(response) = request_once(port, Duration::from_secs(5)) {
-            if response.contains("200") {
-                return;
-            }
+        if let Some(response) = request_once(port, Duration::from_secs(5))
+            && response.contains("200")
+        {
+            return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }

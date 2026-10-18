@@ -1006,11 +1006,11 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        if method == "insert" || method == "contains" {
-            if let Some(item_arg) = args.first() {
-                let actual = self.check_expr_as(item_arg, element);
-                self.require_assignable(element, &actual, method, "E0308");
-            }
+        if (method == "insert" || method == "contains")
+            && let Some(item_arg) = args.first()
+        {
+            let actual = self.check_expr_as(item_arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
         }
         ValueType::Known(return_type)
     }
@@ -1052,11 +1052,11 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        if method == "insert" || method == "remove" || method == "contains" {
-            if let Some(item_arg) = args.first() {
-                let actual = self.check_expr_as(item_arg, element);
-                self.require_assignable(element, &actual, method, "E0308");
-            }
+        if (method == "insert" || method == "remove" || method == "contains")
+            && let Some(item_arg) = args.first()
+        {
+            let actual = self.check_expr_as(item_arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
         }
         ValueType::Known(return_type)
     }
@@ -1098,11 +1098,11 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        if method == "insert" || method == "remove" || method == "contains" {
-            if let Some(item_arg) = args.first() {
-                let actual = self.check_expr_as(item_arg, element);
-                self.require_assignable(element, &actual, method, "E0308");
-            }
+        if (method == "insert" || method == "remove" || method == "contains")
+            && let Some(item_arg) = args.first()
+        {
+            let actual = self.check_expr_as(item_arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
         }
         ValueType::Known(return_type)
     }
@@ -1156,11 +1156,11 @@ impl TypeChecker {
                 let actual = self.check_expr_as(value_arg, value);
                 self.require_assignable(value, &actual, method, "E0308");
             }
-        } else if method == "get" || method == "has" || method == "delete" {
-            if let Some(key_arg) = args.first() {
-                let actual = self.check_expr_as(key_arg, key);
-                self.require_assignable(key, &actual, method, "E0308");
-            }
+        } else if (method == "get" || method == "has" || method == "delete")
+            && let Some(key_arg) = args.first()
+        {
+            let actual = self.check_expr_as(key_arg, key);
+            self.require_assignable(key, &actual, method, "E0308");
         }
         ValueType::Known(return_type)
     }
@@ -1356,14 +1356,14 @@ impl TypeChecker {
             Type::Array(element) => Some(element.as_ref().clone()),
             _ => None,
         });
-        if let Some(ty) = &source_ty {
-            if !matches!(value_type_to_type(ty), Some(Type::Array(_))) {
-                self.error(
-                    "E0277",
-                    format!("`{type_name}.fromArray` requires an array argument"),
-                    expression_subject(source.as_ref().unwrap()).or(Some(method)),
-                );
-            }
+        if let Some(ty) = &source_ty
+            && !matches!(value_type_to_type(ty), Some(Type::Array(_)))
+        {
+            self.error(
+                "E0277",
+                format!("`{type_name}.fromArray` requires an array argument"),
+                expression_subject(source.as_ref().unwrap()).or(Some(method)),
+            );
         }
         match type_name {
             "BitSet" => {
@@ -2013,10 +2013,10 @@ impl TypeChecker {
                 }
             };
             self.error_at_member("E0599", message, method_span, method);
-            if let Some((_, help)) = inapplicable {
-                if let Some(last) = self.diagnostics.last_mut() {
-                    last.help = vec![help.to_string()];
-                }
+            if let Some((_, help)) = inapplicable
+                && let Some(last) = self.diagnostics.last_mut()
+            {
+                last.help = vec![help.to_string()];
             }
             for arg in args {
                 self.check_expr(arg);

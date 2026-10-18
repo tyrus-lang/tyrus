@@ -277,21 +277,23 @@ fn analyze_file_source_inner(
             continue;
         };
         add_local_import_info(
-            file,
+            ImportResolutionContext {
+                file,
+                import_types: &mut import_types,
+                import_interfaces: &mut import_interfaces,
+                import_type_aliases: &mut import_type_aliases,
+                import_enums: &mut import_enums,
+                import_db_models: &mut import_db_models,
+                reachable_interfaces: &mut reachable_interfaces,
+                import_diagnostics: &mut import_diagnostics,
+                env_schema,
+                visiting,
+            },
             &target,
             module,
             imported,
             &import.name,
             &import.declaration,
-            &mut import_types,
-            &mut import_interfaces,
-            &mut import_type_aliases,
-            &mut import_enums,
-            &mut import_db_models,
-            &mut reachable_interfaces,
-            &mut import_diagnostics,
-            env_schema,
-            visiting,
         );
     }
 
@@ -428,10 +430,6 @@ fn resolve_public_export(
     None
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the arguments carry module resolution context and its parallel semantic output maps"
-)]
 fn protected_import_diagnostic(
     imported: &str,
     module: &str,
@@ -448,23 +446,39 @@ fn protected_import_diagnostic(
     }
 }
 
+struct ImportResolutionContext<'a> {
+    file: &'a Path,
+    import_types: &'a mut HashMap<String, Type>,
+    import_interfaces: &'a mut HashMap<String, Vec<Field>>,
+    import_type_aliases: &'a mut HashMap<String, Type>,
+    import_enums: &'a mut HashMap<String, tyrus_core::ast::ResolvedEnum>,
+    import_db_models: &'a mut HashMap<String, tyrus_core::ast::DbModelMetadata>,
+    reachable_interfaces: &'a mut HashMap<String, Vec<Field>>,
+    import_diagnostics: &'a mut Vec<AnalysisDiagnostic>,
+    env_schema: Option<&'a tyrus_core::env::EnvSchema>,
+    visiting: &'a mut HashSet<std::path::PathBuf>,
+}
+
 fn add_local_import_info(
-    file: &Path,
+    context: ImportResolutionContext<'_>,
     target: &Path,
     module: &str,
     imported: &str,
     local: &str,
     range: &Range<usize>,
-    import_types: &mut HashMap<String, Type>,
-    import_interfaces: &mut HashMap<String, Vec<Field>>,
-    import_type_aliases: &mut HashMap<String, Type>,
-    import_enums: &mut HashMap<String, tyrus_core::ast::ResolvedEnum>,
-    import_db_models: &mut HashMap<String, tyrus_core::ast::DbModelMetadata>,
-    reachable_interfaces: &mut HashMap<String, Vec<Field>>,
-    import_diagnostics: &mut Vec<AnalysisDiagnostic>,
-    env_schema: Option<&tyrus_core::env::EnvSchema>,
-    visiting: &mut HashSet<std::path::PathBuf>,
 ) {
+    let ImportResolutionContext {
+        file,
+        import_types,
+        import_interfaces,
+        import_type_aliases,
+        import_enums,
+        import_db_models,
+        reachable_interfaces,
+        import_diagnostics,
+        env_schema,
+        visiting,
+    } = context;
     let Ok(target_source) = std::fs::read_to_string(target) else {
         import_diagnostics.push(AnalysisDiagnostic {
             code: "E0583".to_string(),
@@ -584,17 +598,16 @@ fn add_local_import_info(
             import_types.insert(local.to_string(), Type::Named(imported.to_string()));
         }
     } else if target_symbol.kind == SymbolKind::Enum {
-        if let Some(program) = &target_program {
-            if let Some(Item::EnumDecl { repr, members, .. }) = program
+        if let Some(program) = &target_program
+            && let Some(Item::EnumDecl { repr, members, .. }) = program
                 .items
                 .iter()
                 .find(|item| matches!(item, Item::EnumDecl { name, .. } if name == imported))
-            {
-                let (resolved, diagnostics) = tyrus_core::ast::resolve_enum(repr, members);
-                if diagnostics.is_empty() {
-                    import_enums.insert(local.to_string(), resolved);
-                    import_types.insert(local.to_string(), Type::Named(imported.to_string()));
-                }
+        {
+            let (resolved, diagnostics) = tyrus_core::ast::resolve_enum(repr, members);
+            if diagnostics.is_empty() {
+                import_enums.insert(local.to_string(), resolved);
+                import_types.insert(local.to_string(), Type::Named(imported.to_string()));
             }
         }
     } else if let Some(ty) = &target_symbol.semantic_type {

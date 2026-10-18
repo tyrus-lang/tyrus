@@ -311,10 +311,10 @@ impl<'ctx> Codegen<'ctx> {
                         // bit set had the frame drop release it through both
                         // names, reported as a use-after-free the moment
                         // `HttpRouter` gained drop glue at all.
-                        if let ExprKind::Ident(source) = value.kind() {
-                            if crate::core::async_move_only_native_handle(&ty) {
-                                self.mark_async_frame_value_initialized(source, false);
-                            }
+                        if let ExprKind::Ident(source) = value.kind()
+                            && crate::core::async_move_only_native_handle(&ty)
+                        {
+                            self.mark_async_frame_value_initialized(source, false);
                         }
                     } else if nested_owned {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
@@ -374,10 +374,10 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                     }
                     self.store_var(name, alloca, ty);
-                    if let ExprKind::ArrowFn { throws, .. } = value.kind() {
-                        if !throws.is_empty() {
-                            self.throwing_closures.insert(name.clone());
-                        }
+                    if let ExprKind::ArrowFn { throws, .. } = value.kind()
+                        && !throws.is_empty()
+                    {
+                        self.throwing_closures.insert(name.clone());
                     }
                     if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
                         if !self.closure_env_on_stack {

@@ -753,28 +753,28 @@ impl<'a> Evaluator<'a> {
         field: &str,
         span: Span,
     ) -> Result<ConstValue, EvalError> {
-        if let ExprKind::Ident(enum_name) = object.kind() {
-            if let Some(enum_info) = self.enums.get(enum_name.as_str()) {
-                let member_value = enum_info
-                    .members
-                    .iter()
-                    .find(|(member, _)| member == field)
-                    .map(|(_, value)| value.clone())
-                    .ok_or_else(|| {
-                        self.error(
-                            UNSUPPORTED_VALUE,
-                            format!("enum `{enum_name}` has no member `{field}`"),
-                            span,
-                            format!("use a declared member of `{enum_name}`"),
-                        )
-                    })?;
-                let value = self.eval_expr(&member_value)?;
-                return Ok(ConstValue::Enum {
-                    enum_name: enum_name.clone(),
-                    member: field.to_string(),
-                    value: Box::new(value),
-                });
-            }
+        if let ExprKind::Ident(enum_name) = object.kind()
+            && let Some(enum_info) = self.enums.get(enum_name.as_str())
+        {
+            let member_value = enum_info
+                .members
+                .iter()
+                .find(|(member, _)| member == field)
+                .map(|(_, value)| value.clone())
+                .ok_or_else(|| {
+                    self.error(
+                        UNSUPPORTED_VALUE,
+                        format!("enum `{enum_name}` has no member `{field}`"),
+                        span,
+                        format!("use a declared member of `{enum_name}`"),
+                    )
+                })?;
+            let value = self.eval_expr(&member_value)?;
+            return Ok(ConstValue::Enum {
+                enum_name: enum_name.clone(),
+                member: field.to_string(),
+                value: Box::new(value),
+            });
         }
         match self.eval_expr(object)? {
             ConstValue::Record(fields) => fields.get(field).cloned().ok_or_else(|| {
@@ -2701,11 +2701,11 @@ fn rewrite_statement(statement: &mut Stmt, values: &HashMap<Span, &ConstValue>) 
 }
 
 fn rewrite_expr(expr: &mut Expr, values: &HashMap<Span, &ConstValue>) {
-    if matches!(expr.kind(), ExprKind::Comptime(_)) {
-        if let Some(value) = values.get(&expr.span) {
-            *expr = value.materialized_expr(expr.span);
-            return;
-        }
+    if matches!(expr.kind(), ExprKind::Comptime(_))
+        && let Some(value) = values.get(&expr.span)
+    {
+        *expr = value.materialized_expr(expr.span);
+        return;
     }
     visit_expr_children_mut(expr, &mut |child| rewrite_expr(child, values));
     if let ExprKind::ArrowFn { body, params, .. } = &mut expr.kind {

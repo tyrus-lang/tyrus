@@ -30,60 +30,59 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(value) = self.emit_numeric_constant(type_name, field) {
                 return Ok(value);
             }
-            if let Some(enum_info) = self.enums.get(type_name) {
-                if let Some((_, value)) =
+            if let Some(enum_info) = self.enums.get(type_name)
+                && let Some((_, value)) =
                     enum_info.members.iter().find(|(member, _)| member == field)
-                {
-                    if enum_info.is_algebraic {
-                        let enum_info = enum_info.clone();
-                        return self.emit_enum_variant(type_name, field, &enum_info);
-                    }
-                    let value = value.clone();
-                    let repr = enum_info.repr.clone();
-                    return self.emit_expr_as(&value, &repr);
+            {
+                if enum_info.is_algebraic {
+                    let enum_info = enum_info.clone();
+                    return self.emit_enum_variant(type_name, field, &enum_info);
                 }
+                let value = value.clone();
+                let repr = enum_info.repr.clone();
+                return self.emit_expr_as(&value, &repr);
             }
         }
-        if let Some(Type::Named(namespace)) = self.expr_type_hint(object) {
-            if let Some(value) = tyrus_core::crypto::crypto_namespace_constant(&namespace, field) {
-                return Ok(self.const_string_named(value, "crypto.constant").into());
-            }
+        if let Some(Type::Named(namespace)) = self.expr_type_hint(object)
+            && let Some(value) = tyrus_core::crypto::crypto_namespace_constant(&namespace, field)
+        {
+            return Ok(self.const_string_named(value, "crypto.constant").into());
         }
         let object_type = self
             .expr_type_hint(object)
             .ok_or_else(|| format!("error: cannot infer object type for field `{field}`"))?;
-        if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
-            if field == "length" {
-                return Ok(self
-                    .usize_type()
-                    .const_int(elements.len() as u64, false)
-                    .into());
-            }
+        if let Type::Tuple(elements) = transparent_codegen_type(&object_type)
+            && field == "length"
+        {
+            return Ok(self
+                .usize_type()
+                .const_int(elements.len() as u64, false)
+                .into());
         }
-        if let Type::Array(_) = transparent_codegen_type(&object_type) {
-            if matches!(field, "length" | "capacity") {
-                let array = self.emit_expr(object)?.into_struct_value();
-                return self
-                    .builder
-                    .build_extract_value(
-                        array,
-                        if field == "length" { 1 } else { 2 },
-                        if field == "length" {
-                            "array_length"
-                        } else {
-                            "array_capacity"
-                        },
-                    )
-                    .map_err(|error| error.to_string());
-            }
+        if let Type::Array(_) = transparent_codegen_type(&object_type)
+            && matches!(field, "length" | "capacity")
+        {
+            let array = self.emit_expr(object)?.into_struct_value();
+            return self
+                .builder
+                .build_extract_value(
+                    array,
+                    if field == "length" { 1 } else { 2 },
+                    if field == "length" {
+                        "array_length"
+                    } else {
+                        "array_capacity"
+                    },
+                )
+                .map_err(|error| error.to_string());
         }
-        if let Some((variants, underlying)) = self.payload_free_union_underlying(&object_type) {
-            if matches!(underlying, Type::Str) && field == "length" {
-                let union_value = self.emit_expr(object)?;
-                let text =
-                    self.emit_union_underlying_value(union_value, &variants, "union.text")?;
-                return Ok(self.string_char_len(text.into_struct_value())?.into());
-            }
+        if let Some((variants, underlying)) = self.payload_free_union_underlying(&object_type)
+            && matches!(underlying, Type::Str)
+            && field == "length"
+        {
+            let union_value = self.emit_expr(object)?;
+            let text = self.emit_union_underlying_value(union_value, &variants, "union.text")?;
+            return Ok(self.string_char_len(text.into_struct_value())?.into());
         }
         if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length" {
             let s = self.emit_expr(object)?.into_struct_value();

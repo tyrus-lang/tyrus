@@ -641,13 +641,12 @@ impl ReplCompleter {
 
         let mut suggestions = code_completions(trimmed, pos);
 
-        if trimmed.len() >= 2 {
-            if let Ok(locked) = self.buffer.lock() {
-                if !locked.is_empty() {
-                    let analysis = analysis::analyze(&locked);
-                    add_symbol_completions(&mut suggestions, &analysis, trimmed, pos);
-                }
-            }
+        if trimmed.len() >= 2
+            && let Ok(locked) = self.buffer.lock()
+            && !locked.is_empty()
+        {
+            let analysis = analysis::analyze(&locked);
+            add_symbol_completions(&mut suggestions, &analysis, trimmed, pos);
         }
 
         suggestions
@@ -750,21 +749,19 @@ fn member_completions(
         .symbols
         .iter()
         .find(|symbol| symbol.kind == analysis::SymbolKind::Import && symbol.name == receiver)
-    {
-        if let (Some(source), Some(imported)) = (
+        && let (Some(source), Some(imported)) = (
             symbol.import_source.as_deref(),
             symbol.imported_name.as_deref(),
-        ) {
-            if let Some(resolved) = module_loader::native_export_enum(source, imported) {
-                for (name, _) in resolved.members {
-                    if name.starts_with(partial) {
-                        push(
-                            &mut suggestions,
-                            name.clone(),
-                            format!("({receiver}) {name}"),
-                        );
-                    }
-                }
+        )
+        && let Some(resolved) = module_loader::native_export_enum(source, imported)
+    {
+        for (name, _) in resolved.members {
+            if name.starts_with(partial) {
+                push(
+                    &mut suggestions,
+                    name.clone(),
+                    format!("({receiver}) {name}"),
+                );
             }
         }
     }
@@ -1443,10 +1440,10 @@ impl Session {
         source.push('\n');
         source.push_str(&format!("const __tyrus_type_result = {expr};\n"));
         let analysis = analysis::analyze(&source);
-        if let Some(sym) = analysis.symbol_named("__tyrus_type_result") {
-            if sym.ty != "unknown" {
-                return Ok(sym.ty.clone());
-            }
+        if let Some(sym) = analysis.symbol_named("__tyrus_type_result")
+            && sym.ty != "unknown"
+        {
+            return Ok(sym.ty.clone());
         }
         let mut msgs = Vec::new();
         let expr_offset = self.buffer.len() + 1;
@@ -3058,10 +3055,10 @@ impl AutoCloseEmacs {
             Some(delim) if c == delim.close() => self.on_closer(delim),
             Some(delim) => self.on_opener(delim),
             None => {
-                if self.cursor_before_closer() {
-                    if let Some(depth) = self.depths.last_mut() {
-                        *depth += 1;
-                    }
+                if self.cursor_before_closer()
+                    && let Some(depth) = self.depths.last_mut()
+                {
+                    *depth += 1;
                 }
                 None
             }
@@ -3069,16 +3066,16 @@ impl AutoCloseEmacs {
     }
 
     fn on_opener(&mut self, delim: Delimiter) -> Option<ReedlineEvent> {
-        if self.cursor_before_closer() {
-            if let Some(top) = self.stack.last().copied() {
-                if top.is_quote() {
-                    self.bump_depth();
-                    return None;
-                }
-                self.stack.push(delim);
-                self.depths.push(0);
-                return Some(self.auto_close(delim));
+        if self.cursor_before_closer()
+            && let Some(top) = self.stack.last().copied()
+        {
+            if top.is_quote() {
+                self.bump_depth();
+                return None;
             }
+            self.stack.push(delim);
+            self.depths.push(0);
+            return Some(self.auto_close(delim));
         }
         self.stack.push(delim);
         self.depths.push(0);
@@ -3087,28 +3084,28 @@ impl AutoCloseEmacs {
     }
 
     fn on_closer(&mut self, delim: Delimiter) -> Option<ReedlineEvent> {
-        if self.cursor_before_closer() {
-            if let Some(top) = self.stack.last().copied() {
-                if top == delim {
-                    self.stack.pop();
-                    self.depths.pop();
-                    self.cursor_before_closer = !self.stack.is_empty();
-                    return Some(ReedlineEvent::Edit(vec![EditCommand::MoveRight {
-                        select: false,
-                    }]));
-                }
-                if top.is_quote() {
-                    self.bump_depth();
-                    return None;
-                }
+        if self.cursor_before_closer()
+            && let Some(top) = self.stack.last().copied()
+        {
+            if top == delim {
                 self.stack.pop();
                 self.depths.pop();
                 self.cursor_before_closer = !self.stack.is_empty();
-                return Some(ReedlineEvent::Edit(vec![
-                    EditCommand::Delete,
-                    EditCommand::InsertChar(delim.close()),
-                ]));
+                return Some(ReedlineEvent::Edit(vec![EditCommand::MoveRight {
+                    select: false,
+                }]));
             }
+            if top.is_quote() {
+                self.bump_depth();
+                return None;
+            }
+            self.stack.pop();
+            self.depths.pop();
+            self.cursor_before_closer = !self.stack.is_empty();
+            return Some(ReedlineEvent::Edit(vec![
+                EditCommand::Delete,
+                EditCommand::InsertChar(delim.close()),
+            ]));
         }
         None
     }
@@ -3127,21 +3124,21 @@ impl AutoCloseEmacs {
     }
 
     fn on_backspace(&mut self) -> Option<ReedlineEvent> {
-        if self.cursor_before_closer() {
-            if let Some(depth) = self.depths.last().copied() {
-                if depth > 0 {
-                    let stack_len = self.stack.len();
-                    self.depths[stack_len - 1] -= 1;
-                    return None;
-                }
-                self.stack.pop();
-                self.depths.pop();
-                self.cursor_before_closer = !self.stack.is_empty();
-                return Some(ReedlineEvent::Edit(vec![
-                    EditCommand::Backspace,
-                    EditCommand::Delete,
-                ]));
+        if self.cursor_before_closer()
+            && let Some(depth) = self.depths.last().copied()
+        {
+            if depth > 0 {
+                let stack_len = self.stack.len();
+                self.depths[stack_len - 1] -= 1;
+                return None;
             }
+            self.stack.pop();
+            self.depths.pop();
+            self.cursor_before_closer = !self.stack.is_empty();
+            return Some(ReedlineEvent::Edit(vec![
+                EditCommand::Backspace,
+                EditCommand::Delete,
+            ]));
         }
         None
     }

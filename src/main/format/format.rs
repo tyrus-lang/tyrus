@@ -263,10 +263,10 @@ pub(super) fn cmd_lint(dir: &Path, args: &[String]) {
         }
     }
 
-    if let Some(max) = max_warnings {
-        if warning_count > max {
-            has_errors = true;
-        }
+    if let Some(max) = max_warnings
+        && warning_count > max
+    {
+        has_errors = true;
     }
 
     if has_errors {

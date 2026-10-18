@@ -985,14 +985,14 @@ impl<'ctx> Codegen<'ctx> {
                                     .last()
                                     .and_then(|values| values.get(&awaited.span))
                                     .cloned()
+                                    && !ty.is_copy()
+                                    && !self.current_block_terminated()
                                 {
-                                    if !ty.is_copy() && !self.current_block_terminated() {
-                                        self.emit_async_drop_value_in_place(poll, slot, &ty)?;
-                                        self.mark_async_frame_slot_uninitialized(slot);
-                                        self.builder
-                                            .build_store(slot, self.llvm_type(&ty).const_zero())
-                                            .unwrap();
-                                    }
+                                    self.emit_async_drop_value_in_place(poll, slot, &ty)?;
+                                    self.mark_async_frame_slot_uninitialized(slot);
+                                    self.builder
+                                        .build_store(slot, self.llvm_type(&ty).const_zero())
+                                        .unwrap();
                                 }
                                 self.async_await_values
                                     .last_mut()
@@ -1546,34 +1546,34 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.emit_stmt(statement, poll)?;
             }
-            if !self.current_block_terminated() {
-                if let Some((site_index, site, entry_guard)) = suspension {
-                    if let Some(entry_guard) = entry_guard {
-                        self.emit_async_switch_clause_guard_entry(
-                            outer_index,
-                            switch_id,
-                            clause_index,
-                            site_index,
-                            &site.dependency,
-                            entry_guard,
-                            clause_fallthrough[clause_index],
-                            blocks,
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            async_for_of_slots,
-                        )?;
-                    } else {
-                        self.emit_async_suspend_dependency(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            (site_index + 1) as u64,
-                            &site.dependency,
-                        )?;
-                    }
+            if !self.current_block_terminated()
+                && let Some((site_index, site, entry_guard)) = suspension
+            {
+                if let Some(entry_guard) = entry_guard {
+                    self.emit_async_switch_clause_guard_entry(
+                        outer_index,
+                        switch_id,
+                        clause_index,
+                        site_index,
+                        &site.dependency,
+                        entry_guard,
+                        clause_fallthrough[clause_index],
+                        blocks,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        async_for_of_slots,
+                    )?;
+                } else {
+                    self.emit_async_suspend_dependency(
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        (site_index + 1) as u64,
+                        &site.dependency,
+                    )?;
                 }
             }
             self.pop_scope();
@@ -2592,22 +2592,21 @@ impl<'ctx> Codegen<'ctx> {
                     .map(|_| AsyncForOfSlotKey::SwitchContext(site.outer_index)),
                 _ => None,
             };
-            if let Some(key) = key {
-                if !for_of_awaits.contains(&key) {
-                    for_of_awaits.push(key);
-                }
+            if let Some(key) = key
+                && !for_of_awaits.contains(&key)
+            {
+                for_of_awaits.push(key);
             }
             if let AsyncAwaitKind::Switch {
                 await_clause,
                 entry_guard: Some(guard),
                 ..
             } = &site.kind
+                && guard.for_of.is_some()
             {
-                if guard.for_of.is_some() {
-                    let key = AsyncForOfSlotKey::SwitchClause(site.outer_index, *await_clause);
-                    if !for_of_awaits.contains(&key) {
-                        for_of_awaits.push(key);
-                    }
+                let key = AsyncForOfSlotKey::SwitchClause(site.outer_index, *await_clause);
+                if !for_of_awaits.contains(&key) {
+                    for_of_awaits.push(key);
                 }
             }
         }

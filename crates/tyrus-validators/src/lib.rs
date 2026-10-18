@@ -243,10 +243,10 @@ pub enum EnvRefError {
 
 pub fn env_strip_export(key: &str) -> &str {
     let trimmed = key.trim_start();
-    if let Some(rest) = trimmed.strip_prefix("export") {
-        if rest.is_empty() || rest.starts_with([' ', '\t']) {
-            return rest.trim_start();
-        }
+    if let Some(rest) = trimmed.strip_prefix("export")
+        && (rest.is_empty() || rest.starts_with([' ', '\t']))
+    {
+        return rest.trim_start();
     }
     trimmed
 }
@@ -326,27 +326,28 @@ fn env_resolve_one(
     let bytes = value.as_bytes();
     let mut cursor = 0;
     while cursor < value.len() {
-        if bytes[cursor] == b'$' && bytes.get(cursor + 1) == Some(&b'{') {
-            if let Some(relative) = value[cursor + 2..].find('}') {
-                let name = value[cursor + 2..cursor + 2 + relative].to_string();
-                match index.get(name.as_str()) {
-                    Some(&referenced) => {
-                        match env_resolve_one(referenced, entries, index, cache, stack) {
-                            Ok(resolved) => out.push_str(&resolved),
-                            Err(reference_error) => {
-                                error = Some(reference_error);
-                                break;
-                            }
+        if bytes[cursor] == b'$'
+            && bytes.get(cursor + 1) == Some(&b'{')
+            && let Some(relative) = value[cursor + 2..].find('}')
+        {
+            let name = value[cursor + 2..cursor + 2 + relative].to_string();
+            match index.get(name.as_str()) {
+                Some(&referenced) => {
+                    match env_resolve_one(referenced, entries, index, cache, stack) {
+                        Ok(resolved) => out.push_str(&resolved),
+                        Err(reference_error) => {
+                            error = Some(reference_error);
+                            break;
                         }
                     }
-                    None => {
-                        error = Some(EnvRefError::Undefined(name));
-                        break;
-                    }
                 }
-                cursor += 2 + relative + 1;
-                continue;
+                None => {
+                    error = Some(EnvRefError::Undefined(name));
+                    break;
+                }
             }
+            cursor += 2 + relative + 1;
+            continue;
         }
         let character = value[cursor..].chars().next().unwrap();
         out.push(character);

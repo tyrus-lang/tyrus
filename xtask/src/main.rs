@@ -781,11 +781,11 @@ fn main() -> ExitCode {
             eprintln!("out of date: {}", path.display());
             continue;
         }
-        if let Some(parent) = path.parent() {
-            if let Err(error) = fs::create_dir_all(parent) {
-                eprintln!("error: could not create {}: {error}", parent.display());
-                return ExitCode::FAILURE;
-            }
+        if let Some(parent) = path.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            eprintln!("error: could not create {}: {error}", parent.display());
+            return ExitCode::FAILURE;
         }
         if let Err(error) = fs::write(&path, &desired) {
             eprintln!("error: could not write {}: {error}", path.display());

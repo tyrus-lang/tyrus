@@ -216,10 +216,10 @@ unsafe extern "C" fn drop_settled_list(value: *mut c_void) {
         }
         let items = Vec::from_raw_parts(list.items, list.len, list.len);
         for item in items {
-            if !item.value.is_null() {
-                if let Some(drop_value) = item.drop_value {
-                    drop_value(item.value);
-                }
+            if !item.value.is_null()
+                && let Some(drop_value) = item.drop_value
+            {
+                drop_value(item.value);
             }
             item.error.release();
         }
@@ -237,10 +237,10 @@ unsafe extern "C" fn drop_payload_list(value: *mut c_void) {
         }
         let items = Vec::from_raw_parts(list.items, list.len, list.len);
         for payload in items {
-            if !payload.value.is_null() {
-                if let Some(drop_value) = payload.drop_value {
-                    drop_value(payload.value);
-                }
+            if !payload.value.is_null()
+                && let Some(drop_value) = payload.drop_value
+            {
+                drop_value(payload.value);
             }
         }
     }

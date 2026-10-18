@@ -158,12 +158,12 @@ pub fn find_many_with_relations_query(
                 "relationship `{field_name}` requires an explicit row limit"
             ));
         }
-        if let Some(limit) = relation_limit {
-            if !(1..=MAX_RELATION_ROWS).contains(&limit) {
-                return Err(format!(
-                    "relationship row limit must be between 1 and {MAX_RELATION_ROWS}"
-                ));
-            }
+        if let Some(limit) = relation_limit
+            && !(1..=MAX_RELATION_ROWS).contains(&limit)
+        {
+            return Err(format!(
+                "relationship row limit must be between 1 and {MAX_RELATION_ROWS}"
+            ));
         }
         let alias = format!("__tyrus_relation_{index}");
         if relation.kind == DbModelRelationKind::ManyToMany {
@@ -227,24 +227,13 @@ pub fn find_many_with_relations_query(
                             relation.target_model
                         )
                     })?;
-                let join = if relation.kind == DbModelRelationKind::BelongsTo {
-                    format!(
-                        "LEFT JOIN {} AS {} ON {} = {}",
-                        quote_identifier(&related.table),
-                        quote_identifier(&alias),
-                        qualified_column("__tyrus_root", root_column),
-                        qualified_column(&alias, related_column)
-                    )
-                } else {
-                    format!(
-                        "LEFT JOIN {} AS {} ON {} = {}",
-                        quote_identifier(&related.table),
-                        quote_identifier(&alias),
-                        qualified_column("__tyrus_root", root_column),
-                        qualified_column(&alias, related_column)
-                    )
-                };
-                joins.push(join);
+                joins.push(format!(
+                    "LEFT JOIN {} AS {} ON {} = {}",
+                    quote_identifier(&related.table),
+                    quote_identifier(&alias),
+                    qualified_column("__tyrus_root", root_column),
+                    qualified_column(&alias, related_column)
+                ));
                 selected.push(format!(
                     "CASE WHEN {} IS NULL THEN NULL ELSE {object} END AS {}",
                     qualified_column(&alias, &related_id.column),
@@ -871,18 +860,15 @@ pub fn find_many_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSele
     };
     Ok(OrmSelect {
         sql: format!(
-            "SELECT {} FROM {}{}",
+            "SELECT {} FROM {} AS {}{}",
             model
                 .fields
                 .iter()
                 .map(|field| model_projection("__tyrus_root", field))
                 .collect::<Vec<_>>()
                 .join(", "),
-            format!(
-                "{} AS {}",
-                quote_identifier(&model.table),
-                quote_identifier("__tyrus_root")
-            ),
+            quote_identifier(&model.table),
+            quote_identifier("__tyrus_root"),
             where_clause
         ),
         parameters,

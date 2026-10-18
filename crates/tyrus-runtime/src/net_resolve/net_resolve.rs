@@ -174,9 +174,7 @@ unsafe fn release_array(array: &mut TyrusArray) {
 unsafe fn array_value(values: Vec<String>) -> Option<TyrusArray> {
     unsafe {
         let capacity = values.len().max(1);
-        let Some(bytes) = capacity.checked_mul(std::mem::size_of::<TyrusString>()) else {
-            return None;
-        };
+        let bytes = capacity.checked_mul(std::mem::size_of::<TyrusString>())?;
         let data = libc::malloc(bytes).cast::<TyrusString>();
         if data.is_null() {
             return None;
@@ -235,7 +233,7 @@ unsafe fn fulfill_array_result(
             .cast::<NetResultFfi<TyrusArray>>();
         if result.is_null() {
             if value.tag == RESULT_TAG_OK {
-                release_array(&mut *value.payload.ok);
+                release_array(&mut value.payload.ok);
             }
             crate::tyrus_promise_reject_pending_structured(
                 promise,
@@ -298,7 +296,7 @@ unsafe extern "C" fn drop_array_result(value: *mut c_void) {
         }
         let result = value.cast::<NetResultFfi<TyrusArray>>();
         if (*result).tag == RESULT_TAG_OK {
-            release_array(&mut *(*result).payload.ok);
+            release_array(&mut (*result).payload.ok);
         }
         libc::free(value);
     }

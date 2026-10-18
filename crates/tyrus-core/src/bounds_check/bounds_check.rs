@@ -134,12 +134,10 @@ fn analyze_body(
             update,
             body: loop_body,
         } = stmt.kind()
-        {
-            if let Some((array, counter)) =
+            && let Some((array, counter)) =
                 proven_loop(init, cond, update, loop_body, &locals, &lengths)
-            {
-                collect_indexes(loop_body, array, counter, checked);
-            }
+        {
+            collect_indexes(loop_body, array, counter, checked);
         }
         let mut inner_lengths = lengths.clone();
         for name in names_bound_within(stmt) {
@@ -249,10 +247,10 @@ fn collect_constant_indexes(
     lengths: &HashMap<String, usize>,
     checked: &mut CheckedIndexes,
 ) {
-    if let StmtKind::IndexAssign { name, index, .. } = stmt.kind() {
-        if let Some(len) = lengths.get(name) {
-            record_constant(index, *len, checked);
-        }
+    if let StmtKind::IndexAssign { name, index, .. } = stmt.kind()
+        && let Some(len) = lengths.get(name)
+    {
+        record_constant(index, *len, checked);
     }
     for expr in statement_expressions(stmt) {
         collect_constant_in_expression(expr, lengths, checked);
@@ -264,12 +262,11 @@ fn collect_constant_in_expression(
     lengths: &HashMap<String, usize>,
     checked: &mut CheckedIndexes,
 ) {
-    if let ExprKind::IndexAccess { object, index } = expr.kind() {
-        if let ExprKind::Ident(name) = object.kind() {
-            if let Some(len) = lengths.get(name) {
-                record_constant(index, *len, checked);
-            }
-        }
+    if let ExprKind::IndexAccess { object, index } = expr.kind()
+        && let ExprKind::Ident(name) = object.kind()
+        && let Some(len) = lengths.get(name)
+    {
+        record_constant(index, *len, checked);
     }
     for child in child_expressions(expr) {
         collect_constant_in_expression(child, lengths, checked);
@@ -493,10 +490,10 @@ fn pattern_bindings(pattern: &MatchPattern, bound: &mut HashSet<String>) {
 
 fn collect_indexes(body: &[Stmt], array: &str, counter: &str, checked: &mut CheckedIndexes) {
     for stmt in body {
-        if let StmtKind::IndexAssign { name, index, .. } = stmt.kind() {
-            if name == array {
-                record(index, counter, checked);
-            }
+        if let StmtKind::IndexAssign { name, index, .. } = stmt.kind()
+            && name == array
+        {
+            record(index, counter, checked);
         }
         for expr in statement_expressions(stmt) {
             collect_in_expression(expr, array, counter, checked);
@@ -511,10 +508,10 @@ fn collect_indexes(body: &[Stmt], array: &str, counter: &str, checked: &mut Chec
 }
 
 fn collect_in_expression(expr: &Expr, array: &str, counter: &str, checked: &mut CheckedIndexes) {
-    if let ExprKind::IndexAccess { object, index } = expr.kind() {
-        if matches!(object.kind(), ExprKind::Ident(name) if name == array) {
-            record(index, counter, checked);
-        }
+    if let ExprKind::IndexAccess { object, index } = expr.kind()
+        && matches!(object.kind(), ExprKind::Ident(name) if name == array)
+    {
+        record(index, counter, checked);
     }
     for child in child_expressions(expr) {
         collect_in_expression(child, array, counter, checked);

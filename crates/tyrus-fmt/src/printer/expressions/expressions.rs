@@ -354,8 +354,8 @@ impl Printer {
                 self.newline();
                 self.push("}");
                 if let Some(else_body) = else_block {
-                    if else_body.len() == 1 {
-                        if let Stmt {
+                    if else_body.len() == 1
+                        && let Stmt {
                             kind:
                                 StmtKind::Expr(
                                     inner_if @ Expr {
@@ -365,12 +365,11 @@ impl Printer {
                                 ),
                             ..
                         } = &else_body[0]
-                        {
-                            self.brace_keyword_sep();
-                            self.push("else ");
-                            self.print_expr(inner_if);
-                            return;
-                        }
+                    {
+                        self.brace_keyword_sep();
+                        self.push("else ");
+                        self.print_expr(inner_if);
+                        return;
                     }
                     self.brace_keyword_sep();
                     self.push("else");

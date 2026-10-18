@@ -547,11 +547,11 @@ impl Printer {
                     if let Some(lit) = &field.literal {
                         self.push(": ");
                         self.print_expr(lit);
-                    } else if let Some(binding) = &field.binding {
-                        if binding != &field.key {
-                            self.push(": ");
-                            self.push(binding);
-                        }
+                    } else if let Some(binding) = &field.binding
+                        && binding != &field.key
+                    {
+                        self.push(": ");
+                        self.push(binding);
                     }
                 }
                 self.push(" })");
@@ -611,11 +611,11 @@ impl Printer {
                                 if let Some(literal) = &field.literal {
                                     self.push(": ");
                                     self.print_expr(literal);
-                                } else if let Some(name) = &field.binding {
-                                    if name != &field.key {
-                                        self.push(": ");
-                                        self.push(name);
-                                    }
+                                } else if let Some(name) = &field.binding
+                                    && name != &field.key
+                                {
+                                    self.push(": ");
+                                    self.push(name);
                                 }
                             }
                             self.push(" }");

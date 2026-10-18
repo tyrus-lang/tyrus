@@ -388,10 +388,10 @@ pub(super) fn parse_run_args(
 /// **11,6×**, from that one difference. Every benchmark run out of a
 /// development checkout was measuring the debug runtime.
 pub(super) fn find_runtime_library(optimized: bool, use_lto_runtime: bool) -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from) {
-        if path.is_file() {
-            return Some(path);
-        }
+    if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from)
+        && path.is_file()
+    {
+        return Some(path);
     }
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
@@ -419,10 +419,8 @@ pub(super) fn runtime_library_candidates(
         candidates.push(executable_dir.join("libtyrus_runtime_lto.a"));
         candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime_lto.a"));
     }
-    if optimized {
-        if let Some(profiles) = executable_dir.parent() {
-            candidates.push(profiles.join("release").join("libtyrus_runtime.a"));
-        }
+    if optimized && let Some(profiles) = executable_dir.parent() {
+        candidates.push(profiles.join("release").join("libtyrus_runtime.a"));
     }
     candidates.push(executable_dir.join("libtyrus_runtime.a"));
     candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime.a"));
@@ -466,10 +464,10 @@ pub(super) fn find_clang() -> String {
     if let Some(clang) = std::env::var_os("TYRUS_CLANG") {
         return clang.to_string_lossy().into_owned();
     }
-    if let Some(clang) = option_env!("TYRUS_TOOLCHAIN_CLANG") {
-        if std::path::Path::new(clang).is_file() {
-            return clang.to_string();
-        }
+    if let Some(clang) = option_env!("TYRUS_TOOLCHAIN_CLANG")
+        && std::path::Path::new(clang).is_file()
+    {
+        return clang.to_string();
     }
     for candidate in &[
         "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
@@ -486,10 +484,10 @@ pub(super) fn find_clang() -> String {
 }
 
 pub(super) fn find_llc() -> String {
-    if let Some(llc) = option_env!("TYRUS_TOOLCHAIN_LLC") {
-        if Path::new(llc).is_file() {
-            return llc.to_string();
-        }
+    if let Some(llc) = option_env!("TYRUS_TOOLCHAIN_LLC")
+        && Path::new(llc).is_file()
+    {
+        return llc.to_string();
     }
     for candidate in &["llc-22", "llc-21", "llc-20", "llc-19", "llc-18", "llc"] {
         if process::Command::new(candidate)
@@ -504,10 +502,10 @@ pub(super) fn find_llc() -> String {
 }
 
 pub(super) fn find_wasm_ld() -> String {
-    if let Some(wasm_ld) = option_env!("TYRUS_TOOLCHAIN_WASM_LD") {
-        if Path::new(wasm_ld).is_file() {
-            return wasm_ld.to_string();
-        }
+    if let Some(wasm_ld) = option_env!("TYRUS_TOOLCHAIN_WASM_LD")
+        && Path::new(wasm_ld).is_file()
+    {
+        return wasm_ld.to_string();
     }
     for candidate in &["wasm-ld-17", "wasm-ld-16", "wasm-ld"] {
         if process::Command::new(candidate)
@@ -523,10 +521,10 @@ pub(super) fn find_wasm_ld() -> String {
 
 /// Find the WASM runtime staticlib for linking.
 pub(super) fn find_wasm_runtime_library() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("TYRUS_WASM_RUNTIME_LIB").map(PathBuf::from) {
-        if path.is_file() {
-            return Some(path);
-        }
+    if let Some(path) = std::env::var_os("TYRUS_WASM_RUNTIME_LIB").map(PathBuf::from)
+        && path.is_file()
+    {
+        return Some(path);
     }
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;

@@ -1704,9 +1704,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:http", "HttpServer") => Some(format!(
             "const server: {local} = app.listen(3000) onfail {{ return; }}; await server.close();"
         )),
-        ("tyrus:http", "HttpError") => Some(format!(
-            "const server = app.listen(3000) onfail {{ console.error(server.code); return; }};"
-        )),
+        ("tyrus:http", "HttpError") => Some("const server = app.listen(3000) onfail { console.error(server.code); return; };".to_string()),
         ("tyrus:http", "ServerOptions") => Some(format!(
             "const options: {local} = {{ host: \"127.0.0.1\", requestTimeout: \"30s\", maxConcurrentRequests: 1024 }};"
         )),

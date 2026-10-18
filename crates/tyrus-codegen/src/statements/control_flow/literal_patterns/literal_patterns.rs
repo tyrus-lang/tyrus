@@ -132,10 +132,10 @@ impl<'ctx> Codegen<'ctx> {
                 binding: Some(name),
                 ..
             } => {
-                if matches!(pattern, MatchPattern::ResultVariant { .. }) {
-                    if let Some(bindings) = self.match_result_bindings.last_mut() {
-                        bindings.insert(name.clone());
-                    }
+                if matches!(pattern, MatchPattern::ResultVariant { .. })
+                    && let Some(bindings) = self.match_result_bindings.last_mut()
+                {
+                    bindings.insert(name.clone());
                 }
                 let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
                     format!("error: cannot infer type for match binding `{name}`")

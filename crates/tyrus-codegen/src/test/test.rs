@@ -440,10 +440,10 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         use tyrus_core::test::*;
 
-        if let ExprKind::Ident(target) = object.kind() {
-            if let Some(modifier) = test_modifier(target, method) {
-                return self.emit_test_modifier(target, modifier, args).map(Some);
-            }
+        if let ExprKind::Ident(target) = object.kind()
+            && let Some(modifier) = test_modifier(target, method)
+        {
+            return self.emit_test_modifier(target, modifier, args).map(Some);
         }
 
         let mut matchers: Vec<&str> = vec![method];

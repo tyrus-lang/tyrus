@@ -88,6 +88,12 @@ struct Request {
     reply: mpsc::SyncSender<Result<DbResponse, DbRuntimeError>>,
 }
 
+pub(super) struct ReadbackOptions {
+    pub(super) read_before: bool,
+    pub(super) use_inserted_id: bool,
+    pub(super) transaction_id: Option<u64>,
+}
+
 struct Service {
     sender: mpsc::SyncSender<Request>,
     shutdown: Arc<(Mutex<bool>, Condvar)>,
@@ -112,24 +118,22 @@ pub(super) fn mutate_with_readback(
     mutation_sql: String,
     mutation_parameters: Vec<DbValue>,
     read_sql: String,
-    mut read_parameters: Vec<DbValue>,
-    read_before: bool,
-    use_inserted_id: bool,
-    transaction_id: Option<u64>,
+    read_parameters: Vec<DbValue>,
+    options: ReadbackOptions,
 ) -> Result<Option<DbRow>, DbRuntimeError> {
-    let read_statement = DbStatement::new(read_sql.into(), std::mem::take(&mut read_parameters));
-    let operation = if let Some(id) = transaction_id {
+    let read_statement = DbStatement::new(read_sql.into(), read_parameters);
+    let operation = if let Some(id) = options.transaction_id {
         Operation::TransactionMutationReadback {
             id,
             query: read_statement,
-            read_before,
-            use_inserted_id,
+            read_before: options.read_before,
+            use_inserted_id: options.use_inserted_id,
         }
     } else {
         Operation::MutationReadback {
             query: read_statement,
-            read_before,
-            use_inserted_id,
+            read_before: options.read_before,
+            use_inserted_id: options.use_inserted_id,
         }
     };
     let DbResponse::One(row) = request(target, mutation_sql, mutation_parameters, operation)?
@@ -1030,7 +1034,8 @@ async fn run_sqlite_request(
             .map(DbResponse::Many),
         Operation::Page(count_statement) => {
             let mut transaction = database.begin().await?;
-            let result = async {
+
+            async {
                 let count_row = database
                     .query_one_in(&mut transaction, count_statement)
                     .await?
@@ -1048,8 +1053,7 @@ async fn run_sqlite_request(
                 SqliteDatabase::commit(transaction).await?;
                 Ok(DbResponse::Page { rows, total })
             }
-            .await;
-            result
+            .await
         }
         Operation::Transaction(statements) => database
             .execute_transaction(statements)
@@ -1250,6 +1254,13 @@ enum RuntimeTarget {
     },
 }
 
+#[derive(Default)]
+struct DbTlsConfig {
+    ca_file: Option<String>,
+    cert_file: Option<String>,
+    key_file: Option<String>,
+}
+
 fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
     if !target.starts_with('{') {
         return Ok(RuntimeTarget::Sqlite(
@@ -1290,14 +1301,14 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
             if !pool.validate() {
                 return Err(invalid_target());
             }
-            let (ca_file, cert_file, key_file) = parse_tls_target(value.get("tls"))?;
+            let tls = parse_tls_target(value.get("tls"))?;
             Ok(RuntimeTarget::Server(
                 backend,
                 connection_env,
                 pool,
-                ca_file,
-                cert_file,
-                key_file,
+                tls.ca_file,
+                tls.cert_file,
+                tls.key_file,
             ))
         }
         "mongodb" => {
@@ -1313,24 +1324,22 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
             if !pool.validate() {
                 return Err(invalid_target());
             }
-            let (ca_file, cert_file, key_file) = parse_tls_target(value.get("tls"))?;
+            let tls = parse_tls_target(value.get("tls"))?;
             Ok(RuntimeTarget::Mongodb {
                 connection_env,
                 pool,
-                ca_file,
-                cert_file,
-                key_file,
+                ca_file: tls.ca_file,
+                cert_file: tls.cert_file,
+                key_file: tls.key_file,
             })
         }
         _ => Err(invalid_target()),
     }
 }
 
-fn parse_tls_target(
-    value: Option<&serde_json::Value>,
-) -> Result<(Option<String>, Option<String>, Option<String>), DbRuntimeError> {
+fn parse_tls_target(value: Option<&serde_json::Value>) -> Result<DbTlsConfig, DbRuntimeError> {
     let Some(value) = value else {
-        return Ok((None, None, None));
+        return Ok(DbTlsConfig::default());
     };
     let tls = value.as_object().ok_or_else(invalid_target)?;
     if tls
@@ -1354,7 +1363,11 @@ fn parse_tls_target(
     if cert_file.is_some() != key_file.is_some() {
         return Err(invalid_target());
     }
-    Ok((ca_file, cert_file, key_file))
+    Ok(DbTlsConfig {
+        ca_file,
+        cert_file,
+        key_file,
+    })
 }
 
 fn mongo_error(error: MongoRuntimeError) -> DbRuntimeError {

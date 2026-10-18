@@ -1003,7 +1003,7 @@ pub(crate) unsafe fn apply_server_options(
             _ => None,
         };
         let keep_alive = options.keep_alive != 0;
-        let tls = match { server_tls(options) } {
+        let tls = match server_tls(options) {
             Ok(Some(tls)) => Some(tls),
             Ok(None) => match crate::http_dev_tls::development_acceptor() {
                 Ok(tls) => tls,
@@ -1027,15 +1027,15 @@ pub(crate) unsafe fn apply_server_options(
         config.keep_alive = keep_alive;
         config.logger = options.logger == 1;
         config.tls = tls;
-        if let Ok(millis) = u64::try_from(options.header_timeout_millis) {
-            if millis > 0 {
-                config.header_read_timeout = Duration::from_millis(millis);
-            }
+        if let Ok(millis) = u64::try_from(options.header_timeout_millis)
+            && millis > 0
+        {
+            config.header_read_timeout = Duration::from_millis(millis);
         }
-        if let Ok(bytes) = usize::try_from(options.max_header_bytes) {
-            if bytes > 0 {
-                config.max_header_bytes = bytes.max(MIN_MAX_HEADER_BYTES);
-            }
+        if let Ok(bytes) = usize::try_from(options.max_header_bytes)
+            && bytes > 0
+        {
+            config.max_header_bytes = bytes.max(MIN_MAX_HEADER_BYTES);
         }
         0
     }
@@ -1418,10 +1418,10 @@ async fn invoke(
     {
         return omit_body_for_head(csrf_forbidden_response(), is_head);
     }
-    if let Some(rate_limiter) = rate_limiter.or(server_rate_limit) {
-        if let Err(rejection) = rate_limiter.allow(client) {
-            return omit_body_for_head(rate_limit_response(rejection), is_head);
-        }
+    if let Some(rate_limiter) = rate_limiter.or(server_rate_limit)
+        && let Err(rejection) = rate_limiter.allow(client)
+    {
+        return omit_body_for_head(rate_limit_response(rejection), is_head);
     }
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
@@ -1440,12 +1440,11 @@ async fn invoke(
     {
         return omit_body_for_head(ambiguous_framing_response(), is_head);
     }
-    if route_flags & ROUTE_EXPECTS_JSON_BODY != 0 {
-        if let Some(content_type) = declared_request_content_type(&request) {
-            if !is_json_content_type(&content_type) {
-                return omit_body_for_head(unsupported_media_type_response(), is_head);
-            }
-        }
+    if route_flags & ROUTE_EXPECTS_JSON_BODY != 0
+        && let Some(content_type) = declared_request_content_type(&request)
+        && !is_json_content_type(&content_type)
+    {
+        return omit_body_for_head(unsupported_media_type_response(), is_head);
     }
     let multipart_content_type = if route_flags & ROUTE_EXPECTS_MULTIPART_BODY != 0 {
         match declared_request_content_type(&request) {
@@ -2688,16 +2687,27 @@ pub(crate) struct ConnectionSettings {
     tls: Option<std::sync::Arc<tokio_rustls::TlsAcceptor>>,
 }
 
-async fn serve_http_connection(
-    app: Router,
+struct HttpConnectionTask {
     response_hooks: Arc<[HttpResponseHook]>,
-    stream: tokio::net::TcpStream,
-    peer: SocketAddr,
     settings: ConnectionSettings,
     in_flight: Arc<crate::types::InFlight>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
-    mut hard_stop: tokio::sync::watch::Receiver<bool>,
+    hard_stop: tokio::sync::watch::Receiver<bool>,
+}
+
+async fn serve_http_connection(
+    app: Router,
+    stream: tokio::net::TcpStream,
+    peer: SocketAddr,
+    task: HttpConnectionTask,
 ) {
+    let HttpConnectionTask {
+        response_hooks,
+        settings,
+        in_flight,
+        permit,
+        mut hard_stop,
+    } = task;
     let _permit = permit;
     let connection =
         serve_one_http_connection(app, response_hooks, stream, peer, settings, in_flight);
@@ -2899,13 +2909,15 @@ unsafe fn spawn_http_server(
             };
             executor().spawn(serve_http_connection(
                 app.clone(),
-                Arc::clone(&response_hooks),
                 stream,
                 peer,
-                settings.clone(),
-                Arc::clone(&in_flight),
-                permit,
-                hard_stop_rx.clone(),
+                HttpConnectionTask {
+                    response_hooks: Arc::clone(&response_hooks),
+                    settings: settings.clone(),
+                    in_flight: Arc::clone(&in_flight),
+                    permit,
+                    hard_stop: hard_stop_rx.clone(),
+                },
             ));
         }
         let _ = stopped_for_task.send(true);
@@ -3460,15 +3472,15 @@ pub unsafe extern "C" fn tyrus_http_reply_apply_options(
         if set_reply_etag(response, &cache.etag, weak) != 0 {
             return -1;
         }
-        if let Some(last_modified) = cache.last_modified.as_ref() {
-            if set_reply_last_modified(response, *last_modified) != 0 {
-                return -1;
-            }
+        if let Some(last_modified) = cache.last_modified.as_ref()
+            && set_reply_last_modified(response, *last_modified) != 0
+        {
+            return -1;
         }
-        if let Some(control) = cache.control.as_ref() {
-            if set_reply_cache_control(response, control) != 0 {
-                return -1;
-            }
+        if let Some(control) = cache.control.as_ref()
+            && set_reply_cache_control(response, control) != 0
+        {
+            return -1;
         }
         0
     }

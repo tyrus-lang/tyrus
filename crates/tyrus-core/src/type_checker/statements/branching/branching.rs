@@ -85,20 +85,20 @@ impl TypeChecker {
                     .current_throws
                     .last()
                     .is_some_and(|types| types.contains(actual)));
-                if let ValueType::Known(thrown) = &actual {
-                    if accepting.is_some() || propagated {
-                        let catching_try = open_catches.iter().rposition(|expected| {
-                            (thrown_is_error
-                                && matches!(expected, Type::Named(name) if name == "Error"))
-                                || self.is_assignable(expected, &actual)
-                        });
-                        self.refuse_throw_past_awaiting_finally(
-                            thrown,
-                            "`throw`",
-                            statement.span,
-                            catching_try,
-                        );
-                    }
+                if let ValueType::Known(thrown) = &actual
+                    && (accepting.is_some() || propagated)
+                {
+                    let catching_try = open_catches.iter().rposition(|expected| {
+                        (thrown_is_error
+                            && matches!(expected, Type::Named(name) if name == "Error"))
+                            || self.is_assignable(expected, &actual)
+                    });
+                    self.refuse_throw_past_awaiting_finally(
+                        thrown,
+                        "`throw`",
+                        statement.span,
+                        catching_try,
+                    );
                 }
                 if let Some(expected) = accepting {
                     if !thrown_is_error {
@@ -108,14 +108,14 @@ impl TypeChecker {
                     if !propagated {
                         self.require_assignable(&expected, &actual, "throw", "E0308");
                     }
-                } else if let ValueType::Known(actual) = &actual {
-                    if !propagated {
-                        self.error(
+                } else if let ValueType::Known(actual) = &actual
+                    && !propagated
+                {
+                    self.error(
                             "E3011",
                             format!("thrown error `{actual}` must be caught or declared with `throws {actual}`"),
                             expression_subject(expr),
                         );
-                    }
                 }
             }
             StmtKind::Defer {

@@ -429,14 +429,13 @@ pub(super) fn member_completion_items_with_behaviors(
             .import_source
             .as_deref()
             .zip(symbol.imported_name.as_deref())
+            && let Some(members) = native_static_member_names(module, imported)
         {
-            if let Some(members) = native_static_member_names(module, imported) {
-                return Some(native_static_completion_items(
-                    receiver.as_str(),
-                    members,
-                    Some((module, imported)),
-                ));
-            }
+            return Some(native_static_completion_items(
+                receiver.as_str(),
+                members,
+                Some((module, imported)),
+            ));
         }
     }
     let declared_type = declared_receiver_type(source, offset, &receiver);
@@ -949,20 +948,19 @@ fn behavior_member_completion_items(
         .ok()?;
     let mut behaviors = HashMap::default();
     for item in &program.items {
-        if let Item::BehaviorInterfaceDecl { name, .. } = item {
-            if let Some(behavior) =
+        if let Item::BehaviorInterfaceDecl { name, .. } = item
+            && let Some(behavior) =
                 tyrus_core::module_loader::behavior_interface_info(item, &program.items)
-            {
-                behaviors.insert(
-                    name.clone(),
-                    (
-                        behavior.targets,
-                        behavior.extends,
-                        behavior.methods,
-                        behavior.binding_methods,
-                    ),
-                );
-            }
+        {
+            behaviors.insert(
+                name.clone(),
+                (
+                    behavior.targets,
+                    behavior.extends,
+                    behavior.methods,
+                    behavior.binding_methods,
+                ),
+            );
         }
     }
     for (name, behavior) in import_behaviors {
@@ -1832,23 +1830,20 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     if let Some(inner) = source
         .strip_prefix("Record<")
         .and_then(|value| value.strip_suffix('>'))
+        && let Some((key, value)) = inner.split_once(',')
+        && key.trim() == "string"
     {
-        if let Some((key, value)) = inner.split_once(',') {
-            if key.trim() == "string" {
-                let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
-                return Some(Type::Map(Box::new(Type::Str), Box::new(value_ty)));
-            }
-        }
+        let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Map(Box::new(Type::Str), Box::new(value_ty)));
     }
     if let Some(inner) = source
         .strip_prefix("Map<")
         .and_then(|value| value.strip_suffix('>'))
+        && let Some((key, value)) = inner.split_once(',')
     {
-        if let Some((key, value)) = inner.split_once(',') {
-            let key_ty = parse_completion_type(key.trim()).unwrap_or(Type::Unknown);
-            let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
-            return Some(Type::Map(Box::new(key_ty), Box::new(value_ty)));
-        }
+        let key_ty = parse_completion_type(key.trim()).unwrap_or(Type::Unknown);
+        let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Map(Box::new(key_ty), Box::new(value_ty)));
     }
     if let Some(inner) = source
         .strip_prefix("Set<")
@@ -1984,12 +1979,11 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     if let Some(inner) = source
         .strip_prefix("SortedMap<")
         .and_then(|value| value.strip_suffix('>'))
+        && let Some((key, value)) = inner.split_once(',')
     {
-        if let Some((key, value)) = inner.split_once(',') {
-            let key_ty = parse_completion_type(key.trim()).unwrap_or(Type::Unknown);
-            let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
-            return Some(Type::SortedMap(Box::new(key_ty), Box::new(value_ty)));
-        }
+        let key_ty = parse_completion_type(key.trim()).unwrap_or(Type::Unknown);
+        let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::SortedMap(Box::new(key_ty), Box::new(value_ty)));
     }
     if let Some(inner) = source
         .strip_prefix("Promise<")

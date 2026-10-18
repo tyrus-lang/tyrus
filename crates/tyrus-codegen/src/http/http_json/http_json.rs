@@ -745,10 +745,10 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_string_release(text)?;
             return Ok(());
         }
-        if let Type::Named(name) = transparent_codegen_type(ty) {
-            if let Some(repr) = self.http_schema_enum_repr(name) {
-                return self.emit_http_json_builder_add(builder, field, value, &repr);
-            }
+        if let Type::Named(name) = transparent_codegen_type(ty)
+            && let Some(repr) = self.http_schema_enum_repr(name)
+        {
+            return self.emit_http_json_builder_add(builder, field, value, &repr);
         }
         if matches!(
             transparent_codegen_type(ty),

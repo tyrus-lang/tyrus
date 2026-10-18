@@ -205,32 +205,29 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     return Ok(());
                 }
-                if expr.is_none() {
-                    if let Some(result) = self.async_results.last().copied() {
-                        self.emit_deferred_finalizers_since(
-                            fn_val,
-                            0,
-                            self.return_exit_reason(expr.as_ref()),
-                        )?;
-                        self.emit_pending_finally(fn_val, false, None)?;
-                        if self.current_block_terminated() {
-                            return Ok(());
-                        }
-                        self.emit_pending_validation_cleanups(None);
-                        self.emit_owned_closure_cleanups(None)?;
-                        match self.return_types.last().cloned() {
-                            Some(payload)
-                                if matches!(
-                                    transparent_codegen_type(&payload),
-                                    Type::Optional(_)
-                                ) =>
-                            {
-                                self.emit_async_empty_optional_ready(result, &payload);
-                            }
-                            _ => self.emit_async_void_ready(result),
-                        }
+                if expr.is_none()
+                    && let Some(result) = self.async_results.last().copied()
+                {
+                    self.emit_deferred_finalizers_since(
+                        fn_val,
+                        0,
+                        self.return_exit_reason(expr.as_ref()),
+                    )?;
+                    self.emit_pending_finally(fn_val, false, None)?;
+                    if self.current_block_terminated() {
                         return Ok(());
                     }
+                    self.emit_pending_validation_cleanups(None);
+                    self.emit_owned_closure_cleanups(None)?;
+                    match self.return_types.last().cloned() {
+                        Some(payload)
+                            if matches!(transparent_codegen_type(&payload), Type::Optional(_)) =>
+                        {
+                            self.emit_async_empty_optional_ready(result, &payload);
+                        }
+                        _ => self.emit_async_void_ready(result),
+                    }
+                    return Ok(());
                 }
                 match expr {
                     Some(e) => {
@@ -400,24 +397,23 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     self.emit_active_async_catch_cleanup(fn_val)?;
                 }
-                if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
-                    if completion
+                if let Some(completion) = self.async_finally_completion_scopes.last().cloned()
+                    && completion
                         .break_target
                         .is_some_and(|completion_target| completion_target.block == target.block)
-                    {
-                        self.builder
-                            .build_store(
-                                completion.mode_slot,
-                                self.context.i32_type().const_int(3, false),
-                            )
-                            .unwrap();
-                        self.emit_pending_validation_cleanups_since(target.validation_depth);
-                        self.emit_owned_value_cleanups_to_depth(target.scope_depth, None)?;
-                        self.builder
-                            .build_unconditional_branch(completion.entry)
-                            .unwrap();
-                        return Ok(());
-                    }
+                {
+                    self.builder
+                        .build_store(
+                            completion.mode_slot,
+                            self.context.i32_type().const_int(3, false),
+                        )
+                        .unwrap();
+                    self.emit_pending_validation_cleanups_since(target.validation_depth);
+                    self.emit_owned_value_cleanups_to_depth(target.scope_depth, None)?;
+                    self.builder
+                        .build_unconditional_branch(completion.entry)
+                        .unwrap();
+                    return Ok(());
                 }
                 self.emit_deferred_finalizers_since(
                     fn_val,
@@ -445,29 +441,29 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     self.emit_active_async_catch_cleanup(fn_val)?;
                 }
-                if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
-                    if completion.continue_target.is_some_and(|(target, _)| {
+                if let Some(completion) = self.async_finally_completion_scopes.last().cloned()
+                    && completion.continue_target.is_some_and(|(target, _)| {
                         self.loop_stack
                             .last()
                             .is_some_and(|(current, _, _)| *current == target)
-                    }) {
-                        self.builder
-                            .build_store(
-                                completion.mode_slot,
-                                self.context.i32_type().const_int(4, false),
-                            )
-                            .unwrap();
-                        self.emit_pending_validation_cleanups(Some(loop_depth));
-                        let (_, _, scope_depth) = *self
-                            .loop_stack
-                            .last()
-                            .ok_or("internal: continue outside loop")?;
-                        self.emit_owned_value_cleanups_to_depth(scope_depth, None)?;
-                        self.builder
-                            .build_unconditional_branch(completion.entry)
-                            .unwrap();
-                        return Ok(());
-                    }
+                    })
+                {
+                    self.builder
+                        .build_store(
+                            completion.mode_slot,
+                            self.context.i32_type().const_int(4, false),
+                        )
+                        .unwrap();
+                    self.emit_pending_validation_cleanups(Some(loop_depth));
+                    let (_, _, scope_depth) = *self
+                        .loop_stack
+                        .last()
+                        .ok_or("internal: continue outside loop")?;
+                    self.emit_owned_value_cleanups_to_depth(scope_depth, None)?;
+                    self.builder
+                        .build_unconditional_branch(completion.entry)
+                        .unwrap();
+                    return Ok(());
                 }
                 let (_, _, scope_depth) = *self
                     .loop_stack

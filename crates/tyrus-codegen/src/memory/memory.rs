@@ -233,14 +233,13 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(scope_index) = (0..self.vars.len())
                 .rev()
                 .find(|index| self.vars[*index].contains_key(name))
+                && let Some(plan) = self.owned_native_vars[scope_index].get(name).cloned()
             {
-                if let Some(plan) = self.owned_native_vars[scope_index].get(name).cloned() {
-                    let value = self
-                        .builder
-                        .build_load(self.llvm_type(&ty), slot, "memory.drop.value")
-                        .unwrap();
-                    self.emit_owned_native_release(value, &ty, &plan);
-                }
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&ty), slot, "memory.drop.value")
+                    .unwrap();
+                self.emit_owned_native_release(value, &ty, &plan);
             }
         } else {
             let value = self
@@ -299,7 +298,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         let mut parameter_types = if symbol.ends_with("string_result") {
-            vec![self.string_abi_type().into()]
+            vec![self.string_abi_type()]
         } else {
             vec![pointer.into()]
         };

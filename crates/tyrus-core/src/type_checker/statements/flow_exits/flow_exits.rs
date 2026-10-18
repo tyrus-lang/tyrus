@@ -50,50 +50,49 @@ impl TypeChecker {
                             args,
                             type_args,
                         } = expr.kind()
+                            && matches!(callee.as_str(), "Ok" | "Err")
                         {
-                            if matches!(callee.as_str(), "Ok" | "Err") {
-                                let target = if callee == "Ok" {
-                                    success.as_ref()
-                                } else {
-                                    error.as_ref()
-                                };
-                                if callee == "Ok"
-                                    && type_args.is_empty()
-                                    && args.is_empty()
-                                    && matches!(target, Type::Void)
-                                {
-                                    return;
-                                }
-                                if !type_args.is_empty() || args.len() != 1 {
-                                    self.error(
+                            let target = if callee == "Ok" {
+                                success.as_ref()
+                            } else {
+                                error.as_ref()
+                            };
+                            if callee == "Ok"
+                                && type_args.is_empty()
+                                && args.is_empty()
+                                && matches!(target, Type::Void)
+                            {
+                                return;
+                            }
+                            if !type_args.is_empty() || args.len() != 1 {
+                                self.error(
                                         "E3070",
                                         format!("`{callee}` requires exactly one payload argument, except `Ok()` for `Result<void, E>`"),
                                         Some(callee),
                                     );
-                                    return;
-                                }
-                                let actual = self.check_expr(&args[0]);
-                                let actual_ty = value_type_to_type(&actual);
-                                let exact = actual_ty.as_ref().is_some_and(|ty| {
-                                    ty == target
-                                        || matches!(
-                                            (&actual, target),
-                                            (
-                                                ValueType::IntegerLiteral
-                                                    | ValueType::NegativeIntegerLiteral,
-                                                Type::I32
-                                            ) | (ValueType::FloatLiteral, Type::F64)
-                                        )
-                                });
-                                if !exact && !matches!(actual, ValueType::Error) {
-                                    self.error(
+                                return;
+                            }
+                            let actual = self.check_expr(&args[0]);
+                            let actual_ty = value_type_to_type(&actual);
+                            let exact = actual_ty.as_ref().is_some_and(|ty| {
+                                ty == target
+                                    || matches!(
+                                        (&actual, target),
+                                        (
+                                            ValueType::IntegerLiteral
+                                                | ValueType::NegativeIntegerLiteral,
+                                            Type::I32
+                                        ) | (ValueType::FloatLiteral, Type::F64)
+                                    )
+                            });
+                            if !exact && !matches!(actual, ValueType::Error) {
+                                self.error(
                                         "E0308",
                                         format!("`{callee}` payload must have exactly type `{target}`, found `{}`", actual.display()),
                                         expression_subject(&args[0]),
                                     );
-                                }
-                                return;
                             }
+                            return;
                         }
                         let actual = self.check_expr(expr);
                         let actual_ty = value_type_to_type(&actual);
@@ -101,12 +100,10 @@ impl TypeChecker {
                             success: actual_success,
                             error: actual_error,
                         }) = actual_ty.as_ref()
+                            && actual_success.as_ref() == success.as_ref()
+                            && actual_error.as_ref() == error.as_ref()
                         {
-                            if actual_success.as_ref() == success.as_ref()
-                                && actual_error.as_ref() == error.as_ref()
-                            {
-                                return;
-                            }
+                            return;
                         }
                         let success_match = actual_ty.as_ref().is_some_and(|ty| {
                             ty == success.as_ref()

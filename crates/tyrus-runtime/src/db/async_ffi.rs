@@ -57,6 +57,12 @@ enum AsyncDbOperation {
     InsertManyReadback,
 }
 
+struct InsertManyReadback {
+    mutations: Vec<DbStatement>,
+    readbacks: Vec<DbStatement>,
+    use_inserted_ids: Vec<bool>,
+}
+
 struct AsyncDbInput {
     operation: AsyncDbOperation,
     path: String,
@@ -188,9 +194,11 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
                 parameters,
                 input.count_sql,
                 read_parameters,
-                input.cursor_field == "before",
-                input.cursor_field == "insert-id",
-                (input.transaction_id != 0).then_some(input.transaction_id),
+                service::ReadbackOptions {
+                    read_before: input.cursor_field == "before",
+                    use_inserted_id: input.cursor_field == "insert-id",
+                    transaction_id: (input.transaction_id != 0).then_some(input.transaction_id),
+                },
             )?
             .as_ref()
             .map(row_json)
@@ -199,13 +207,12 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
         }
         AsyncDbOperation::InsertManyReadback => {
             let read_parameters = decode_parameters(&input.count_parameters)?;
-            let (mutations, readbacks, use_inserted_ids) =
-                decode_insert_many_readback(&input.sql, parameters, read_parameters)?;
+            let readback = decode_insert_many_readback(&input.sql, parameters, read_parameters)?;
             service::insert_many_with_readback(
                 input.path,
-                mutations,
-                readbacks,
-                use_inserted_ids,
+                readback.mutations,
+                readback.readbacks,
+                readback.use_inserted_ids,
                 (input.transaction_id != 0).then_some(input.transaction_id),
             )?
             .iter()
@@ -402,7 +409,7 @@ fn decode_insert_many_readback(
     source: &str,
     mutation_parameters: Vec<DbValue>,
     read_parameters: Vec<DbValue>,
-) -> Result<(Vec<DbStatement>, Vec<DbStatement>, Vec<bool>), DbRuntimeError> {
+) -> Result<InsertManyReadback, DbRuntimeError> {
     let descriptor: Value = serde_json::from_str(source).map_err(|_| INVALID_OPERATION)?;
     let Value::Array(statements) = descriptor
         .get("statements")
@@ -472,7 +479,11 @@ fn decode_insert_many_readback(
     if !mutation_parameters.is_empty() || !read_parameters.is_empty() {
         return Err(INVALID_OPERATION);
     }
-    Ok((mutations, readbacks, use_inserted_ids))
+    Ok(InsertManyReadback {
+        mutations,
+        readbacks,
+        use_inserted_ids,
+    })
 }
 
 fn exec_result_json(result: DbExecResult) -> Value {

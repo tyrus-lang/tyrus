@@ -645,24 +645,22 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_owned_native_release(value, &ty, &plan);
             return Ok(());
         }
-        if async_ref_counted_native_handle(&ty) {
-            if let ExprKind::Ident(_) = expression.kind() {
-                return Ok(());
-            }
+        if async_ref_counted_native_handle(&ty)
+            && let ExprKind::Ident(_) = expression.kind()
+        {
+            return Ok(());
         }
         let removed_direct = false;
         if !removed_direct
             && (self.owned_user_function_call(expression)
                 || self.async_owned_string_expression(expression)
                 || self.owned_algorithm_method_call(expression))
-        {
-            if let Some(index) = self
+            && let Some(index) = self
                 .pending_owned_native_results
                 .iter()
                 .rposition(|(_, pending_type, _)| self.resolve_type(pending_type) == ty)
-            {
-                self.pending_owned_native_results.remove(index);
-            }
+        {
+            self.pending_owned_native_results.remove(index);
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let transfers_native_handle = match transparent_codegen_type(&ty) {
@@ -699,51 +697,46 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ => false,
         };
-        if transfers_native_handle {
-            if let ExprKind::Ident(name) = expression.kind() {
-                if self.async_frame_owns_value(name) {
-                    self.mark_async_frame_value_initialized(name, false);
-                } else if !self.async_results.is_empty() {
-                    let retain = match transparent_codegen_type(&ty) {
-                        Type::Apply { name, args }
-                            if args.len() == 1
-                                || (args.len() == 2
-                                    && matches!(
-                                        name.as_str(),
-                                        "DuplexStream" | "TransformStream"
-                                    )) =>
-                        {
-                            match name.as_str() {
-                                "Sender" => Some("tyrus_channel_sender_retain"),
-                                "Receiver" => Some("tyrus_channel_receiver_retain"),
-                                "ReadableStream" => Some("tyrus_readable_stream_retain"),
-                                "WritableStream" => Some("tyrus_writable_stream_retain"),
-                                "DuplexStream" => Some("tyrus_duplex_stream_retain"),
-                                "TransformStream" => Some("tyrus_transform_stream_retain"),
-                                "Mutex" => Some("tyrus_mutex_retain"),
-                                "RwLock" => Some("tyrus_rwlock_retain"),
-                                _ => None,
-                            }
+        if transfers_native_handle && let ExprKind::Ident(name) = expression.kind() {
+            if self.async_frame_owns_value(name) {
+                self.mark_async_frame_value_initialized(name, false);
+            } else if !self.async_results.is_empty() {
+                let retain = match transparent_codegen_type(&ty) {
+                    Type::Apply { name, args }
+                        if args.len() == 1
+                            || (args.len() == 2
+                                && matches!(name.as_str(), "DuplexStream" | "TransformStream")) =>
+                    {
+                        match name.as_str() {
+                            "Sender" => Some("tyrus_channel_sender_retain"),
+                            "Receiver" => Some("tyrus_channel_receiver_retain"),
+                            "ReadableStream" => Some("tyrus_readable_stream_retain"),
+                            "WritableStream" => Some("tyrus_writable_stream_retain"),
+                            "DuplexStream" => Some("tyrus_duplex_stream_retain"),
+                            "TransformStream" => Some("tyrus_transform_stream_retain"),
+                            "Mutex" => Some("tyrus_mutex_retain"),
+                            "RwLock" => Some("tyrus_rwlock_retain"),
+                            _ => None,
                         }
-                        Type::Named(name) if name == "Semaphore" => Some("tyrus_semaphore_retain"),
-                        Type::Named(name) if name == "ChildProcess" => {
-                            Some("tyrus_child_process_retain")
-                        }
-                        Type::Named(name) if name == "WebSocket" => Some("tyrus_websocket_retain"),
-                        _ => None,
-                    };
-                    if let Some(retain) = retain {
-                        let retain =
-                            self.declare_libc_fn(retain, &[pointer.into()], Some(pointer.into()));
-                        self.builder
-                            .build_call(retain, &[value.into_pointer_value().into()], "")
-                            .unwrap();
                     }
-                } else {
-                    self.dispose_owned_native_binding(name);
+                    Type::Named(name) if name == "Semaphore" => Some("tyrus_semaphore_retain"),
+                    Type::Named(name) if name == "ChildProcess" => {
+                        Some("tyrus_child_process_retain")
+                    }
+                    Type::Named(name) if name == "WebSocket" => Some("tyrus_websocket_retain"),
+                    _ => None,
+                };
+                if let Some(retain) = retain {
+                    let retain =
+                        self.declare_libc_fn(retain, &[pointer.into()], Some(pointer.into()));
+                    self.builder
+                        .build_call(retain, &[value.into_pointer_value().into()], "")
+                        .unwrap();
                 }
-                return Ok(());
+            } else {
+                self.dispose_owned_native_binding(name);
             }
+            return Ok(());
         }
         match transparent_codegen_type(&ty) {
             // The receiver of a stream takes a reference of its own, so a

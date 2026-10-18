@@ -359,10 +359,10 @@ fn find_clang() -> String {
     if let Some(clang) = std::env::var_os("TYRUS_CLANG") {
         return clang.to_string_lossy().into_owned();
     }
-    if let Some(clang) = option_env!("TYRUS_TOOLCHAIN_CLANG") {
-        if std::path::Path::new(clang).is_file() {
-            return clang.to_string();
-        }
+    if let Some(clang) = option_env!("TYRUS_TOOLCHAIN_CLANG")
+        && std::path::Path::new(clang).is_file()
+    {
+        return clang.to_string();
     }
     for candidate in &[
         "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
@@ -379,10 +379,10 @@ fn find_clang() -> String {
 }
 
 fn find_runtime_library() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from) {
-        if path.is_file() {
-            return Some(path);
-        }
+    if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from)
+        && path.is_file()
+    {
+        return Some(path);
     }
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;

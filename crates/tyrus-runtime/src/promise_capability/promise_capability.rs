@@ -38,18 +38,19 @@ pub unsafe extern "C" fn tyrus_promise_capability_resolve(
 ) -> i32 {
     unsafe {
         if capability.is_null() {
-            if !value.is_null() {
-                if let Some(drop_value) = drop_value {
-                    drop_value(value);
-                }
+            if !value.is_null()
+                && let Some(drop_value) = drop_value
+            {
+                drop_value(value);
             }
             return 0;
         }
         let settled = tyrus_promise_fulfill((*capability).promise, value, drop_value);
-        if settled == 0 && !value.is_null() {
-            if let Some(drop_value) = drop_value {
-                drop_value(value);
-            }
+        if settled == 0
+            && !value.is_null()
+            && let Some(drop_value) = drop_value
+        {
+            drop_value(value);
         }
         settled
     }

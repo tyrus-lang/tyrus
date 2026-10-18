@@ -1890,10 +1890,10 @@ fn glob_pattern_match(pattern: &str, name: &str) -> bool {
         return true;
     }
     let re = glob_to_regex(pattern);
-    if let Ok(regex) = re {
-        if regex.is_match(name) {
-            return true;
-        }
+    if let Ok(regex) = re
+        && regex.is_match(name)
+    {
+        return true;
     }
     if pattern.contains('*') {
         let parts: Vec<&str> = pattern.split('*').collect();

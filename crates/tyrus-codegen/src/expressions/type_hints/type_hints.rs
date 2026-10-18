@@ -101,15 +101,15 @@ impl Codegen<'_> {
             args,
             ..
         } = expr.kind()
+            && let ExprKind::Ident(model_name) = object.kind()
+            && self.db_models.contains_key(model_name)
         {
-            if let ExprKind::Ident(model_name) = object.kind() {
-                if self.db_models.contains_key(model_name) {
-                    let success = match method.as_str() {
-                        "findMany" => {
-                            let row = self
-                                .mongo_model_row_type(model_name)
-                                .unwrap_or_else(|| Type::Named(model_name.clone()));
-                            if args.get(1).is_some_and(|options| {
+            let success = match method.as_str() {
+                "findMany" => {
+                    let row = self
+                        .mongo_model_row_type(model_name)
+                        .unwrap_or_else(|| Type::Named(model_name.clone()));
+                    if args.get(1).is_some_and(|options| {
                                 matches!(options.kind(), ExprKind::ObjectLit(fields) if fields.iter().any(|(name, value)| name == "paginate" && matches!(value.kind(), ExprKind::BoolLit(true))))
                             }) {
                                 let fields = tyrus_core::builtin_interfaces::db_page_fields()
@@ -125,44 +125,38 @@ impl Codegen<'_> {
                             } else {
                                 Type::Array(Box::new(row))
                             }
-                        }
-                        "findOne" => Type::Optional(Box::new(
-                            self.mongo_model_row_type(model_name)
-                                .unwrap_or_else(|| Type::Named(model_name.clone())),
-                        )),
-                        "count" => Type::U64,
-                        "insertOne" | "insertMany" | "updateOne" | "updateMany" | "deleteOne"
-                        | "deleteMany" => {
-                            let mongodb = self
-                                .database_path
-                                .as_deref()
-                                .and_then(|target| {
-                                    serde_json::from_str::<serde_json::Value>(target).ok()
-                                })
-                                .and_then(|target| {
-                                    target.get("backend")?.as_str().map(str::to_owned)
-                                })
-                                .is_some_and(|backend| backend == "mongodb");
-                            if mongodb {
-                                tyrus_core::db::mongo_model_mutation_result_type(
-                                    method,
-                                    self.declared_interfaces.get(model_name)?,
-                                )?
-                            } else {
-                                tyrus_core::db::model_mutation_result_type(method, model_name)?
-                            }
-                        }
-                        _ => return None,
-                    };
-                    return Some(Type::Apply {
-                        name: "DbPromise".to_string(),
-                        args: vec![Type::Result {
-                            success: Box::new(success),
-                            error: Box::new(Type::Named("DbError".to_string())),
-                        }],
-                    });
                 }
-            }
+                "findOne" => Type::Optional(Box::new(
+                    self.mongo_model_row_type(model_name)
+                        .unwrap_or_else(|| Type::Named(model_name.clone())),
+                )),
+                "count" => Type::U64,
+                "insertOne" | "insertMany" | "updateOne" | "updateMany" | "deleteOne"
+                | "deleteMany" => {
+                    let mongodb = self
+                        .database_path
+                        .as_deref()
+                        .and_then(|target| serde_json::from_str::<serde_json::Value>(target).ok())
+                        .and_then(|target| target.get("backend")?.as_str().map(str::to_owned))
+                        .is_some_and(|backend| backend == "mongodb");
+                    if mongodb {
+                        tyrus_core::db::mongo_model_mutation_result_type(
+                            method,
+                            self.declared_interfaces.get(model_name)?,
+                        )?
+                    } else {
+                        tyrus_core::db::model_mutation_result_type(method, model_name)?
+                    }
+                }
+                _ => return None,
+            };
+            return Some(Type::Apply {
+                name: "DbPromise".to_string(),
+                args: vec![Type::Result {
+                    success: Box::new(success),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                }],
+            });
         }
         if let ExprKind::FnCall {
             callee,
@@ -236,25 +230,25 @@ impl Codegen<'_> {
                 });
             }
         }
-        if let ExprKind::MethodCall { object, method, .. } = expr.kind() {
-            if matches!(
+        if let ExprKind::MethodCall { object, method, .. } = expr.kind()
+            && matches!(
                 self.declared_expr_type_hint(object),
                 Some(Type::Named(ref name)) if name == "HttpClientStreamResponse"
-            ) {
-                return match method.as_str() {
-                    "status" => Some(Type::I32),
-                    "ok" => Some(Type::Bool),
-                    "header" => Some(Type::Optional(Box::new(Type::Str))),
-                    "stream" => Some(Type::Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Type::Apply {
-                            name: "ReadableStream".to_string(),
-                            args: vec![Type::Array(Box::new(Type::U8))],
-                        }],
-                    }),
-                    _ => None,
-                };
-            }
+            )
+        {
+            return match method.as_str() {
+                "status" => Some(Type::I32),
+                "ok" => Some(Type::Bool),
+                "header" => Some(Type::Optional(Box::new(Type::Str))),
+                "stream" => Some(Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Apply {
+                        name: "ReadableStream".to_string(),
+                        args: vec![Type::Array(Box::new(Type::U8))],
+                    }],
+                }),
+                _ => None,
+            };
         }
         if let ExprKind::MethodCall {
             object,
@@ -262,27 +256,26 @@ impl Codegen<'_> {
             type_args,
             ..
         } = expr.kind()
-        {
-            if matches!(
+            && matches!(
                 self.declared_expr_type_hint(object),
                 Some(Type::Named(ref name)) if name == "HttpClientResponse"
-            ) {
-                return match method.as_str() {
-                    "status" => Some(Type::I32),
-                    "ok" => Some(Type::Bool),
-                    "text" => Some(Type::Str),
-                    "bytes" => Some(Type::Array(Box::new(Type::U8))),
-                    "header" => Some(Type::Optional(Box::new(Type::Str))),
-                    "json" => match type_args.as_slice() {
-                        [Type::Named(name)] => Some(Type::Result {
-                            success: Box::new(Type::Named(name.clone())),
-                            error: Box::new(Type::Named("JsonError".to_string())),
-                        }),
-                        _ => None,
-                    },
+            )
+        {
+            return match method.as_str() {
+                "status" => Some(Type::I32),
+                "ok" => Some(Type::Bool),
+                "text" => Some(Type::Str),
+                "bytes" => Some(Type::Array(Box::new(Type::U8))),
+                "header" => Some(Type::Optional(Box::new(Type::Str))),
+                "json" => match type_args.as_slice() {
+                    [Type::Named(name)] => Some(Type::Result {
+                        success: Box::new(Type::Named(name.clone())),
+                        error: Box::new(Type::Named("JsonError".to_string())),
+                    }),
                     _ => None,
-                };
-            }
+                },
+                _ => None,
+            };
         }
         let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
         if matches!(
@@ -310,22 +303,20 @@ impl Codegen<'_> {
             ..
         } = expr
         {
-            if method == "fromJson" {
-                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
-                    if self.declared_interfaces.contains_key(type_name.as_str()) {
-                        return Some(Type::Result {
-                            success: Box::new(Type::Named(type_name.clone())),
-                            error: Box::new(Type::Named("JsonError".to_string())),
-                        });
-                    }
-                }
+            if method == "fromJson"
+                && let ExprKind::Ident(type_name) = object.as_ref().kind()
+                && self.declared_interfaces.contains_key(type_name.as_str())
+            {
+                return Some(Type::Result {
+                    success: Box::new(Type::Named(type_name.clone())),
+                    error: Box::new(Type::Named("JsonError".to_string())),
+                });
             }
-            if let ExprKind::Ident(type_name) = object.as_ref().kind() {
-                if let Some(enum_info) = self.enums.get(type_name) {
-                    if enum_info.members.iter().any(|(member, _)| member == method) {
-                        return Some(Type::Named(type_name.clone()));
-                    }
-                }
+            if let ExprKind::Ident(type_name) = object.as_ref().kind()
+                && let Some(enum_info) = self.enums.get(type_name)
+                && enum_info.members.iter().any(|(member, _)| member == method)
+            {
+                return Some(Type::Named(type_name.clone()));
             }
             if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
                 && self.load_var("Array").is_none()
@@ -518,10 +509,10 @@ impl Codegen<'_> {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return Some(ty);
                     }
-                    if let Some(enum_info) = self.enums.get(type_name) {
-                        if enum_info.members.iter().any(|(member, _)| member == field) {
-                            return Some(enum_info.repr.clone());
-                        }
+                    if let Some(enum_info) = self.enums.get(type_name)
+                        && enum_info.members.iter().any(|(member, _)| member == field)
+                    {
+                        return Some(enum_info.repr.clone());
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;
@@ -710,10 +701,10 @@ impl Codegen<'_> {
                         if let Some(ty) = self.loop_value_type_hint(then_block) {
                             return Some(ty);
                         }
-                        if let Some(else_block) = else_block {
-                            if let Some(ty) = self.loop_value_type_hint(else_block) {
-                                return Some(ty);
-                            }
+                        if let Some(else_block) = else_block
+                            && let Some(ty) = self.loop_value_type_hint(else_block)
+                        {
+                            return Some(ty);
                         }
                     }
                 }
@@ -729,10 +720,10 @@ impl Codegen<'_> {
                     if let Some(ty) = self.loop_value_type_hint(catch_body) {
                         return Some(ty);
                     }
-                    if let Some(finally_body) = finally_body {
-                        if let Some(ty) = self.loop_value_type_hint(finally_body) {
-                            return Some(ty);
-                        }
+                    if let Some(finally_body) = finally_body
+                        && let Some(ty) = self.loop_value_type_hint(finally_body)
+                    {
+                        return Some(ty);
                     }
                 }
                 _ => {}

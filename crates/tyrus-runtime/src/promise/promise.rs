@@ -88,10 +88,10 @@ struct ThrownCell {
 
 impl Drop for ThrownCell {
     fn drop(&mut self) {
-        if !self.data.is_null() {
-            if let Some(drop_data) = self.drop_data {
-                unsafe { drop_data(self.data) };
-            }
+        if !self.data.is_null()
+            && let Some(drop_data) = self.drop_data
+        {
+            unsafe { drop_data(self.data) };
         }
     }
 }
@@ -230,10 +230,10 @@ impl Drop for PromiseData {
             if let Some((_, context, Some(drop_context))) = self.cancel_hook.take() {
                 drop_context(context);
             }
-            if !self.value.is_null() {
-                if let Some(drop_value) = self.drop_value {
-                    drop_value(self.value);
-                }
+            if !self.value.is_null()
+                && let Some(drop_value) = self.drop_value
+            {
+                drop_value(self.value);
             }
             for waiter in std::mem::take(&mut self.waiters) {
                 if let Some(release) = waiter.release {
@@ -394,11 +394,11 @@ pub unsafe extern "C" fn tyrus_promise_attach_thrown(
             drop_data,
         });
         let mut state = promise_data(promise_ref(promise));
-        if state.state == PromiseState::Rejected {
-            if let Some(error) = state.error.as_mut() {
-                error.thrown = Some(cell);
-                return;
-            }
+        if state.state == PromiseState::Rejected
+            && let Some(error) = state.error.as_mut()
+        {
+            error.thrown = Some(cell);
+            return;
         }
         if state.state == PromiseState::Pending {
             state.pending_thrown = Some(cell);
@@ -493,10 +493,10 @@ pub unsafe extern "C" fn tyrus_promise_fulfill(
                 Some(cancellation) => {
                     data.state = PromiseState::Cancelled;
                     data.error = Some(cancellation);
-                    if !value.is_null() {
-                        if let Some(drop_value) = drop_value {
-                            drop_value(value);
-                        }
+                    if !value.is_null()
+                        && let Some(drop_value) = drop_value
+                    {
+                        drop_value(value);
                     }
                     std::mem::take(&mut data.waiters)
                 }
@@ -523,10 +523,11 @@ pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
 ) -> i32 {
     unsafe {
         let settled = tyrus_promise_fulfill(promise, value, drop_value);
-        if settled == 0 && !value.is_null() {
-            if let Some(drop_value) = drop_value {
-                drop_value(value);
-            }
+        if settled == 0
+            && !value.is_null()
+            && let Some(drop_value) = drop_value
+        {
+            drop_value(value);
         }
         settled
     }

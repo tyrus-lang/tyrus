@@ -57,29 +57,29 @@ impl BorrowChecker {
         index: usize,
         stmt_span: Span,
     ) {
-        if let Some(liveness) = &self.current_liveness {
-            if let Some(live_after) = liveness.get(&stmt_span) {
-                let mut expired_or_revived = false;
-                for scope in &mut self.scopes {
-                    for (name, var) in scope.iter_mut() {
-                        if var.active_borrow.is_none() && !is_reference_type(&var.ty) {
-                            continue;
-                        }
-                        let is_live = live_after.contains(name);
-                        if !is_live && !var.dead {
-                            var.dead = true;
-                            expired_or_revived = true;
-                        } else if is_live && var.dead {
-                            var.dead = false;
-                            expired_or_revived = true;
-                        }
+        if let Some(liveness) = &self.current_liveness
+            && let Some(live_after) = liveness.get(&stmt_span)
+        {
+            let mut expired_or_revived = false;
+            for scope in &mut self.scopes {
+                for (name, var) in scope.iter_mut() {
+                    if var.active_borrow.is_none() && !is_reference_type(&var.ty) {
+                        continue;
+                    }
+                    let is_live = live_after.contains(name);
+                    if !is_live && !var.dead {
+                        var.dead = true;
+                        expired_or_revived = true;
+                    } else if is_live && var.dead {
+                        var.dead = false;
+                        expired_or_revived = true;
                     }
                 }
-                if expired_or_revived {
-                    self.refresh_persistent_borrows();
-                }
-                return;
             }
+            if expired_or_revived {
+                self.refresh_persistent_borrows();
+            }
+            return;
         }
 
         let scope_level = self.current_scope_level();

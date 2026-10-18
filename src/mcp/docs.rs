@@ -352,13 +352,12 @@ fn parse_pages(full_text: &str) -> Result<BTreeMap<String, String>, String> {
             current_lines.push(line);
         }
     }
-    if let Some(path) = current_path {
-        if pages
+    if let Some(path) = current_path
+        && pages
             .insert(path, current_lines.join("\n").trim().to_string())
             .is_some()
-        {
-            return Err("documentation bundle contains a duplicate page path".to_string());
-        }
+    {
+        return Err("documentation bundle contains a duplicate page path".to_string());
     }
     Ok(pages)
 }

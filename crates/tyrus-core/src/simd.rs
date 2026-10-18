@@ -1,5 +1,5 @@
 #[path = "simd/simd.rs"]
-mod simd;
+mod builtins;
 
-pub(crate) use simd::simd_builtins;
-pub use simd::{ADD_TARGET, DIV_TARGET, MUL_TARGET, SUB_TARGET};
+pub(crate) use builtins::simd_builtins;
+pub use builtins::{ADD_TARGET, DIV_TARGET, MUL_TARGET, SUB_TARGET};

@@ -57,16 +57,16 @@ impl Codegen<'_> {
                 then_block,
                 else_block,
             } if first_await_expression(cond).is_none() => {
-                if let Some(else_block) = else_block.as_deref() {
-                    if let Some(sites) = self.async_if_both_branches_sites(
+                if let Some(else_block) = else_block.as_deref()
+                    && let Some(sites) = self.async_if_both_branches_sites(
                         outer_index,
                         cond,
                         then_block,
                         else_block,
                         None,
-                    ) {
-                        return sites;
-                    }
+                    )
+                {
+                    return sites;
                 }
                 let direct = self.async_if_branch_await_site(
                     stmt,
@@ -564,54 +564,51 @@ impl Codegen<'_> {
         else {
             return Vec::new();
         };
-        if first_await_in_block(try_body).is_none() && first_await_in_block(catch_body).is_none() {
-            if let Some(finally_sites) = finally_body
+        if first_await_in_block(try_body).is_none()
+            && first_await_in_block(catch_body).is_none()
+            && let Some(finally_sites) = finally_body
                 .as_deref()
                 .and_then(direct_awaits_in_block)
                 .filter(|sites| !sites.is_empty())
-            {
-                let return_storage = self
-                    .return_types
-                    .last()
-                    .filter(|ty| !matches!(transparent_codegen_type(ty), Type::Void))
-                    .map(|_| format!("__tyrus_async_finally_return_{outer_index}"));
-                return finally_sites
-                    .iter()
-                    .enumerate()
-                    .map(|(site_index, (await_index, dependency, action))| {
-                        let start = site_index
-                            .checked_sub(1)
-                            .map_or(0, |previous| finally_sites[previous].0 + 1);
-                        let final_in_finally = site_index + 1 == finally_sites.len();
-                        AsyncAwaitSite {
-                            outer_index,
-                            dependency: dependency.clone(),
-                            kind: AsyncAwaitKind::FinallyCompletion {
-                                contexts: Vec::new(),
-                                enter_depth: 0,
-                                exit_depth: 0,
-                                try_body: try_body.clone(),
-                                catch_binding: catch_binding.clone(),
-                                catch_type: catch_type.clone(),
-                                catch_body: catch_body.clone(),
-                                before: finally_body.as_ref().unwrap()[start..*await_index]
-                                    .to_vec(),
-                                after: final_in_finally
-                                    .then(|| {
-                                        finally_body.as_ref().unwrap()[await_index + 1..].to_vec()
-                                    })
-                                    .unwrap_or_default(),
-                                action: action.clone(),
-                                mode_storage: format!("__tyrus_async_finally_mode_{outer_index}"),
-                                throw_storage: format!("__tyrus_async_finally_throw_{outer_index}"),
-                                return_storage: return_storage.clone(),
-                                first_in_finally: site_index == 0,
-                                final_in_finally,
-                            },
-                        }
-                    })
-                    .collect();
-            }
+        {
+            let return_storage = self
+                .return_types
+                .last()
+                .filter(|ty| !matches!(transparent_codegen_type(ty), Type::Void))
+                .map(|_| format!("__tyrus_async_finally_return_{outer_index}"));
+            return finally_sites
+                .iter()
+                .enumerate()
+                .map(|(site_index, (await_index, dependency, action))| {
+                    let start = site_index
+                        .checked_sub(1)
+                        .map_or(0, |previous| finally_sites[previous].0 + 1);
+                    let final_in_finally = site_index + 1 == finally_sites.len();
+                    AsyncAwaitSite {
+                        outer_index,
+                        dependency: dependency.clone(),
+                        kind: AsyncAwaitKind::FinallyCompletion {
+                            contexts: Vec::new(),
+                            enter_depth: 0,
+                            exit_depth: 0,
+                            try_body: try_body.clone(),
+                            catch_binding: catch_binding.clone(),
+                            catch_type: catch_type.clone(),
+                            catch_body: catch_body.clone(),
+                            before: finally_body.as_ref().unwrap()[start..*await_index].to_vec(),
+                            after: final_in_finally
+                                .then(|| finally_body.as_ref().unwrap()[await_index + 1..].to_vec())
+                                .unwrap_or_default(),
+                            action: action.clone(),
+                            mode_storage: format!("__tyrus_async_finally_mode_{outer_index}"),
+                            throw_storage: format!("__tyrus_async_finally_throw_{outer_index}"),
+                            return_storage: return_storage.clone(),
+                            first_in_finally: site_index == 0,
+                            final_in_finally,
+                        },
+                    }
+                })
+                .collect();
         }
         let lowerable_handlers = (first_await_in_block(catch_body).is_none()
             || direct_awaits_in_block(catch_body).is_some())
@@ -636,57 +633,53 @@ impl Codegen<'_> {
         }
         let sites = direct_awaits_in_block(try_body).filter(|sites| !sites.is_empty());
         let Some(sites) = sites else {
-            if let [only] = &try_body[..] {
-                if let StmtKind::Expr(expression) = only.kind() {
-                    if let ExprKind::If {
+            if let [only] = &try_body[..]
+                && let StmtKind::Expr(expression) = only.kind()
+                && let ExprKind::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } = expression.kind()
+                && first_await_expression(cond).is_none()
+            {
+                let finally = finally_body
+                    .as_ref()
+                    .filter(|body| first_await_in_block(body).is_none())
+                    .cloned()
+                    .unwrap_or_default();
+                let context = AsyncTryContext {
+                    catch_binding: catch_binding.clone(),
+                    catch_type: catch_type.clone(),
+                    catch_body: catch_body.clone(),
+                    finally_body: finally,
+                };
+                let context = Some(context);
+                if let Some(else_block) = else_block.as_deref()
+                    && let Some(sites) = self.async_if_both_branches_sites(
+                        outer_index,
                         cond,
                         then_block,
                         else_block,
-                    } = expression.kind()
-                    {
-                        if first_await_expression(cond).is_none() {
-                            let finally = finally_body
-                                .as_ref()
-                                .filter(|body| first_await_in_block(body).is_none())
-                                .cloned()
-                                .unwrap_or_default();
-                            let context = AsyncTryContext {
-                                catch_binding: catch_binding.clone(),
-                                catch_type: catch_type.clone(),
-                                catch_body: catch_body.clone(),
-                                finally_body: finally,
-                            };
-                            let context = Some(context);
-                            if let Some(else_block) = else_block.as_deref() {
-                                if let Some(sites) = self.async_if_both_branches_sites(
-                                    outer_index,
-                                    cond,
-                                    then_block,
-                                    else_block,
-                                    context.clone(),
-                                ) {
-                                    return sites;
-                                }
-                            }
-                            return self.async_if_branch_await_site(
-                                only,
-                                outer_index,
-                                cond,
-                                then_block,
-                                else_block.as_deref(),
-                                context,
-                                None,
-                            );
-                        }
-                    }
-                }
-            }
-            if lowerable_handlers {
-                if let Some(sites) =
-                    self.async_descend_control_statement(outer_index, stmt, &mut Vec::new())
+                        context.clone(),
+                    )
                 {
                     return sites;
                 }
+                return self.async_if_branch_await_site(
+                    only,
+                    outer_index,
+                    cond,
+                    then_block,
+                    else_block.as_deref(),
+                    context,
+                    None,
+                );
+            }
+            if lowerable_handlers
+                && let Some(sites) =
+                    self.async_descend_control_statement(outer_index, stmt, &mut Vec::new())
+            {
+                return sites;
             }
             return Vec::new();
         };

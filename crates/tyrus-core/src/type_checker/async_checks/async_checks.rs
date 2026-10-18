@@ -442,10 +442,9 @@ impl TypeChecker {
                 if let Some(help) = value
                     .as_ref()
                     .and_then(|value| self.adoptable_initializer_help(name, &ty, value))
+                    && let Some(last) = self.diagnostics.last_mut()
                 {
-                    if let Some(last) = self.diagnostics.last_mut() {
-                        last.help = vec![help];
-                    }
+                    last.help = vec![help];
                 }
             }
         }

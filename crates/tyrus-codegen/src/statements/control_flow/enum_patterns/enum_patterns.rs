@@ -101,85 +101,78 @@ impl<'ctx> Codegen<'ctx> {
                         MatchPattern::Tuple(elements) => {
                             if let Type::Named(type_name) =
                                 transparent_codegen_type(&resolved_subject_ty)
+                                && let Some(enum_info) = self.enums.get(type_name).cloned()
+                                && let Some(member_idx) = enum_info
+                                    .members
+                                    .iter()
+                                    .position(|(name, _)| name == variant)
+                                && let EnumPayload::Tuple(payload_types) =
+                                    &enum_info.member_kinds[member_idx]
+                                && payload_types.len() == elements.len()
                             {
-                                if let Some(enum_info) = self.enums.get(type_name).cloned() {
-                                    if let Some(member_idx) = enum_info
-                                        .members
-                                        .iter()
-                                        .position(|(name, _)| name == variant)
-                                    {
-                                        if let EnumPayload::Tuple(payload_types) =
-                                            &enum_info.member_kinds[member_idx]
-                                        {
-                                            if payload_types.len() == elements.len() {
-                                                let tag_size = self
-                                                    .context
-                                                    .i8_type()
-                                                    .size_of()
-                                                    .get_zero_extended_constant()
-                                                    .unwrap_or(1);
-                                                let byte_ptr_ty = self
-                                                    .context
-                                                    .ptr_type(inkwell::AddressSpace::default());
-                                                let payload_alloca = self.builder.build_alloca(
-                                                    self.llvm_type(&Type::Named(type_name.clone())),
-                                                    &format!("match.{enum_name}.{variant}.payload.alloca"),
-                                                ).unwrap();
-                                                self.builder
-                                                    .build_store(payload_alloca, subject)
-                                                    .unwrap();
-                                                let payload_struct_ptr = self.builder.build_pointer_cast(
-                                                    payload_alloca,
-                                                    byte_ptr_ty,
-                                                    &format!("match.{enum_name}.{variant}.payload.ptr"),
-                                                ).map_err(|e| format!("pointer cast: {e}"))?;
-                                                let mut offset: u64 = tag_size;
-                                                for (elem, payload_ty) in
-                                                    elements.iter().zip(payload_types.iter())
-                                                {
-                                                    if let MatchPattern::Binding(name) = elem {
-                                                        let elem_llvm_ty =
-                                                            self.llvm_type(payload_ty);
-                                                        let elem_size =
-                                                            self.type_layout(payload_ty).0 as u64;
-                                                        let elem_ptr = unsafe {
-                                                            self.builder.build_gep(
-                                                                self.context.i8_type(),
-                                                                payload_struct_ptr,
-                                                                &[self.context.i64_type().const_int(offset, false)],
-                                                                &format!("match.{enum_name}.{variant}.{name}.ptr"),
-                                                            ).unwrap()
-                                                        };
-                                                        let alloca =
-                                                            self.entry_alloca(elem_llvm_ty, name)?;
-                                                        let alloca_byte_ptr = self.builder.build_pointer_cast(
-                                                            alloca,
-                                                            byte_ptr_ty,
-                                                            &format!("match.{enum_name}.{variant}.{name}.alloca.ptr"),
-                                                        ).map_err(|e| format!("pointer cast: {e}"))?;
-                                                        let size_val = self
-                                                            .context
-                                                            .i64_type()
-                                                            .const_int(elem_size, false);
-                                                        self.builder
-                                                            .build_memcpy(
-                                                                alloca_byte_ptr,
-                                                                1,
-                                                                elem_ptr,
-                                                                1,
-                                                                size_val,
-                                                            )
-                                                            .map_err(|e| format!("memcpy: {e}"))?;
-                                                        self.store_var(
-                                                            name,
-                                                            alloca,
-                                                            payload_ty.clone(),
-                                                        );
-                                                        offset += elem_size;
-                                                    }
-                                                }
-                                            }
-                                        }
+                                let tag_size = self
+                                    .context
+                                    .i8_type()
+                                    .size_of()
+                                    .get_zero_extended_constant()
+                                    .unwrap_or(1);
+                                let byte_ptr_ty =
+                                    self.context.ptr_type(inkwell::AddressSpace::default());
+                                let payload_alloca = self
+                                    .builder
+                                    .build_alloca(
+                                        self.llvm_type(&Type::Named(type_name.clone())),
+                                        &format!("match.{enum_name}.{variant}.payload.alloca"),
+                                    )
+                                    .unwrap();
+                                self.builder.build_store(payload_alloca, subject).unwrap();
+                                let payload_struct_ptr = self
+                                    .builder
+                                    .build_pointer_cast(
+                                        payload_alloca,
+                                        byte_ptr_ty,
+                                        &format!("match.{enum_name}.{variant}.payload.ptr"),
+                                    )
+                                    .map_err(|e| format!("pointer cast: {e}"))?;
+                                let mut offset: u64 = tag_size;
+                                for (elem, payload_ty) in elements.iter().zip(payload_types.iter())
+                                {
+                                    if let MatchPattern::Binding(name) = elem {
+                                        let elem_llvm_ty = self.llvm_type(payload_ty);
+                                        let elem_size = self.type_layout(payload_ty).0 as u64;
+                                        let elem_ptr = unsafe {
+                                            self.builder
+                                                .build_gep(
+                                                    self.context.i8_type(),
+                                                    payload_struct_ptr,
+                                                    &[self
+                                                        .context
+                                                        .i64_type()
+                                                        .const_int(offset, false)],
+                                                    &format!(
+                                                        "match.{enum_name}.{variant}.{name}.ptr"
+                                                    ),
+                                                )
+                                                .unwrap()
+                                        };
+                                        let alloca = self.entry_alloca(elem_llvm_ty, name)?;
+                                        let alloca_byte_ptr = self
+                                            .builder
+                                            .build_pointer_cast(
+                                                alloca,
+                                                byte_ptr_ty,
+                                                &format!(
+                                                    "match.{enum_name}.{variant}.{name}.alloca.ptr"
+                                                ),
+                                            )
+                                            .map_err(|e| format!("pointer cast: {e}"))?;
+                                        let size_val =
+                                            self.context.i64_type().const_int(elem_size, false);
+                                        self.builder
+                                            .build_memcpy(alloca_byte_ptr, 1, elem_ptr, 1, size_val)
+                                            .map_err(|e| format!("memcpy: {e}"))?;
+                                        self.store_var(name, alloca, payload_ty.clone());
+                                        offset += elem_size;
                                     }
                                 }
                             }
@@ -187,96 +180,85 @@ impl<'ctx> Codegen<'ctx> {
                         MatchPattern::Object(fields) => {
                             if let Type::Named(type_name) =
                                 transparent_codegen_type(&resolved_subject_ty)
+                                && let Some(enum_info) = self.enums.get(type_name).cloned()
+                                && let Some(member_idx) = enum_info
+                                    .members
+                                    .iter()
+                                    .position(|(name, _)| name == variant)
+                                && let EnumPayload::Struct(payload_fields) =
+                                    &enum_info.member_kinds[member_idx]
                             {
-                                if let Some(enum_info) = self.enums.get(type_name).cloned() {
-                                    if let Some(member_idx) = enum_info
-                                        .members
-                                        .iter()
-                                        .position(|(name, _)| name == variant)
+                                let byte_ptr_ty =
+                                    self.context.ptr_type(inkwell::AddressSpace::default());
+                                let payload_alloca = self
+                                    .builder
+                                    .build_alloca(
+                                        self.llvm_type(&Type::Named(type_name.clone())),
+                                        &format!("match.{enum_name}.{variant}.payload.alloca"),
+                                    )
+                                    .unwrap();
+                                self.builder.build_store(payload_alloca, subject).unwrap();
+                                let payload_ptr = self
+                                    .builder
+                                    .build_pointer_cast(
+                                        payload_alloca,
+                                        byte_ptr_ty,
+                                        &format!("match.{enum_name}.{variant}.payload.ptr"),
+                                    )
+                                    .map_err(|e| format!("pointer cast: {e}"))?;
+                                let mut offset = self
+                                    .context
+                                    .i8_type()
+                                    .size_of()
+                                    .get_zero_extended_constant()
+                                    .unwrap_or(1);
+                                for payload_field in payload_fields {
+                                    let field_llvm_ty = self.llvm_type(&payload_field.ty);
+                                    let field_size = self.type_layout(&payload_field.ty).0 as u64;
+                                    if let Some(pattern_field) =
+                                        fields.iter().find(|field| field.key == payload_field.name)
+                                        && let Some(name) = &pattern_field.binding
                                     {
-                                        if let EnumPayload::Struct(payload_fields) =
-                                            &enum_info.member_kinds[member_idx]
-                                        {
-                                            let byte_ptr_ty = self
-                                                .context
-                                                .ptr_type(inkwell::AddressSpace::default());
-                                            let payload_alloca = self
-                                                .builder
-                                                .build_alloca(
-                                                    self.llvm_type(&Type::Named(type_name.clone())),
-                                                    &format!(
-                                                        "match.{enum_name}.{variant}.payload.alloca"
-                                                    ),
-                                                )
-                                                .unwrap();
+                                        let field_ptr = unsafe {
                                             self.builder
-                                                .build_store(payload_alloca, subject)
-                                                .unwrap();
-                                            let payload_ptr = self
-                                                .builder
-                                                .build_pointer_cast(
-                                                    payload_alloca,
-                                                    byte_ptr_ty,
+                                                .build_gep(
+                                                    self.context.i8_type(),
+                                                    payload_ptr,
+                                                    &[self
+                                                        .context
+                                                        .i64_type()
+                                                        .const_int(offset, false)],
                                                     &format!(
-                                                        "match.{enum_name}.{variant}.payload.ptr"
+                                                        "match.{enum_name}.{variant}.{name}.ptr"
                                                     ),
                                                 )
-                                                .map_err(|e| format!("pointer cast: {e}"))?;
-                                            let mut offset = self
-                                                .context
-                                                .i8_type()
-                                                .size_of()
-                                                .get_zero_extended_constant()
-                                                .unwrap_or(1);
-                                            for payload_field in payload_fields {
-                                                let field_llvm_ty =
-                                                    self.llvm_type(&payload_field.ty);
-                                                let field_size =
-                                                    self.type_layout(&payload_field.ty).0 as u64;
-                                                if let Some(pattern_field) = fields
-                                                    .iter()
-                                                    .find(|field| field.key == payload_field.name)
-                                                {
-                                                    if let Some(name) = &pattern_field.binding {
-                                                        let field_ptr = unsafe {
-                                                            self.builder.build_gep(
-                                                                self.context.i8_type(),
-                                                                payload_ptr,
-                                                                &[self.context.i64_type().const_int(offset, false)],
-                                                                &format!("match.{enum_name}.{variant}.{name}.ptr"),
-                                                            ).unwrap()
-                                                        };
-                                                        let alloca =
-                                                            self.entry_alloca(field_llvm_ty, name)?;
-                                                        let alloca_byte_ptr = self.builder.build_pointer_cast(
-                                                            alloca,
-                                                            byte_ptr_ty,
-                                                            &format!("match.{enum_name}.{variant}.{name}.alloca.ptr"),
-                                                        ).map_err(|e| format!("pointer cast: {e}"))?;
-                                                        let size_val = self
-                                                            .context
-                                                            .i64_type()
-                                                            .const_int(field_size, false);
-                                                        self.builder
-                                                            .build_memcpy(
-                                                                alloca_byte_ptr,
-                                                                1,
-                                                                field_ptr,
-                                                                1,
-                                                                size_val,
-                                                            )
-                                                            .map_err(|e| format!("memcpy: {e}"))?;
-                                                        self.store_var(
-                                                            name,
-                                                            alloca,
-                                                            payload_field.ty.clone(),
-                                                        );
-                                                    }
-                                                }
-                                                offset += field_size;
-                                            }
-                                        }
+                                                .unwrap()
+                                        };
+                                        let alloca = self.entry_alloca(field_llvm_ty, name)?;
+                                        let alloca_byte_ptr = self
+                                            .builder
+                                            .build_pointer_cast(
+                                                alloca,
+                                                byte_ptr_ty,
+                                                &format!(
+                                                    "match.{enum_name}.{variant}.{name}.alloca.ptr"
+                                                ),
+                                            )
+                                            .map_err(|e| format!("pointer cast: {e}"))?;
+                                        let size_val =
+                                            self.context.i64_type().const_int(field_size, false);
+                                        self.builder
+                                            .build_memcpy(
+                                                alloca_byte_ptr,
+                                                1,
+                                                field_ptr,
+                                                1,
+                                                size_val,
+                                            )
+                                            .map_err(|e| format!("memcpy: {e}"))?;
+                                        self.store_var(name, alloca, payload_field.ty.clone());
                                     }
+                                    offset += field_size;
                                 }
                             }
                         }

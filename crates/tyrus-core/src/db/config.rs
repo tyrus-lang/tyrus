@@ -208,10 +208,8 @@ impl DatabaseConfig {
                 }
                 if let Some(pool) = &self.pool {
                     pool.validate()?;
-                    if self.backend == DatabaseBackend::Mongodb {
-                        if pool.max_lifetime_ms.is_some() {
-                            return Err("invalid tyrus.json: `database.pool.maxLifetimeMs` is not supported for MongoDB".to_string());
-                        }
+                    if self.backend == DatabaseBackend::Mongodb && pool.max_lifetime_ms.is_some() {
+                        return Err("invalid tyrus.json: `database.pool.maxLifetimeMs` is not supported for MongoDB".to_string());
                     }
                 }
                 if let Some(tls) = &self.tls {

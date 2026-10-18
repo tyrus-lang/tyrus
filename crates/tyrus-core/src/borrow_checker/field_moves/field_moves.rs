@@ -46,35 +46,34 @@ impl BorrowChecker {
             object: env_object,
             field: env_field,
         } = object.kind()
+            && env_field == "env"
+            && matches!(env_object.kind(), ExprKind::Ident(name) if name == "process")
         {
-            if env_field == "env"
-                && matches!(env_object.kind(), ExprKind::Ident(name) if name == "process")
-            {
-                return;
-            }
+            return;
         }
-        if let ExprKind::Ident(name) = object.kind() {
-            if self.lookup(name).is_none() || self.enum_namespaces.contains(name) {
-                return;
-            }
+        if let ExprKind::Ident(name) = object.kind()
+            && (self.lookup(name).is_none() || self.enum_namespaces.contains(name))
+        {
+            return;
         }
         if matches!(object.kind(), ExprKind::Borrow { .. }) {
             return;
         }
-        if let Some((root, path)) = field_move_path(value) {
-            if self.lookup(&root).is_some() {
-                if let Some(field_type) = field_type.as_ref().filter(|field_type| {
-                    !matches!(declared, Type::Infer) && *field_type != declared
-                }) {
-                    let owner = crate::ast::place_path(object).unwrap_or_else(|| root.clone());
-                    self.error(format!(
+        if let Some((root, path)) = field_move_path(value)
+            && self.lookup(&root).is_some()
+        {
+            if let Some(field_type) = field_type
+                .as_ref()
+                .filter(|field_type| !matches!(declared, Type::Infer) && *field_type != declared)
+            {
+                let owner = crate::ast::place_path(object).unwrap_or_else(|| root.clone());
+                self.error(format!(
                         "error: cannot move out of `{owner}`: field `{field}` holds `{field_type}` and the binding is declared `{declared}`, so the value would have to change shape where it stands; use `{owner}.{field}` directly to work on it in place, `&{owner}.{field}` to borrow it, or `{owner}.{field}.copy()` for an independent value"
                     ));
-                    return;
-                }
-                self.record_field_move(&root, &path, object, field);
                 return;
             }
+            self.record_field_move(&root, &path, object, field);
+            return;
         }
         let owner = crate::ast::place_path(object)
             .or_else(|| crate::ast::place_root_ident(object).map(str::to_string))
@@ -194,10 +193,10 @@ impl BorrowChecker {
                 self.error(format!("error: cannot move `{src}` while it is borrowed"));
                 return;
             }
-            if !v.ty.is_copy() {
-                if let Some(v) = self.lookup_mut(src) {
-                    v.availability = Availability::Moved;
-                }
+            if !v.ty.is_copy()
+                && let Some(v) = self.lookup_mut(src)
+            {
+                v.availability = Availability::Moved;
             }
         }
     }

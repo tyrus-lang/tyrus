@@ -75,22 +75,20 @@ pub(crate) fn push_refined_diagnostic(
     if matches!(
         diagnostic.code,
         "E3160" | "E3161" | "E3162" | "E3163" | "E3164"
-    ) {
-        if let Some(precise) =
-            locate_validator(diagnostic.subject.as_deref(), tokens, &mut sites.validator)
-        {
-            range = precise;
-        }
+    ) && let Some(precise) =
+        locate_validator(diagnostic.subject.as_deref(), tokens, &mut sites.validator)
+    {
+        range = precise;
     }
-    if diagnostic.code == "E0606" {
-        if let Some(precise) = locate_index_access(
+    if diagnostic.code == "E0606"
+        && let Some(precise) = locate_index_access(
             diagnostic.subject.as_deref(),
             &message,
             tokens,
             &mut sites.oob,
-        ) {
-            range = precise;
-        }
+        )
+    {
+        range = precise;
     }
     if diagnostic.code == "E0268" || diagnostic.code == "E0269" {
         let (token, sites) = match diagnostic.subject.as_deref() {
@@ -145,89 +143,87 @@ pub(crate) fn push_refined_diagnostic(
             help = enriched.help;
         }
     }
-    if diagnostic.code == "E0309" {
-        if let Some(precise) = locate_unsupported_regex_flag(&message, source, tokens) {
-            range = precise;
-        }
+    if diagnostic.code == "E0309"
+        && let Some(precise) = locate_unsupported_regex_flag(&message, source, tokens)
+    {
+        range = precise;
     }
-    if diagnostic.code == "E0428" {
-        if let Some(subject) = &diagnostic.subject {
-            if let Some(enriched) = enrich_duplicate_declaration(subject, &range, symbols) {
-                related = enriched.related;
-            }
-        }
+    if diagnostic.code == "E0428"
+        && let Some(subject) = &diagnostic.subject
+        && let Some(enriched) = enrich_duplicate_declaration(subject, &range, symbols)
+    {
+        related = enriched.related;
     }
-    if diagnostic.code == "E0034" {
-        if let Some(owners) = message.split_once(" through ").map(|(_, owners)| owners) {
-            for symbol in symbols.iter().filter(|symbol| {
-                symbol.kind == SymbolKind::Interface
-                    && owners.contains(&format!("`{}`", symbol.name))
-            }) {
-                related.push(AnalysisRelatedInformation {
-                    range: symbol.declaration.clone(),
-                    message: format!(
-                        "behavior interface `{}` contributes this method",
-                        symbol.name
-                    ),
-                });
-            }
-        }
-    }
-    if diagnostic.code == "E0795" {
-        if let Some(keyword) = locate_typeof_compared_with(tokens, &range) {
+    if diagnostic.code == "E0034"
+        && let Some(owners) = message.split_once(" through ").map(|(_, owners)| owners)
+    {
+        for symbol in symbols.iter().filter(|symbol| {
+            symbol.kind == SymbolKind::Interface && owners.contains(&format!("`{}`", symbol.name))
+        }) {
             related.push(AnalysisRelatedInformation {
-                range: keyword,
-                message: "the `typeof` result is compared with this category".to_string(),
+                range: symbol.declaration.clone(),
+                message: format!(
+                    "behavior interface `{}` contributes this method",
+                    symbol.name
+                ),
             });
         }
     }
-    if diagnostic.code == "E3003" {
-        if let Some(precise) = locate_async_return_annotation(tokens, &mut sites.async_return) {
-            range = precise;
-        }
+    if diagnostic.code == "E0795"
+        && let Some(keyword) = locate_typeof_compared_with(tokens, &range)
+    {
+        related.push(AnalysisRelatedInformation {
+            range: keyword,
+            message: "the `typeof` result is compared with this category".to_string(),
+        });
     }
-    if diagnostic.code == "E3296" {
-        if let Some(annotation) = locate_async_return_annotation_before(tokens, range.start) {
+    if diagnostic.code == "E3003"
+        && let Some(precise) = locate_async_return_annotation(tokens, &mut sites.async_return)
+    {
+        range = precise;
+    }
+    if diagnostic.code == "E3296"
+        && let Some(annotation) = locate_async_return_annotation_before(tokens, range.start)
+    {
+        related.push(AnalysisRelatedInformation {
+            range: annotation,
+            message: "async return payload type is declared here".to_string(),
+        });
+    }
+    if diagnostic.code == "E3004"
+        && let Some(annotation) = locate_async_return_annotation(tokens, &mut sites.async_return)
+    {
+        if let Some(fallthrough) = locate_async_fallthrough(tokens, &annotation) {
             related.push(AnalysisRelatedInformation {
-                range: annotation,
-                message: "async return payload type is declared here".to_string(),
+                range: fallthrough,
+                message: "control can reach the end of this async function".to_string(),
             });
         }
+        range = annotation;
     }
-    if diagnostic.code == "E3004" {
-        if let Some(annotation) = locate_async_return_annotation(tokens, &mut sites.async_return) {
-            if let Some(fallthrough) = locate_async_fallthrough(tokens, &annotation) {
-                related.push(AnalysisRelatedInformation {
-                    range: fallthrough,
-                    message: "control can reach the end of this async function".to_string(),
-                });
-            }
-            range = annotation;
-        }
+    if diagnostic.code == "E3000"
+        && let Some(precise) = locate_token(Token::Await, tokens, &mut sites.awaits)
+    {
+        range = precise;
     }
-    if diagnostic.code == "E3000" {
-        if let Some(precise) = locate_token(Token::Await, tokens, &mut sites.awaits) {
-            range = precise;
-        }
-    }
-    if diagnostic.code == "E3001" {
-        if let Some(await_range) = locate_token(Token::Await, tokens, &mut sites.awaits) {
-            if range != await_range {
-                related.push(AnalysisRelatedInformation {
-                    range: range.clone(),
-                    message: "awaited expression is not a `Promise<T>`".to_string(),
-                });
-            }
-            range = await_range;
-        }
-    }
-    if diagnostic.code == "E0D01" {
-        if let Some(annotation) = locate_return_annotation_before(tokens, range.start) {
+    if diagnostic.code == "E3001"
+        && let Some(await_range) = locate_token(Token::Await, tokens, &mut sites.awaits)
+    {
+        if range != await_range {
             related.push(AnalysisRelatedInformation {
-                range: annotation,
-                message: "the enclosing return type is declared here".to_string(),
+                range: range.clone(),
+                message: "awaited expression is not a `Promise<T>`".to_string(),
             });
         }
+        range = await_range;
+    }
+    if diagnostic.code == "E0D01"
+        && let Some(annotation) = locate_return_annotation_before(tokens, range.start)
+    {
+        related.push(AnalysisRelatedInformation {
+            range: annotation,
+            message: "the enclosing return type is declared here".to_string(),
+        });
     }
     if matches!(
         diagnostic.code,
@@ -298,30 +294,30 @@ pub(crate) fn push_refined_diagnostic(
                 .to_string(),
         );
     }
-    if diagnostic.code == "E3085" {
-        if let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref()) {
-            if let Some(reference) = references.iter().find(|reference| {
-                reference.name == name
-                    && reference.range.start >= node.start
-                    && reference.range.end <= node.end
+    if diagnostic.code == "E3085"
+        && let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref())
+    {
+        if let Some(reference) = references.iter().find(|reference| {
+            reference.name == name
+                && reference.range.start >= node.start
+                && reference.range.end <= node.end
+        }) {
+            range = reference.range.clone();
+            if let Some(declaration) = reference.definition.clone().or_else(|| {
+                symbols
+                    .iter()
+                    .find(|symbol| symbol.name == name)
+                    .map(|symbol| symbol.declaration.clone())
             }) {
-                range = reference.range.clone();
-                if let Some(declaration) = reference.definition.clone().or_else(|| {
-                    symbols
-                        .iter()
-                        .find(|symbol| symbol.name == name)
-                        .map(|symbol| symbol.declaration.clone())
-                }) {
-                    related.push(AnalysisRelatedInformation {
-                        range: declaration,
-                        message: format!("captured value `{name}` is declared here"),
-                    });
-                }
+                related.push(AnalysisRelatedInformation {
+                    range: declaration,
+                    message: format!("captured value `{name}` is declared here"),
+                });
             }
-            help.push(format!(
+        }
+        help.push(format!(
                 "pass `{name}` as an explicit parameter to the async closure until captured environment frames are supported"
             ));
-        }
     }
     if diagnostic.code == "E3086" {
         help.push(
@@ -335,41 +331,40 @@ pub(crate) fn push_refined_diagnostic(
                 .to_string(),
         );
     }
-    if diagnostic.code == "E0412" {
-        if let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref()) {
-            if let Some(declaration) = declaration_within(name, Some(node), symbols) {
-                range = declaration;
-            }
-        }
+    if diagnostic.code == "E0412"
+        && let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref())
+        && let Some(declaration) = declaration_within(name, Some(node), symbols)
+    {
+        range = declaration;
     }
-    if diagnostic.code == "E3088" {
-        if let Some(name) = diagnostic.subject.as_deref() {
-            if let Some(declaration) = declaration_within(name, node.as_ref(), symbols) {
-                range = declaration;
-            }
-            if let Some(await_range) = locate_token_after(Token::Await, tokens, range.end) {
-                related.push(AnalysisRelatedInformation {
-                    range: await_range,
-                    message: format!("local `{name}` must be stored before this suspension point"),
-                });
-            }
-            if message.contains("async object local") {
-                help.push(format!(
+    if diagnostic.code == "E3088"
+        && let Some(name) = diagnostic.subject.as_deref()
+    {
+        if let Some(declaration) = declaration_within(name, node.as_ref(), symbols) {
+            range = declaration;
+        }
+        if let Some(await_range) = locate_token_after(Token::Await, tokens, range.end) {
+            related.push(AnalysisRelatedInformation {
+                range: await_range,
+                message: format!("local `{name}` must be stored before this suspension point"),
+            });
+        }
+        if message.contains("async object local") {
+            help.push(format!(
                     "initialize `{name}` as a `const` object literal whose required fields are Copy values, string literals, or string-literal arrays, or move its declaration after the suspension"
                 ));
-            } else if message.contains("[]") {
-                help.push(format!(
+        } else if message.contains("[]") {
+            help.push(format!(
                     "initialize `{name}` as an array literal with Copy elements or string literals, use a fresh Copy-element array method result or `string.split`, keep mutable Copy-array assignments on fresh owned forms and mutable string-array assignments on string literals or `string.split`, or move its declaration after the suspension"
                 ));
-            } else if message.contains("`string`") {
-                help.push(format!(
+        } else if message.contains("`string`") {
+            help.push(format!(
                     "initialize and reassign `{name}` only with string literals or string methods that produce owned storage, move its declaration after the suspension, or use a Copy value"
                 ));
-            } else {
-                help.push(format!(
+        } else {
+            help.push(format!(
                     "move `{name}` after the suspension or use a value type with ownership-safe async frame cleanup"
                 ));
-            }
         }
     }
     if diagnostic.code == "E3007" {
@@ -378,33 +373,33 @@ pub(crate) fn push_refined_diagnostic(
                 .to_string(),
         );
     }
-    if diagnostic.code == "E3082" {
-        if let Some(await_range) = locate_token_after(Token::Await, tokens, range.end) {
-            related.push(AnalysisRelatedInformation {
-                range: await_range,
-                message: "borrow is still live at this suspension point".to_string(),
-            });
-        }
+    if diagnostic.code == "E3082"
+        && let Some(await_range) = locate_token_after(Token::Await, tokens, range.end)
+    {
+        related.push(AnalysisRelatedInformation {
+            range: await_range,
+            message: "borrow is still live at this suspension point".to_string(),
+        });
     }
-    if matches!(diagnostic.code, "E3270" | "E3272" | "E3271") {
-        if let Some(precise) = locate_style_text(
+    if matches!(diagnostic.code, "E3270" | "E3272" | "E3271")
+        && let Some(precise) = locate_style_text(
             diagnostic.code,
             diagnostic.subject.as_deref(),
             tokens,
             &mut sites.style_text,
-        ) {
-            range = precise;
-        }
+        )
+    {
+        range = precise;
     }
-    if matches!(diagnostic.code, "E3277" | "E3274" | "E3276" | "E3275") {
-        if let Some(precise) = locate_figlet(
+    if matches!(diagnostic.code, "E3277" | "E3274" | "E3276" | "E3275")
+        && let Some(precise) = locate_figlet(
             diagnostic.code,
             diagnostic.subject.as_deref(),
             tokens,
             &mut sites.figlet,
-        ) {
-            range = precise;
-        }
+        )
+    {
+        range = precise;
     }
     if matches!(diagnostic.code, "E3141" | "E3140" | "E3145" | "E3144") {
         if let Some(precise) = locate_process_env(
@@ -436,29 +431,29 @@ pub(crate) fn push_refined_diagnostic(
             }
         }
     }
-    if diagnostic.code == "E0308" {
-        if let Some((expected, found)) = numeric_mismatch_types(&message) {
-            help.push(format!(
+    if diagnostic.code == "E0308"
+        && let Some((expected, found)) = numeric_mismatch_types(&message)
+    {
+        help.push(format!(
                 "`{found}` does not convert to `{expected}` on its own; write the conversion explicitly with `as {expected}`"
             ));
-            let value_range = node.as_ref().and_then(|node| {
-                locate_assignment_value_range(diagnostic.subject.as_deref(), node, tokens)
+        let value_range = node.as_ref().and_then(|node| {
+            locate_assignment_value_range(diagnostic.subject.as_deref(), node, tokens)
+        });
+        if let Some(value_range) = value_range {
+            related.push(AnalysisRelatedInformation {
+                range: value_range,
+                message: format!("value of type `{found}` found here"),
             });
-            if let Some(value_range) = value_range {
-                related.push(AnalysisRelatedInformation {
-                    range: value_range,
-                    message: format!("value of type `{found}` found here"),
-                });
-            }
         }
     }
     if help.is_empty() && !diagnostic.help.is_empty() {
         help.extend(diagnostic.help.iter().cloned());
     }
-    if help.is_empty() {
-        if let Some(hint) = common_help(diagnostic.code, diagnostic.subject.as_deref()) {
-            help.push(hint);
-        }
+    if help.is_empty()
+        && let Some(hint) = common_help(diagnostic.code, diagnostic.subject.as_deref())
+    {
+        help.push(hint);
     }
     if let Some(node) = node {
         let refines_the_node = range.start >= node.start && range.end <= node.end;

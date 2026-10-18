@@ -46,8 +46,8 @@ fn innermost_uncovered_try<'a>(
     site: &'a AsyncAwaitSite,
     catch_await_groups: &[AsyncCatchAwaitGroup],
 ) -> Option<(Span, &'a Type, &'a [Stmt], &'a [Stmt])> {
-    if let Some(contexts) = control_flow_contexts(site) {
-        if let Some(AsyncControlContext::Try {
+    if let Some(contexts) = control_flow_contexts(site)
+        && let Some(AsyncControlContext::Try {
             try_id,
             catch_type,
             catch_body,
@@ -57,9 +57,8 @@ fn innermost_uncovered_try<'a>(
             .iter()
             .rev()
             .find(|context| matches!(context, AsyncControlContext::Try { .. }))
-        {
-            return Some((*try_id, catch_type, catch_body, finally_body));
-        }
+    {
+        return Some((*try_id, catch_type, catch_body, finally_body));
     }
     let top_level = matches!(
         &site.kind,
@@ -171,32 +170,28 @@ impl<'ctx> Codegen<'ctx> {
                 group.outer_index == site.outer_index && group.recursive_try_id.is_none()
             });
             if matches!(site.kind, AsyncAwaitKind::Try { .. }) && !catch_suspends {
-                if finally_suspends {
-                    if let Some(statement) = body.get(site.outer_index) {
-                        if let StmtKind::TryCatch {
-                            catch_type,
-                            finally_body: Some(finally_body),
-                            ..
-                        } = statement.kind()
-                        {
-                            if statement.span != Span::DUMMY
-                                && !regions
-                                    .iter()
-                                    .any(|region| region.try_span == statement.span)
-                            {
-                                regions.push(AsyncThrowRegion {
-                                    try_span: statement.span,
-                                    handlers: statements_span(finally_body).into_iter().collect(),
-                                    state: 0,
-                                    catch_type: catch_type.clone(),
-                                    route: Some(AsyncThrowRoute::Finally {
-                                        outer_index: site.outer_index,
-                                        try_id: None,
-                                    }),
-                                });
-                            }
-                        }
-                    }
+                if finally_suspends
+                    && let Some(statement) = body.get(site.outer_index)
+                    && let StmtKind::TryCatch {
+                        catch_type,
+                        finally_body: Some(finally_body),
+                        ..
+                    } = statement.kind()
+                    && statement.span != Span::DUMMY
+                    && !regions
+                        .iter()
+                        .any(|region| region.try_span == statement.span)
+                {
+                    regions.push(AsyncThrowRegion {
+                        try_span: statement.span,
+                        handlers: statements_span(finally_body).into_iter().collect(),
+                        state: 0,
+                        catch_type: catch_type.clone(),
+                        route: Some(AsyncThrowRoute::Finally {
+                            outer_index: site.outer_index,
+                            try_id: None,
+                        }),
+                    });
                 }
                 continue;
             }

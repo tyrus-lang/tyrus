@@ -293,10 +293,10 @@ struct ExtensionMethod {
 
 fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> {
     let mut params = params.to_vec();
-    if let Some(receiver) = params.first_mut() {
-        if matches!(receiver.ty, Type::Infer) {
-            receiver.ty = target.clone();
-        }
+    if let Some(receiver) = params.first_mut()
+        && matches!(receiver.ty, Type::Infer)
+    {
+        receiver.ty = target.clone();
     }
     params
 }

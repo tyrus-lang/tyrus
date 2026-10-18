@@ -122,9 +122,10 @@ impl TypeChecker {
             if name == "CorsOptions" {
                 self.check_http_cors_literals(fields);
             }
-            if name == "FetchOptions" {
-                if let Some((_, value)) = fields.iter().find(|(field, _)| field == "method") {
-                    self.error_at_with_help(
+            if name == "FetchOptions"
+                && let Some((_, value)) = fields.iter().find(|(field, _)| field == "method")
+            {
+                self.error_at_with_help(
                         "E3295",
                         "`method` is not a `fetch` option; the verb is what names it".to_string(),
                         value.span,
@@ -132,85 +133,79 @@ impl TypeChecker {
                             "write `fetch.post(url, ...)`, `fetch.put(url, ...)` and so on; a plain `fetch(url, ...)` sends `GET`".to_string(),
                         ],
                     );
+            }
+        }
+        if matches!(transparent_type(&resolved), Type::Char)
+            && let ExprKind::StrLit(text) = expr.kind()
+        {
+            let mut characters = text.chars();
+            return match (characters.next(), characters.next()) {
+                (Some(_), None) => ValueType::Known(Type::Char),
+                _ => {
+                    self.error_at(
+                        "E0708",
+                        format!(
+                            "a `char` holds exactly one character, but `{text}` has {}",
+                            text.chars().count()
+                        ),
+                        expr.span,
+                    );
+                    ValueType::Error
                 }
-            }
+            };
         }
-        if matches!(transparent_type(&resolved), Type::Char) {
-            if let ExprKind::StrLit(text) = expr.kind() {
-                let mut characters = text.chars();
-                return match (characters.next(), characters.next()) {
-                    (Some(_), None) => ValueType::Known(Type::Char),
-                    _ => {
-                        self.error_at(
-                            "E0708",
-                            format!(
-                                "a `char` holds exactly one character, but `{text}` has {}",
-                                text.chars().count()
-                            ),
-                            expr.span,
-                        );
-                        ValueType::Error
-                    }
-                };
-            }
+        if let Type::Lit(expected_lit) = transparent_type(&resolved)
+            && literal_expr_matches(expected_lit, expr)
+        {
+            return ValueType::Known(resolved.clone());
         }
-        if let Type::Lit(expected_lit) = transparent_type(&resolved) {
-            if literal_expr_matches(expected_lit, expr) {
-                return ValueType::Known(resolved.clone());
+        if let Type::Array(element) = transparent_type(&resolved)
+            && matches!(transparent_type(element), Type::Union(_))
+            && let ExprKind::ArrayLit(values) = expr.kind()
+            && !values
+                .iter()
+                .any(|value| matches!(value.kind(), ExprKind::Spread(_)))
+        {
+            let element = element.as_ref().clone();
+            for value in values {
+                let value_ty = self.check_expr_as(value, &element);
+                self.require_assignable(
+                    &element,
+                    &value_ty,
+                    expression_subject(value).unwrap_or("array element"),
+                    "E0308",
+                );
             }
+            return ValueType::Known(resolved.clone());
         }
-        if let Type::Array(element) = transparent_type(&resolved) {
-            if matches!(transparent_type(element), Type::Union(_)) {
-                if let ExprKind::ArrayLit(values) = expr.kind() {
-                    if !values
-                        .iter()
-                        .any(|value| matches!(value.kind(), ExprKind::Spread(_)))
-                    {
-                        let element = element.as_ref().clone();
-                        for value in values {
-                            let value_ty = self.check_expr_as(value, &element);
-                            self.require_assignable(
-                                &element,
-                                &value_ty,
-                                expression_subject(value).unwrap_or("array element"),
-                                "E0308",
-                            );
-                        }
-                        return ValueType::Known(resolved.clone());
-                    }
-                }
-            }
-        }
-        if matches!(transparent_type(&resolved), Type::Union(_)) {
-            if let ExprKind::Ternary {
+        if matches!(transparent_type(&resolved), Type::Union(_))
+            && let ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
             } = expr.kind()
-            {
-                let condition = self.check_expr(cond);
-                if !is_optional_value(&condition) {
-                    self.require_bool(&condition, "ternary condition");
-                }
-                for branch in [then_expr, else_expr] {
-                    let branch_ty = self.check_expr_as(branch, &resolved);
-                    self.require_assignable(
-                        &resolved,
-                        &branch_ty,
-                        expression_subject(branch).unwrap_or("ternary branch"),
-                        "E0308",
-                    );
-                }
-                return ValueType::Known(resolved.clone());
+        {
+            let condition = self.check_expr(cond);
+            if !is_optional_value(&condition) {
+                self.require_bool(&condition, "ternary condition");
             }
+            for branch in [then_expr, else_expr] {
+                let branch_ty = self.check_expr_as(branch, &resolved);
+                self.require_assignable(
+                    &resolved,
+                    &branch_ty,
+                    expression_subject(branch).unwrap_or("ternary branch"),
+                    "E0308",
+                );
+            }
+            return ValueType::Known(resolved.clone());
         }
-        if let Type::Union(variants) = transparent_type(&resolved) {
-            if variants
+        if let Type::Union(variants) = transparent_type(&resolved)
+            && variants
                 .iter()
                 .any(|variant| matches!(variant, Type::Lit(lit) if literal_expr_matches(lit, expr)))
-            {
-                return ValueType::Known(resolved.clone());
-            }
+        {
+            return ValueType::Known(resolved.clone());
         }
         if let (
             Type::Map(_, value_ty),
@@ -238,10 +233,10 @@ impl TypeChecker {
         if self.is_cancelled() {
             return ValueType::Unknown;
         }
-        if let Some(expected_ty) = expected {
-            if let Some(parsed) = self.check_parse_builtin_at_width(expr, expected_ty) {
-                return parsed;
-            }
+        if let Some(expected_ty) = expected
+            && let Some(parsed) = self.check_parse_builtin_at_width(expr, expected_ty)
+        {
+            return parsed;
         }
         if let (
             Expr {
@@ -250,31 +245,28 @@ impl TypeChecker {
             },
             Some(expected_ty),
         ) = (expr, expected)
+            && let Type::Tuple(positions) = transparent_type(expected_ty)
+            && positions.len() == values.len()
+            && !values
+                .iter()
+                .any(|value| matches!(value.kind(), ExprKind::Spread(_)))
         {
-            if let Type::Tuple(positions) = transparent_type(expected_ty) {
-                if positions.len() == values.len()
-                    && !values
-                        .iter()
-                        .any(|value| matches!(value.kind(), ExprKind::Spread(_)))
-                {
-                    let positions = positions.clone();
-                    let element_types = values
-                        .iter()
-                        .zip(positions.iter())
-                        .map(|(value, position)| {
-                            let actual = self.check_expr_as(value, position);
-                            value_type_to_type(&actual).unwrap_or_else(|| position.clone())
-                        })
-                        .collect();
-                    let ty = ValueType::Known(Type::Tuple(element_types));
-                    let ordinal = self.expressions.len() as u32;
-                    self.expressions.push(InferredExpression {
-                        ordinal,
-                        ty: ty.display(),
-                    });
-                    return ty;
-                }
-            }
+            let positions = positions.clone();
+            let element_types = values
+                .iter()
+                .zip(positions.iter())
+                .map(|(value, position)| {
+                    let actual = self.check_expr_as(value, position);
+                    value_type_to_type(&actual).unwrap_or_else(|| position.clone())
+                })
+                .collect();
+            let ty = ValueType::Known(Type::Tuple(element_types));
+            let ordinal = self.expressions.len() as u32;
+            self.expressions.push(InferredExpression {
+                ordinal,
+                ty: ty.display(),
+            });
+            return ty;
         }
         if let (
             Expr {
@@ -283,27 +275,25 @@ impl TypeChecker {
             },
             Some(expected_ty),
         ) = (expr, expected)
+            && let Some(expected_fields) = self.decorated_object_fields(expected_ty)
         {
-            if let Some(expected_fields) = self.decorated_object_fields(expected_ty) {
-                let mut fields = Vec::with_capacity(values.len());
-                for (name, value) in values {
-                    let actual = if let Some(field) =
-                        expected_fields.iter().find(|field| field.name == *name)
-                    {
+            let mut fields = Vec::with_capacity(values.len());
+            for (name, value) in values {
+                let actual =
+                    if let Some(field) = expected_fields.iter().find(|field| field.name == *name) {
                         self.check_expr_as(value, &field.ty)
                     } else {
                         self.check_object_field_expr(value)
                     };
-                    fields.push((name.clone(), actual));
-                }
-                let ty = ValueType::Object(fields);
-                self.validate_object_literal_decorators(expected_ty, values);
-                self.expressions.push(InferredExpression {
-                    ordinal: self.expressions.len() as u32,
-                    ty: ty.display(),
-                });
-                return ty;
+                fields.push((name.clone(), actual));
             }
+            let ty = ValueType::Object(fields);
+            self.validate_object_literal_decorators(expected_ty, values);
+            self.expressions.push(InferredExpression {
+                ordinal: self.expressions.len() as u32,
+                ty: ty.display(),
+            });
+            return ty;
         }
         let ty = if let ExprKind::ArrowFn {
             is_async,
@@ -507,26 +497,23 @@ impl TypeChecker {
                 if matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
                     && !self.has_symbol("Array")
                     && method == "withCapacity"
+                    && let Some(expected) = expected
+                    && let Type::Array(_element) = transparent_type(expected)
                 {
-                    if let Some(expected) = expected {
-                        if let Type::Array(_element) = transparent_type(expected) {
-                            if args.len() != 1 {
-                                self.error(
-                                    "E0061",
-                                    format!(
-                                        "`Array.withCapacity` expects 1 argument, but {} were provided",
-                                        args.len()
-                                    ),
-                                    Some(method),
-                                );
-                            } else {
-                                let actual =
-                                    self.check_expr_as(args.first().unwrap(), &Type::Usize);
-                                self.require_assignable(&Type::Usize, &actual, "capacity", "E0308");
-                            }
-                            return ValueType::Known(expected.clone());
-                        }
+                    if args.len() != 1 {
+                        self.error(
+                            "E0061",
+                            format!(
+                                "`Array.withCapacity` expects 1 argument, but {} were provided",
+                                args.len()
+                            ),
+                            Some(method),
+                        );
+                    } else {
+                        let actual = self.check_expr_as(args.first().unwrap(), &Type::Usize);
+                        self.require_assignable(&Type::Usize, &actual, "capacity", "E0308");
                     }
+                    return ValueType::Known(expected.clone());
                 }
                 let result = self.check_method_call(
                     object,
@@ -594,10 +581,11 @@ impl TypeChecker {
                 );
                 let actual = self.check_expr(inner);
                 self.awaited_operand = previous_awaited;
-                if let ExprKind::Ident(name) = inner.kind() {
-                    if matches!(&actual, ValueType::Known(ty) if promise_payload(ty).is_some()) {
-                        if self.is_promise_awaited(name, inner.span) {
-                            self.error_at_with_help(
+                if let ExprKind::Ident(name) = inner.kind()
+                    && matches!(&actual, ValueType::Known(ty) if promise_payload(ty).is_some())
+                {
+                    if self.is_promise_awaited(name, inner.span) {
+                        self.error_at_with_help(
                                 "E3006",
                                 format!(
                                     "`{name}` was already consumed by an earlier `await`; a `Promise<T>` can only be awaited once"
@@ -608,9 +596,8 @@ impl TypeChecker {
                                         .replace("{name}", name),
                                 ],
                             );
-                        } else {
-                            self.mark_promise_awaited(name, inner.span);
-                        }
+                    } else {
+                        self.mark_promise_awaited(name, inner.span);
                     }
                 }
                 if awaits_spawn_directly {
@@ -963,20 +950,18 @@ impl TypeChecker {
         positive_branch: bool,
     ) -> ValueType {
         self.push_scope();
-        if let Some((name, non_null_in_then)) = null_narrowing {
-            if *non_null_in_then == positive_branch {
-                if let Some(symbol) = self.lookup(name).cloned() {
-                    if let ValueType::Known(Type::Optional(inner)) = symbol.ty.clone() {
-                        self.declare(
-                            name,
-                            Symbol {
-                                ty: ValueType::Known(*inner),
-                                ..symbol
-                            },
-                        );
-                    }
-                }
-            }
+        if let Some((name, non_null_in_then)) = null_narrowing
+            && *non_null_in_then == positive_branch
+            && let Some(symbol) = self.lookup(name).cloned()
+            && let ValueType::Known(Type::Optional(inner)) = symbol.ty.clone()
+        {
+            self.declare(
+                name,
+                Symbol {
+                    ty: ValueType::Known(*inner),
+                    ..symbol
+                },
+            );
         }
         let ty = self.check_expr(expr);
         self.pop_scope();

@@ -948,7 +948,7 @@ impl<'ctx> Codegen<'ctx> {
                 abi_params.push(pointer.into());
                 call_args.push(slot.into());
             } else {
-                abi_params.push(self.llvm_type(input_ty).into());
+                abi_params.push(self.llvm_type(input_ty));
                 call_args.push(value.into());
                 if input_ty == &Type::Str {
                     strings.push((value.into_struct_value(), argument));

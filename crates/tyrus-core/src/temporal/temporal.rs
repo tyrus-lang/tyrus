@@ -28,10 +28,10 @@ fn temporal_result_function(target: &str, params: Vec<Type>, success: Type) -> E
     let Type::Function { ret, .. } = &mut export.ty else {
         unreachable!("temporal_function always creates a function export");
     };
-    *ret = Box::new(Type::Result {
+    **ret = Type::Result {
         success: Box::new(success),
         error: Box::new(Type::Named("TemporalError".to_string())),
-    });
+    };
     export
 }
 

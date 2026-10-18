@@ -1109,30 +1109,29 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, diagnostic.range.clone())),
             }));
         }
-        if sql_literal_at(&source, offset).is_some() {
-            if let Ok(snapshot) = self
+        if sql_literal_at(&source, offset).is_some()
+            && let Ok(snapshot) = self
                 .db_schema_for_uri(&text_document.text_document.uri)
                 .await
+        {
+            if context_generation
+                != self
+                    .context_generation
+                    .load(std::sync::atomic::Ordering::Acquire)
+                || !self
+                    .current_document_matches(&text_document.text_document.uri, &source)
+                    .await
             {
-                if context_generation
-                    != self
-                        .context_generation
-                        .load(std::sync::atomic::Ordering::Acquire)
-                    || !self
-                        .current_document_matches(&text_document.text_document.uri, &source)
-                        .await
-                {
-                    return Ok(None);
-                }
-                if let Some((range, markdown)) = sql_hover_at(&source, offset, &snapshot) {
-                    return Ok(Some(Hover {
-                        contents: HoverContents::Markup(MarkupContent {
-                            kind: MarkupKind::Markdown,
-                            value: markdown,
-                        }),
-                        range: Some(byte_range_to_lsp(&source, range)),
-                    }));
-                }
+                return Ok(None);
+            }
+            if let Some((range, markdown)) = sql_hover_at(&source, offset, &snapshot) {
+                return Ok(Some(Hover {
+                    contents: HoverContents::Markup(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: markdown,
+                    }),
+                    range: Some(byte_range_to_lsp(&source, range)),
+                }));
             }
         }
         if let Some((range, markdown)) = validator_hover_at(&source, offset) {
@@ -1174,16 +1173,16 @@ impl LanguageServer for Backend {
         let symbol_lookup_started = std::time::Instant::now();
         let symbol = analysis.symbol_at(offset);
         trace_lsp_stage("hover_symbol_lookup", symbol_lookup_started);
-        if symbol.is_none() {
-            if let Some((range, markdown)) = global_builtin_hover_at(&analysis, offset) {
-                return Ok(Some(Hover {
-                    contents: HoverContents::Markup(MarkupContent {
-                        kind: MarkupKind::Markdown,
-                        value: markdown,
-                    }),
-                    range: Some(byte_range_to_lsp(&source, range)),
-                }));
-            }
+        if symbol.is_none()
+            && let Some((range, markdown)) = global_builtin_hover_at(&analysis, offset)
+        {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
         }
         if let Some((range, markdown)) = native_namespace_member_hover_at(&source, offset) {
             return Ok(Some(Hover {
@@ -1269,20 +1268,18 @@ impl LanguageServer for Backend {
                 {
                     return Ok(None);
                 }
-                if let Some(location) = location {
-                    if let Some(target_source) = self.source(&location.uri).await {
-                        if let Some(target) = self
-                            .workspace_analysis_for(&location.uri, &target_source)
-                            .await
-                            .symbols
-                            .iter()
-                            .find(|candidate| candidate.name == imported)
-                        {
-                            detail = target.ty.clone();
-                            example = function_usage_example(&symbol.name, target);
-                            documentation = target.documentation.clone();
-                        }
-                    }
+                if let Some(location) = location
+                    && let Some(target_source) = self.source(&location.uri).await
+                    && let Some(target) = self
+                        .workspace_analysis_for(&location.uri, &target_source)
+                        .await
+                        .symbols
+                        .iter()
+                        .find(|candidate| candidate.name == imported)
+                {
+                    detail = target.ty.clone();
+                    example = function_usage_example(&symbol.name, target);
+                    documentation = target.documentation.clone();
                 }
                 trace_lsp_stage("hover_imported_target", imported_hover_started);
             }
@@ -1577,29 +1574,25 @@ impl LanguageServer for Backend {
         if let Some(items) = response_header_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
-        if sql_literal_at(&source, offset).is_some() {
-            if let Ok(snapshot) = self.db_schema_for_uri(&uri).await {
-                if let Some(items) = sql_completion_items(&source, offset, &snapshot) {
-                    return Ok(Some(CompletionResponse::Array(items)));
-                }
-            }
+        if sql_literal_at(&source, offset).is_some()
+            && let Ok(snapshot) = self.db_schema_for_uri(&uri).await
+            && let Some(items) = sql_completion_items(&source, offset, &snapshot)
+        {
+            return Ok(Some(CompletionResponse::Array(items)));
         }
-        if let Some(receiver) = object_projection_key_completion_receiver(&source, offset) {
-            if let Some(fields) = object_fields_for_receiver(&analysis, &receiver) {
-                return Ok(Some(CompletionResponse::Array(
-                    object_projection_key_completion_items(
-                        &fields,
-                        in_string_literal(&source, offset),
-                    ),
-                )));
-            }
+        if let Some(receiver) = object_projection_key_completion_receiver(&source, offset)
+            && let Some(fields) = object_fields_for_receiver(&analysis, &receiver)
+        {
+            return Ok(Some(CompletionResponse::Array(
+                object_projection_key_completion_items(&fields, in_string_literal(&source, offset)),
+            )));
         }
-        if let Some(receiver) = object_projection_type_key_completion_receiver(&source, offset) {
-            if let Some(fields) = object_fields_for_receiver(&analysis, &receiver) {
-                return Ok(Some(CompletionResponse::Array(
-                    object_projection_key_completion_items(&fields, true),
-                )));
-            }
+        if let Some(receiver) = object_projection_type_key_completion_receiver(&source, offset)
+            && let Some(fields) = object_fields_for_receiver(&analysis, &receiver)
+        {
+            return Ok(Some(CompletionResponse::Array(
+                object_projection_key_completion_items(&fields, true),
+            )));
         }
         if in_string_literal(&source, offset) {
             return Ok(None);
@@ -1614,20 +1607,19 @@ impl LanguageServer for Backend {
         }
         let terminate_function_statement = completion_starts_statement(&source, offset);
         let auto_import_prefix = completion_identifier_prefix(&source, offset);
-        if let Some((type_name, existing)) = object_literal_context(&source, offset) {
-            if let Some(symbol) = analysis.symbols.iter().find(|symbol| {
+        if let Some((type_name, existing)) = object_literal_context(&source, offset)
+            && let Some(symbol) = analysis.symbols.iter().find(|symbol| {
                 symbol.name == type_name
                     && matches!(
                         symbol.kind,
                         SymbolKind::Interface | SymbolKind::TypeAlias | SymbolKind::Import
                     )
-            }) {
-                if let Some(fields) = self.object_type_fields(&uri, symbol).await {
-                    return Ok(Some(CompletionResponse::Array(
-                        object_field_completion_items(&fields, &existing),
-                    )));
-                }
-            }
+            })
+            && let Some(fields) = self.object_type_fields(&uri, symbol).await
+        {
+            return Ok(Some(CompletionResponse::Array(
+                object_field_completion_items(&fields, &existing),
+            )));
         }
         let mut items = Vec::new();
         let local_items_started = std::time::Instant::now();
@@ -1761,7 +1753,7 @@ impl LanguageServer for Backend {
             .collect::<std::collections::HashSet<_>>();
         let imported = imported_names(&source);
         let auto_import_items_started = std::time::Instant::now();
-        let auto_import_prefix_text = auto_import_prefix.as_deref();
+        let auto_import_prefix_text = auto_import_prefix;
         let exports = self
             .exported_symbols(
                 current_path.as_deref(),
@@ -1889,24 +1881,21 @@ impl LanguageServer for Backend {
                 &call.piped_value,
                 parameters.first(),
                 call.arguments.first(),
-            ) {
-                if is_valid_inlay_argument_range(&source, first_arg, visible_start, visible_end) {
-                    if let Some(text) = source.get(piped.clone()) {
-                        if let Some(label) = parameter_inlay_label(name) {
-                            push_hint(first_arg.start, format!("{label}: {text},"));
-                        }
-                    }
-                }
+            ) && is_valid_inlay_argument_range(&source, first_arg, visible_start, visible_end)
+                && let Some(text) = source.get(piped.clone())
+                && let Some(label) = parameter_inlay_label(name)
+            {
+                push_hint(first_arg.start, format!("{label}: {text},"));
             }
             for (argument, parameter) in call
                 .arguments
                 .iter()
                 .zip(parameters.iter().skip(call.arg_offset))
             {
-                if is_valid_inlay_argument_range(&source, argument, visible_start, visible_end) {
-                    if let Some(label) = parameter_inlay_label(parameter) {
-                        push_hint(argument.start, format!("{label}:"));
-                    }
+                if is_valid_inlay_argument_range(&source, argument, visible_start, visible_end)
+                    && let Some(label) = parameter_inlay_label(parameter)
+                {
+                    push_hint(argument.start, format!("{label}:"));
                 }
             }
         }
@@ -2616,12 +2605,11 @@ fn quick_fixes_for_diagnostics_with_analysis(
             push_widen_integer_annotation_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "E0308") {
-            if let Some((expected, _)) =
+        if diagnostic_code_is(diagnostic, "E0308")
+            && let Some((expected, _)) =
                 tyrus_core::analysis::numeric_mismatch_types(&diagnostic.message)
-            {
-                push_numeric_cast_code_action(&mut actions, uri, source, diagnostic, &expected);
-            }
+        {
+            push_numeric_cast_code_action(&mut actions, uri, source, diagnostic, &expected);
         }
         if diagnostic_code_is(diagnostic, "E0310") {
             push_annotate_object_literal_code_actions(&mut actions, uri, source, diagnostic);
@@ -2633,16 +2621,14 @@ fn quick_fixes_for_diagnostics_with_analysis(
             push_borrow_instead_of_move_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "E0412") {
-            if let Some(name) = diagnostic
+        if diagnostic_code_is(diagnostic, "E0412")
+            && let Some(name) = diagnostic
                 .message
                 .strip_prefix("cannot find type `")
                 .and_then(|value| value.strip_suffix("` in this scope"))
-            {
-                if let Some(module) = tyrus_core::module_loader::native_interface_module(name) {
-                    push_import_code_action(&mut actions, uri, source, diagnostic, name, module);
-                }
-            }
+            && let Some(module) = tyrus_core::module_loader::native_interface_module(name)
+        {
+            push_import_code_action(&mut actions, uri, source, diagnostic, name, module);
         }
         if let Some(name) = diagnostic
             .message
@@ -3445,9 +3431,9 @@ pub(super) fn matching_indexed_lint_fix<'a>(
     index.get(&(code, offset)).copied()
 }
 
-pub(super) fn index_lint_fixes<'a>(
-    diagnostics: &'a [tyrus_lint::LintDiagnostic],
-) -> std::collections::HashMap<(String, usize), &'a tyrus_lint::LintFix> {
+pub(super) fn index_lint_fixes(
+    diagnostics: &[tyrus_lint::LintDiagnostic],
+) -> std::collections::HashMap<(String, usize), &tyrus_lint::LintFix> {
     let mut index = std::collections::HashMap::new();
     for diagnostic in diagnostics {
         if let Some(fix) = diagnostic.fix.as_ref() {
@@ -3924,7 +3910,7 @@ fn push_function_type_throws_code_action_with_tokens(
         return;
     };
     let offset = position_to_byte_offset(source, diagnostic.range.start);
-    let Some((start, end)) = function_type_annotation_tokens(&tokens, offset) else {
+    let Some((start, end)) = function_type_annotation_tokens(tokens, offset) else {
         return;
     };
     let mut depth = 0i32;
@@ -4401,7 +4387,7 @@ fn push_add_async_code_action_with_tokens(
     }) else {
         return;
     };
-    let Some(function_token) = enclosing_non_async_function_token(&tokens, await_index) else {
+    let Some(function_token) = enclosing_non_async_function_token(tokens, await_index) else {
         return;
     };
     actions.push(CodeActionOrCommand::CodeAction(CodeAction {
@@ -4576,58 +4562,57 @@ fn push_validator_code_actions(
     diagnostic: &Diagnostic,
 ) {
     let code = diagnostic_code(diagnostic);
-    if matches!(code.as_deref(), Some("E3164" | "E3161")) {
-        if let Some(edit) = remove_validator_decorator_edit(source, diagnostic.range) {
-            let title = if code.as_deref() == Some("E3164") {
-                "Remove redundant validator decoration".to_string()
-            } else {
-                "Remove incompatible validator decoration".to_string()
-            };
-            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                title,
-                kind: Some(CodeActionKind::QUICKFIX),
-                diagnostics: Some(vec![diagnostic.clone()]),
-                edit: Some(WorkspaceEdit {
-                    changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
-                    ..WorkspaceEdit::default()
-                }),
-                is_preferred: Some(code.as_deref() == Some("E3164")),
-                ..CodeAction::default()
-            }));
-        }
+    if matches!(code.as_deref(), Some("E3164" | "E3161"))
+        && let Some(edit) = remove_validator_decorator_edit(source, diagnostic.range)
+    {
+        let title = if code.as_deref() == Some("E3164") {
+            "Remove redundant validator decoration".to_string()
+        } else {
+            "Remove incompatible validator decoration".to_string()
+        };
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title,
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                ..WorkspaceEdit::default()
+            }),
+            is_preferred: Some(code.as_deref() == Some("E3164")),
+            ..CodeAction::default()
+        }));
     }
 
-    if code.as_deref() == Some("E3161") {
-        if let Some((from, to)) = invalid_target_validator_replacement(&diagnostic.message) {
-            if let Some(edit) = replace_validator_name_edit(source, diagnostic.range, &from, &to) {
-                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                    title: format!("Change validator to `@{to}`"),
-                    kind: Some(CodeActionKind::QUICKFIX),
-                    diagnostics: Some(vec![diagnostic.clone()]),
-                    edit: Some(WorkspaceEdit {
-                        changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
-                        ..WorkspaceEdit::default()
-                    }),
-                    is_preferred: Some(true),
-                    ..CodeAction::default()
-                }));
-            }
-        }
+    if code.as_deref() == Some("E3161")
+        && let Some((from, to)) = invalid_target_validator_replacement(&diagnostic.message)
+        && let Some(edit) = replace_validator_name_edit(source, diagnostic.range, &from, &to)
+    {
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: format!("Change validator to `@{to}`"),
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                ..WorkspaceEdit::default()
+            }),
+            is_preferred: Some(true),
+            ..CodeAction::default()
+        }));
     }
 
-    if matches!(code.as_deref(), Some("E3161" | "E3162" | "E3163" | "E3164")) {
-        if let Some(edit) = add_validator_message_edit(source, diagnostic.range) {
-            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                title: "Add custom validator message".to_string(),
-                kind: Some(CodeActionKind::QUICKFIX),
-                diagnostics: Some(vec![diagnostic.clone()]),
-                edit: Some(WorkspaceEdit {
-                    changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
-                    ..WorkspaceEdit::default()
-                }),
-                ..CodeAction::default()
-            }));
-        }
+    if matches!(code.as_deref(), Some("E3161" | "E3162" | "E3163" | "E3164"))
+        && let Some(edit) = add_validator_message_edit(source, diagnostic.range)
+    {
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: "Add custom validator message".to_string(),
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                ..WorkspaceEdit::default()
+            }),
+            ..CodeAction::default()
+        }));
     }
 }
 

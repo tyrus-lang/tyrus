@@ -88,15 +88,15 @@ fn treap_insert(
             false
         }
     };
-    if let Some(left) = &node.left {
-        if left.priority > node.priority {
-            node = rotate_right(node);
-        }
+    if let Some(left) = &node.left
+        && left.priority > node.priority
+    {
+        node = rotate_right(node);
     }
-    if let Some(right) = &node.right {
-        if right.priority > node.priority {
-            node = rotate_left(node);
-        }
+    if let Some(right) = &node.right
+        && right.priority > node.priority
+    {
+        node = rotate_left(node);
     }
     (Some(node), inserted)
 }

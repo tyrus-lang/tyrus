@@ -325,16 +325,16 @@ impl TypeChecker {
                         object.span,
                     );
                 }
-                if let ExprKind::Ident(name) = object.kind() {
-                    if self.lookup(name).is_some_and(|symbol| !symbol.mutable) {
-                        self.error_at(
-                            "E0384",
-                            format!(
-                                "cannot call mutating method `{method}` on immutable array `{name}`"
-                            ),
-                            object.span,
-                        );
-                    }
+                if let ExprKind::Ident(name) = object.kind()
+                    && self.lookup(name).is_some_and(|symbol| !symbol.mutable)
+                {
+                    self.error_at(
+                        "E0384",
+                        format!(
+                            "cannot call mutating method `{method}` on immutable array `{name}`"
+                        ),
+                        object.span,
+                    );
                 }
             }
             for (index, arg) in args.iter().enumerate() {
@@ -375,20 +375,20 @@ impl TypeChecker {
                     self.require_assignable(&Type::Usize, &actual, method, "E0308");
                 }
             }
-            if method == "splitAt" {
-                if let Some(len) = self.known_array_len(object, object_ty) {
-                    self.check_split_at_bounds(&args[0], len);
-                }
+            if method == "splitAt"
+                && let Some(len) = self.known_array_len(object, object_ty)
+            {
+                self.check_split_at_bounds(&args[0], len);
             }
-            if method == "sample" {
-                if let Some(len) = self.known_array_len(object, object_ty) {
-                    self.check_sample_bounds(&args[0], len);
-                }
+            if method == "sample"
+                && let Some(len) = self.known_array_len(object, object_ty)
+            {
+                self.check_sample_bounds(&args[0], len);
             }
-            if matches!(method, "random" | "shuffle") {
-                if let Some(len) = self.known_array_len(object, object_ty) {
-                    self.check_random_array_minimum_length(method, object, len);
-                }
+            if matches!(method, "random" | "shuffle")
+                && let Some(len) = self.known_array_len(object, object_ty)
+            {
+                self.check_random_array_minimum_length(method, object, len);
             }
             return Some(optional_value_type(
                 ValueType::Known(return_type),

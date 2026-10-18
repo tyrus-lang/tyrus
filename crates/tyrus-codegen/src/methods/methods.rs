@@ -685,10 +685,11 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if let ExprKind::Ident(type_name) = object.kind() {
-            if method == "fromJson" && self.declared_interfaces.contains_key(type_name) {
-                return self.emit_automatic_json_decode(type_name, &args[0]);
-            }
+        if let ExprKind::Ident(type_name) = object.kind()
+            && method == "fromJson"
+            && self.declared_interfaces.contains_key(type_name)
+        {
+            return self.emit_automatic_json_decode(type_name, &args[0]);
         }
 
         if let Some(symbol) = self
@@ -706,26 +707,27 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_expr(&call);
         }
 
-        if method == "copy" && args.is_empty() {
-            if let Some(receiver) = self.expr_type_hint(object) {
-                let resolved = self.resolve_type(&receiver);
-                if !resolved.is_copy() && self.async_owned_value_supported(&resolved) {
-                    let value = self.emit_expr_as(object, &resolved)?;
-                    let slot = self
-                        .builder
-                        .build_alloca(self.llvm_type(&resolved), "value.copy.result")
-                        .map_err(|error| error.to_string())?;
-                    self.builder
-                        .build_store(slot, self.llvm_type(&resolved).const_zero())
-                        .map_err(|error| error.to_string())?;
-                    self.emit_async_clone_value_into(slot, value, &resolved)?;
-                    let copied = self
-                        .builder
-                        .build_load(self.llvm_type(&resolved), slot, "value.copy.value")
-                        .map_err(|error| error.to_string())?;
-                    self.record_owned_native_result(copied, resolved);
-                    return Ok(copied);
-                }
+        if method == "copy"
+            && args.is_empty()
+            && let Some(receiver) = self.expr_type_hint(object)
+        {
+            let resolved = self.resolve_type(&receiver);
+            if !resolved.is_copy() && self.async_owned_value_supported(&resolved) {
+                let value = self.emit_expr_as(object, &resolved)?;
+                let slot = self
+                    .builder
+                    .build_alloca(self.llvm_type(&resolved), "value.copy.result")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_store(slot, self.llvm_type(&resolved).const_zero())
+                    .map_err(|error| error.to_string())?;
+                self.emit_async_clone_value_into(slot, value, &resolved)?;
+                let copied = self
+                    .builder
+                    .build_load(self.llvm_type(&resolved), slot, "value.copy.value")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(copied, resolved);
+                return Ok(copied);
             }
         }
 
@@ -769,35 +771,35 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if matches!(method, "pick" | "omit") {
-            if let Some(result) = self.emit_object_projection_method(object, method, args)? {
-                return Ok(result);
-            }
+        if matches!(method, "pick" | "omit")
+            && let Some(result) = self.emit_object_projection_method(object, method, args)?
+        {
+            return Ok(result);
         }
 
         if self
             .expr_type_hint(object)
             .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Char))
+            && let Some(result) = self.emit_char_method(object, method)
         {
-            if let Some(result) = self.emit_char_method(object, method) {
-                return result;
-            }
+            return result;
         }
 
-        if method == "toString" && args.is_empty() {
-            if let Some(ty) = self.expr_type_hint(object) {
-                let scalar = transparent_codegen_type(&ty).clone();
-                if matches!(scalar, Type::Str | Type::Bool)
-                    || is_integer_type(&scalar)
-                    || is_float_type(&scalar)
-                {
-                    let value = self.emit_expr(object)?;
-                    let result = self.emit_template_value_string(value, Some(&ty))?;
-                    if self.numeric_to_string_allocates(object, method, args) {
-                        self.record_owned_native_result(result.into(), Type::Str);
-                    }
-                    return Ok(result.into());
+        if method == "toString"
+            && args.is_empty()
+            && let Some(ty) = self.expr_type_hint(object)
+        {
+            let scalar = transparent_codegen_type(&ty).clone();
+            if matches!(scalar, Type::Str | Type::Bool)
+                || is_integer_type(&scalar)
+                || is_float_type(&scalar)
+            {
+                let value = self.emit_expr(object)?;
+                let result = self.emit_template_value_string(value, Some(&ty))?;
+                if self.numeric_to_string_allocates(object, method, args) {
+                    self.record_owned_native_result(result.into(), Type::Str);
                 }
+                return Ok(result.into());
             }
         }
 
@@ -896,14 +898,13 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(result);
         }
 
-        if method == "contains" {
-            if let Some(Type::Range(element)) =
+        if method == "contains"
+            && let Some(Type::Range(element)) =
                 self.expr_type_hint(object).map(|ty| self.resolve_type(&ty))
-            {
-                let range_value = self.emit_expr(object)?.into_struct_value();
-                let needle = self.emit_expr_as(&args[0], &element)?;
-                return self.emit_range_contains(range_value, needle, &element);
-            }
+        {
+            let range_value = self.emit_expr(object)?.into_struct_value();
+            let needle = self.emit_expr_as(&args[0], &element)?;
+            return self.emit_range_contains(range_value, needle, &element);
         }
 
         if matches!(
@@ -1041,61 +1042,61 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(result) = self.emit_native_handle_method(object, method, args)? {
             return Ok(result);
         }
-        if let ExprKind::Ident(name) = object.kind() {
-            if name == "__tyrus_http_fetch" {
-                if method == "stream" {
-                    if args.is_empty() || args.len() > 2 {
-                        return Err(format!(
-                            "error: `fetch.stream` expects 1 to 2 argument(s), found {}",
-                            args.len()
-                        ));
-                    }
-                    let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
-                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                    let options = match args.get(1) {
-                        Some(options) => self.emit_fetch_options(Some(options), None)?,
-                        None => pointer.const_null(),
-                    };
-                    let fetch = self.declare_libc_fn(
-                        "tyrus_http_fetch_stream",
-                        &[self.string_abi_type(), pointer.into()],
-                        Some(pointer.into()),
-                    );
-                    let promise = self
-                        .builder
-                        .build_call(fetch, &[url.into(), options.into()], "http.fetch.stream")
-                        .map_err(|error| error.to_string())?
-                        .try_as_basic_value()
-                        .basic()
-                        .ok_or("internal: `fetch.stream` did not return a promise")?;
-                    self.emit_native_string_argument_release(url, &args[0])?;
-                    return Ok(promise);
+        if let ExprKind::Ident(name) = object.kind()
+            && name == "__tyrus_http_fetch"
+        {
+            if method == "stream" {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!(
+                        "error: `fetch.stream` expects 1 to 2 argument(s), found {}",
+                        args.len()
+                    ));
                 }
-                if let Some(verb_method) = tyrus_core::http_body::fetch_verb_method(method) {
-                    if args.is_empty() || args.len() > 2 {
-                        return Err(format!(
-                            "error: `fetch.{method}` expects 1 to 2 argument(s), found {}",
-                            args.len()
-                        ));
-                    }
-                    let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
-                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                    let options = self.emit_fetch_options(args.get(1), Some(verb_method))?;
-                    let fetch = self.declare_libc_fn(
-                        "tyrus_http_fetch",
-                        &[self.string_abi_type(), pointer.into()],
-                        Some(pointer.into()),
-                    );
-                    let promise = self
-                        .builder
-                        .build_call(fetch, &[url.into(), options.into()], "http.fetch.verb")
-                        .map_err(|error| error.to_string())?
-                        .try_as_basic_value()
-                        .basic()
-                        .ok_or("internal: `fetch` did not return a promise")?;
-                    self.emit_native_string_argument_release(url, &args[0])?;
-                    return Ok(promise);
+                let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let options = match args.get(1) {
+                    Some(options) => self.emit_fetch_options(Some(options), None)?,
+                    None => pointer.const_null(),
+                };
+                let fetch = self.declare_libc_fn(
+                    "tyrus_http_fetch_stream",
+                    &[self.string_abi_type(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                let promise = self
+                    .builder
+                    .build_call(fetch, &[url.into(), options.into()], "http.fetch.stream")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("internal: `fetch.stream` did not return a promise")?;
+                self.emit_native_string_argument_release(url, &args[0])?;
+                return Ok(promise);
+            }
+            if let Some(verb_method) = tyrus_core::http_body::fetch_verb_method(method) {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!(
+                        "error: `fetch.{method}` expects 1 to 2 argument(s), found {}",
+                        args.len()
+                    ));
                 }
+                let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let options = self.emit_fetch_options(args.get(1), Some(verb_method))?;
+                let fetch = self.declare_libc_fn(
+                    "tyrus_http_fetch",
+                    &[self.string_abi_type(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                let promise = self
+                    .builder
+                    .build_call(fetch, &[url.into(), options.into()], "http.fetch.verb")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("internal: `fetch` did not return a promise")?;
+                self.emit_native_string_argument_release(url, &args[0])?;
+                return Ok(promise);
             }
         }
 
@@ -1145,10 +1146,10 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::SortedMap(_, _)
                     | Type::Graph(_, _)
             );
-            if is_algorithm {
-                if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
-                    return result;
-                }
+            if is_algorithm
+                && let Some(result) = self.emit_algorithm_method_call(object, method, args)
+            {
+                return result;
             }
         }
 
@@ -1818,17 +1819,14 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        if let ExprKind::Ident(namespace) = object.kind() {
-            if matches!(
+        if let ExprKind::Ident(namespace) = object.kind()
+            && matches!(
                 namespace.as_str(),
                 "utf8" | "utf16" | "hex" | "base64" | "base64Url" | "base32" | "radix"
-            ) {
-                if let Some(target) =
-                    tyrus_core::encoding::encoding_method_target(namespace, method)
-                {
-                    return Some(self.emit_encoding_runtime_call(target, args));
-                }
-            }
+            )
+            && let Some(target) = tyrus_core::encoding::encoding_method_target(namespace, method)
+        {
+            return Some(self.emit_encoding_runtime_call(target, args));
         }
         let obj_ty = self.expr_type_hint(object)?;
         let ty_name = match &obj_ty {
@@ -1868,12 +1866,12 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if ty_name == "DigestStream" {
-            if let Some(target) = tyrus_core::crypto::digest_stream_method_target(method) {
-                let mut full_args = vec![object.clone()];
-                full_args.extend(args.iter().cloned());
-                return Some(self.emit_crypto_runtime_call_typed(target, type_args, &full_args));
-            }
+        if ty_name == "DigestStream"
+            && let Some(target) = tyrus_core::crypto::digest_stream_method_target(method)
+        {
+            let mut full_args = vec![object.clone()];
+            full_args.extend(args.iter().cloned());
+            return Some(self.emit_crypto_runtime_call_typed(target, type_args, &full_args));
         }
 
         if let ExprKind::FieldAccess {
@@ -1885,16 +1883,13 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Named(name) => Some(name),
                 _ => None,
             })?;
-            if tyrus_core::crypto::is_crypto_namespace(&inner_ty_name) {
-                if let Some(inner_ns_name) =
+            if tyrus_core::crypto::is_crypto_namespace(&inner_ty_name)
+                && let Some(inner_ns_name) =
                     tyrus_core::crypto::nested_crypto_inner_type_name(&inner_ty_name, inner_field)
-                {
-                    if let Some(target) =
-                        tyrus_core::crypto::nested_crypto_method_target(inner_ns_name, method)
-                    {
-                        return Some(self.emit_crypto_runtime_call_typed(target, type_args, args));
-                    }
-                }
+                && let Some(target) =
+                    tyrus_core::crypto::nested_crypto_method_target(inner_ns_name, method)
+            {
+                return Some(self.emit_crypto_runtime_call_typed(target, type_args, args));
             }
         }
 
@@ -2135,13 +2130,12 @@ impl<'ctx> Codegen<'ctx> {
                         false,
                         output,
                     )?;
-                    if !self.async_results.is_empty() {
-                        if let Some(ty) = type_hint
+                    if !self.async_results.is_empty()
+                        && let Some(ty) = type_hint
                             .as_ref()
                             .filter(|ty| self.async_owned_value_supported(ty))
-                        {
-                            self.emit_async_cleanup_source_expression(val, ty, arg)?;
-                        }
+                    {
+                        self.emit_async_cleanup_source_expression(val, ty, arg)?;
                     }
                 }
             }
@@ -2601,10 +2595,10 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(end_bb);
         emit_literal(if newline { "]\n" } else { "]" }, "array.print.close");
 
-        if let Some(last) = function.get_last_basic_block() {
-            if last != end_bb {
-                let _ = end_bb.move_after(last);
-            }
+        if let Some(last) = function.get_last_basic_block()
+            && last != end_bb
+        {
+            let _ = end_bb.move_after(last);
         }
     }
 

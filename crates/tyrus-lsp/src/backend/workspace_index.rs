@@ -329,11 +329,10 @@ impl Backend {
             .await
             .get(&cache_key)
             .cloned()
+            && self.workspace_index_generation_for(&root).await == generation
         {
-            if self.workspace_index_generation_for(&root).await == generation {
-                trace_lsp_stage("workspace_occurrences_cache_hit", workspace_index_started);
-                return occurrences;
-            }
+            trace_lsp_stage("workspace_occurrences_cache_hit", workspace_index_started);
+            return occurrences;
         }
         let paths = self.workspace_files(&root, generation).await;
         let documents = {

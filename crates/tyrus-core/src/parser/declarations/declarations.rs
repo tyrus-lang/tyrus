@@ -216,10 +216,10 @@ impl Parser {
                 } else {
                     None
                 };
-                if source.is_some() {
-                    if let Some(span) = protect_span {
-                        return Err(self.stash_protect_re_export_error(span));
-                    }
+                if source.is_some()
+                    && let Some(span) = protect_span
+                {
+                    return Err(self.stash_protect_re_export_error(span));
                 }
                 self.expect_semicolon("export")?;
                 let declarations = entries

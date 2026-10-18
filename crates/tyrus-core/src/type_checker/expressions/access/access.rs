@@ -136,10 +136,10 @@ impl TypeChecker {
                     return ValueType::Error;
                 }
                 let object_ty = self.check_expr(object);
-                if let ExprKind::StrLit(field) = index.kind() {
-                    if self.is_struct_like(&object_ty) {
-                        return self.check_field_on_value(object_ty, field);
-                    }
+                if let ExprKind::StrLit(field) = index.kind()
+                    && self.is_struct_like(&object_ty)
+                {
+                    return self.check_field_on_value(object_ty, field);
                 }
                 if let ValueType::Known(Type::Map(key, value)) = &object_ty {
                     let key = key.as_ref().clone();

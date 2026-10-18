@@ -58,10 +58,10 @@ impl<'ctx> Codegen<'ctx> {
         let error_slot = self.entry_alloca(self.llvm_type(error.as_ref()), name)?;
         self.builder.build_store(error_slot, error_value).unwrap();
         self.store_var(name, error_slot, error.as_ref().clone());
-        if self.async_owned_value_supported(error.as_ref()) {
-            if let Some(plan) = result_release.clone() {
-                self.mark_owned_synchronous_value_with(name, plan);
-            }
+        if self.async_owned_value_supported(error.as_ref())
+            && let Some(plan) = result_release.clone()
+        {
+            self.mark_owned_synchronous_value_with(name, plan);
         }
         match &onfail.handler {
             OnFailHandler::Expr(handler) => {
@@ -134,10 +134,10 @@ impl<'ctx> Codegen<'ctx> {
             .build_store(success_slot, success_value)
             .unwrap();
         self.store_var(name, success_slot, success_ty);
-        if self.async_owned_value_supported(success.as_ref()) {
-            if let Some(plan) = result_release {
-                self.mark_owned_synchronous_value_with(name, plan);
-            }
+        if self.async_owned_value_supported(success.as_ref())
+            && let Some(plan) = result_release
+        {
+            self.mark_owned_synchronous_value_with(name, plan);
         }
         Ok(())
     }
@@ -722,10 +722,10 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(storage) = kept_error_subtype {
             self.emit_rethrow_kept_error_subtype(&storage, fn_val, owned)?;
         }
-        if let Type::Union(variants) = &thrown_ty {
-            if !Self::union_is_payload_free(variants) {
-                return self.emit_throw_union_variants(value, variants, fn_val, owned);
-            }
+        if let Type::Union(variants) = &thrown_ty
+            && !Self::union_is_payload_free(variants)
+        {
+            return self.emit_throw_union_variants(value, variants, fn_val, owned);
         }
         let async_throw = self.async_throw_rejection(&thrown_ty, value, thrown)?;
         self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned, &thrown_ty)
@@ -765,15 +765,14 @@ impl<'ctx> Codegen<'ctx> {
         error_slot: PointerValue<'ctx>,
         catch_type: &Type,
     ) -> Result<(), String> {
-        if let Type::Union(variants) = transparent_codegen_type(catch_type) {
-            if tyrus_core::typeof_category::is_unknown_runtime_union(transparent_codegen_type(
+        if let Type::Union(variants) = transparent_codegen_type(catch_type)
+            && tyrus_core::typeof_category::is_unknown_runtime_union(transparent_codegen_type(
                 catch_type,
-            )) {
-                let variants = variants.clone();
-                return self.emit_conditional_catch_unknown_release(
-                    fn_val, owned_slot, error_slot, &variants,
-                );
-            }
+            ))
+        {
+            let variants = variants.clone();
+            return self
+                .emit_conditional_catch_unknown_release(fn_val, owned_slot, error_slot, &variants);
         }
         if !self.thrown_value_can_be_cloned(catch_type) {
             return Ok(());
@@ -1011,10 +1010,10 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn thrown_expr_type(&self, expr: &Expr) -> Type {
         let hint = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty));
         let object_literal = matches!(expr.kind(), ExprKind::ObjectLit(_));
-        if hint.is_none() {
-            if let Some(target) = self.object_literal_throw_target(expr) {
-                return target;
-            }
+        if hint.is_none()
+            && let Some(target) = self.object_literal_throw_target(expr)
+        {
+            return target;
         }
         match (hint, self.throw_target()) {
             (Some(hint), _) => hint,
@@ -1882,12 +1881,10 @@ impl<'ctx> Codegen<'ctx> {
                             .into_struct_value();
                         if let (Some(storage), Type::Named(subtype_name)) =
                             (subtype_storage, &subtype)
-                        {
-                            if let Some((_, slot)) =
+                            && let Some((_, slot)) =
                                 storage.slots.iter().find(|(name, _)| name == subtype_name)
-                            {
-                                self.builder.build_store(*slot, value).unwrap();
-                            }
+                        {
+                            self.builder.build_store(*slot, value).unwrap();
                         }
                         let message = self
                             .builder

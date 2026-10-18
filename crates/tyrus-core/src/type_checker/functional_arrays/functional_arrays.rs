@@ -438,18 +438,15 @@ impl TypeChecker {
             }
             "sort" | "toSorted" => {
                 self.require_method_arity(method, args, 0, 1);
-                if method == "sort" {
-                    if let ExprKind::Ident(name) = object.kind() {
-                        if self.lookup(name).is_some_and(|symbol| !symbol.mutable) {
-                            self.error(
-                                "E0384",
-                                format!(
-                                    "cannot call mutating method `sort` on immutable array `{name}`"
-                                ),
-                                Some(name),
-                            );
-                        }
-                    }
+                if method == "sort"
+                    && let ExprKind::Ident(name) = object.kind()
+                    && self.lookup(name).is_some_and(|symbol| !symbol.mutable)
+                {
+                    self.error(
+                        "E0384",
+                        format!("cannot call mutating method `sort` on immutable array `{name}`"),
+                        Some(name),
+                    );
                 }
                 if let Some(callback) = args.first() {
                     self.check_array_callback(

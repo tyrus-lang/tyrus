@@ -492,8 +492,6 @@ impl MongoDatabase {
                     .inserted_ids
                     .into_iter()
                     .map(|(index, id)| {
-                        let index = usize::try_from(index)
-                            .map_err(|_| MongoRuntimeError::mutation_failed())?;
                         let document = documents
                             .get_mut(index)
                             .ok_or_else(MongoRuntimeError::mutation_failed)?;

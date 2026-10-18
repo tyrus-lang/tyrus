@@ -246,7 +246,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         self.emit_fs_result_call(
             symbol,
-            &[self.string_abi_type().into()],
+            &[self.string_abi_type()],
             &[path_value.into_struct_value().into()],
             result_type,
             "fs.file_stream",
@@ -344,7 +344,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         self.emit_fs_result_call(
             "tyrus_fs_readdir_result",
-            &[self.string_abi_type().into(), ptr_type.into()],
+            &[self.string_abi_type(), ptr_type.into()],
             &[path.into(), options_arg],
             result_type,
             "fs.readdir.result",
@@ -422,7 +422,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         self.emit_fs_void_result_call(
             "tyrus_fs_rm_result",
-            &[self.string_abi_type().into(), ptr_type.into()],
+            &[self.string_abi_type(), ptr_type.into()],
             &[path.into(), options_arg],
             "fs.rm",
         )
@@ -467,8 +467,8 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_fs_void_result_call(
             "tyrus_fs_cp_result",
             &[
-                self.string_abi_type().into(),
-                self.string_abi_type().into(),
+                self.string_abi_type(),
+                self.string_abi_type(),
                 ptr_type.into(),
             ],
             &[src.into(), dest.into(), options_arg],
@@ -495,7 +495,7 @@ impl<'ctx> Codegen<'ctx> {
         let dest = dest_value.into_struct_value();
         self.emit_fs_void_result_call(
             "tyrus_fs_mv_result",
-            &[self.string_abi_type().into(), self.string_abi_type().into()],
+            &[self.string_abi_type(), self.string_abi_type()],
             &[src.into(), dest.into()],
             "fs.mv",
         )
@@ -518,7 +518,7 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_struct_value();
         self.emit_fs_void_result_call(
             "tyrus_fs_remove_all_result",
-            &[self.string_abi_type().into()],
+            &[self.string_abi_type()],
             &[path.into()],
             "fs.removeAll",
         )
@@ -571,7 +571,7 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_struct_value();
         self.emit_fs_result_call(
             "tyrus_fs_metadata_result",
-            &[self.string_abi_type().into()],
+            &[self.string_abi_type()],
             &[path.into()],
             Type::Result {
                 success: Box::new(Type::Named("Metadata".to_string())),
@@ -602,7 +602,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         self.emit_fs_result_call(
             "tyrus_fs_disk_usage_result",
-            &[self.string_abi_type().into()],
+            &[self.string_abi_type()],
             &[path.into()],
             result_type,
             "fs.diskUsage.result",
@@ -780,7 +780,7 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_struct_value();
         self.emit_fs_result_call(
             "tyrus_fs_canonicalize_result",
-            &[self.string_abi_type().into()],
+            &[self.string_abi_type()],
             &[path.into()],
             Type::Result {
                 success: Box::new(Type::Str),
@@ -861,7 +861,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         self.emit_fs_result_call(
             "tyrus_fs_search_result",
-            &[self.string_abi_type().into(), ptr_type.into()],
+            &[self.string_abi_type(), ptr_type.into()],
             &[pattern.into(), options_arg],
             Type::Result {
                 success: Box::new(Type::Array(Box::new(Type::Str))),
@@ -882,7 +882,7 @@ impl<'ctx> Codegen<'ctx> {
         let path2_value = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
         self.emit_fs_result_call(
             "tyrus_fs_diff_result",
-            &[self.string_abi_type().into(), self.string_abi_type().into()],
+            &[self.string_abi_type(), self.string_abi_type()],
             &[path1_value.into(), path2_value.into()],
             Type::Result {
                 success: Box::new(Type::Named("DiffResult".to_string())),
@@ -984,7 +984,7 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_struct_value();
         self.emit_fs_result_call(
             "tyrus_fs_watch_result",
-            &[self.string_abi_type().into()],
+            &[self.string_abi_type()],
             &[path.into()],
             Type::Result {
                 success: Box::new(Type::Named("FSWatcher".to_string())),

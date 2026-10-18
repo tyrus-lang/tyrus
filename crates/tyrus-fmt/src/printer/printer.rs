@@ -1272,16 +1272,14 @@ impl Printer {
     }
 
     fn print_str_lit(&mut self, expr: &Expr, s: &str) {
-        if matches!(self.config.quote_style, crate::config::QuoteStyle::Off) {
-            if let Some(source) = self.source.get(expr.span.start..expr.span.end) {
-                if matches!(source.as_bytes().first(), Some(b'\'' | b'"'))
-                    && source.as_bytes().first() == source.as_bytes().last()
-                {
-                    let source = source.to_string();
-                    self.push(&source);
-                    return;
-                }
-            }
+        if matches!(self.config.quote_style, crate::config::QuoteStyle::Off)
+            && let Some(source) = self.source.get(expr.span.start..expr.span.end)
+            && matches!(source.as_bytes().first(), Some(b'\'' | b'"'))
+            && source.as_bytes().first() == source.as_bytes().last()
+        {
+            let source = source.to_string();
+            self.push(&source);
+            return;
         }
         let quote = match self.config.quote_style {
             crate::config::QuoteStyle::Single => '\'',

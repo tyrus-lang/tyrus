@@ -220,10 +220,10 @@ fn get(port: u16, path: &str) -> Option<String> {
 fn wait_until_serving(port: u16) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        if let Some(response) = post(port, r#"{"name":"ada","role":"admin","level":9}"#) {
-            if response.contains("200") {
-                return;
-            }
+        if let Some(response) = post(port, r#"{"name":"ada","role":"admin","level":9}"#)
+            && response.contains("200")
+        {
+            return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }

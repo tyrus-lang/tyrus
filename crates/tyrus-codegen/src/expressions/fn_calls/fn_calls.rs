@@ -220,10 +220,10 @@ impl<'ctx> Codegen<'ctx> {
                         ));
                     }
                 }
-                if let Some(argument) = args.get(index) {
-                    if self.is_temporary_closure_argument(argument, param_type) {
-                        closure_arg_temporaries.push(value);
-                    }
+                if let Some(argument) = args.get(index)
+                    && self.is_temporary_closure_argument(argument, param_type)
+                {
+                    closure_arg_temporaries.push(value);
                 }
                 compiled_args.push(value.into());
                 compiled_arg_values.push(value);

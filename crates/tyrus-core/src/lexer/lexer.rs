@@ -35,11 +35,11 @@ pub(crate) fn decode_string_content(source: &str) -> String {
                 if closed {
                     index += 1;
                 }
-                if let Ok(codepoint) = u32::from_str_radix(&hex, 16) {
-                    if let Some(character) = char::from_u32(codepoint) {
-                        decoded.push(character);
-                        continue;
-                    }
+                if let Ok(codepoint) = u32::from_str_radix(&hex, 16)
+                    && let Some(character) = char::from_u32(codepoint)
+                {
+                    decoded.push(character);
+                    continue;
                 }
                 decoded.push_str("\\u{");
                 decoded.push_str(&hex);
@@ -49,36 +49,33 @@ pub(crate) fn decode_string_content(source: &str) -> String {
             }
             'u' if index + 4 <= chars.len() => {
                 let hex = chars[index..index + 4].iter().collect::<String>();
-                if hex.chars().all(|character| character.is_ascii_hexdigit()) {
-                    if let Ok(codepoint) = u32::from_str_radix(&hex, 16) {
-                        if (0xD800..=0xDBFF).contains(&codepoint)
-                            && index + 10 <= chars.len()
-                            && chars[index + 4] == '\\'
-                            && chars[index + 5] == 'u'
+                if hex.chars().all(|character| character.is_ascii_hexdigit())
+                    && let Ok(codepoint) = u32::from_str_radix(&hex, 16)
+                {
+                    if (0xD800..=0xDBFF).contains(&codepoint)
+                        && index + 10 <= chars.len()
+                        && chars[index + 4] == '\\'
+                        && chars[index + 5] == 'u'
+                    {
+                        let low_hex = chars[index + 6..index + 10].iter().collect::<String>();
+                        if low_hex
+                            .chars()
+                            .all(|character| character.is_ascii_hexdigit())
+                            && let Ok(low) = u32::from_str_radix(&low_hex, 16)
+                            && (0xDC00..=0xDFFF).contains(&low)
                         {
-                            let low_hex = chars[index + 6..index + 10].iter().collect::<String>();
-                            if low_hex
-                                .chars()
-                                .all(|character| character.is_ascii_hexdigit())
-                            {
-                                if let Ok(low) = u32::from_str_radix(&low_hex, 16) {
-                                    if (0xDC00..=0xDFFF).contains(&low) {
-                                        let scalar =
-                                            0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
-                                        if let Some(character) = char::from_u32(scalar) {
-                                            decoded.push(character);
-                                            index += 10;
-                                            continue;
-                                        }
-                                    }
-                                }
+                            let scalar = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
+                            if let Some(character) = char::from_u32(scalar) {
+                                decoded.push(character);
+                                index += 10;
+                                continue;
                             }
                         }
-                        if let Some(character) = char::from_u32(codepoint) {
-                            decoded.push(character);
-                            index += 4;
-                            continue;
-                        }
+                    }
+                    if let Some(character) = char::from_u32(codepoint) {
+                        decoded.push(character);
+                        index += 4;
+                        continue;
                     }
                 }
                 decoded.push_str("\\u");
@@ -872,10 +869,10 @@ fn lex_spanned_controlled(
         if cancelled() {
             return Err(LexControlError::Cancelled);
         }
-        if range.start > cursor {
-            if let Some(skipped) = skipped_numeric_token(source, cursor..range.start) {
-                tokens.push(skipped.map_err(LexControlError::Lex)?);
-            }
+        if range.start > cursor
+            && let Some(skipped) = skipped_numeric_token(source, cursor..range.start)
+        {
+            tokens.push(skipped.map_err(LexControlError::Lex)?);
         }
         match result {
             Ok(token) => {
@@ -907,18 +904,17 @@ fn lex_spanned_controlled(
                 }
                 if matches!(token, Token::Slash)
                     && can_start_regex_literal(tokens.last().map(|(token, _)| token))
+                    && let Some((literal, end)) = scan_regex_literal(source, range.start)
                 {
-                    if let Some((literal, end)) = scan_regex_literal(source, range.start) {
-                        tokens.push((Token::RegexLit(literal), range.start..end));
-                        while lexer
-                            .peek()
-                            .is_some_and(|(_, next_range)| next_range.start < end)
-                        {
-                            lexer.next();
-                        }
-                        cursor = end;
-                        continue;
+                    tokens.push((Token::RegexLit(literal), range.start..end));
+                    while lexer
+                        .peek()
+                        .is_some_and(|(_, next_range)| next_range.start < end)
+                    {
+                        lexer.next();
                     }
+                    cursor = end;
+                    continue;
                 }
                 if matches!(
                     token,
@@ -983,10 +979,10 @@ fn lex_spanned_controlled(
             }
         }
     }
-    if cursor < source.len() {
-        if let Some(skipped) = skipped_numeric_token(source, cursor..source.len()) {
-            tokens.push(skipped.map_err(LexControlError::Lex)?);
-        }
+    if cursor < source.len()
+        && let Some(skipped) = skipped_numeric_token(source, cursor..source.len())
+    {
+        tokens.push(skipped.map_err(LexControlError::Lex)?);
     }
     if cancelled() {
         return Err(LexControlError::Cancelled);

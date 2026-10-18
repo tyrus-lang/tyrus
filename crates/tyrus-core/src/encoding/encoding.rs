@@ -303,35 +303,6 @@ pub fn encoding_method_target(namespace: &str, method: &str) -> Option<&'static 
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fallible_encoding_methods_return_result_without_throw_effects() {
-        for (fields, names) in [
-            (utf8_namespace_fields(), vec!["decode"]),
-            (
-                utf16_namespace_fields(),
-                vec!["decode", "decodeLE", "decodeBE"],
-            ),
-            (hex_namespace_fields(), vec!["decode"]),
-            (base64_namespace_fields(), vec!["decode"]),
-            (base64_url_namespace_fields(), vec!["decode"]),
-            (base32_namespace_fields(), vec!["decode"]),
-            (radix_namespace_fields(), vec!["parseI64", "parseU64"]),
-        ] {
-            for name in names {
-                let field = fields.iter().find(|field| field.name == name).unwrap();
-                let Type::Function { ret, .. } = &field.ty else {
-                    panic!("encoding method `{name}` is not callable");
-                };
-                assert!(matches!(ret.as_ref(), Type::Result { .. }));
-            }
-        }
-    }
-}
-
 pub fn encoding_namespace_interface_fields() -> Vec<(String, Vec<Field>)> {
     vec![
         ("Utf8Namespace".to_string(), utf8_namespace_fields()),
@@ -456,4 +427,33 @@ pub(crate) fn encoding_builtins() -> HashMap<String, ExportInfo> {
     ]
     .into_iter()
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallible_encoding_methods_return_result_without_throw_effects() {
+        for (fields, names) in [
+            (utf8_namespace_fields(), vec!["decode"]),
+            (
+                utf16_namespace_fields(),
+                vec!["decode", "decodeLE", "decodeBE"],
+            ),
+            (hex_namespace_fields(), vec!["decode"]),
+            (base64_namespace_fields(), vec!["decode"]),
+            (base64_url_namespace_fields(), vec!["decode"]),
+            (base32_namespace_fields(), vec!["decode"]),
+            (radix_namespace_fields(), vec!["parseI64", "parseU64"]),
+        ] {
+            for name in names {
+                let field = fields.iter().find(|field| field.name == name).unwrap();
+                let Type::Function { ret, .. } = &field.ty else {
+                    panic!("encoding method `{name}` is not callable");
+                };
+                assert!(matches!(ret.as_ref(), Type::Result { .. }));
+            }
+        }
+    }
 }

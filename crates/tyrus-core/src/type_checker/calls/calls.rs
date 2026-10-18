@@ -111,44 +111,38 @@ impl TypeChecker {
             if matches!(
                 self.import_targets.get(callee).map(String::as_str),
                 Some(crate::memory::SIZE_OF_TARGET | crate::memory::ALIGN_OF_TARGET)
-            ) {
-                if let Some(ty) = type_args.first() {
-                    if !crate::memory::has_stable_layout(ty) {
-                        self.error(
+            ) && let Some(ty) = type_args.first()
+                && !crate::memory::has_stable_layout(ty)
+            {
+                self.error(
                             "E3244",
                             format!(
                                 "`{callee_short}` requires a primitive type with stable layout, found `{ty}`"
                             ),
                             Some(callee),
                         );
-                    }
-                }
             }
-            if is_spawn_shaped(&type_params, &params, &ret) {
-                if let Some(task) = args.first() {
-                    if let ExprKind::ArrowFn {
-                        is_async: false, ..
-                    } = task.kind()
-                    {
-                        // Checked without the raw generic parameter type: it
-                        // still contains the unsubstituted `Type::Generic("T")`
-                        // placeholder at this point (substitution happens
-                        // further down, after this early return), and letting
-                        // that leak into `check_expr_with_expected` produces
-                        // confusing cascading errors ("cannot find type `T`")
-                        // instead of just this one clear diagnostic.
-                        self.check_expr_with_expected(task, None);
-                        self.error_at_with_help(
-                            "E3030",
-                            "the task passed to `spawn` must be an `async` function".to_string(),
-                            task.span,
-                            vec![
-                                "mark the function `async`, e.g. `async () => { ... }`".to_string(),
-                            ],
-                        );
-                        return ValueType::Error;
-                    }
-                }
+            if is_spawn_shaped(&type_params, &params, &ret)
+                && let Some(task) = args.first()
+                && let ExprKind::ArrowFn {
+                    is_async: false, ..
+                } = task.kind()
+            {
+                // Checked without the raw generic parameter type: it
+                // still contains the unsubstituted `Type::Generic("T")`
+                // placeholder at this point (substitution happens
+                // further down, after this early return), and letting
+                // that leak into `check_expr_with_expected` produces
+                // confusing cascading errors ("cannot find type `T`")
+                // instead of just this one clear diagnostic.
+                self.check_expr_with_expected(task, None);
+                self.error_at_with_help(
+                    "E3030",
+                    "the task passed to `spawn` must be an `async` function".to_string(),
+                    task.span,
+                    vec!["mark the function `async`, e.g. `async () => { ... }`".to_string()],
+                );
+                return ValueType::Error;
             }
             let actuals = args
                 .iter()
@@ -197,14 +191,13 @@ impl TypeChecker {
                 }
                 if let (Some(constraint), Some(actual)) =
                     (&parameter.constraint, substitutions.get(&parameter.name))
+                    && !self.is_assignable(constraint, &ValueType::Known(actual.clone()))
                 {
-                    if !self.is_assignable(constraint, &ValueType::Known(actual.clone())) {
-                        self.error(
-                            "E0277",
-                            format!("type `{actual}` does not satisfy constraint `{constraint}`"),
-                            Some(callee),
-                        );
-                    }
+                    self.error(
+                        "E0277",
+                        format!("type `{actual}` does not satisfy constraint `{constraint}`"),
+                        Some(callee),
+                    );
                 }
             }
             if is_simd_call && actuals.len() >= 2 {
@@ -221,9 +214,9 @@ impl TypeChecker {
                     .collect::<Vec<_>>();
                 if let ([Some(left_length), Some(right_length)], Some(argument)) =
                     (fixed_lengths.as_slice(), args.get(1))
+                    && left_length != right_length
                 {
-                    if left_length != right_length {
-                        self.error_at_with_help(
+                    self.error_at_with_help(
                             "E0308",
                             format!(
                                 "argument 2 of `{callee}` has fixed length {right_length}, but argument 1 has fixed length {left_length}"
@@ -233,7 +226,6 @@ impl TypeChecker {
                                 "use fixed-size arrays with equal lengths, or use dynamic arrays when lengths are only known at runtime".to_string(),
                             ],
                         );
-                    }
                 }
             }
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
@@ -361,16 +353,16 @@ impl TypeChecker {
             }
             self.validate_decorated_call_arguments(callee, args);
             if is_channel_shaped(&type_params, &params, &ret) {
-                if let Some(payload) = substitutions.get(&type_params[0].name) {
-                    if !is_supported_channel_payload(payload) {
-                        self.error(
+                if let Some(payload) = substitutions.get(&type_params[0].name)
+                    && !is_supported_channel_payload(payload)
+                {
+                    self.error(
                             "E3036",
                             format!(
                                 "`channel<{payload}>` is not supported yet: channel payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
                             ),
                             Some(callee),
                         );
-                    }
                 }
                 self.check_positive_capacity(
                     args.first(),
@@ -380,49 +372,47 @@ impl TypeChecker {
                     "pass a capacity of at least 1, or omit the argument to use the default",
                 );
             }
-            if is_mutex_shaped(&type_params, &params, &ret) {
-                if let Some(payload) = substitutions.get(&type_params[0].name) {
-                    if !is_supported_mutex_payload(payload) {
-                        self.error(
+            if is_mutex_shaped(&type_params, &params, &ret)
+                && let Some(payload) = substitutions.get(&type_params[0].name)
+                && !is_supported_mutex_payload(payload)
+            {
+                self.error(
                             "E3037",
                             format!(
                                 "`Mutex<{payload}>` is not supported yet: mutex payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
                             ),
                             Some(callee),
                         );
-                    }
-                }
             }
-            if is_rwlock_shaped(&type_params, &params, &ret) {
-                if let Some(payload) = substitutions.get(&type_params[0].name) {
-                    if !is_supported_rwlock_payload(payload) {
-                        self.error(
+            if is_rwlock_shaped(&type_params, &params, &ret)
+                && let Some(payload) = substitutions.get(&type_params[0].name)
+                && !is_supported_rwlock_payload(payload)
+            {
+                self.error(
                             "E3038",
                             format!(
                                 "`RwLock<{payload}>` is not supported yet: RwLock payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
                             ),
                             Some(callee),
                         );
-                    }
-                }
             }
-            if is_join_handle_array_consuming_shaped(&type_params, &params) {
-                if let Some(ExprKind::ArrayLit(elements)) = args.first().map(Expr::kind) {
-                    for element in elements {
-                        let ExprKind::Ident(name) = element.kind() else {
-                            continue;
-                        };
-                        if self.is_join_handle_consumed(name, element.span) {
-                            self.error_at(
+            if is_join_handle_array_consuming_shaped(&type_params, &params)
+                && let Some(ExprKind::ArrayLit(elements)) = args.first().map(Expr::kind)
+            {
+                for element in elements {
+                    let ExprKind::Ident(name) = element.kind() else {
+                        continue;
+                    };
+                    if self.is_join_handle_consumed(name, element.span) {
+                        self.error_at(
                                 "E3033",
                                 format!(
                                     "`{name}` was already consumed by an earlier `.join()`, `joinAll`, or `race`; a `JoinHandle<T>` can only be consumed once"
                                 ),
                                 element.span,
                             );
-                        } else {
-                            self.mark_join_handle_consumed(name, element.span);
-                        }
+                    } else {
+                        self.mark_join_handle_consumed(name, element.span);
                     }
                 }
             }
@@ -568,9 +558,10 @@ impl TypeChecker {
                 let label = format!("argument {} of `{callee}`", index + 1);
                 if let ExprKind::Spread(inner) = arg.kind() {
                     let actual = self.check_expr(inner);
-                    if let Some(expected) = &rest_array_type {
-                        if !self.is_assignable(expected, &actual) {
-                            self.error(
+                    if let Some(expected) = &rest_array_type
+                        && !self.is_assignable(expected, &actual)
+                    {
+                        self.error(
                                 "E0308",
                                 format!(
                                     "type mismatch for spread `{label}`: expected `{expected}`, found `{}`",
@@ -578,7 +569,6 @@ impl TypeChecker {
                                 ),
                                 expression_subject(inner).or(Some(callee)),
                             );
-                        }
                     }
                 } else if let Some(rest_element) = &rest_element {
                     let actual = self.check_expr_as(arg, rest_element);
@@ -655,13 +645,12 @@ impl TypeChecker {
 
     pub(super) fn check_call_effects(&mut self, callee: &str, args: &[Expr], span: Span) {
         let mut effects = self.fn_throws.get(callee).cloned().unwrap_or_default();
-        if effects.is_empty() {
-            if let Some(ValueType::Known(Type::Throws {
+        if effects.is_empty()
+            && let Some(ValueType::Known(Type::Throws {
                 effects: declared, ..
             })) = self.lookup(callee).map(|symbol| symbol.ty.clone())
-            {
-                effects = declared;
-            }
+        {
+            effects = declared;
         }
         for effect in effects {
             if effect == Type::Named("ValidationError".to_string())
@@ -718,87 +707,79 @@ impl TypeChecker {
         args: &[Expr],
         optional: bool,
     ) -> ValueType {
-        if !optional {
-            if let ExprKind::Ident(model_name) = object.kind() {
-                if self.db_models.contains_key(model_name) && method == "findMany" {
-                    self.mark_used(model_name);
-                    return ValueType::Known(self.check_db_find_many_call(
-                        &[Type::Named(model_name.clone())],
-                        args,
-                        method_span.unwrap_or(object.span),
-                    ));
-                }
-                if self.db_models.contains_key(model_name) && method == "findOne" {
-                    self.mark_used(model_name);
-                    return ValueType::Known(self.check_db_find_one_call(
-                        &[Type::Named(model_name.clone())],
-                        args,
-                        method_span.unwrap_or(object.span),
-                    ));
-                }
-                if self.db_models.contains_key(model_name) && method == "count" {
-                    self.mark_used(model_name);
-                    return ValueType::Known(self.check_db_count_call(
-                        &[Type::Named(model_name.clone())],
-                        args,
-                        method_span.unwrap_or(object.span),
-                    ));
-                }
-                if self.db_models.contains_key(model_name)
-                    && crate::db::model_method_target(method).is_some()
-                {
-                    self.mark_used(model_name);
-                    return ValueType::Known(self.check_db_model_mutation_call(
-                        method,
-                        model_name,
-                        args,
-                        method_span.unwrap_or(object.span),
-                    ));
-                }
+        if !optional && let ExprKind::Ident(model_name) = object.kind() {
+            if self.db_models.contains_key(model_name) && method == "findMany" {
+                self.mark_used(model_name);
+                return ValueType::Known(self.check_db_find_many_call(
+                    &[Type::Named(model_name.clone())],
+                    args,
+                    method_span.unwrap_or(object.span),
+                ));
+            }
+            if self.db_models.contains_key(model_name) && method == "findOne" {
+                self.mark_used(model_name);
+                return ValueType::Known(self.check_db_find_one_call(
+                    &[Type::Named(model_name.clone())],
+                    args,
+                    method_span.unwrap_or(object.span),
+                ));
+            }
+            if self.db_models.contains_key(model_name) && method == "count" {
+                self.mark_used(model_name);
+                return ValueType::Known(self.check_db_count_call(
+                    &[Type::Named(model_name.clone())],
+                    args,
+                    method_span.unwrap_or(object.span),
+                ));
+            }
+            if self.db_models.contains_key(model_name)
+                && crate::db::model_method_target(method).is_some()
+            {
+                self.mark_used(model_name);
+                return ValueType::Known(self.check_db_model_mutation_call(
+                    method,
+                    model_name,
+                    args,
+                    method_span.unwrap_or(object.span),
+                ));
             }
         }
-        if !optional {
-            if let ExprKind::Ident(name) = object.kind() {
-                let target = self
-                    .import_targets
-                    .get(name)
-                    .map(String::as_str)
-                    .unwrap_or(name);
-                if crate::test::is_registrar_target(target) {
-                    let target = target.to_string();
-                    self.mark_used(name);
-                    return self.check_test_modifier_call(&target, method, method_span, args);
-                }
+        if !optional && let ExprKind::Ident(name) = object.kind() {
+            let target = self
+                .import_targets
+                .get(name)
+                .map(String::as_str)
+                .unwrap_or(name);
+            if crate::test::is_registrar_target(target) {
+                let target = target.to_string();
+                self.mark_used(name);
+                return self.check_test_modifier_call(&target, method, method_span, args);
             }
         }
-        if !optional {
-            if let ExprKind::Ident(type_name) = object.kind() {
-                if self.data_interfaces.contains(type_name) {
-                    if let Some(result) = self.check_automatic_data_static_method(
-                        type_name,
-                        method,
-                        method_span.unwrap_or(object.span),
-                        args,
-                    ) {
-                        return result;
-                    }
-                }
-            }
+        if !optional
+            && let ExprKind::Ident(type_name) = object.kind()
+            && self.data_interfaces.contains(type_name)
+            && let Some(result) = self.check_automatic_data_static_method(
+                type_name,
+                method,
+                method_span.unwrap_or(object.span),
+                args,
+            )
+        {
+            return result;
         }
-        if !optional {
-            if let ExprKind::Ident(name) = object.kind() {
-                if name == "fetch"
-                    && self
-                        .lookup(name)
-                        .is_some_and(|symbol| symbol.kind == SymbolKind::Import)
-                {
-                    if crate::http_body::fetch_verb_method(method).is_some() {
-                        return self.check_fetch_verb(method, args);
-                    }
-                    if method == "stream" {
-                        return self.check_fetch_stream(args);
-                    }
-                }
+        if !optional
+            && let ExprKind::Ident(name) = object.kind()
+            && name == "fetch"
+            && self
+                .lookup(name)
+                .is_some_and(|symbol| symbol.kind == SymbolKind::Import)
+        {
+            if crate::http_body::fetch_verb_method(method).is_some() {
+                return self.check_fetch_verb(method, args);
+            }
+            if method == "stream" {
+                return self.check_fetch_stream(args);
             }
         }
         if !optional && method == "copy" && args.is_empty() {
@@ -815,31 +796,32 @@ impl TypeChecker {
                 }
             }
         }
-        if !optional {
-            if let ExprKind::Ident(type_name) = object.kind() {
-                if let Some(enum_info) = self.enums.get(type_name).cloned() {
-                    if let Some((_, _)) = enum_info.members.iter().find(|(m, _)| m == method) {
-                        let member_index = enum_info
-                            .members
-                            .iter()
-                            .position(|(m, _)| m == method)
-                            .unwrap();
-                        match &enum_info.member_kinds[member_index] {
-                            EnumPayload::Unit => {
-                                if !args.is_empty() {
-                                    self.error(
-                                        "E0061",
-                                        format!(
-                                            "`{type_name}.{method}` takes no arguments, but {} were provided",
-                                            args.len()
-                                        ),
-                                        Some(method),
-                                    );
-                                }
-                            }
-                            EnumPayload::Tuple(types) => {
-                                if args.len() != types.len() {
-                                    self.error(
+        if !optional
+            && let ExprKind::Ident(type_name) = object.kind()
+            && let Some(enum_info) = self.enums.get(type_name).cloned()
+            && let Some((_, _)) = enum_info.members.iter().find(|(m, _)| m == method)
+        {
+            let member_index = enum_info
+                .members
+                .iter()
+                .position(|(m, _)| m == method)
+                .unwrap();
+            match &enum_info.member_kinds[member_index] {
+                EnumPayload::Unit => {
+                    if !args.is_empty() {
+                        self.error(
+                            "E0061",
+                            format!(
+                                "`{type_name}.{method}` takes no arguments, but {} were provided",
+                                args.len()
+                            ),
+                            Some(method),
+                        );
+                    }
+                }
+                EnumPayload::Tuple(types) => {
+                    if args.len() != types.len() {
+                        self.error(
                                         "E0061",
                                         format!(
                                             "`{type_name}.{method}` expects {} argument(s), but {} were provided",
@@ -848,25 +830,23 @@ impl TypeChecker {
                                         ),
                                         Some(method),
                                     );
-                                }
-                                for (arg, expected) in args.iter().zip(types) {
-                                    let actual = self.check_expr(arg);
-                                    if !self.is_assignable(expected, &actual) {
-                                        if let ValueType::Known(actual_ty) = &actual {
-                                            self.error(
-                                                "E0308",
-                                                format!(
-                                                    "expected `{expected}`, found `{actual_ty}`",
-                                                ),
-                                                expression_subject(arg),
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                            EnumPayload::Struct(fields) => {
-                                if args.len() != 1 {
-                                    self.error(
+                    }
+                    for (arg, expected) in args.iter().zip(types) {
+                        let actual = self.check_expr(arg);
+                        if !self.is_assignable(expected, &actual)
+                            && let ValueType::Known(actual_ty) = &actual
+                        {
+                            self.error(
+                                "E0308",
+                                format!("expected `{expected}`, found `{actual_ty}`",),
+                                expression_subject(arg),
+                            );
+                        }
+                    }
+                }
+                EnumPayload::Struct(fields) => {
+                    if args.len() != 1 {
+                        self.error(
                                         "E0061",
                                         format!(
                                             "`{type_name}.{method}` expects 1 argument (an object), but {} were provided",
@@ -874,32 +854,29 @@ impl TypeChecker {
                                         ),
                                         Some(method),
                                     );
-                                } else if let Some(arg) = args.first() {
-                                    let actual = self.check_expr(arg);
-                                    if !self.is_assignable(&Type::Object(fields.clone()), &actual) {
-                                        if let ValueType::Known(actual_ty) = &actual {
-                                            self.error(
-                                                "E0308",
-                                                format!(
-                                                    "expected `{{ {} }}`, found `{actual_ty}`",
-                                                    fields
-                                                        .iter()
-                                                        .map(|f| format!("{}: {}", f.name, f.ty))
-                                                        .collect::<Vec<_>>()
-                                                        .join(", "),
-                                                ),
-                                                expression_subject(arg),
-                                            );
-                                        }
-                                    }
-                                }
-                            }
+                    } else if let Some(arg) = args.first() {
+                        let actual = self.check_expr(arg);
+                        if !self.is_assignable(&Type::Object(fields.clone()), &actual)
+                            && let ValueType::Known(actual_ty) = &actual
+                        {
+                            self.error(
+                                "E0308",
+                                format!(
+                                    "expected `{{ {} }}`, found `{actual_ty}`",
+                                    fields
+                                        .iter()
+                                        .map(|f| format!("{}: {}", f.name, f.ty))
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                ),
+                                expression_subject(arg),
+                            );
                         }
-                        self.mark_used(type_name);
-                        return ValueType::Known(Type::Named(type_name.clone()));
                     }
                 }
             }
+            self.mark_used(type_name);
+            return ValueType::Known(Type::Named(type_name.clone()));
         }
         if !optional
             && matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
@@ -913,12 +890,11 @@ impl TypeChecker {
         {
             return self.check_promise_static_method(method, type_args, args);
         }
-        if !optional {
-            if let ExprKind::Ident(name) = object.kind() {
-                if matches!(name.as_str(), "BitSet" | "LinkedList" | "DoubleLinkedList") {
-                    return self.check_algorithm_static_method(name, method, args);
-                }
-            }
+        if !optional
+            && let ExprKind::Ident(name) = object.kind()
+            && matches!(name.as_str(), "BitSet" | "LinkedList" | "DoubleLinkedList")
+        {
+            return self.check_algorithm_static_method(name, method, args);
         }
         if matches!(object.kind(), ExprKind::Ident(name) if name == "process")
             && !self.has_symbol("process")
@@ -1142,20 +1118,20 @@ impl TypeChecker {
                 return optional_value_type(result, optional_receiver);
             }
             if let Some(payload) = join_handle_payload(ty) {
-                if matches!(method, "join" | "abort") {
-                    if let ExprKind::Ident(name) = object.kind() {
-                        let call_span = method_span.unwrap_or(object.span);
-                        if self.is_join_handle_consumed(name, call_span) {
-                            self.error_at(
+                if matches!(method, "join" | "abort")
+                    && let ExprKind::Ident(name) = object.kind()
+                {
+                    let call_span = method_span.unwrap_or(object.span);
+                    if self.is_join_handle_consumed(name, call_span) {
+                        self.error_at(
                                 "E3033",
                                 format!(
                                     "`{name}` was already consumed by an earlier `.join()`; a `JoinHandle<T>` can only be joined once"
                                 ),
                                 call_span,
                             );
-                        } else if method == "join" {
-                            self.mark_join_handle_consumed(name, call_span);
-                        }
+                    } else if method == "join" {
+                        self.mark_join_handle_consumed(name, call_span);
                     }
                 }
                 let result = self.check_join_handle_instance_method(payload, method, args);
@@ -1177,13 +1153,11 @@ impl TypeChecker {
                 name,
                 args: type_args,
             } = transparent_type(ty)
+                && matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                && type_args.len() == 2
             {
-                if matches!(name.as_str(), "DuplexStream" | "TransformStream")
-                    && type_args.len() == 2
-                {
-                    let result = self.check_composite_stream_instance_method(name, method, args);
-                    return optional_value_type(result, optional_receiver);
-                }
+                let result = self.check_composite_stream_instance_method(name, method, args);
+                return optional_value_type(result, optional_receiver);
             }
             if let Some(payload) = receiver_payload(ty) {
                 let result = self.check_receiver_instance_method(payload, method, args);
@@ -1431,14 +1405,13 @@ impl TypeChecker {
                 }
                 if let (Some(constraint), Some(actual)) =
                     (&parameter.constraint, substitutions.get(&parameter.name))
+                    && !self.is_assignable(constraint, &ValueType::Known(actual.clone()))
                 {
-                    if !self.is_assignable(constraint, &ValueType::Known(actual.clone())) {
-                        self.error(
-                            "E0277",
-                            format!("type `{actual}` does not satisfy constraint `{constraint}`"),
-                            Some(method),
-                        );
-                    }
+                    self.error(
+                        "E0277",
+                        format!("type `{actual}` does not satisfy constraint `{constraint}`"),
+                        Some(method),
+                    );
                 }
             }
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
@@ -1469,15 +1442,15 @@ impl TypeChecker {
                     self.check_jwt_claim_type(&claim_type, method);
                 }
             }
-            if let ValueType::Known(Type::Named(namespace)) = &object_ty {
-                if crate::crypto::crypto_method_throws(namespace, method) {
-                    self.check_unhandled_effect(
-                        &Type::Named("Error".to_string()),
-                        &format!("call to `{method}`"),
-                        method_span.unwrap_or(object.span),
-                        true,
-                    );
-                }
+            if let ValueType::Known(Type::Named(namespace)) = &object_ty
+                && crate::crypto::crypto_method_throws(namespace, method)
+            {
+                self.check_unhandled_effect(
+                    &Type::Named("Error".to_string()),
+                    &format!("call to `{method}`"),
+                    method_span.unwrap_or(object.span),
+                    true,
+                );
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
         }
@@ -1521,15 +1494,15 @@ impl TypeChecker {
                     }
                 }
             }
-            if let ValueType::Known(Type::Named(namespace)) = &object_ty {
-                if crate::crypto::crypto_method_throws(namespace, method) {
-                    self.check_unhandled_effect(
-                        &Type::Named("Error".to_string()),
-                        &format!("call to `{method}`"),
-                        method_span.unwrap_or(object.span),
-                        true,
-                    );
-                }
+            if let ValueType::Known(Type::Named(namespace)) = &object_ty
+                && crate::crypto::crypto_method_throws(namespace, method)
+            {
+                self.check_unhandled_effect(
+                    &Type::Named("Error".to_string()),
+                    &format!("call to `{method}`"),
+                    method_span.unwrap_or(object.span),
+                    true,
+                );
             }
             return optional_value_type(ValueType::Known(*ret), optional_receiver);
         }
@@ -1647,26 +1620,25 @@ impl TypeChecker {
                 }
                 None => None,
             };
-            if let Some(cases) = args.get(1) {
-                if !matches!(cases.kind(), ExprKind::ArrayLit(_)) {
-                    self.error_on_expr(
-                        "E0658",
-                        format!(
-                            "`{owner}.each` needs its cases written inline, as an array literal"
-                        ),
-                        cases,
-                    );
-                    if let Some(last) = self.diagnostics.last_mut() {
-                        last.help = vec![format!(
-                            "write the cases in the call, as in `{owner}.each(\"name\", [1, 2, 3], callback)`"
-                        )];
-                    }
+            if let Some(cases) = args.get(1)
+                && !matches!(cases.kind(), ExprKind::ArrayLit(_))
+            {
+                self.error_on_expr(
+                    "E0658",
+                    format!("`{owner}.each` needs its cases written inline, as an array literal"),
+                    cases,
+                );
+                if let Some(last) = self.diagnostics.last_mut() {
+                    last.help = vec![format!(
+                        "write the cases in the call, as in `{owner}.each(\"name\", [1, 2, 3], callback)`"
+                    )];
                 }
             }
             if let Some(callback) = args.get(2) {
-                if let ExprKind::ArrowFn { params, .. } = callback.kind() {
-                    if params.len() != 1 {
-                        self.error_on_expr(
+                if let ExprKind::ArrowFn { params, .. } = callback.kind()
+                    && params.len() != 1
+                {
+                    self.error_on_expr(
                             "E0057",
                             format!(
                                 "the callback of `{owner}.each` takes exactly one case, but it declares {}",
@@ -1674,7 +1646,6 @@ impl TypeChecker {
                             ),
                             callback,
                         );
-                    }
                 }
                 let expected_callback = element.map(|element| Type::Function {
                     params: vec![element],

@@ -95,24 +95,23 @@ impl<'ctx> Codegen<'ctx> {
                 // owned value has to be a deep one. This is the clone `return`
                 // already takes when it hands an owned value to a caller, for
                 // exactly the same reason.
-                if self.object_field_copies_a_borrowed_place(expression, &storage_type) {
-                    if let Some(cloned) =
+                if self.object_field_copies_a_borrowed_place(expression, &storage_type)
+                    && let Some(cloned) =
                         self.emit_owned_object_field_clone(emitted, &storage_type)?
-                    {
-                        if boxed_here {
-                            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                            self.builder
-                                .build_call(
-                                    free,
-                                    &[emitted.into_pointer_value().into()],
-                                    "object.field.shallow.box",
-                                )
-                                .map_err(|error| error.to_string())?;
-                        }
-                        cloned_here = true;
-                        emitted = cloned;
+                {
+                    if boxed_here {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                        self.builder
+                            .build_call(
+                                free,
+                                &[emitted.into_pointer_value().into()],
+                                "object.field.shallow.box",
+                            )
+                            .map_err(|error| error.to_string())?;
                     }
+                    cloned_here = true;
+                    emitted = cloned;
                 }
                 emitted
             } else {

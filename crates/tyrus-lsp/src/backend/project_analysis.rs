@@ -3,6 +3,27 @@ use crate::backend::*;
 use tyrus_core::collections::HashMap;
 use tyrus_core::doc_comments::DocComment;
 
+#[derive(Default)]
+pub(super) struct ImportedModuleContext {
+    pub(crate) types: HashMap<String, Type>,
+    pub(crate) interfaces: HashMap<String, Vec<Field>>,
+    pub(crate) behaviors: HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
+    pub(crate) type_aliases: HashMap<String, Type>,
+    pub(crate) enums: HashMap<String, tyrus_core::ast::ResolvedEnum>,
+    pub(crate) throws: HashMap<String, Vec<Type>>,
+    pub(crate) db_models: HashMap<String, tyrus_core::ast::DbModelMetadata>,
+    pub(crate) validators: HashMap<String, Type>,
+    pub(crate) targets: HashMap<String, String>,
+    pub(crate) reachable_interfaces: HashMap<String, Vec<Field>>,
+}
+
+pub(crate) struct ImportResolutionState<'a> {
+    pub(crate) db_backend: Option<&'a tyrus_core::db::DatabaseBackend>,
+    pub(crate) dependency_updates: &'a mut HashMap<Url, HashSet<Url>>,
+    pub(crate) module_stack: &'a mut HashSet<Url>,
+    pub(crate) cancellation: &'a Arc<std::sync::atomic::AtomicBool>,
+}
+
 fn indexed_parameters(parameters: &[tyrus_core::ast::Param]) -> Vec<IndexedParameter> {
     parameters
         .iter()
@@ -125,25 +146,11 @@ impl Backend {
         &self,
         uri: &Url,
         source_text: &str,
-        db_backend: Option<&tyrus_core::db::DatabaseBackend>,
         analysis: &mut DocumentAnalysis,
         import_depth: usize,
-        dependency_updates: &mut HashMap<Url, HashSet<Url>>,
-        module_stack: &mut HashSet<Url>,
-        cancellation: &Arc<std::sync::atomic::AtomicBool>,
-    ) -> (
-        HashMap<String, Type>,
-        HashMap<String, Vec<Field>>,
-        HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
-        HashMap<String, Type>,
-        HashMap<String, tyrus_core::ast::ResolvedEnum>,
-        HashMap<String, Vec<Type>>,
-        HashMap<String, tyrus_core::ast::DbModelMetadata>,
-        HashMap<String, Type>,
-        HashMap<String, String>,
-        HashMap<String, Vec<Field>>,
-    ) {
-        dependency_updates.entry(uri.clone()).or_default();
+        state: &mut ImportResolutionState<'_>,
+    ) -> ImportedModuleContext {
+        state.dependency_updates.entry(uri.clone()).or_default();
         let mut reachable_interfaces = HashMap::default();
         let mut import_types = HashMap::default();
         let mut import_interfaces = HashMap::default();
@@ -155,25 +162,28 @@ impl Backend {
         let mut import_validators = HashMap::default();
         let mut import_targets = HashMap::default();
         let Ok(document_path) = uri.to_file_path() else {
-            return (
-                import_types,
-                import_interfaces,
-                import_behaviors,
-                import_type_aliases,
-                import_enums,
-                import_throws,
-                import_db_models,
-                import_validators,
-                import_targets,
+            return ImportedModuleContext {
+                types: import_types,
+                interfaces: import_interfaces,
+                behaviors: import_behaviors,
+                type_aliases: import_type_aliases,
+                enums: import_enums,
+                throws: import_throws,
+                db_models: import_db_models,
+                validators: import_validators,
+                targets: import_targets,
                 reachable_interfaces,
-            );
+            };
         };
         for import in analysis
             .symbols
             .iter()
             .filter(|symbol| symbol.kind == SymbolKind::Import)
         {
-            if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+            if state
+                .cancellation
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
                 break;
             }
             let Some(source) = import.import_source.as_deref() else {
@@ -223,7 +233,8 @@ impl Backend {
                     };
                     import_types.insert(import.name.clone(), ty);
                     if source == "tyrus:db" && imported == "db" {
-                        for member in ["query"] {
+                        {
+                            let member = "query";
                             let binding = tyrus_core::module_loader::namespace_member_binding(
                                 &import.name,
                                 member,
@@ -332,7 +343,8 @@ impl Backend {
             let Ok(target_uri) = Url::from_file_path(&target) else {
                 continue;
             };
-            dependency_updates
+            state
+                .dependency_updates
                 .entry(uri.clone())
                 .or_default()
                 .insert(target_uri.clone());
@@ -364,87 +376,85 @@ impl Backend {
                 continue;
             }
             let mut transitive_interfaces = HashMap::default();
-            let target_analysis = if import_depth < 32 && module_stack.insert(target_uri.clone()) {
-                let mut dependency_analysis = self
-                    .workspace_analysis_for(&target_uri, &target_source)
-                    .await
-                    .as_ref()
-                    .clone();
-                let (
-                    dependency_types,
-                    dependency_interfaces,
-                    dependency_behaviors,
-                    dependency_type_aliases,
-                    dependency_enums,
-                    dependency_throws,
-                    dependency_db_models,
-                    dependency_validators,
-                    dependency_targets,
-                    dependency_reachable_interfaces,
-                ) = Box::pin(self.add_import_diagnostics(
-                    &target_uri,
-                    &target_source,
-                    db_backend,
-                    &mut dependency_analysis,
-                    import_depth + 1,
-                    dependency_updates,
-                    module_stack,
-                    cancellation,
-                ))
-                .await;
-                module_stack.remove(&target_uri);
-                transitive_interfaces.extend(dependency_interfaces.clone());
-                transitive_interfaces.extend(dependency_reachable_interfaces.clone());
-                let has_dependency_context = !dependency_types.is_empty()
-                    || !dependency_targets.is_empty()
-                    || !dependency_interfaces.is_empty()
-                    || !dependency_behaviors.is_empty()
-                    || !dependency_type_aliases.is_empty()
-                    || !dependency_enums.is_empty()
-                    || !dependency_throws.is_empty()
-                    || !dependency_db_models.is_empty()
-                    || !dependency_validators.is_empty()
-                    || !dependency_reachable_interfaces.is_empty();
-                if !has_dependency_context && db_backend.is_none() {
-                    dependency_analysis
+            let target_analysis =
+                if import_depth < 32 && state.module_stack.insert(target_uri.clone()) {
+                    let mut dependency_analysis = self
+                        .workspace_analysis_for(&target_uri, &target_source)
+                        .await
+                        .as_ref()
+                        .clone();
+                    let ImportedModuleContext {
+                        types: dependency_types,
+                        interfaces: dependency_interfaces,
+                        behaviors: dependency_behaviors,
+                        type_aliases: dependency_type_aliases,
+                        enums: dependency_enums,
+                        throws: dependency_throws,
+                        db_models: dependency_db_models,
+                        validators: dependency_validators,
+                        targets: dependency_targets,
+                        reachable_interfaces: dependency_reachable_interfaces,
+                    } = Box::pin(self.add_import_diagnostics(
+                        &target_uri,
+                        &target_source,
+                        &mut dependency_analysis,
+                        import_depth + 1,
+                        state,
+                    ))
+                    .await;
+                    state.module_stack.remove(&target_uri);
+                    transitive_interfaces.extend(dependency_interfaces.clone());
+                    transitive_interfaces.extend(dependency_reachable_interfaces.clone());
+                    let has_dependency_context = !dependency_types.is_empty()
+                        || !dependency_targets.is_empty()
+                        || !dependency_interfaces.is_empty()
+                        || !dependency_behaviors.is_empty()
+                        || !dependency_type_aliases.is_empty()
+                        || !dependency_enums.is_empty()
+                        || !dependency_throws.is_empty()
+                        || !dependency_db_models.is_empty()
+                        || !dependency_validators.is_empty()
+                        || !dependency_reachable_interfaces.is_empty();
+                    if !has_dependency_context && state.db_backend.is_none() {
+                        dependency_analysis
+                    } else {
+                        tyrus_core::analysis::analyze_with_context_cancellable(
+                            &target_source,
+                            tyrus_core::analysis::AnalyzeContext {
+                                import_types: Some(&dependency_types),
+                                import_targets: Some(&dependency_targets),
+                                entry_point: false,
+                                import_interfaces: Some(&dependency_interfaces),
+                                import_behaviors: Some(&dependency_behaviors),
+                                import_type_aliases: Some(&dependency_type_aliases),
+                                import_enums: Some(&dependency_enums),
+                                import_throws: Some(&dependency_throws),
+                                import_db_models: Some(&dependency_db_models),
+                                import_validators: Some(&dependency_validators),
+                                reachable_interfaces: Some(&dependency_reachable_interfaces),
+                                env_schema: None,
+                                db_schema: None,
+                                db_schema_error: None,
+                                db_backend: state.db_backend,
+                            },
+                            Arc::clone(state.cancellation),
+                        )
+                        .unwrap_or_default()
+                    }
                 } else {
+                    if import_depth < 32 && state.module_stack.contains(&target_uri) {
+                        trace_lsp_event("import_cycle_cutoff");
+                    }
                     tyrus_core::analysis::analyze_with_context_cancellable(
                         &target_source,
                         tyrus_core::analysis::AnalyzeContext {
-                            import_types: Some(&dependency_types),
-                            import_targets: Some(&dependency_targets),
-                            entry_point: false,
-                            import_interfaces: Some(&dependency_interfaces),
-                            import_behaviors: Some(&dependency_behaviors),
-                            import_type_aliases: Some(&dependency_type_aliases),
-                            import_enums: Some(&dependency_enums),
-                            import_throws: Some(&dependency_throws),
-                            import_db_models: Some(&dependency_db_models),
-                            import_validators: Some(&dependency_validators),
-                            reachable_interfaces: Some(&dependency_reachable_interfaces),
-                            env_schema: None,
-                            db_schema: None,
-                            db_schema_error: None,
-                            db_backend,
+                            db_backend: state.db_backend,
+                            ..tyrus_core::analysis::AnalyzeContext::default()
                         },
-                        Arc::clone(cancellation),
+                        Arc::clone(state.cancellation),
                     )
                     .unwrap_or_default()
-                }
-            } else {
-                if import_depth < 32 && module_stack.contains(&target_uri) {
-                    trace_lsp_event("import_cycle_cutoff");
-                }
-                tyrus_core::analysis::analyze_with_context_cancellable(
-                    &target_source,
-                    tyrus_core::analysis::AnalyzeContext {
-                        db_backend,
-                        ..tyrus_core::analysis::AnalyzeContext::default()
-                    },
-                    Arc::clone(cancellation),
-                )
-                .unwrap_or_default()
-            };
+                };
             let target_program = target_analysis.program.as_ref();
             if let Some(target) = target_analysis
                 .symbols
@@ -476,16 +486,15 @@ impl Backend {
                 }
                 if target.kind == SymbolKind::Interface {
                     if let Some(model) = target_program.and_then(|program| {
-                        imported_db_model_metadata(program, imported, db_backend)
+                        imported_db_model_metadata(program, imported, state.db_backend)
                     }) {
                         import_db_models.insert(import.name.clone(), model);
                     }
-                    if let Some(program) = target_program {
-                        if let Some(item) = program.items.iter().find(|item| {
+                    if let Some(program) = target_program
+                        && let Some(item) = program.items.iter().find(|item| {
                             matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == imported)
                         })
-                        {
-                            if let Some(behavior) =
+                            && let Some(behavior) =
                                 tyrus_core::module_loader::behavior_interface_info(
                                     item,
                                     &program.items,
@@ -497,8 +506,6 @@ impl Backend {
                                 );
                                 import_behaviors.insert(import.name.clone(), behavior);
                             }
-                        }
-                    }
                 }
                 if let Some(ty) = target.semantic_type.as_ref() {
                     let is_validator =
@@ -514,10 +521,9 @@ impl Backend {
                 }
                 if let Some(effects) = target_program
                     .and_then(|program| function_throws_from_program(program, imported))
+                    && !effects.is_empty()
                 {
-                    if !effects.is_empty() {
-                        import_throws.insert(import.name.clone(), effects);
-                    }
+                    import_throws.insert(import.name.clone(), effects);
                 }
             } else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
@@ -542,7 +548,10 @@ impl Backend {
             })
             .collect::<Vec<_>>();
         for source in reexport_sources {
-            if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+            if state
+                .cancellation
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
                 break;
             }
             let target = if source.starts_with('#') {
@@ -563,15 +572,16 @@ impl Backend {
             let Ok(target_uri) = Url::from_file_path(&target) else {
                 continue;
             };
-            dependency_updates
+            state
+                .dependency_updates
                 .entry(uri.clone())
                 .or_default()
                 .insert(target_uri.clone());
-            if import_depth >= 32 || !module_stack.insert(target_uri.clone()) {
+            if import_depth >= 32 || !state.module_stack.insert(target_uri.clone()) {
                 continue;
             }
             let Some(target_source) = self.source(&target_uri).await else {
-                module_stack.remove(&target_uri);
+                state.module_stack.remove(&target_uri);
                 continue;
             };
             let mut target_analysis = self
@@ -582,33 +592,30 @@ impl Backend {
             let _ = Box::pin(self.add_import_diagnostics(
                 &target_uri,
                 &target_source,
-                db_backend,
                 &mut target_analysis,
                 import_depth + 1,
-                dependency_updates,
-                module_stack,
-                cancellation,
+                state,
             ))
             .await;
-            module_stack.remove(&target_uri);
+            state.module_stack.remove(&target_uri);
         }
         if import_db_models.values().any(|model| model.timestamps) {
             reachable_interfaces
                 .entry("Instant".to_string())
                 .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
         }
-        (
-            import_types,
-            import_interfaces,
-            import_behaviors,
-            import_type_aliases,
-            import_enums,
-            import_throws,
-            import_db_models,
-            import_validators,
-            import_targets,
+        ImportedModuleContext {
+            types: import_types,
+            interfaces: import_interfaces,
+            behaviors: import_behaviors,
+            type_aliases: import_type_aliases,
+            enums: import_enums,
+            throws: import_throws,
+            db_models: import_db_models,
+            validators: import_validators,
+            targets: import_targets,
             reachable_interfaces,
-        )
+        }
     }
 
     pub(super) async fn exported_symbols(
@@ -622,6 +629,48 @@ impl Backend {
             .0
     }
 
+    async fn workspace_root_for_export_index(&self, for_file: Option<&Path>) -> Option<PathBuf> {
+        if let Some(path) = for_file {
+            let uri = Url::from_file_path(path).ok()?;
+            self.project_root_for(&uri).await
+        } else {
+            self.workspace_root.read().await.clone()
+        }
+    }
+
+    async fn cached_workspace_exports(
+        &self,
+        root: &Path,
+        generation: WorkspaceGeneration,
+        prefix: Option<&str>,
+        include_interfaces: bool,
+    ) -> Option<(Vec<IndexedExport>, Vec<ObjectInterfaceCandidate>)> {
+        let lock_wait_started = std::time::Instant::now();
+        let cache = self.workspace_exports_cache.read().await;
+        trace_lsp_stage("workspace_exports_cache_lock_wait", lock_wait_started);
+        let lock_hold_started = std::time::Instant::now();
+        let cached = cache
+            .get(root)
+            .filter(|entry| entry.generation == generation)
+            .map(|entry| {
+                (
+                    Self::filter_indexed_exports_with_name_order(
+                        &entry.exports,
+                        &entry.export_name_order,
+                        prefix,
+                    ),
+                    if include_interfaces {
+                        entry.interfaces.clone()
+                    } else {
+                        Vec::new()
+                    },
+                )
+            });
+        drop(cache);
+        trace_lsp_stage("workspace_exports_cache_lock_hold", lock_hold_started);
+        cached
+    }
+
     async fn exported_symbols_inner(
         &self,
         for_file: Option<&Path>,
@@ -631,46 +680,14 @@ impl Backend {
     ) -> (Vec<IndexedExport>, Vec<ObjectInterfaceCandidate>) {
         let index_started = std::time::Instant::now();
         let mut exports = Self::filter_indexed_exports(&native_exports(), prefix);
-        let workspace_root = if let Some(path) = for_file {
-            if let Ok(uri) = Url::from_file_path(path) {
-                self.project_root_for(&uri).await
-            } else {
-                None
-            }
-        } else {
-            self.workspace_root.read().await.clone()
-        };
+        let workspace_root = self.workspace_root_for_export_index(for_file).await;
         let Some(root) = workspace_root else {
             return (exports, Vec::new());
         };
         let generation = self.workspace_index_generation_for(&root).await;
-        let exports_lock_wait_started = std::time::Instant::now();
-        let exports_cache = self.workspace_exports_cache.read().await;
-        trace_lsp_stage(
-            "workspace_exports_cache_lock_wait",
-            exports_lock_wait_started,
-        );
-        let exports_lock_hold_started = std::time::Instant::now();
-        let cached = exports_cache
-            .get(&root)
-            .filter(|entry| entry.generation == generation)
-            .map(|entry| {
-                (
-                    Self::filter_indexed_exports_with_name_order(
-                        &entry.exports,
-                        &entry.export_name_order,
-                        prefix,
-                    ),
-                    include_interfaces
-                        .then(|| entry.interfaces.clone())
-                        .unwrap_or_default(),
-                )
-            });
-        drop(exports_cache);
-        trace_lsp_stage(
-            "workspace_exports_cache_lock_hold",
-            exports_lock_hold_started,
-        );
+        let cached = self
+            .cached_workspace_exports(&root, generation, prefix, include_interfaces)
+            .await;
         let (workspace_exports, workspace_interfaces) = if let Some(cached) = cached {
             trace_lsp_stage("workspace_exports_cache_hit", index_started);
             cached
@@ -819,15 +836,15 @@ impl Backend {
                                     );
                                 }
                             }
-                            if symbol.kind == SymbolKind::Interface {
-                                if let Some(Type::Object(fields)) = symbol.semantic_type.as_ref() {
-                                    interfaces.push(ObjectInterfaceCandidate {
-                                        name: symbol.name.clone(),
-                                        fields: fields.clone(),
-                                        exported: symbol.exported,
-                                        uri: uri.clone(),
-                                    });
-                                }
+                            if symbol.kind == SymbolKind::Interface
+                                && let Some(Type::Object(fields)) = symbol.semantic_type.as_ref()
+                            {
+                                interfaces.push(ObjectInterfaceCandidate {
+                                    name: symbol.name.clone(),
+                                    fields: fields.clone(),
+                                    exported: symbol.exported,
+                                    uri: uri.clone(),
+                                });
                             }
                             if symbol.exported {
                                 exports.push(IndexedExport {
@@ -1054,19 +1071,19 @@ impl Backend {
         symbol: &Symbol,
         source: &str,
     ) -> Option<InterfaceInfo> {
-        if symbol.kind == SymbolKind::Interface {
-            if let Some(Type::Object(fields)) = &symbol.semantic_type {
-                let line = byte_range_to_lsp(source, symbol.declaration.clone())
-                    .start
-                    .line
-                    + 1;
-                return Some(InterfaceInfo {
-                    name: symbol.name.clone(),
-                    fields: fields.clone(),
-                    link: format!("{document_uri}#L{line}"),
-                    documentation: symbol.documentation.clone(),
-                });
-            }
+        if symbol.kind == SymbolKind::Interface
+            && let Some(Type::Object(fields)) = &symbol.semantic_type
+        {
+            let line = byte_range_to_lsp(source, symbol.declaration.clone())
+                .start
+                .line
+                + 1;
+            return Some(InterfaceInfo {
+                name: symbol.name.clone(),
+                fields: fields.clone(),
+                link: format!("{document_uri}#L{line}"),
+                documentation: symbol.documentation.clone(),
+            });
         }
         if symbol.kind == SymbolKind::Import {
             let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
@@ -1079,15 +1096,15 @@ impl Backend {
                 .symbols
                 .iter()
                 .find(|candidate| candidate.name == imported)?;
-            if target.kind == SymbolKind::Interface {
-                if let Some(Type::Object(fields)) = &target.semantic_type {
-                    return Some(InterfaceInfo {
-                        name: imported.to_string(),
-                        fields: fields.clone(),
-                        link: format!("{}#L{}", location.uri, location.range.start.line + 1),
-                        documentation: target.documentation.clone(),
-                    });
-                }
+            if target.kind == SymbolKind::Interface
+                && let Some(Type::Object(fields)) = &target.semantic_type
+            {
+                return Some(InterfaceInfo {
+                    name: imported.to_string(),
+                    fields: fields.clone(),
+                    link: format!("{}#L{}", location.uri, location.range.start.line + 1),
+                    documentation: target.documentation.clone(),
+                });
             }
         }
         None

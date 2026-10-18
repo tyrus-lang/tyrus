@@ -2192,14 +2192,13 @@ pub(super) fn infer_binding_type(value: &Expr, actual: &ValueType) -> Option<Typ
     if matches!(
         actual,
         ValueType::IntegerLiteral | ValueType::NegativeIntegerLiteral
-    ) {
-        if let Some(literal) = const_int_value(value) {
-            if literal < i128::from(i64::MIN) || literal > i128::from(i64::MAX) {
-                return Some(Type::I128);
-            }
-            if literal < i128::from(i32::MIN) || literal > i128::from(i32::MAX) {
-                return Some(Type::I64);
-            }
+    ) && let Some(literal) = const_int_value(value)
+    {
+        if literal < i128::from(i64::MIN) || literal > i128::from(i64::MAX) {
+            return Some(Type::I128);
+        }
+        if literal < i128::from(i32::MIN) || literal > i128::from(i32::MAX) {
+            return Some(Type::I64);
         }
     }
     value_type_to_type(actual)
@@ -3372,10 +3371,10 @@ pub(super) fn facts_from_decorators(decorators: &[ValidatorDecorator]) -> Valida
 }
 
 pub(super) fn type_narrowed_by_validator_facts(ty: &Type, facts: &ValidatorFacts) -> Type {
-    if facts.non_null {
-        if let Type::Optional(inner) = transparent_type(ty) {
-            return inner.as_ref().clone();
-        }
+    if facts.non_null
+        && let Type::Optional(inner) = transparent_type(ty)
+    {
+        return inner.as_ref().clone();
     }
     ty.clone()
 }
@@ -3391,15 +3390,15 @@ pub(super) fn fact_condition_parts(
     ) {
         return None;
     }
-    if let Some((name, kind)) = fact_target(left) {
-        if is_fact_literal(right) {
-            return Some((name, kind, right.clone(), op.clone()));
-        }
+    if let Some((name, kind)) = fact_target(left)
+        && is_fact_literal(right)
+    {
+        return Some((name, kind, right.clone(), op.clone()));
     }
-    if let Some((name, kind)) = fact_target(right) {
-        if is_fact_literal(left) {
-            return Some((name, kind, left.clone(), reverse_comparison_op(op)?));
-        }
+    if let Some((name, kind)) = fact_target(right)
+        && is_fact_literal(left)
+    {
+        return Some((name, kind, left.clone(), reverse_comparison_op(op)?));
     }
     None
 }
@@ -3478,17 +3477,17 @@ pub(super) fn evaluate_numeric_bounds(
     min: Option<f64>,
     max: Option<f64>,
 ) -> Option<FactCondition> {
-    if let (Some(min), Some(max)) = (min, max) {
-        if min == max {
-            return match op {
-                BinOp::Eq if min == literal => Some(FactCondition::AlwaysTrue),
-                BinOp::Eq => Some(FactCondition::AlwaysFalse),
-                BinOp::Neq if min == literal => Some(FactCondition::AlwaysFalse),
-                BinOp::Neq => Some(FactCondition::AlwaysTrue),
-                _ => None,
-            }
-            .or_else(|| evaluate_numeric_order_bounds(op, literal, Some(min), Some(max)));
+    if let (Some(min), Some(max)) = (min, max)
+        && min == max
+    {
+        return match op {
+            BinOp::Eq if min == literal => Some(FactCondition::AlwaysTrue),
+            BinOp::Eq => Some(FactCondition::AlwaysFalse),
+            BinOp::Neq if min == literal => Some(FactCondition::AlwaysFalse),
+            BinOp::Neq => Some(FactCondition::AlwaysTrue),
+            _ => None,
         }
+        .or_else(|| evaluate_numeric_order_bounds(op, literal, Some(min), Some(max)));
     }
     evaluate_numeric_order_bounds(op, literal, min, max)
 }
@@ -3862,10 +3861,10 @@ pub(super) fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             args,
             ..
         } => {
-            if ARRAY_MUTATING_METHODS.contains(&method.as_str()) {
-                if let Some(name) = crate::ast::place_root_ident(object) {
-                    names.insert(name.to_string());
-                }
+            if ARRAY_MUTATING_METHODS.contains(&method.as_str())
+                && let Some(name) = crate::ast::place_root_ident(object)
+            {
+                names.insert(name.to_string());
             }
             walk_expr_mutations(object, names);
             args.iter().for_each(|arg| walk_expr_mutations(arg, names));

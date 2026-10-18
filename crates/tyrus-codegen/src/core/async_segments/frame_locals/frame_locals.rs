@@ -190,64 +190,61 @@ impl Codegen<'_> {
             if let StmtKind::ArrayDestructure {
                 bindings, value, ..
             } = stmt.kind()
-            {
-                if let Some(Type::Tuple(elements)) = self
+                && let Some(Type::Tuple(elements)) = self
                     .expr_type_hint(value)
                     .map(|ty| self.resolve_type(&ty))
                     .map(|ty| transparent_codegen_type(&ty).clone())
-                {
-                    for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
-                        let resolved = self.resolve_type(element_ty);
-                        let channel_endpoint = matches!(
-                            transparent_codegen_type(&resolved),
-                            Type::Apply { name, args }
-                                if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
-                        );
-                        if !resolved.is_copy() && !channel_endpoint {
-                            return Err(format!(
-                                "error: async frame storage for tuple-destructured local `{}` of type `{resolved}` is not implemented yet",
-                                binding.name
-                            ));
-                        }
-                        if !frame_locals
-                            .iter()
-                            .any(|(local_name, _, _)| local_name == &binding.name)
-                        {
-                            let storage = if channel_endpoint {
-                                AsyncLocalStorage::OwnedValue
-                            } else {
-                                AsyncLocalStorage::None
-                            };
-                            frame_locals.push((binding.name.clone(), resolved, storage));
-                        }
+            {
+                for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
+                    let resolved = self.resolve_type(element_ty);
+                    let channel_endpoint = matches!(
+                        transparent_codegen_type(&resolved),
+                        Type::Apply { name, args }
+                            if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
+                    );
+                    if !resolved.is_copy() && !channel_endpoint {
+                        return Err(format!(
+                            "error: async frame storage for tuple-destructured local `{}` of type `{resolved}` is not implemented yet",
+                            binding.name
+                        ));
+                    }
+                    if !frame_locals
+                        .iter()
+                        .any(|(local_name, _, _)| local_name == &binding.name)
+                    {
+                        let storage = if channel_endpoint {
+                            AsyncLocalStorage::OwnedValue
+                        } else {
+                            AsyncLocalStorage::None
+                        };
+                        frame_locals.push((binding.name.clone(), resolved, storage));
                     }
                 }
             }
-            if let StmtKind::For { init, .. } = stmt.kind() {
-                if let StmtKind::VarDecl {
+            if let StmtKind::For { init, .. } = stmt.kind()
+                && let StmtKind::VarDecl {
                     name,
                     ty,
                     value,
                     onfail,
                     ..
                 } = init.kind()
+            {
+                let resolved = if let Some(value) = value {
+                    self.resolve_onfail_binding_type(ty, value, onfail.is_some())?
+                } else {
+                    self.resolve_binding_type(ty, None)?
+                };
+                if !resolved.is_copy() {
+                    return Err(format!(
+                        "error: async for initializer `{name}` of type `{resolved}` requires owned frame storage"
+                    ));
+                }
+                if !frame_locals
+                    .iter()
+                    .any(|(local_name, _, _)| local_name == name)
                 {
-                    let resolved = if let Some(value) = value {
-                        self.resolve_onfail_binding_type(ty, value, onfail.is_some())?
-                    } else {
-                        self.resolve_binding_type(ty, None)?
-                    };
-                    if !resolved.is_copy() {
-                        return Err(format!(
-                            "error: async for initializer `{name}` of type `{resolved}` requires owned frame storage"
-                        ));
-                    }
-                    if !frame_locals
-                        .iter()
-                        .any(|(local_name, _, _)| local_name == name)
-                    {
-                        frame_locals.push((name.clone(), resolved, AsyncLocalStorage::None));
-                    }
+                    frame_locals.push((name.clone(), resolved, AsyncLocalStorage::None));
                 }
             }
             if let StmtKind::ForOf {

@@ -276,17 +276,15 @@ impl TypeChecker {
                         entry,
                         &[("name", true), ("in", true)],
                         |checker, name, value| {
-                            if name == "in" {
-                                if let ExprKind::StrLit(location) = value.kind() {
-                                    if !matches!(location.as_str(), "header" | "query" | "cookie") {
+                            if name == "in"
+                                && let ExprKind::StrLit(location) = value.kind()
+                                    && !matches!(location.as_str(), "header" | "query" | "cookie") {
                                         checker.error(
                                             "E0308",
                                             format!("`auth.apiKey.in` is `{location}`; an API key travels in `\"header\"`, `\"query\"` or `\"cookie\"`"),
                                             Some(name),
                                         );
                                     }
-                                }
-                            }
                         },
                     );
                 }
@@ -547,10 +545,10 @@ impl TypeChecker {
                 }
                 "body" | "params" | "query" | "headers" | "cookies" => {
                     if let Some(schema) = self.check_http_schema_reference(field, value) {
-                        if field == "params" {
-                            if let Type::Named(name) = &schema {
-                                contract.params_schema = Some(name.clone());
-                            }
+                        if field == "params"
+                            && let Type::Named(name) = &schema
+                        {
+                            contract.params_schema = Some(name.clone());
                         }
                         let schema = match &schema {
                             Type::Named(name) => {
@@ -775,15 +773,15 @@ impl TypeChecker {
                 Some("rateLimit"),
             );
         }
-        if let Some(ban_window) = ban_window {
-            if !seen_ban {
-                self.error_at_with_help(
-                    "E2741",
-                    format!("{subject} `rateLimit.banWindow` requires `ban`"),
-                    ban_window.span,
-                    vec!["add `ban` or remove `banWindow`".to_string()],
-                );
-            }
+        if let Some(ban_window) = ban_window
+            && !seen_ban
+        {
+            self.error_at_with_help(
+                "E2741",
+                format!("{subject} `rateLimit.banWindow` requires `ban`"),
+                ban_window.span,
+                vec!["add `ban` or remove `banWindow`".to_string()],
+            );
         }
     }
 
@@ -1258,15 +1256,15 @@ impl TypeChecker {
                 expression_subject(port),
             );
         }
-        if let ExprKind::IntLit(value) = port.kind() {
-            if !(0..=65535).contains(value) {
-                self.error_at_with_help(
-                    "E3111",
-                    format!("`{value}` is not a valid port; a port is between 0 and 65535"),
-                    port.span,
-                    vec!["write a port in the range 0 to 65535, such as `3000`".to_string()],
-                );
-            }
+        if let ExprKind::IntLit(value) = port.kind()
+            && !(0..=65535).contains(value)
+        {
+            self.error_at_with_help(
+                "E3111",
+                format!("`{value}` is not a valid port; a port is between 0 and 65535"),
+                port.span,
+                vec!["write a port in the range 0 to 65535, such as `3000`".to_string()],
+            );
         }
         let Some(options) = args.get(1) else {
             return;
@@ -2045,10 +2043,10 @@ impl TypeChecker {
                     );
                 }
                 let status = args.first().and_then(|arg| self.http_status_code_arg(arg));
-                if let Some(arg) = args.first() {
-                    if status.is_none() {
-                        self.check_expr(arg);
-                    }
+                if let Some(arg) = args.first()
+                    && status.is_none()
+                {
+                    self.check_expr(arg);
                 }
                 let Some(status) = status else {
                     return Some(ValueType::Error);

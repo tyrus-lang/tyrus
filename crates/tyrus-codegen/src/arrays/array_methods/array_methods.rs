@@ -56,23 +56,21 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let result = self.emit_array_method_inner(object, method, args)?;
-        if Self::array_method_changes_length(method) {
-            if let ExprKind::FieldAccess {
+        if Self::array_method_changes_length(method)
+            && let ExprKind::FieldAccess {
                 object: owner,
                 field,
             } = object.kind()
-            {
-                if let Some((decorators, ty)) = self.field_decorators(owner, field) {
-                    let mutated = self.emit_expr(object)?;
-                    let owns_collection = self.validation_depth == 0;
-                    if owns_collection {
-                        self.emit_validation_issues_begin();
-                    }
-                    self.emit_validator_checks(mutated, &ty, &decorators, field)?;
-                    if owns_collection {
-                        self.emit_validation_issues_finish();
-                    }
-                }
+            && let Some((decorators, ty)) = self.field_decorators(owner, field)
+        {
+            let mutated = self.emit_expr(object)?;
+            let owns_collection = self.validation_depth == 0;
+            if owns_collection {
+                self.emit_validation_issues_begin();
+            }
+            self.emit_validator_checks(mutated, &ty, &decorators, field)?;
+            if owns_collection {
+                self.emit_validation_issues_finish();
             }
         }
         Ok(result)
@@ -263,10 +261,10 @@ impl<'ctx> Codegen<'ctx> {
             "toggle" | "toggleAll" => self.emit_array_toggle_method(method, args, receiver),
             _ => Err(format!("error: unsupported array method `{method}`")),
         };
-        if result.is_ok() {
-            if let Some(receiver) = temporary_receiver {
-                self.emit_async_cleanup_source_expression(receiver, &array_type, object)?;
-            }
+        if result.is_ok()
+            && let Some(receiver) = temporary_receiver
+        {
+            self.emit_async_cleanup_source_expression(receiver, &array_type, object)?;
         }
         result
     }

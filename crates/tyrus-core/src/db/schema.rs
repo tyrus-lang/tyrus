@@ -176,7 +176,7 @@ impl DbSchemaSnapshot {
         ));
         fs::write(&temporary, contents)
             .map_err(|_| "could not write temporary database schema snapshot".to_string())?;
-        if let Err(_) = fs::rename(&temporary, path) {
+        if fs::rename(&temporary, path).is_err() {
             let _ = fs::remove_file(&temporary);
             return Err("could not replace database schema snapshot".to_string());
         }
@@ -405,10 +405,10 @@ impl DbSchemaCache {
         let contents = fs::read(&canonical)
             .map_err(|_| "could not read database schema snapshot".to_string())?;
         let fingerprint = fingerprint(&contents);
-        if let Some(cached) = self.entries.get(&canonical) {
-            if cached.fingerprint == fingerprint {
-                return Ok(Arc::clone(&cached.snapshot));
-            }
+        if let Some(cached) = self.entries.get(&canonical)
+            && cached.fingerprint == fingerprint
+        {
+            return Ok(Arc::clone(&cached.snapshot));
         }
         let snapshot = DbSchemaSnapshot::load(&canonical)?;
         let snapshot = Arc::new(snapshot);

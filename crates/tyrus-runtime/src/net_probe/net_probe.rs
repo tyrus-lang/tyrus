@@ -381,7 +381,7 @@ unsafe fn fulfill_string_array_result(
             .cast::<ProbeResultFfi<TyrusArray>>();
         if result.is_null() {
             if value.tag == RESULT_TAG_OK {
-                release_string_array(&mut *value.payload.ok);
+                release_string_array(&mut value.payload.ok);
             }
             reject(promise, "ERR_NET_ALLOCATION_FAILED");
             return;
@@ -406,7 +406,7 @@ unsafe extern "C" fn drop_string_array_result(value: *mut c_void) {
         }
         let result = value.cast::<ProbeResultFfi<TyrusArray>>();
         if (*result).tag == RESULT_TAG_OK {
-            release_string_array(&mut *(*result).payload.ok);
+            release_string_array(&mut (*result).payload.ok);
         }
         libc::free(value);
     }

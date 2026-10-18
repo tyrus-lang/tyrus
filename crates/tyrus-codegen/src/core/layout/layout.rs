@@ -156,10 +156,10 @@ impl<'ctx> Codegen<'ctx> {
                         .ptr_type(inkwell::AddressSpace::default())
                         .into();
                 }
-                if let Some(enum_info) = self.enums.get(name) {
-                    if enum_info.is_algebraic {
-                        return self.enum_llvm_type(name, enum_info);
-                    }
+                if let Some(enum_info) = self.enums.get(name)
+                    && enum_info.is_algebraic
+                {
+                    return self.enum_llvm_type(name, enum_info);
                 }
                 let fields = self
                     .interfaces

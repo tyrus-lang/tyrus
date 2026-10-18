@@ -494,10 +494,10 @@ pub(crate) fn assign_symbol_scopes(
                 stack.push((token.range.start, is_destructure));
             }
             Token::RBrace => {
-                if let Some((start, is_destructure)) = stack.pop() {
-                    if !is_destructure {
-                        scopes.push(start..token.range.end);
-                    }
+                if let Some((start, is_destructure)) = stack.pop()
+                    && !is_destructure
+                {
+                    scopes.push(start..token.range.end);
                 }
             }
             _ => {}

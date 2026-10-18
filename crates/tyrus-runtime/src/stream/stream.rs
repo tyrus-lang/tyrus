@@ -64,10 +64,10 @@ unsafe impl Send for StreamPayload {}
 
 impl Drop for StreamPayload {
     fn drop(&mut self) {
-        if !self.value.is_null() {
-            if let Some(drop_value) = self.drop_value {
-                unsafe { drop_value(self.value) };
-            }
+        if !self.value.is_null()
+            && let Some(drop_value) = self.drop_value
+        {
+            unsafe { drop_value(self.value) };
         }
     }
 }
@@ -261,10 +261,10 @@ unsafe extern "C" fn drop_optional_stream_payload(payload: *mut c_void) {
         return;
     }
     let optional = unsafe { Box::from_raw(payload.cast::<BoxedOptionalPayload>()) };
-    if !optional.inner.is_null() {
-        if let Some(drop_value) = optional.inner_drop {
-            unsafe { drop_value(optional.inner) };
-        }
+    if !optional.inner.is_null()
+        && let Some(drop_value) = optional.inner_drop
+    {
+        unsafe { drop_value(optional.inner) };
     }
 }
 

@@ -252,16 +252,15 @@ impl<'ctx> Codegen<'ctx> {
                 return self.materialize_tuple_as_array(expr, &element);
             }
         }
-        if matches!(transparent_codegen_type(expected), Type::Char) {
-            if let ExprKind::StrLit(text) = expr.kind() {
-                if let Some(character) = text.chars().next() {
-                    return Ok(self
-                        .context
-                        .i32_type()
-                        .const_int(u64::from(character as u32), false)
-                        .into());
-                }
-            }
+        if matches!(transparent_codegen_type(expected), Type::Char)
+            && let ExprKind::StrLit(text) = expr.kind()
+            && let Some(character) = text.chars().next()
+        {
+            return Ok(self
+                .context
+                .i32_type()
+                .const_int(u64::from(character as u32), false)
+                .into());
         }
         if let Type::Result { success, error } = transparent_codegen_type(expected) {
             let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
@@ -335,17 +334,16 @@ impl<'ctx> Codegen<'ctx> {
                 let value = self.emit_expr(expr)?;
                 return self.emit_union_retag(value, &source, variants);
             }
-            if let ExprKind::Ident(name) = expr.kind() {
-                if let Some((ptr, ty)) = self.load_var(name) {
-                    if let Type::Union(source) = transparent_codegen_type(&ty) {
-                        let llvm_ty = self.llvm_type(&ty);
-                        let value = self
-                            .builder
-                            .build_load(llvm_ty, ptr, name)
-                            .map_err(|error| error.to_string())?;
-                        return self.emit_union_retag(value, source, variants);
-                    }
-                }
+            if let ExprKind::Ident(name) = expr.kind()
+                && let Some((ptr, ty)) = self.load_var(name)
+                && let Type::Union(source) = transparent_codegen_type(&ty)
+            {
+                let llvm_ty = self.llvm_type(&ty);
+                let value = self
+                    .builder
+                    .build_load(llvm_ty, ptr, name)
+                    .map_err(|error| error.to_string())?;
+                return self.emit_union_retag(value, source, variants);
             }
             return self
                 .build_union_value(variants, expr, "union.value")
@@ -564,15 +562,12 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 expected,
             ) if is_integer_type(expected) || is_float_type(expected) => {
-                if is_integer_type(expected) {
-                    if let ExprKind::IntLit(magnitude) = inner.kind() {
-                        if let Some(value) = magnitude.checked_neg() {
-                            return self.emit_expr_as(
-                                &Expr::new(ExprKind::IntLit(value), expr.span),
-                                expected,
-                            );
-                        }
-                    }
+                if is_integer_type(expected)
+                    && let ExprKind::IntLit(magnitude) = inner.kind()
+                    && let Some(value) = magnitude.checked_neg()
+                {
+                    return self
+                        .emit_expr_as(&Expr::new(ExprKind::IntLit(value), expr.span), expected);
                 }
                 let value = self.emit_expr_as(inner, expected)?;
                 if value.is_int_value() {

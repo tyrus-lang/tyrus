@@ -977,17 +977,16 @@ pub(super) fn generate_incremental_schema(
     Ok(changes.join("\n\n") + "\n")
 }
 
+pub(super) struct SqliteRebuildMetadata {
+    pub(super) schema_sql: Vec<String>,
+    pub(super) views: Vec<(String, String)>,
+    pub(super) indexes_by_table: BTreeMap<String, Vec<String>>,
+    pub(super) triggers_by_table: BTreeMap<String, Vec<String>>,
+}
+
 pub(super) fn inspect_sqlite_rebuild_metadata(
     database_path: &Path,
-) -> Result<
-    (
-        Vec<String>,
-        Vec<(String, String)>,
-        BTreeMap<String, Vec<String>>,
-        BTreeMap<String, Vec<String>>,
-    ),
-    String,
-> {
+) -> Result<SqliteRebuildMetadata, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1064,12 +1063,12 @@ pub(super) fn inspect_sqlite_rebuild_metadata(
             .close()
             .await
             .map_err(|_| "could not close SQLite dependency inspection".to_string())?;
-        Ok((
+        Ok(SqliteRebuildMetadata {
             schema_sql,
-            view_sql,
-            index_sql_by_table,
-            trigger_sql_by_table,
-        ))
+            views: view_sql,
+            indexes_by_table: index_sql_by_table,
+            triggers_by_table: trigger_sql_by_table,
+        })
     })
 }
 

@@ -1254,16 +1254,15 @@ pub unsafe extern "C" fn tyrus_temporal_duration_round_result(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_take_error(out: *mut TemporalErrorTaken) {
     LAST_TEMPORAL_ERROR.with(|slot| {
-        if let Some((code, message)) = slot.take() {
-            if !out.is_null() {
-                unsafe {
-                    (*out).code = TyrusString::literal(
-                        code.to_str().expect("a static error literal is UTF-8"),
-                    );
-                    (*out).message = TyrusString::literal(
-                        message.to_str().expect("a static error literal is UTF-8"),
-                    );
-                }
+        if let Some((code, message)) = slot.take()
+            && !out.is_null()
+        {
+            unsafe {
+                (*out).code =
+                    TyrusString::literal(code.to_str().expect("a static error literal is UTF-8"));
+                (*out).message = TyrusString::literal(
+                    message.to_str().expect("a static error literal is UTF-8"),
+                );
             }
         }
     });

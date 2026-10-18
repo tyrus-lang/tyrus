@@ -490,9 +490,7 @@ unsafe extern "C" fn delayed_writable_reply_handler(
             let bytes = [0u8, 255, 10, 0, 66];
             let data = { libc::malloc(bytes.len()) }.cast::<u8>();
             assert!(!data.is_null());
-            {
-                ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len())
-            };
+            ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
             let payload = Box::into_raw(Box::new(TyrusArray {
                 data,
                 length: bytes.len(),
@@ -508,12 +506,8 @@ unsafe extern "C" fn delayed_writable_reply_handler(
                     Some(crate::async_payload::tyrus_drop_async_copy_array),
                 )
             };
-            {
-                crate::wait_until_settled(write)
-            };
-            {
-                crate::tyrus_promise_free(write)
-            };
+            crate::wait_until_settled(write);
+            crate::tyrus_promise_free(write);
             let close = { crate::stream::tyrus_writable_stream_close(writer) };
             {
                 crate::tyrus_promise_free(close);

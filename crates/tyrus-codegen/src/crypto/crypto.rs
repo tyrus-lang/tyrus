@@ -39,30 +39,6 @@ fn crypto_target_returns_result(target: &str) -> bool {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::crypto_target_returns_result;
-
-    #[test]
-    fn fallible_crypto_targets_bypass_legacy_throw_guard() {
-        assert!(crypto_target_returns_result(
-            tyrus_core::crypto::DIGEST_SHA256_TARGET
-        ));
-        assert!(crypto_target_returns_result(
-            tyrus_core::crypto::ARGON2_VERIFY_TARGET
-        ));
-        assert!(crypto_target_returns_result(
-            tyrus_core::crypto::DIGEST_STREAM_UPDATE_TARGET
-        ));
-        assert!(!crypto_target_returns_result(
-            tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
-        ));
-        assert!(!crypto_target_returns_result(
-            tyrus_core::crypto::RAND_UUIDV4_TARGET
-        ));
-    }
-}
-
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_crypto_runtime_call_typed(
         &mut self,
@@ -245,11 +221,11 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         let ffi_slot = self.entry_alloca(self.llvm_type(&ffi_type), "crypto.jwt.ffi.result")?;
         let signature = if target == tyrus_core::crypto::JWT_DECODE_TARGET {
-            vec![self.string_abi_type().into(), pointer.into()]
+            vec![self.string_abi_type(), pointer.into()]
         } else {
             vec![
-                self.string_abi_type().into(),
-                self.string_abi_type().into(),
+                self.string_abi_type(),
+                self.string_abi_type(),
                 pointer.into(),
                 pointer.into(),
             ]
@@ -1377,5 +1353,29 @@ impl<'ctx> Codegen<'ctx> {
                 "error: crypto byte input must be `string` or `u8[]`, found `{other}`"
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::crypto_target_returns_result;
+
+    #[test]
+    fn fallible_crypto_targets_bypass_legacy_throw_guard() {
+        assert!(crypto_target_returns_result(
+            tyrus_core::crypto::DIGEST_SHA256_TARGET
+        ));
+        assert!(crypto_target_returns_result(
+            tyrus_core::crypto::ARGON2_VERIFY_TARGET
+        ));
+        assert!(crypto_target_returns_result(
+            tyrus_core::crypto::DIGEST_STREAM_UPDATE_TARGET
+        ));
+        assert!(!crypto_target_returns_result(
+            tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
+        ));
+        assert!(!crypto_target_returns_result(
+            tyrus_core::crypto::RAND_UUIDV4_TARGET
+        ));
     }
 }

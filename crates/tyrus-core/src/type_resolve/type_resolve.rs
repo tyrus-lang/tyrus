@@ -237,19 +237,19 @@ impl GenericDefs {
                 "Centroid" => Type::Centroid,
                 "UnionFind" => Type::UnionFind(Box::new(Type::Usize)),
                 _ => {
-                    if let Some(def) = self.aliases.get(name) {
-                        if def.type_params.is_empty() {
-                            return self.resolve_depth(&def.body, diags, depth + 1);
-                        }
+                    if let Some(def) = self.aliases.get(name)
+                        && def.type_params.is_empty()
+                    {
+                        return self.resolve_depth(&def.body, diags, depth + 1);
                     }
-                    if let Some(arity) = self.arity(name) {
-                        if arity > 0 {
-                            diags.push(ResolveDiag {
-                                code: "E3201",
-                                message: format!("type `{name}` expects {arity} type argument(s)"),
-                                subject: Some(name.clone()),
-                            });
-                        }
+                    if let Some(arity) = self.arity(name)
+                        && arity > 0
+                    {
+                        diags.push(ResolveDiag {
+                            code: "E3201",
+                            message: format!("type `{name}` expects {arity} type argument(s)"),
+                            subject: Some(name.clone()),
+                        });
                     }
                     ty.clone()
                 }

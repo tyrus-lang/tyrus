@@ -162,17 +162,17 @@ impl ReplJitSession {
 
     fn mark_known_symbols(&self, module: &Module<'_>) {
         for function in module.get_functions() {
-            if let Ok(name) = function.get_name().to_str() {
-                if self.known_symbols.contains(name) {
-                    function.set_linkage(Linkage::AvailableExternally);
-                }
+            if let Ok(name) = function.get_name().to_str()
+                && self.known_symbols.contains(name)
+            {
+                function.set_linkage(Linkage::AvailableExternally);
             }
         }
         for global in module.get_globals() {
-            if let Ok(name) = global.get_name().to_str() {
-                if self.known_symbols.contains(name) {
-                    global.set_linkage(Linkage::AvailableExternally);
-                }
+            if let Ok(name) = global.get_name().to_str()
+                && self.known_symbols.contains(name)
+            {
+                global.set_linkage(Linkage::AvailableExternally);
             }
         }
     }

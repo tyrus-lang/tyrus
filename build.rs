@@ -24,10 +24,10 @@ fn staticlib_roots() -> Vec<std::path::PathBuf> {
     };
 
     let mut roots = Vec::new();
-    if let Ok(triple) = std::env::var("TARGET") {
-        if let (Some(root), Some(profile)) = (profile_dir.parent(), profile_dir.file_name()) {
-            roots.push(root.join(triple).join(profile));
-        }
+    if let Ok(triple) = std::env::var("TARGET")
+        && let (Some(root), Some(profile)) = (profile_dir.parent(), profile_dir.file_name())
+    {
+        roots.push(root.join(triple).join(profile));
     }
     roots.push(profile_dir.to_path_buf());
     roots

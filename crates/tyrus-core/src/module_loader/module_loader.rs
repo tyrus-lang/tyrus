@@ -640,7 +640,7 @@ fn load_program_with_db_model_validation(
                         name.as_str() != DEFAULT_EXPORT && is_http_route_plugin(&route_export.ty)
                     })
                     .collect::<Vec<_>>();
-                route_exports.sort_by(|(left, _), (right, _)| left.cmp(right));
+                route_exports.sort_by_key(|(left, _)| *left);
                 loader.auto_route_exports.extend(
                     route_exports
                         .into_iter()
@@ -1244,12 +1244,11 @@ impl ModuleLoader<'_> {
             let Some(mut ty) = item_type(item) else {
                 continue;
             };
-            if matches!(ty, Type::Infer)
-                || matches!(&ty, Type::Function { ret, .. } if matches!(ret.as_ref(), Type::Infer))
+            if (matches!(ty, Type::Infer)
+                || matches!(&ty, Type::Function { ret, .. } if matches!(ret.as_ref(), Type::Infer)))
+                && let Some(inferred) = inferred_types.get(name.as_str())
             {
-                if let Some(inferred) = inferred_types.get(name.as_str()) {
-                    ty = (*inferred).clone();
-                }
+                ty = (*inferred).clone();
             }
             let info = ExportInfo {
                 target,
@@ -2568,10 +2567,10 @@ impl Renamer {
 
     fn rename_decorators(&self, decorators: &mut [crate::ast::ValidatorDecorator]) {
         for decorator in decorators {
-            if self.validator_bindings.contains(&decorator.name) {
-                if let Some(target) = self.symbols.get(&decorator.name) {
-                    decorator.name = target.clone();
-                }
+            if self.validator_bindings.contains(&decorator.name)
+                && let Some(target) = self.symbols.get(&decorator.name)
+            {
+                decorator.name = target.clone();
             }
         }
     }

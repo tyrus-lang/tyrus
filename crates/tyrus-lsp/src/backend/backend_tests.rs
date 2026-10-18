@@ -164,10 +164,12 @@ fn occurrence_cache_weight_estimate_counts_urls_and_ranges() {
         false,
     );
     assert!(estimated_occurrence_cache_entry_weight(&key, &occurrences) > weight);
-    assert!(
-        MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT * MAX_CACHED_OCCURRENCES_ENTRIES
-            <= MAX_CACHED_OCCURRENCES_WEIGHT
-    );
+    const {
+        assert!(
+            MAX_CACHED_OCCURRENCES_ENTRY_WEIGHT * MAX_CACHED_OCCURRENCES_ENTRIES
+                <= MAX_CACHED_OCCURRENCES_WEIGHT
+        );
+    }
 }
 
 #[test]
@@ -179,7 +181,10 @@ fn occurrence_cache_eviction_preserves_unrelated_entries() {
             "exported".to_string(),
             false,
         );
-        let value = vec![(key.0.clone(), vec![0..std::mem::size_of::<usize>()])];
+        let value = vec![(
+            key.0.clone(),
+            std::iter::once(0..std::mem::size_of::<usize>()).collect(),
+        )];
         cache.insert(key, value);
     }
     let replacement_key = (
@@ -187,7 +192,7 @@ fn occurrence_cache_eviction_preserves_unrelated_entries() {
         "exported".to_string(),
         false,
     );
-    let replacement = vec![(replacement_key.0.clone(), vec![0..4])];
+    let replacement = vec![(replacement_key.0.clone(), std::iter::once(0..4).collect())];
     let replacement_weight =
         estimated_occurrence_cache_entry_weight(&replacement_key, &replacement);
     assert_eq!(
@@ -255,7 +260,9 @@ fn workspace_definition_cache_weight_estimate_counts_dependency_urls() {
     let weight = estimated_workspace_definition_weight(&key, None, &dependencies);
     assert!(weight > std::mem::size_of::<crate::WorkspaceDefinitionCacheEntry>());
     assert!(weight <= MAX_CACHED_WORKSPACE_DEFINITIONS_WEIGHT);
-    assert!(MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES > 0);
+    const {
+        assert!(MAX_CACHED_WORKSPACE_DEFINITIONS_ENTRIES > 0);
+    }
 }
 
 #[test]
@@ -421,7 +428,7 @@ fn project_root_cache_evicts_only_one_deterministic_uri_at_capacity() {
 fn occurrence_cache_invalidation_tracks_importers_in_the_changed_root() {
     let defining_uri = Url::parse("file:///workspace/shared/module.tyr").unwrap();
     let occurrence_uri = Url::parse("file:///workspace/app/src/main.tyr").unwrap();
-    let occurrences = vec![(occurrence_uri, vec![4..10])];
+    let occurrences = vec![(occurrence_uri, std::iter::once(4..10).collect())];
     assert!(workspace_occurrence_cache_depends_on_root(
         &defining_uri,
         &occurrences,

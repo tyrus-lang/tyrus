@@ -522,16 +522,15 @@ pub extern "C" fn tyrus_os_clear_error() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
     LAST_OS_ERROR.with(|slot| {
-        if let Some((code, message)) = slot.take() {
-            if !out.is_null() {
-                unsafe {
-                    (*out).code = TyrusString::literal(
-                        code.to_str().expect("a static error literal is UTF-8"),
-                    );
-                    (*out).message = TyrusString::literal(
-                        message.to_str().expect("a static error literal is UTF-8"),
-                    );
-                }
+        if let Some((code, message)) = slot.take()
+            && !out.is_null()
+        {
+            unsafe {
+                (*out).code =
+                    TyrusString::literal(code.to_str().expect("a static error literal is UTF-8"));
+                (*out).message = TyrusString::literal(
+                    message.to_str().expect("a static error literal is UTF-8"),
+                );
             }
         }
     });
@@ -1089,8 +1088,8 @@ fn has_sleep_prevention_capability() -> bool {
 fn has_fonts_capability() -> bool {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
-    let has_faces = db.faces().next().is_some();
-    has_faces
+
+    db.faces().next().is_some()
 }
 
 #[unsafe(no_mangle)]

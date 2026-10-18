@@ -45,20 +45,20 @@ impl BorrowChecker {
                     object: object.clone(),
                     field: field.clone(),
                 });
-                if let Some((root, path)) = field_move_path(&read) {
-                    if let Some(var) = self.lookup(&root) {
-                        let moved = var
-                            .moved_fields
-                            .iter()
-                            .find(|moved| paths_overlap(moved, &path))
-                            .cloned();
-                        if let Some(moved) = moved {
-                            self.error(format!("error: use of moved value: `{root}.{moved}`"));
-                        } else {
-                            self.check_binding_state(&root);
-                        }
-                        return;
+                if let Some((root, path)) = field_move_path(&read)
+                    && let Some(var) = self.lookup(&root)
+                {
+                    let moved = var
+                        .moved_fields
+                        .iter()
+                        .find(|moved| paths_overlap(moved, &path))
+                        .cloned();
+                    if let Some(moved) = moved {
+                        self.error(format!("error: use of moved value: `{root}.{moved}`"));
+                    } else {
+                        self.check_binding_state(&root);
                     }
+                    return;
                 }
                 self.check_expr_read(object);
             }
@@ -267,23 +267,22 @@ impl BorrowChecker {
                         }
                     }
                 }
-                if self.replacing_imports.contains(callee) {
-                    if let Some(Expr {
+                if self.replacing_imports.contains(callee)
+                    && let Some(Expr {
                         kind: ExprKind::Ident(name),
                         ..
                     }) = args.get(1)
-                    {
-                        if self.is_captured_by_pending_finalizer(name) {
-                            self.error(format!(
+                {
+                    if self.is_captured_by_pending_finalizer(name) {
+                        self.error(format!(
                                 "error: cannot move `{name}` because it is captured by a pending finalizer"
                             ));
-                            return;
-                        }
-                        if let Some(var) = self.lookup_mut(name) {
-                            if matches!(var.ty, Type::Str) {
-                                var.availability = Availability::Moved;
-                            }
-                        }
+                        return;
+                    }
+                    if let Some(var) = self.lookup_mut(name)
+                        && matches!(var.ty, Type::Str)
+                    {
+                        var.availability = Availability::Moved;
                     }
                 }
             }

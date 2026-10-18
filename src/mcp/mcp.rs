@@ -7,7 +7,7 @@ mod server;
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use docs::DocsCache;
 
@@ -96,7 +96,7 @@ fn cached_docs_warning(docs_version: &str) -> String {
     format!("warning: continuing with cached documentation {docs_version}")
 }
 
-fn status(cache_root: &PathBuf) -> Result<(), String> {
+fn status(cache_root: &Path) -> Result<(), String> {
     match DocsCache::load(cache_root) {
         Ok(cache) => {
             let summary = cache.summary();

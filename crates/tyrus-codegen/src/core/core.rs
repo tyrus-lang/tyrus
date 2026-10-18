@@ -89,17 +89,17 @@ impl<'ctx> Codegen<'ctx> {
         inkwell::targets::Target::initialize_webassembly(
             &inkwell::targets::InitializationConfig::default(),
         );
-        if let Ok(resolved) = Target::from_triple(&triple) {
-            if let Some(machine) = resolved.create_target_machine(
+        if let Ok(resolved) = Target::from_triple(&triple)
+            && let Some(machine) = resolved.create_target_machine(
                 &triple,
                 "",
                 "",
                 inkwell::OptimizationLevel::None,
                 RelocMode::Default,
                 CodeModel::Default,
-            ) {
-                module.set_data_layout(&machine.get_target_data().get_data_layout());
-            }
+            )
+        {
+            module.set_data_layout(&machine.get_target_data().get_data_layout());
         }
 
         let mut interfaces = tyrus_core::builtin_interfaces::builtin_interfaces();
@@ -331,10 +331,10 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(scope) = self.owned_closure_vars.last_mut() {
             scope.insert(name.to_string());
         }
-        if let Some(drop) = self.pending_closure_drop_fn.take() {
-            if let Some(scope) = self.owned_closure_drop_fns.last_mut() {
-                scope.insert(name.to_string(), drop);
-            }
+        if let Some(drop) = self.pending_closure_drop_fn.take()
+            && let Some(scope) = self.owned_closure_drop_fns.last_mut()
+        {
+            scope.insert(name.to_string(), drop);
         }
     }
 
@@ -680,20 +680,19 @@ impl<'ctx> Codegen<'ctx> {
 
     #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_owned_native_value_free(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) {
-        if self.async_owned_value_supported(ty) {
-            if let Some(function) = self
+        if self.async_owned_value_supported(ty)
+            && let Some(function) = self
                 .builder
                 .get_insert_block()
                 .and_then(inkwell::basic_block::BasicBlock::get_parent)
-            {
-                let slot = self
-                    .entry_alloca(self.llvm_type(ty), "native.cleanup.owned")
-                    .unwrap();
-                self.builder.build_store(slot, value).unwrap();
-                self.emit_async_drop_value_in_place(function, slot, ty)
-                    .expect("internal: supported native owned value has no drop glue");
-                return;
-            }
+        {
+            let slot = self
+                .entry_alloca(self.llvm_type(ty), "native.cleanup.owned")
+                .unwrap();
+            self.builder.build_store(slot, value).unwrap();
+            self.emit_async_drop_value_in_place(function, slot, ty)
+                .expect("internal: supported native owned value has no drop glue");
+            return;
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let object_fields = match transparent_codegen_type(ty) {
@@ -718,41 +717,41 @@ impl<'ctx> Codegen<'ctx> {
             }
             return;
         }
-        if let Type::Array(element) = transparent_codegen_type(ty) {
-            if !element.is_copy() {
-                let slot = self
-                    .entry_alloca(self.llvm_type(ty), "native.cleanup.owned.array")
-                    .expect("owned arrays are released inside a function");
-                self.builder.build_store(slot, value).unwrap();
-                let drop_element = self
-                    .emit_async_array_element_drop(element)
-                    .expect("supported owned array elements have drop glue");
-                let element_size = self
-                    .llvm_type(element)
-                    .size_of()
-                    .expect("owned array elements are sized");
-                let drop_contents = self.declare_libc_fn(
-                    "tyrus_array_drop_owned_contents",
+        if let Type::Array(element) = transparent_codegen_type(ty)
+            && !element.is_copy()
+        {
+            let slot = self
+                .entry_alloca(self.llvm_type(ty), "native.cleanup.owned.array")
+                .expect("owned arrays are released inside a function");
+            self.builder.build_store(slot, value).unwrap();
+            let drop_element = self
+                .emit_async_array_element_drop(element)
+                .expect("supported owned array elements have drop glue");
+            let element_size = self
+                .llvm_type(element)
+                .size_of()
+                .expect("owned array elements are sized");
+            let drop_contents = self.declare_libc_fn(
+                "tyrus_array_drop_owned_contents",
+                &[
+                    pointer.into(),
+                    self.context.i64_type().into(),
+                    pointer.into(),
+                ],
+                None,
+            );
+            self.builder
+                .build_call(
+                    drop_contents,
                     &[
-                        pointer.into(),
-                        self.context.i64_type().into(),
-                        pointer.into(),
+                        slot.into(),
+                        element_size.into(),
+                        drop_element.as_global_value().as_pointer_value().into(),
                     ],
-                    None,
-                );
-                self.builder
-                    .build_call(
-                        drop_contents,
-                        &[
-                            slot.into(),
-                            element_size.into(),
-                            drop_element.as_global_value().as_pointer_value().into(),
-                        ],
-                        "native.cleanup.owned.array",
-                    )
-                    .unwrap();
-                return;
-            }
+                    "native.cleanup.owned.array",
+                )
+                .unwrap();
+            return;
         }
         let allocation = match transparent_codegen_type(ty) {
             Type::Str | Type::Regex => {
@@ -1040,16 +1039,15 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_owned_native_release(value, &ty, &plan);
                 continue;
             }
-            if self.async_owned_value_supported(&ty) {
-                if let Some(function) = self
+            if self.async_owned_value_supported(&ty)
+                && let Some(function) = self
                     .builder
                     .get_insert_block()
                     .and_then(inkwell::basic_block::BasicBlock::get_parent)
-                {
-                    self.emit_async_drop_value_in_place(function, slot, &ty)
-                        .expect("internal: supported native owned value has no drop glue");
-                    continue;
-                }
+            {
+                self.emit_async_drop_value_in_place(function, slot, &ty)
+                    .expect("internal: supported native owned value has no drop glue");
+                continue;
             }
             let value = self
                 .builder
@@ -1571,10 +1569,10 @@ impl<'ctx> Codegen<'ctx> {
         // frame freed the array at scope exit and the sweep freed it again at
         // the end of the very statement that declared it.
         let (_, _, plan) = self.pending_owned_native_results.remove(index);
-        if self.async_results.is_empty() {
-            if let Some(scope) = self.owned_native_vars.last_mut() {
-                scope.insert(name.to_string(), plan);
-            }
+        if self.async_results.is_empty()
+            && let Some(scope) = self.owned_native_vars.last_mut()
+        {
+            scope.insert(name.to_string(), plan);
         }
     }
 
@@ -1604,10 +1602,10 @@ impl<'ctx> Codegen<'ctx> {
             return;
         };
         let (_, _, bit) = self.pending_conditionally_owned_results.remove(index);
-        if self.async_results.is_empty() {
-            if let Some(scope) = self.conditionally_owned_vars.last_mut() {
-                scope.insert(name.to_string(), bit);
-            }
+        if self.async_results.is_empty()
+            && let Some(scope) = self.conditionally_owned_vars.last_mut()
+        {
+            scope.insert(name.to_string(), bit);
         }
     }
 
@@ -1651,10 +1649,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn mark_owned_synchronous_value_with(&mut self, name: &str, plan: ReleasePlan) {
-        if self.async_results.is_empty() {
-            if let Some(scope) = self.owned_native_vars.last_mut() {
-                scope.insert(name.to_string(), plan);
-            }
+        if self.async_results.is_empty()
+            && let Some(scope) = self.owned_native_vars.last_mut()
+        {
+            scope.insert(name.to_string(), plan);
         }
     }
 
@@ -1681,25 +1679,25 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return;
         };
-        if let Some(plan) = self.owned_native_vars[scope_index].remove(source) {
-            if let Some(scope) = self.owned_native_vars.last_mut() {
-                scope.insert(name.to_string(), plan);
-            }
+        if let Some(plan) = self.owned_native_vars[scope_index].remove(source)
+            && let Some(scope) = self.owned_native_vars.last_mut()
+        {
+            scope.insert(name.to_string(), plan);
         }
-        if let Some(mode_slot) = self.string_array_ownership[scope_index].remove(source) {
-            if let Some(scope) = self.string_array_ownership.last_mut() {
-                scope.insert(name.to_string(), mode_slot);
-            }
+        if let Some(mode_slot) = self.string_array_ownership[scope_index].remove(source)
+            && let Some(scope) = self.string_array_ownership.last_mut()
+        {
+            scope.insert(name.to_string(), mode_slot);
         }
-        if let Some(bit_slot) = self.mutable_string_ownership[scope_index].remove(source) {
-            if let Some(scope) = self.mutable_string_ownership.last_mut() {
-                scope.insert(name.to_string(), bit_slot);
-            }
+        if let Some(bit_slot) = self.mutable_string_ownership[scope_index].remove(source)
+            && let Some(scope) = self.mutable_string_ownership.last_mut()
+        {
+            scope.insert(name.to_string(), bit_slot);
         }
-        if let Some(bit) = self.conditionally_owned_vars[scope_index].remove(source) {
-            if let Some(scope) = self.conditionally_owned_vars.last_mut() {
-                scope.insert(name.to_string(), bit);
-            }
+        if let Some(bit) = self.conditionally_owned_vars[scope_index].remove(source)
+            && let Some(scope) = self.conditionally_owned_vars.last_mut()
+        {
+            scope.insert(name.to_string(), bit);
         }
     }
 
@@ -1796,18 +1794,16 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(previous_bit) = self.conditionally_owned_vars[scope_index]
             .get(name)
             .copied()
-        {
-            if let Some(function) = self
+            && let Some(function) = self
                 .builder
                 .get_insert_block()
                 .and_then(inkwell::basic_block::BasicBlock::get_parent)
-            {
-                let previous = self
-                    .builder
-                    .build_load(self.llvm_type(ty), slot, "conditional.replace.previous")
-                    .unwrap();
-                self.emit_conditionally_owned_release(previous, ty, previous_bit, function);
-            }
+        {
+            let previous = self
+                .builder
+                .build_load(self.llvm_type(ty), slot, "conditional.replace.previous")
+                .unwrap();
+            self.emit_conditionally_owned_release(previous, ty, previous_bit, function);
         }
         let (_, _, bit) = self
             .pending_conditionally_owned_results
@@ -3561,10 +3557,10 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         for item in &program.items {
-            if let Item::FnDecl { name, throws, .. } = item {
-                if !throws.is_empty() {
-                    self.fn_throws.insert(name.clone(), throws.clone());
-                }
+            if let Item::FnDecl { name, throws, .. } = item
+                && !throws.is_empty()
+            {
+                self.fn_throws.insert(name.clone(), throws.clone());
             }
         }
         for item in &program.items {
@@ -3944,22 +3940,22 @@ impl<'ctx> Codegen<'ctx> {
     /// on LLVM 17 and not re-verified on 22.
     pub(crate) fn optimize_module(module: &Module<'_>) {
         let target_triple = TargetMachine::get_default_triple();
-        if let Ok(target) = Target::from_triple(&target_triple) {
-            if let Some(target_machine) = target.create_target_machine(
+        if let Ok(target) = Target::from_triple(&target_triple)
+            && let Some(target_machine) = target.create_target_machine(
                 &target_triple,
                 "",
                 "",
                 inkwell::OptimizationLevel::None,
                 RelocMode::Default,
                 CodeModel::Default,
-            ) {
-                let opts = PassBuilderOptions::create();
-                let _ = module.run_passes(
-                    "mem2reg,instcombine<no-verify-fixpoint>",
-                    &target_machine,
-                    opts,
-                );
-            }
+            )
+        {
+            let opts = PassBuilderOptions::create();
+            let _ = module.run_passes(
+                "mem2reg,instcombine<no-verify-fixpoint>",
+                &target_machine,
+                opts,
+            );
         }
     }
 
@@ -5460,10 +5456,10 @@ impl<'ctx> Codegen<'ctx> {
 
     fn remember_main_continuation(&mut self) {
         let main = self.module.get_function("main");
-        if let Some(block) = self.builder.get_insert_block() {
-            if block.get_parent() == main {
-                self.main_block = Some(block);
-            }
+        if let Some(block) = self.builder.get_insert_block()
+            && block.get_parent() == main
+        {
+            self.main_block = Some(block);
         }
     }
 
@@ -5587,14 +5583,14 @@ impl<'ctx> Codegen<'ctx> {
             .module
             .get_global(name)
             .ok_or_else(|| format!("internal: global `{name}` was not forward-declared"))?;
-        if self.constant_global_arrays.contains(stmt.span) {
-            if let Some(value) = value {
-                let resolved_ty = self.resolve_binding_type(ty, Some(value))?;
-                if self.emit_constant_global_array(name, value, &resolved_ty, global)? {
-                    self.discard_owned_native_result();
-                    self.remember_main_continuation();
-                    return Ok(());
-                }
+        if self.constant_global_arrays.contains(stmt.span)
+            && let Some(value) = value
+        {
+            let resolved_ty = self.resolve_binding_type(ty, Some(value))?;
+            if self.emit_constant_global_array(name, value, &resolved_ty, global)? {
+                self.discard_owned_native_result();
+                self.remember_main_continuation();
+                return Ok(());
             }
         }
         if let Some(value) = value {
@@ -5877,8 +5873,8 @@ fn returns_owned_container_analysis(
                         ) {
                             return false;
                         }
-                        if let Some(else_block) = else_block {
-                            if !walk(
+                        if let Some(else_block) = else_block
+                            && !walk(
                                 else_block,
                                 params,
                                 owned_returning_fns,
@@ -5886,9 +5882,9 @@ fn returns_owned_container_analysis(
                                 owned.clone(),
                                 forwarded.clone(),
                                 bits,
-                            ) {
-                                return false;
-                            }
+                            )
+                        {
+                            return false;
                         }
                     }
                     _ => return false,

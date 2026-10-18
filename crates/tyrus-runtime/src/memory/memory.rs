@@ -55,14 +55,12 @@ pub extern "C" fn tyrus_memory_clear_error() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_memory_take_error(out: *mut MemoryErrorTaken) {
     LAST_MEMORY_ERROR.with(|slot| {
-        if let Some((code, message)) = slot.take() {
-            if let Some(out) = unsafe { out.as_mut() } {
-                out.code =
-                    TyrusString::literal(code.to_str().expect("a static error code is UTF-8"));
-                out.message = TyrusString::literal(
-                    message.to_str().expect("a static error message is UTF-8"),
-                );
-            }
+        if let Some((code, message)) = slot.take()
+            && let Some(out) = unsafe { out.as_mut() }
+        {
+            out.code = TyrusString::literal(code.to_str().expect("a static error code is UTF-8"));
+            out.message =
+                TyrusString::literal(message.to_str().expect("a static error message is UTF-8"));
         }
     });
 }

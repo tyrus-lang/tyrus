@@ -97,16 +97,15 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
         if snapshot.schema_version != actual.schema_version || snapshot.tables != actual.tables {
             return Err("database schema drift detected; run `tyrus db diff` and `tyrus db introspect` before generating a model migration".to_string());
         }
-        let (schema_sql, view_sql, index_sql_by_table, trigger_sql_by_table) =
-            inspect_sqlite_rebuild_metadata(&database_path)?;
+        let metadata = inspect_sqlite_rebuild_metadata(&database_path)?;
         let migration = generate_incremental_schema(
             &program.items,
             &snapshot.tables,
-            &view_sql,
-            &index_sql_by_table,
-            &trigger_sql_by_table,
+            &metadata.views,
+            &metadata.indexes_by_table,
+            &metadata.triggers_by_table,
         )?;
-        validate_generated_schema_migration(&schema_sql, &migration)?;
+        validate_generated_schema_migration(&metadata.schema_sql, &migration)?;
         migration
     } else {
         if snapshot_path.exists() {
@@ -692,12 +691,12 @@ fn run_server_seed_async(
         ("client certificate", cert_file.as_deref()),
         ("client key", key_file.as_deref()),
     ] {
-        if let Some(path) = path {
-            if !fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-                return Err(format!(
-                    "configured database {label} path is not a readable file"
-                ));
-            }
+        if let Some(path) = path
+            && !fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
+        {
+            return Err(format!(
+                "configured database {label} path is not a readable file"
+            ));
         }
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -721,10 +720,10 @@ fn run_server_seed_async(
 }
 
 fn validate_selected_seed(seeds: &[Seed], selected_seed: Option<&str>) -> Result<(), String> {
-    if let Some(name) = selected_seed {
-        if !seeds.iter().any(|seed| seed.name == name) {
-            return Err(format!("seed `{name}` was not found in db/seeds"));
-        }
+    if let Some(name) = selected_seed
+        && !seeds.iter().any(|seed| seed.name == name)
+    {
+        return Err(format!("seed `{name}` was not found in db/seeds"));
     }
     Ok(())
 }
@@ -1190,12 +1189,12 @@ fn run_async(project_root: &Path, apply: bool) -> Result<(), String> {
                 ("client certificate", cert_file.as_deref()),
                 ("client key", key_file.as_deref()),
             ] {
-                if let Some(path) = path {
-                    if !fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-                        return Err(format!(
-                            "configured database {label} path is not a readable file"
-                        ));
-                    }
+                if let Some(path) = path
+                    && !fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
+                {
+                    return Err(format!(
+                        "configured database {label} path is not a readable file"
+                    ));
                 }
             }
             let backend = match database_config.backend {
@@ -1277,10 +1276,10 @@ pub(super) fn server_connection_string(
         .connection_env
         .as_deref()
         .ok_or_else(|| "server database requires database.connectionEnv".to_string())?;
-    if let Ok(value) = std::env::var(name) {
-        if !value.is_empty() {
-            return Ok(value);
-        }
+    if let Ok(value) = std::env::var(name)
+        && !value.is_empty()
+    {
+        return Ok(value);
     }
     if project
         .security
@@ -1455,7 +1454,7 @@ async fn apply_server_migrations(
                 .execute(&mut *transaction)
                 .await
                 .map_err(|_| "could not acquire PostgreSQL migration lock".to_string())?;
-            let result = apply_server_locked(&mut *transaction, backend, migrations, true).await;
+            let result = apply_server_locked(&mut transaction, backend, migrations, true).await;
             match result {
                 Ok(completed) => {
                     transaction
@@ -1486,7 +1485,7 @@ async fn apply_server_migrations(
             if lock != Some(1) {
                 return Err("could not acquire MySQL migration lock".to_string());
             }
-            let result = apply_server_locked(&mut *connection, backend, migrations, false).await;
+            let result = apply_server_locked(&mut connection, backend, migrations, false).await;
             let unlock =
                 sqlx::query_scalar::<_, Option<i64>>("SELECT RELEASE_LOCK('_tyrus_migrations')")
                     .fetch_one(&mut *connection)
@@ -1756,22 +1755,21 @@ fn verify_history(
         }
     }
     for migration in migrations {
-        if let Some((name, checksum)) = applied.get(&migration.version) {
-            if name != &migration.name || checksum != &migration.checksum {
-                return Err(format!(
-                    "applied migration `{}` has changed; restore the original file",
-                    migration.name
-                ));
-            }
+        if let Some((name, checksum)) = applied.get(&migration.version)
+            && (name != &migration.name || checksum != &migration.checksum)
+        {
+            return Err(format!(
+                "applied migration `{}` has changed; restore the original file",
+                migration.name
+            ));
         }
     }
-    if let Some(last) = applied.keys().next_back() {
-        if migrations
+    if let Some(last) = applied.keys().next_back()
+        && migrations
             .iter()
             .any(|migration| migration.version < *last && !applied.contains_key(&migration.version))
-        {
-            return Err("a pending migration precedes an applied migration".to_string());
-        }
+    {
+        return Err("a pending migration precedes an applied migration".to_string());
     }
     Ok(())
 }
@@ -1831,6 +1829,49 @@ async fn apply_migrations(path: &Path, migrations: &[Migration]) -> Result<(), S
             Err(error)
         }
     }
+}
+
+async fn apply_locked(
+    connection: &mut SqliteConnection,
+    migrations: &[Migration],
+) -> Result<Vec<String>, String> {
+    sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        .execute(&mut *connection).await
+        .map_err(|_| "could not create SQLite migration history".to_string())?;
+    let applied = history(connection).await?;
+    verify_history(migrations, &applied)?;
+    let mut completed = Vec::new();
+    for migration in migrations {
+        if applied.contains_key(&migration.version) {
+            continue;
+        }
+        let has_statement = validate_migration_sql(&migration.sql, None)
+            .map_err(|detail| format!("migration `{}`: {detail}", migration.name))?;
+        if !has_statement {
+            return Err(format!(
+                "migration `{}` contains no SQL statement",
+                migration.name
+            ));
+        }
+        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.sql.clone()))
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| {
+                format!(
+                    "migration `{}` failed; all changes will be rolled back",
+                    migration.name
+                )
+            })?;
+        sqlx::query("INSERT INTO _tyrus_migrations (version, name, checksum) VALUES (?, ?, ?)")
+            .bind(migration.version)
+            .bind(&migration.name)
+            .bind(&migration.checksum)
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| "could not record migration history".to_string())?;
+        completed.push(migration.name.clone());
+    }
+    Ok(completed)
 }
 
 #[cfg(test)]
@@ -1894,47 +1935,4 @@ mod server_migration_history_tests {
                 .contains("table_schema = database()")
         );
     }
-}
-
-async fn apply_locked(
-    connection: &mut SqliteConnection,
-    migrations: &[Migration],
-) -> Result<Vec<String>, String> {
-    sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
-        .execute(&mut *connection).await
-        .map_err(|_| "could not create SQLite migration history".to_string())?;
-    let applied = history(connection).await?;
-    verify_history(migrations, &applied)?;
-    let mut completed = Vec::new();
-    for migration in migrations {
-        if applied.contains_key(&migration.version) {
-            continue;
-        }
-        let has_statement = validate_migration_sql(&migration.sql, None)
-            .map_err(|detail| format!("migration `{}`: {detail}", migration.name))?;
-        if !has_statement {
-            return Err(format!(
-                "migration `{}` contains no SQL statement",
-                migration.name
-            ));
-        }
-        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.sql.clone()))
-            .execute(&mut *connection)
-            .await
-            .map_err(|_| {
-                format!(
-                    "migration `{}` failed; all changes will be rolled back",
-                    migration.name
-                )
-            })?;
-        sqlx::query("INSERT INTO _tyrus_migrations (version, name, checksum) VALUES (?, ?, ?)")
-            .bind(migration.version)
-            .bind(&migration.name)
-            .bind(&migration.checksum)
-            .execute(&mut *connection)
-            .await
-            .map_err(|_| "could not record migration history".to_string())?;
-        completed.push(migration.name.clone());
-    }
-    Ok(completed)
 }

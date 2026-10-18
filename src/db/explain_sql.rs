@@ -199,10 +199,12 @@ fn select_result_fields(
         .collect()
 }
 
+type SelectedTable<'a> = (&'a str, Option<&'a str>, &'a tyrus_core::db::DbTableSchema);
+
 fn select_tables<'a>(
     snapshot: &'a DbSchemaSnapshot,
     query: &'a tyrus_core::db::SqlSelect,
-) -> Result<Vec<(&'a str, Option<&'a str>, &'a tyrus_core::db::DbTableSchema)>, String> {
+) -> Result<Vec<SelectedTable<'a>>, String> {
     let mut tables = Vec::with_capacity(query.joins.len() + 1);
     let base = snapshot
         .tables

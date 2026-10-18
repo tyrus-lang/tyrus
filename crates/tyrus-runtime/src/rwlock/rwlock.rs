@@ -23,10 +23,10 @@ unsafe impl Sync for TyrusRwLock {}
 
 impl Drop for TyrusRwLock {
     fn drop(&mut self) {
-        if !self.storage.is_null() {
-            if let Some(drop_value) = self.drop_value {
-                unsafe { drop_value(self.storage) };
-            }
+        if !self.storage.is_null()
+            && let Some(drop_value) = self.drop_value
+        {
+            unsafe { drop_value(self.storage) };
         }
     }
 }

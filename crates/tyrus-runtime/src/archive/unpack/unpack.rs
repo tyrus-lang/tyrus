@@ -644,10 +644,10 @@ impl Extractor {
         if written != source.declared_size {
             return Err(ArchiveFailure::at(ERR_INVALID_ARCHIVE, name));
         }
-        if let (Some(hasher), Some(expected)) = (hasher, source.crc) {
-            if hasher.finalize() != expected {
-                return Err(ArchiveFailure::at(ERR_CHECKSUM_MISMATCH, name));
-            }
+        if let (Some(hasher), Some(expected)) = (hasher, source.crc)
+            && hasher.finalize() != expected
+        {
+            return Err(ArchiveFailure::at(ERR_CHECKSUM_MISMATCH, name));
         }
         writer
             .flush()

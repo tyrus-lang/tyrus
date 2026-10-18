@@ -2,10 +2,10 @@ use super::*;
 
 impl<'ctx> Codegen<'ctx> {
     fn awaited_result_type_hint(&self, expression: &Expr) -> Option<Type> {
-        if let Some(awaited) = self.expr_type_hint(expression) {
-            if matches!(transparent_codegen_type(&awaited), Type::Result { .. }) {
-                return Some(awaited);
-            }
+        if let Some(awaited) = self.expr_type_hint(expression)
+            && matches!(transparent_codegen_type(&awaited), Type::Result { .. })
+        {
+            return Some(awaited);
         }
         let ExprKind::Await(dependency) = expression.kind() else {
             return None;
@@ -53,19 +53,18 @@ impl<'ctx> Codegen<'ctx> {
         if self.owned_user_function_call(expression) {
             return true;
         }
-        if let ExprKind::FnCall { callee, .. } = expression.kind() {
-            if callee == "__tyrus_fs_readFileSync" {
-                return true;
-            }
+        if let ExprKind::FnCall { callee, .. } = expression.kind()
+            && callee == "__tyrus_fs_readFileSync"
+        {
+            return true;
         }
-        if let ExprKind::MethodCall { object, method, .. } = expression.kind() {
-            if method == "join"
-                && self
-                    .expr_type_hint(object)
-                    .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Array(_)))
-            {
-                return true;
-            }
+        if let ExprKind::MethodCall { object, method, .. } = expression.kind()
+            && method == "join"
+            && self
+                .expr_type_hint(object)
+                .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Array(_)))
+        {
+            return true;
         }
         if matches!(expression.kind(), ExprKind::BinOp { op: BinOp::Add, .. })
             && self
@@ -82,12 +81,10 @@ impl<'ctx> Codegen<'ctx> {
             left,
             ..
         } = expression.kind()
-        {
-            if let Some(Type::Optional(inner)) =
+            && let Some(Type::Optional(inner)) =
                 self.expr_type_hint(left).map(|ty| self.resolve_type(&ty))
-            {
-                return !inner.is_copy() && self.async_owned_value_supported(&inner);
-            }
+        {
+            return !inner.is_copy() && self.async_owned_value_supported(&inner);
         }
         let ExprKind::MethodCall {
             object,
@@ -130,14 +127,13 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(crate) fn async_owned_copy_array_expression(&self, expression: &Expr) -> bool {
-        if let ExprKind::MethodCall { object, method, .. } = expression.kind() {
-            if tyrus_core::async_types::owned_array_handle_method(method)
-                && self.expr_type_hint(object).is_some_and(|ty| {
-                    tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&ty))
-                })
-            {
-                return true;
-            }
+        if let ExprKind::MethodCall { object, method, .. } = expression.kind()
+            && tyrus_core::async_types::owned_array_handle_method(method)
+            && self.expr_type_hint(object).is_some_and(|ty| {
+                tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&ty))
+            })
+        {
+            return true;
         }
         self.owned_user_function_call(expression)
             || matches!(expression.kind(), ExprKind::ArrayLit(_))
@@ -418,67 +414,51 @@ impl<'ctx> Codegen<'ctx> {
             catch_body,
             finally_body: Some(finally_body),
         } = statement.kind()
+            && first_await_in_block(try_body).is_none()
+            && first_await_in_block(catch_body).is_none()
+            && let Some(finally_sites) =
+                direct_awaits_in_block(finally_body).filter(|sites| !sites.is_empty())
         {
-            if first_await_in_block(try_body).is_none()
-                && first_await_in_block(catch_body).is_none()
-            {
-                if let Some(finally_sites) =
-                    direct_awaits_in_block(finally_body).filter(|sites| !sites.is_empty())
-                {
-                    let return_storage = self
-                        .return_types
-                        .last()
-                        .filter(|ty| !matches!(transparent_codegen_type(ty), Type::Void))
-                        .map(|_| format!("__tyrus_async_finally_return_{outer_index}"));
-                    return Some(
-                        finally_sites
-                            .iter()
-                            .enumerate()
-                            .map(|(site_index, (await_index, dependency, action))| {
-                                let start = site_index
-                                    .checked_sub(1)
-                                    .map_or(0, |previous| finally_sites[previous].0 + 1);
-                                let final_in_finally = site_index + 1 == finally_sites.len();
-                                AsyncAwaitSite {
-                                    outer_index,
-                                    dependency: dependency.clone(),
-                                    kind: AsyncAwaitKind::FinallyCompletion {
-                                        contexts: contexts.clone(),
-                                        enter_depth: if site_index == 0 {
-                                            0
-                                        } else {
-                                            contexts.len()
-                                        },
-                                        exit_depth: if final_in_finally {
-                                            0
-                                        } else {
-                                            contexts.len()
-                                        },
-                                        try_body: try_body.clone(),
-                                        catch_binding: catch_binding.clone(),
-                                        catch_type: catch_type.clone(),
-                                        catch_body: catch_body.clone(),
-                                        before: finally_body[start..*await_index].to_vec(),
-                                        after: final_in_finally
-                                            .then(|| finally_body[await_index + 1..].to_vec())
-                                            .unwrap_or_default(),
-                                        action: action.clone(),
-                                        mode_storage: format!(
-                                            "__tyrus_async_finally_mode_{outer_index}"
-                                        ),
-                                        throw_storage: format!(
-                                            "__tyrus_async_finally_throw_{outer_index}"
-                                        ),
-                                        return_storage: return_storage.clone(),
-                                        first_in_finally: site_index == 0,
-                                        final_in_finally,
-                                    },
-                                }
-                            })
-                            .collect(),
-                    );
-                }
-            }
+            let return_storage = self
+                .return_types
+                .last()
+                .filter(|ty| !matches!(transparent_codegen_type(ty), Type::Void))
+                .map(|_| format!("__tyrus_async_finally_return_{outer_index}"));
+            return Some(
+                finally_sites
+                    .iter()
+                    .enumerate()
+                    .map(|(site_index, (await_index, dependency, action))| {
+                        let start = site_index
+                            .checked_sub(1)
+                            .map_or(0, |previous| finally_sites[previous].0 + 1);
+                        let final_in_finally = site_index + 1 == finally_sites.len();
+                        AsyncAwaitSite {
+                            outer_index,
+                            dependency: dependency.clone(),
+                            kind: AsyncAwaitKind::FinallyCompletion {
+                                contexts: contexts.clone(),
+                                enter_depth: if site_index == 0 { 0 } else { contexts.len() },
+                                exit_depth: if final_in_finally { 0 } else { contexts.len() },
+                                try_body: try_body.clone(),
+                                catch_binding: catch_binding.clone(),
+                                catch_type: catch_type.clone(),
+                                catch_body: catch_body.clone(),
+                                before: finally_body[start..*await_index].to_vec(),
+                                after: final_in_finally
+                                    .then(|| finally_body[await_index + 1..].to_vec())
+                                    .unwrap_or_default(),
+                                action: action.clone(),
+                                mode_storage: format!("__tyrus_async_finally_mode_{outer_index}"),
+                                throw_storage: format!("__tyrus_async_finally_throw_{outer_index}"),
+                                return_storage: return_storage.clone(),
+                                first_in_finally: site_index == 0,
+                                final_in_finally,
+                            },
+                        }
+                    })
+                    .collect(),
+            );
         }
         let context_and_body = match statement.kind() {
             StmtKind::Expr(expression) => {
@@ -712,12 +692,11 @@ impl<'ctx> Codegen<'ctx> {
                 } => {
                     if let Some(tuple_ty) =
                         self.expr_type_hint(value).map(|ty| self.resolve_type(&ty))
+                        && let Type::Tuple(elements) = transparent_codegen_type(&tuple_ty)
                     {
-                        if let Type::Tuple(elements) = transparent_codegen_type(&tuple_ty) {
-                            for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
-                                self.async_prescan_types
-                                    .insert(binding.name.clone(), element_ty.clone());
-                            }
+                        for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
+                            self.async_prescan_types
+                                .insert(binding.name.clone(), element_ty.clone());
                         }
                     }
                 }
@@ -2037,34 +2016,34 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.emit_stmt(statement, poll)?;
             }
-            if !self.current_block_terminated() {
-                if let Some((site_index, site, entry_guard)) = suspension {
-                    if let Some(entry_guard) = entry_guard {
-                        self.emit_async_switch_clause_guard_entry(
-                            outer_index,
-                            switch_id,
-                            clause_index,
-                            site_index,
-                            &site.dependency,
-                            entry_guard,
-                            clause_fallthrough[clause_index],
-                            blocks,
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            async_for_of_slots,
-                        )?;
-                    } else {
-                        self.emit_async_suspend_dependency(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            (site_index + 1) as u64,
-                            &site.dependency,
-                        )?;
-                    }
+            if !self.current_block_terminated()
+                && let Some((site_index, site, entry_guard)) = suspension
+            {
+                if let Some(entry_guard) = entry_guard {
+                    self.emit_async_switch_clause_guard_entry(
+                        outer_index,
+                        switch_id,
+                        clause_index,
+                        site_index,
+                        &site.dependency,
+                        entry_guard,
+                        clause_fallthrough[clause_index],
+                        blocks,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        async_for_of_slots,
+                    )?;
+                } else {
+                    self.emit_async_suspend_dependency(
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        (site_index + 1) as u64,
+                        &site.dependency,
+                    )?;
                 }
             }
             self.pop_scope();

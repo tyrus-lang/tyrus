@@ -181,11 +181,11 @@ impl CapturedSqlCall {
 fn literal_content_prefix(source: &str, span: &Range<usize>) -> usize {
     source
         .get(span.clone())
-        .and_then(|literal| {
+        .map(|literal| {
             if literal.starts_with("\"\"\"") || literal.starts_with("'''") {
-                Some(3)
+                3
             } else {
-                Some(1)
+                1
             }
         })
         .unwrap_or(0)

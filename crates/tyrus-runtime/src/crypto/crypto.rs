@@ -1381,15 +1381,15 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_verify(
             }
         };
         let mut pepper = None;
-        if let Some(options) = options.as_ref() {
-            if let Some(secret) = options.secret.as_ref() {
-                pepper = match argon2_input(secret.data, secret.length, MAX_PEPPER_BYTES) {
-                    Ok(secret) if !secret.is_empty() => Some(secret),
-                    _ => {
-                        return argon2_error_promise("ERR_CRYPTO_ARGON2_INVALID_PEPPER", false);
-                    }
-                };
-            }
+        if let Some(options) = options.as_ref()
+            && let Some(secret) = options.secret.as_ref()
+        {
+            pepper = match argon2_input(secret.data, secret.length, MAX_PEPPER_BYTES) {
+                Ok(secret) if !secret.is_empty() => Some(secret),
+                _ => {
+                    return argon2_error_promise("ERR_CRYPTO_ARGON2_INVALID_PEPPER", false);
+                }
+            };
         }
         start_argon2_verify(hash, password, pepper)
     }
@@ -1824,10 +1824,10 @@ fn sign_jwt(
     if !options.no_timestamp && claims.get("iat").is_none() {
         claims["iat"] = serde_json::Value::Number(issued_at.into());
     }
-    if options.no_timestamp {
-        if let Some(claims) = claims.as_object_mut() {
-            claims.remove("iat");
-        }
+    if options.no_timestamp
+        && let Some(claims) = claims.as_object_mut()
+    {
+        claims.remove("iat");
     }
     if let Some(expires_in) = options.expires_in {
         let expiration = issued_at
@@ -2185,10 +2185,8 @@ async fn fetch_jwks(url: String, force_refresh: bool) -> Result<String, String> 
     let request_started = Instant::now();
     let url_lock = jwks_url_lock(&url)?;
     let _single_flight = url_lock.lock().await;
-    if force_refresh {
-        if let Some(value) = refreshed_jwks_since(&url, request_started) {
-            return Ok(value);
-        }
+    if force_refresh && let Some(value) = refreshed_jwks_since(&url, request_started) {
+        return Ok(value);
     }
     if let Some(value) = cached_jwks(&url, force_refresh) {
         return Ok(value);
@@ -2250,14 +2248,13 @@ async fn fetch_jwks(url: String, force_refresh: bool) -> Result<String, String> 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.retain(|_, (created, _)| created.elapsed() < JWKS_CACHE_TTL);
-    if cache.len() >= MAX_JWKS_CACHE_ENTRIES {
-        if let Some(oldest) = cache
+    if cache.len() >= MAX_JWKS_CACHE_ENTRIES
+        && let Some(oldest) = cache
             .iter()
             .min_by_key(|(_, (created, _))| *created)
             .map(|(key, _)| key.clone())
-        {
-            cache.remove(&oldest);
-        }
+    {
+        cache.remove(&oldest);
     }
     cache.insert(url, (Instant::now(), value.clone()));
     Ok(value)
@@ -2811,7 +2808,7 @@ mod tests {
         let verify_error = unsafe { verify_error.assume_init() };
         assert_eq!(verify_error.tag, 1);
         assert_eq!(
-            unsafe { (&*verify_error.payload.err).code.as_str() },
+            unsafe { (*verify_error.payload.err).code.as_str() },
             "ERR_CRYPTO_JWT_MALFORMED"
         );
 
@@ -2827,7 +2824,7 @@ mod tests {
         let jwks_error = unsafe { jwks_error.assume_init() };
         assert_eq!(jwks_error.tag, 1);
         assert_eq!(
-            unsafe { (&*jwks_error.payload.err).code.as_str() },
+            unsafe { (*jwks_error.payload.err).code.as_str() },
             "ERR_CRYPTO_JWKS_INVALID"
         );
         unsafe { token.release() };

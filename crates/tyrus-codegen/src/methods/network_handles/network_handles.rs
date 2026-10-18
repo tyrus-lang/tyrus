@@ -145,13 +145,13 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_call(free, &[response.into()], "http.response.close")
                         .map_err(|error| error.to_string())?;
-                    if let ExprKind::Ident(name) = object.kind() {
-                        if let Some((slot, _)) = self.async_frame_slot(name) {
-                            self.builder
-                                .build_store(slot, pointer.const_null())
-                                .map_err(|error| error.to_string())?;
-                            self.mark_async_frame_value_initialized(name, false);
-                        }
+                    if let ExprKind::Ident(name) = object.kind()
+                        && let Some((slot, _)) = self.async_frame_slot(name)
+                    {
+                        self.builder
+                            .build_store(slot, pointer.const_null())
+                            .map_err(|error| error.to_string())?;
+                        self.mark_async_frame_value_initialized(name, false);
                     }
                     return Ok(Some(self.context.i32_type().const_zero().into()));
                 }
@@ -239,13 +239,13 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_call(free, &[response.into()], "http.stream_response.close")
                         .map_err(|error| error.to_string())?;
-                    if let ExprKind::Ident(name) = object.kind() {
-                        if let Some((slot, _)) = self.async_frame_slot(name) {
-                            self.builder
-                                .build_store(slot, pointer.const_null())
-                                .map_err(|error| error.to_string())?;
-                            self.mark_async_frame_value_initialized(name, false);
-                        }
+                    if let ExprKind::Ident(name) = object.kind()
+                        && let Some((slot, _)) = self.async_frame_slot(name)
+                    {
+                        self.builder
+                            .build_store(slot, pointer.const_null())
+                            .map_err(|error| error.to_string())?;
+                        self.mark_async_frame_value_initialized(name, false);
                     }
                     return Ok(Some(self.context.i32_type().const_zero().into()));
                 }

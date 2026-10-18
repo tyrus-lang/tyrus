@@ -467,10 +467,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             self.emit_stmt(statement, poll)?;
         }
-        if let Some(storage) = kept_subtypes.as_ref() {
-            if !self.current_block_terminated() {
-                self.emit_error_subtype_storage_release(poll, storage, Some(entry.owned_slot))?;
-            }
+        if let Some(storage) = kept_subtypes.as_ref()
+            && !self.current_block_terminated()
+        {
+            self.emit_error_subtype_storage_release(poll, storage, Some(entry.owned_slot))?;
         }
         if !self.current_block_terminated() && tracks_owned_error {
             self.emit_conditional_catch_binding_release(
@@ -2414,22 +2414,22 @@ impl<'ctx> Codegen<'ctx> {
             self.mark_async_frame_slot_initialized(slot, true);
         }
         self.store_var(binding, slot, resolved.clone());
-        if binds_error {
-            if let Some(storage) = destination
+        if binds_error
+            && let Some(storage) = destination
                 .and_then(|slot| self.async_frame_slot_name(slot))
                 .and_then(|storage_name| self.frame_error_subtype_storage(&storage_name, binding))
-            {
-                self.emit_async_keep_error_subtype(dependency, slot, &storage)?;
-                self.catch_error_subtypes.push(storage);
-            }
+        {
+            self.emit_async_keep_error_subtype(dependency, slot, &storage)?;
+            self.catch_error_subtypes.push(storage);
         }
-        if binds_error && destination.is_none() {
-            if let Some(mut storage) = self.error_subtype_storage(binding, &resolved)? {
-                storage.scope_depth = self.vars.len();
-                self.emit_async_keep_error_subtype(dependency, slot, &storage)?;
-                self.catch_error_subtypes.push(storage.clone());
-                return Ok(AsyncErrorCleanup::KeptError { slot, storage });
-            }
+        if binds_error
+            && destination.is_none()
+            && let Some(mut storage) = self.error_subtype_storage(binding, &resolved)?
+        {
+            storage.scope_depth = self.vars.len();
+            self.emit_async_keep_error_subtype(dependency, slot, &storage)?;
+            self.catch_error_subtypes.push(storage.clone());
+            return Ok(AsyncErrorCleanup::KeptError { slot, storage });
         }
         let owned_message = owned_message.into_struct_value();
         Ok(match net_code {

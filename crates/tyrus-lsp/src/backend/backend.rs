@@ -79,11 +79,7 @@ pub(super) fn estimated_occurrence_cache_entry_weight(
 }
 
 pub(super) fn evict_workspace_occurrence_cache_entries<S: std::hash::BuildHasher>(
-    cache: &mut std::collections::HashMap<
-        (Url, String, bool),
-        Vec<(Url, Vec<std::ops::Range<usize>>)>,
-        S,
-    >,
+    cache: &mut WorkspaceOccurrenceCache<S>,
     replacement_key: &(Url, String, bool),
     replacement_weight: usize,
 ) -> usize {
@@ -816,7 +812,7 @@ fn insert_cached_analysis(
 }
 
 pub(super) fn insert_cached_workspace_analysis(
-    cache: &mut std::collections::HashMap<Url, (String, Arc<DocumentAnalysis>)>,
+    cache: &mut WorkspaceAnalysisEntries,
     uri: Url,
     source: &str,
     analysis: Arc<DocumentAnalysis>,
@@ -1277,60 +1273,59 @@ impl Backend {
         let config_uri = root
             .as_ref()
             .and_then(|root| Url::from_file_path(root.join("tyrus.json")).ok());
-        if let Some(root) = root {
-            if let Ok(config) = tyrus_core::project::load_project(&root) {
-                if let Some(env_file) = config
-                    .security
-                    .as_ref()
-                    .and_then(|security| security.env_file.as_deref())
-                {
-                    if let Ok(uri) = Url::from_file_path(root.join(env_file)) {
-                        env_config = Some(EnvConfig {
-                            env_file: env_file.to_string(),
-                            uri,
-                        });
+        if let Some(root) = root
+            && let Ok(config) = tyrus_core::project::load_project(&root)
+        {
+            if let Some(env_file) = config
+                .security
+                .as_ref()
+                .and_then(|security| security.env_file.as_deref())
+                && let Ok(uri) = Url::from_file_path(root.join(env_file))
+            {
+                env_config = Some(EnvConfig {
+                    env_file: env_file.to_string(),
+                    uri,
+                });
+            }
+            match tyrus_core::env::load_env_schema(&root, &config) {
+                Ok(Some((mut schema, mut diagnostics))) => {
+                    if let Err(error) = tyrus_core::env::sync_env_example(&schema) {
+                        self.client
+                            .log_message(
+                                MessageType::WARNING,
+                                format!("could not write the .env.example mirror: {error}"),
+                            )
+                            .await;
+                    }
+                    if let Ok(env_uri) = Url::from_file_path(&schema.file_path) {
+                        let open_document = self
+                            .documents
+                            .read()
+                            .await
+                            .get(&env_uri)
+                            .map(|document| (document.text.clone(), document.version));
+                        if let Some((source, version)) = open_document {
+                            let (vars, mut buffer_diagnostics) =
+                                tyrus_core::env::parse_env_source(&source);
+                            buffer_diagnostics.extend(tyrus_core::env::check_env_schema(&vars));
+                            schema.source = source;
+                            schema.vars = vars;
+                            diagnostics = buffer_diagnostics;
+                            env_diagnostic_version = Some(version);
+                        }
+                        env_diagnostics = diagnostics
+                            .iter()
+                            .map(|diagnostic| {
+                                diagnostic_to_lsp(&env_uri, &schema.source, diagnostic)
+                            })
+                            .collect();
+                        next = Some(EnvState { schema, env_uri });
                     }
                 }
-                match tyrus_core::env::load_env_schema(&root, &config) {
-                    Ok(Some((mut schema, mut diagnostics))) => {
-                        if let Err(error) = tyrus_core::env::sync_env_example(&schema) {
-                            self.client
-                                .log_message(
-                                    MessageType::WARNING,
-                                    format!("could not write the .env.example mirror: {error}"),
-                                )
-                                .await;
-                        }
-                        if let Ok(env_uri) = Url::from_file_path(&schema.file_path) {
-                            let open_document = self
-                                .documents
-                                .read()
-                                .await
-                                .get(&env_uri)
-                                .map(|document| (document.text.clone(), document.version));
-                            if let Some((source, version)) = open_document {
-                                let (vars, mut buffer_diagnostics) =
-                                    tyrus_core::env::parse_env_source(&source);
-                                buffer_diagnostics.extend(tyrus_core::env::check_env_schema(&vars));
-                                schema.source = source;
-                                schema.vars = vars;
-                                diagnostics = buffer_diagnostics;
-                                env_diagnostic_version = Some(version);
-                            }
-                            env_diagnostics = diagnostics
-                                .iter()
-                                .map(|diagnostic| {
-                                    diagnostic_to_lsp(&env_uri, &schema.source, diagnostic)
-                                })
-                                .collect();
-                            next = Some(EnvState { schema, env_uri });
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        if let Some(diagnostic) = env_file_missing_diagnostic(&root, &error) {
-                            config_diagnostics.push(diagnostic);
-                        }
+                Ok(None) => {}
+                Err(error) => {
+                    if let Some(diagnostic) = env_file_missing_diagnostic(&root, &error) {
+                        config_diagnostics.push(diagnostic);
                     }
                 }
             }
@@ -1809,12 +1804,11 @@ impl Backend {
             }
             if let Some(dependents) = dependencies.get(&target) {
                 for dependent in dependents {
-                    if result.insert(dependent.clone()) {
-                        if let Ok(path) = dependent.to_file_path()
-                            && let Some(uri) = normalized_file_uri(&path)
-                        {
-                            pending.push_back(uri);
-                        }
+                    if result.insert(dependent.clone())
+                        && let Ok(path) = dependent.to_file_path()
+                        && let Some(uri) = normalized_file_uri(&path)
+                    {
+                        pending.push_back(uri);
                     }
                 }
             }
@@ -2247,23 +2241,24 @@ impl Backend {
             let config =
                 tyrus_core::project::load_project(&root_for_load).map(|project| project.database);
             let entry_weight = estimated_config_cache_entry_weight(&root_for_cache, len);
-            if config.is_ok() && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT {
-                if let Ok(mut cache) = config_cache.write() {
-                    evict_config_cache_entries(
-                        &mut cache,
-                        &root_for_cache,
-                        entry_weight,
-                        |path, entry| estimated_config_cache_entry_weight(path, entry.len),
-                    );
-                    cache.insert(
-                        root_for_cache,
-                        ProjectDatabaseConfigCacheEntry {
-                            modified,
-                            len,
-                            config: config.clone(),
-                        },
-                    );
-                }
+            if config.is_ok()
+                && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT
+                && let Ok(mut cache) = config_cache.write()
+            {
+                evict_config_cache_entries(
+                    &mut cache,
+                    &root_for_cache,
+                    entry_weight,
+                    |path, entry| estimated_config_cache_entry_weight(path, entry.len),
+                );
+                cache.insert(
+                    root_for_cache,
+                    ProjectDatabaseConfigCacheEntry {
+                        modified,
+                        len,
+                        config: config.clone(),
+                    },
+                );
             }
             config
         })
@@ -2424,20 +2419,21 @@ impl Backend {
             let _permit = permit;
             let import_map = tyrus_core::project::ImportMap::load(&root);
             let entry_weight = estimated_config_cache_entry_weight(&root, len);
-            if import_map.is_ok() && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT {
-                if let Ok(mut cache) = import_map_cache.write() {
-                    evict_config_cache_entries(&mut cache, &root, entry_weight, |path, entry| {
-                        estimated_config_cache_entry_weight(path, entry.len)
-                    });
-                    cache.insert(
-                        root,
-                        ImportMapCacheEntry {
-                            modified,
-                            len,
-                            import_map: import_map.clone(),
-                        },
-                    );
-                }
+            if import_map.is_ok()
+                && entry_weight <= MAX_CACHED_CONFIG_ENTRY_WEIGHT
+                && let Ok(mut cache) = import_map_cache.write()
+            {
+                evict_config_cache_entries(&mut cache, &root, entry_weight, |path, entry| {
+                    estimated_config_cache_entry_weight(path, entry.len)
+                });
+                cache.insert(
+                    root,
+                    ImportMapCacheEntry {
+                        modified,
+                        len,
+                        import_map: import_map.clone(),
+                    },
+                );
             }
             import_map
         })
@@ -2787,10 +2783,10 @@ impl Backend {
         {
             return Some(signature);
         }
-        if analysis.symbol_named(callee).is_none() {
-            if let Some(signature) = global_builtin_call_signature(callee) {
-                return Some(signature);
-            }
+        if analysis.symbol_named(callee).is_none()
+            && let Some(signature) = global_builtin_call_signature(callee)
+        {
+            return Some(signature);
         }
         if let Some(signature) = native_promise_call_signature(callee) {
             return Some(signature);

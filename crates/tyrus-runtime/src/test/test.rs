@@ -766,12 +766,10 @@ unsafe fn run_suite(
 
     runner.flush();
     let runnable = selection.runnable[id];
-    if runnable {
-        if let Err(message) = unsafe { run_hooks(&suite.before_all) } {
-            report_suite_hook_failure(runner, inner, &suite.name, "beforeAll", &message);
-            runner.failed += running_here;
-            return;
-        }
+    if runnable && let Err(message) = unsafe { run_hooks(&suite.before_all) } {
+        report_suite_hook_failure(runner, inner, &suite.name, "beforeAll", &message);
+        runner.failed += running_here;
+        return;
     }
 
     let hooks = each_hooks(state, id);
@@ -798,11 +796,9 @@ unsafe fn run_suite(
         }
     }
 
-    if runnable {
-        if let Err(message) = unsafe { run_hooks(&suite.after_all) } {
-            report_suite_hook_failure(runner, inner, &suite.name, "afterAll", &message);
-            runner.failed += 1;
-        }
+    if runnable && let Err(message) = unsafe { run_hooks(&suite.after_all) } {
+        report_suite_hook_failure(runner, inner, &suite.name, "afterAll", &message);
+        runner.failed += 1;
     }
     runner.flush();
 }
@@ -845,10 +841,10 @@ unsafe fn run_one_test(
             break;
         }
     }
-    if failure.is_none() {
-        if let Err(message) = unsafe { invoke_closure(test) } {
-            failure = Some(message);
-        }
+    if failure.is_none()
+        && let Err(message) = unsafe { invoke_closure(test) }
+    {
+        failure = Some(message);
     }
     for hook in &hooks.after {
         if let Err(message) = unsafe { invoke_closure(hook) } {

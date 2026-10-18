@@ -300,9 +300,7 @@ impl ServerHandler for TyrusMcpServer {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
-        let text = if request.uri == RESOURCE_INDEX {
-            Some(self.cache.index_text.as_str())
-        } else if request.uri == RESOURCE_LLM_INDEX {
+        let text = if request.uri == RESOURCE_INDEX || request.uri == RESOURCE_LLM_INDEX {
             Some(self.cache.index_text.as_str())
         } else if request.uri == RESOURCE_LLM_FULL {
             Some(self.cache.full_text.as_str())

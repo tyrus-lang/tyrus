@@ -1092,14 +1092,13 @@ fn lsp_stays_alive_while_reanalyzing_documents_with_type_errors() {
     let uri = file_uri(&source_path);
 
     for version in 1..=5 {
-        let source = format!(
-            "interface Score {{ name: string; points: i32; }}\n\
-             const main = (): void => {{\n\
-                 let scores1: Score[] = [{{ name: \"Ada\", points: 30 }}];\n\
+        let source = "interface Score { name: string; points: i32; }\n\
+             const main = (): void => {\n\
+                 let scores1: Score[] = [{ name: \"Ada\", points: 30 }];\n\
                  scores1.sortBy(\"points\");\n\
                  print(scores);\n\
-             }};\n"
-        );
+             };\n"
+            .to_string();
         if version == 1 {
             lsp.open(&source_path, version, &source);
         } else {

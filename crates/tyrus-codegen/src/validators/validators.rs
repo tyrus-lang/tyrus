@@ -348,12 +348,12 @@ impl<'ctx> Codegen<'ctx> {
             {
                 self.emit_issue_and_return_false_if(invalid, decorator, target);
             }
-            if matches!(transparent_codegen_type(&resolved), Type::Str) && value.is_struct_value() {
-                if let Some(invalid) =
+            if matches!(transparent_codegen_type(&resolved), Type::Str)
+                && value.is_struct_value()
+                && let Some(invalid) =
                     self.string_validator_invalid_condition(value.into_struct_value(), decorator)?
-                {
-                    self.emit_issue_and_return_false_if(invalid, decorator, target);
-                }
+            {
+                self.emit_issue_and_return_false_if(invalid, decorator, target);
             }
             if let Some(invalid) =
                 self.array_validator_invalid_condition(value, &resolved, decorator)?

@@ -157,10 +157,10 @@ fn get(port: u16, path: &str) -> Option<String> {
 fn wait_until_serving(port: u16) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        if let Some(response) = get(port, "/job/done") {
-            if response.contains("200") {
-                return;
-            }
+        if let Some(response) = get(port, "/job/done")
+            && response.contains("200")
+        {
+            return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -252,11 +252,11 @@ const main = (): void => {{
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut ready = false;
     while Instant::now() < deadline {
-        if let Some(response) = post_job(port, r#"{"state":{"kind":"done","value":42}}"#) {
-            if response.contains("200") {
-                ready = true;
-                break;
-            }
+        if let Some(response) = post_job(port, r#"{"state":{"kind":"done","value":42}}"#)
+            && response.contains("200")
+        {
+            ready = true;
+            break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }

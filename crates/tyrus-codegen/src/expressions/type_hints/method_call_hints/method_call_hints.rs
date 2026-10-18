@@ -52,34 +52,34 @@ impl Codegen<'_> {
                         return Some(self.resolve_type(&returned));
                     }
                 }
-                if method == "findOne" {
-                    if let ExprKind::Ident(model_name) = object.kind() {
-                        let model_name = self
-                            .db_models
-                            .contains_key(model_name)
-                            .then_some(model_name.as_str())
-                            .or_else(|| {
-                                self.db_models
-                                    .keys()
-                                    .find(|name| name.ends_with(&format!("_{model_name}")))
-                                    .map(String::as_str)
-                            });
-                        if let Some(model_name) = model_name {
-                            return self
-                                .db_find_one_result_type(&[Type::Named(model_name.to_string())]);
-                        }
+                if method == "findOne"
+                    && let ExprKind::Ident(model_name) = object.kind()
+                {
+                    let model_name = self
+                        .db_models
+                        .contains_key(model_name)
+                        .then_some(model_name.as_str())
+                        .or_else(|| {
+                            self.db_models
+                                .keys()
+                                .find(|name| name.ends_with(&format!("_{model_name}")))
+                                .map(String::as_str)
+                        });
+                    if let Some(model_name) = model_name {
+                        return self
+                            .db_find_one_result_type(&[Type::Named(model_name.to_string())]);
                     }
                 }
-                if method == "count" {
-                    if let ExprKind::Ident(model_name) = object.kind() {
-                        let model_exists = self.db_models.contains_key(model_name)
-                            || self
-                                .db_models
-                                .keys()
-                                .any(|name| name.ends_with(&format!("_{model_name}")));
-                        if model_exists {
-                            return Some(self.db_count_result_type());
-                        }
+                if method == "count"
+                    && let ExprKind::Ident(model_name) = object.kind()
+                {
+                    let model_exists = self.db_models.contains_key(model_name)
+                        || self
+                            .db_models
+                            .keys()
+                            .any(|name| name.ends_with(&format!("_{model_name}")));
+                    if model_exists {
+                        return Some(self.db_count_result_type());
                     }
                 }
                 if method != "count"
@@ -97,56 +97,57 @@ impl Codegen<'_> {
                         error: Box::new(Type::Named("DbError".to_string())),
                     });
                 }
-                if method == "findMany" {
-                    if let ExprKind::Ident(model_name) = object.kind() {
-                        let model_name = self
-                            .db_models
-                            .contains_key(model_name)
-                            .then_some(model_name.as_str())
-                            .or_else(|| {
-                                self.db_models
-                                    .keys()
-                                    .find(|name| name.ends_with(&format!("_{model_name}")))
-                                    .map(String::as_str)
-                            });
-                        if let Some(model_name) = model_name {
-                            return self
-                                .db_find_many_result_type(&[Type::Named(model_name.to_string())]);
-                        }
-                    }
-                }
-                if method == "fromArray" {
-                    if let ExprKind::Ident(type_name) = object.kind() {
-                        let element = args
-                            .first()
-                            .and_then(|source| self.expr_type_hint(source))
-                            .and_then(|source_ty| match transparent_codegen_type(&source_ty) {
-                                Type::Array(element) => Some((**element).clone()),
-                                _ => None,
-                            })
-                            .unwrap_or(Type::Unknown);
-                        return Some(match type_name.as_str() {
-                            "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET => Type::BitSet,
-                            "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
-                                Type::LinkedList(Box::new(element))
-                            }
-                            "DoubleLinkedList"
-                            | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
-                                Type::DoubleLinkedList(Box::new(element))
-                            }
-                            _ => return None,
+                if method == "findMany"
+                    && let ExprKind::Ident(model_name) = object.kind()
+                {
+                    let model_name = self
+                        .db_models
+                        .contains_key(model_name)
+                        .then_some(model_name.as_str())
+                        .or_else(|| {
+                            self.db_models
+                                .keys()
+                                .find(|name| name.ends_with(&format!("_{model_name}")))
+                                .map(String::as_str)
                         });
+                    if let Some(model_name) = model_name {
+                        return self
+                            .db_find_many_result_type(&[Type::Named(model_name.to_string())]);
                     }
                 }
-                if method == "toString" && args.is_empty() {
-                    if let Some(ty) = self.expr_type_hint(object) {
-                        let scalar = transparent_codegen_type(&ty);
-                        if matches!(scalar, Type::Str | Type::Bool)
-                            || is_integer_type(scalar)
-                            || is_float_type(scalar)
-                        {
-                            return Some(Type::Str);
+                if method == "fromArray"
+                    && let ExprKind::Ident(type_name) = object.kind()
+                {
+                    let element = args
+                        .first()
+                        .and_then(|source| self.expr_type_hint(source))
+                        .and_then(|source_ty| match transparent_codegen_type(&source_ty) {
+                            Type::Array(element) => Some((**element).clone()),
+                            _ => None,
+                        })
+                        .unwrap_or(Type::Unknown);
+                    return Some(match type_name.as_str() {
+                        "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET => Type::BitSet,
+                        "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
+                            Type::LinkedList(Box::new(element))
                         }
+                        "DoubleLinkedList"
+                        | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
+                            Type::DoubleLinkedList(Box::new(element))
+                        }
+                        _ => return None,
+                    });
+                }
+                if method == "toString"
+                    && args.is_empty()
+                    && let Some(ty) = self.expr_type_hint(object)
+                {
+                    let scalar = transparent_codegen_type(&ty);
+                    if matches!(scalar, Type::Str | Type::Bool)
+                        || is_integer_type(scalar)
+                        || is_float_type(scalar)
+                    {
+                        return Some(Type::Str);
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;
@@ -157,8 +158,8 @@ impl Codegen<'_> {
                     Type::Optional(inner) => (*inner, true),
                     other => (other, false),
                 };
-                if matches!(method.as_str(), "pick" | "omit") {
-                    if let (Some(fields), Some(keys)) = (
+                if matches!(method.as_str(), "pick" | "omit")
+                    && let (Some(fields), Some(keys)) = (
                         self.declared_fields(&object_type),
                         args.first().and_then(|argument| {
                             crate::methods::static_object_projection_keys(
@@ -166,20 +167,20 @@ impl Codegen<'_> {
                                 self.expr_type_hint(argument),
                             )
                         }),
-                    ) {
-                        let fields = fields
-                            .into_iter()
-                            .filter(|field| {
-                                let selected = keys.iter().any(|key| key == &field.name);
-                                if method == "pick" {
-                                    selected
-                                } else {
-                                    !selected
-                                }
-                            })
-                            .collect();
-                        return Some(Type::Object(fields));
-                    }
+                    )
+                {
+                    let fields = fields
+                        .into_iter()
+                        .filter(|field| {
+                            let selected = keys.iter().any(|key| key == &field.name);
+                            if method == "pick" {
+                                selected
+                            } else {
+                                !selected
+                            }
+                        })
+                        .collect();
+                    return Some(Type::Object(fields));
                 }
                 if let Type::Apply {
                     name,

@@ -18,21 +18,21 @@ impl BorrowChecker {
                 }
             }
             ExprKind::Ident(name) => {
-                if let Some(var) = self.lookup(name) {
-                    if is_reference_type(&var.ty) {
-                        let source_name = var
-                            .active_borrow
-                            .as_ref()
-                            .map(|active| active.source.as_str())
-                            .unwrap_or(name.as_str());
-                        if let Some(source) = self.lookup(source_name) {
-                            origins.push(ReferenceOrigin {
-                                source: source_name.to_string(),
-                                source_scope_level: source.scope_level,
-                                source_is_parameter: source.is_parameter,
-                                source_ty: source.ty.clone(),
-                            });
-                        }
+                if let Some(var) = self.lookup(name)
+                    && is_reference_type(&var.ty)
+                {
+                    let source_name = var
+                        .active_borrow
+                        .as_ref()
+                        .map(|active| active.source.as_str())
+                        .unwrap_or(name.as_str());
+                    if let Some(source) = self.lookup(source_name) {
+                        origins.push(ReferenceOrigin {
+                            source: source_name.to_string(),
+                            source_scope_level: source.scope_level,
+                            source_is_parameter: source.is_parameter,
+                            source_ty: source.ty.clone(),
+                        });
                     }
                 }
             }

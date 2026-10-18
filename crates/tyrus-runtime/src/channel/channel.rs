@@ -24,10 +24,10 @@ impl Drop for ChannelMessage {
         // A message dropped without being received (the channel was closed
         // and discarded with pending values) still owns its payload and must
         // release it when the receiver has disappeared.
-        if !self.value.is_null() {
-            if let Some(drop_value) = self.drop_value {
-                unsafe { drop_value(self.value) };
-            }
+        if !self.value.is_null()
+            && let Some(drop_value) = self.drop_value
+        {
+            unsafe { drop_value(self.value) };
         }
     }
 }
@@ -55,10 +55,10 @@ unsafe extern "C" fn drop_recv_payload(payload: *mut c_void) {
     let boxed = payload as *mut BoxedRecvPayload;
     // SAFETY: only ever called on a pointer `box_recv_payload` produced.
     let value = unsafe { std::ptr::read(boxed) };
-    if !value.inner.is_null() {
-        if let Some(inner_drop) = value.inner_drop {
-            unsafe { inner_drop(value.inner) };
-        }
+    if !value.inner.is_null()
+        && let Some(inner_drop) = value.inner_drop
+    {
+        unsafe { inner_drop(value.inner) };
     }
     unsafe { libc::free(payload) };
 }

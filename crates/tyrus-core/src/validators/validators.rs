@@ -546,14 +546,13 @@ pub fn validate_literal_value(
     if validate_args(spec, &decorator.args).is_some() {
         return None;
     }
-    if let Some(domain) = numeric_domain(target) {
-        if let Some(valid) =
+    if let Some(domain) = numeric_domain(target)
+        && let Some(valid) =
             validate_numeric_literal(&decorator.name, &decorator.args, value, domain)
-        {
-            return (!valid).then(|| {
-                validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string())
-            });
-        }
+    {
+        return (!valid).then(|| {
+            validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string())
+        });
     }
     let valid = match decorator.name.as_str() {
         "equal" => primitive_arg_expr(&decorator.args, 0)
@@ -1203,10 +1202,8 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
             occurrence += 1;
             let valid =
                 find_spec(name).is_some_and(|spec| validate_args(spec, &decorator.args).is_none());
-            if valid {
-                if let Some(value) = numeric_arg_value(&decorator.args, 0) {
-                    entries.push((occurrence, value, decorator.span));
-                }
+            if valid && let Some(value) = numeric_arg_value(&decorator.args, 0) {
+                entries.push((occurrence, value, decorator.span));
             }
         }
         if entries.len() < 2 {
@@ -1250,16 +1247,16 @@ fn validate_numeric_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDi
         .chain(numeric_arg(decorators, "range", 1))
         .min_by(|left, right| left.0.total_cmp(&right.0));
 
-    if let (Some((min_value, min_name)), Some((max_value, max_name))) = (min, max) {
-        if min_value > max_value {
-            diagnostics.push(contradiction(
+    if let (Some((min_value, min_name)), Some((max_value, max_name))) = (min, max)
+        && min_value > max_value
+    {
+        diagnostics.push(contradiction(
             decorators,
                 min_name,
                 format!(
                     "`@{min_name}` conflicts with `@{max_name}` because the minimum {min_value} is greater than the maximum {max_value}"
                 ),
             ));
-        }
     }
 
     if has_validator(decorators, "positive") && has_validator(decorators, "nonPositive") {
@@ -1276,23 +1273,25 @@ fn validate_numeric_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDi
             "`@nonNegative` conflicts with `@negative`".to_string(),
         ));
     }
-    if let Some((max_value, _)) = max {
-        if has_validator(decorators, "positive") && max_value <= 0.0 {
-            diagnostics.push(contradiction(
-                decorators,
-                "max",
-                format!("`@max({max_value})` conflicts with `@positive`"),
-            ));
-        }
+    if let Some((max_value, _)) = max
+        && has_validator(decorators, "positive")
+        && max_value <= 0.0
+    {
+        diagnostics.push(contradiction(
+            decorators,
+            "max",
+            format!("`@max({max_value})` conflicts with `@positive`"),
+        ));
     }
-    if let Some((min_value, _)) = min {
-        if has_validator(decorators, "negative") && min_value >= 0.0 {
-            diagnostics.push(contradiction(
-                decorators,
-                "min",
-                format!("`@min({min_value})` conflicts with `@negative`"),
-            ));
-        }
+    if let Some((min_value, _)) = min
+        && has_validator(decorators, "negative")
+        && min_value >= 0.0
+    {
+        diagnostics.push(contradiction(
+            decorators,
+            "min",
+            format!("`@min({min_value})` conflicts with `@negative`"),
+        ));
     }
 
     diagnostics
@@ -1314,36 +1313,36 @@ fn validate_length_bounds(
         .min_by_key(|(value, _)| *value);
     let exact_values = integer_arg(decorators, exact_name, 0);
 
-    if let (Some((min_value, _)), Some((max_value, _))) = (min, max) {
-        if min_value > max_value {
-            diagnostics.push(contradiction(
+    if let (Some((min_value, _)), Some((max_value, _))) = (min, max)
+        && min_value > max_value
+    {
+        diagnostics.push(contradiction(
             decorators,
                 min_name,
                 format!(
                     "`@{min_name}` conflicts with `@{max_name}` because the minimum {label} {min_value} is greater than the maximum {label} {max_value}"
                 ),
             ));
-        }
     }
 
     for (exact, _) in exact_values {
-        if let Some((min_value, _)) = min {
-            if exact < min_value {
-                diagnostics.push(contradiction(
-                    decorators,
-                    exact_name,
-                    format!("`@{exact_name}({exact})` conflicts with `@{min_name}({min_value})`"),
-                ));
-            }
+        if let Some((min_value, _)) = min
+            && exact < min_value
+        {
+            diagnostics.push(contradiction(
+                decorators,
+                exact_name,
+                format!("`@{exact_name}({exact})` conflicts with `@{min_name}({min_value})`"),
+            ));
         }
-        if let Some((max_value, _)) = max {
-            if exact > max_value {
-                diagnostics.push(contradiction(
-                    decorators,
-                    exact_name,
-                    format!("`@{exact_name}({exact})` conflicts with `@{max_name}({max_value})`"),
-                ));
-            }
+        if let Some((max_value, _)) = max
+            && exact > max_value
+        {
+            diagnostics.push(contradiction(
+                decorators,
+                exact_name,
+                format!("`@{exact_name}({exact})` conflicts with `@{max_name}({max_value})`"),
+            ));
         }
     }
 

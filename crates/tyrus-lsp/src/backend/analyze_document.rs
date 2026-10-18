@@ -146,29 +146,28 @@ impl super::Backend {
         let import_resolution_started = std::time::Instant::now();
         let mut dependency_updates = HashMap::default();
         let mut module_stack = HashSet::from([uri.clone()]);
-        let (
-            mut import_types,
-            mut import_interfaces,
-            import_behaviors,
-            import_type_aliases,
-            import_enums,
-            import_throws,
-            import_db_models,
-            import_validators,
-            import_targets,
+        let imported_context = {
+            let mut import_state = crate::project_analysis::ImportResolutionState {
+                db_backend: db_backend.as_ref(),
+                dependency_updates: &mut dependency_updates,
+                module_stack: &mut module_stack,
+                cancellation: &cancellation,
+            };
+            self.add_import_diagnostics(uri, source, &mut analysis, 0, &mut import_state)
+                .await
+        };
+        let crate::project_analysis::ImportedModuleContext {
+            types: mut import_types,
+            interfaces: mut import_interfaces,
+            behaviors: import_behaviors,
+            type_aliases: import_type_aliases,
+            enums: import_enums,
+            throws: import_throws,
+            db_models: import_db_models,
+            validators: import_validators,
+            targets: import_targets,
             reachable_interfaces,
-        ) = self
-            .add_import_diagnostics(
-                uri,
-                source,
-                db_backend.as_ref(),
-                &mut analysis,
-                0,
-                &mut dependency_updates,
-                &mut module_stack,
-                &cancellation,
-            )
-            .await;
+        } = imported_context;
         trace_lsp_stage("import_resolution", import_resolution_started);
         if cancellation.load(std::sync::atomic::Ordering::Acquire) {
             return (DocumentAnalysis::default(), HashMap::default());
@@ -218,12 +217,9 @@ impl super::Backend {
         }
         let contextual_program = uri.to_file_path().ok().and_then(|path| {
             let (tokens, mut program) = parsed.clone()?;
-            let Some(interfaces) =
+            let interfaces =
                 tyrus_core::module_loader::contextualize_http_controller(&path, &mut program)
-                    .ok()?
-            else {
-                return None;
-            };
+                    .ok()??;
             for (name, fields) in interfaces {
                 import_types
                     .entry(name.clone())

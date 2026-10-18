@@ -1254,14 +1254,12 @@ impl<'ctx> Codegen<'ctx> {
                 | ExprKind::MethodCall { .. }
                 | ExprKind::OptionalMethodCall { .. }
                 | ExprKind::CallValue { .. }
-        ) {
-            if let Some(function) = self
-                .builder
-                .get_insert_block()
-                .and_then(inkwell::basic_block::BasicBlock::get_parent)
-            {
-                self.emit_async_throw_region_marker(expr.span, function);
-            }
+        ) && let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+        {
+            self.emit_async_throw_region_marker(expr.span, function);
         }
         if let Some(styled) = self.emit_style_text(expr) {
             let styled = styled?;
@@ -1496,25 +1494,22 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::Typeof(inner),
                 ..
             } => {
-                if let ExprKind::Ident(name) = inner.as_ref().kind() {
-                    if let Some((ptr, declared_ty)) = self.load_var(name) {
-                        if let Type::Union(ref variants) =
-                            transparent_codegen_type(&declared_ty).clone()
-                        {
-                            if let Some(concrete) = self.load_concrete_type(name) {
-                                let s = Codegen::type_string_for_variant(&concrete);
-                                let global =
-                                    self.const_string_abi(&s, "typeof").into_struct_value();
-                                return Ok(global.into());
-                            }
-                            let fn_val = self
-                                .builder
-                                .get_insert_block()
-                                .and_then(inkwell::basic_block::BasicBlock::get_parent)
-                                .ok_or("internal: typeof outside function")?;
-                            return self.emit_union_typeof(ptr, variants, fn_val);
-                        }
+                if let ExprKind::Ident(name) = inner.as_ref().kind()
+                    && let Some((ptr, declared_ty)) = self.load_var(name)
+                    && let Type::Union(ref variants) =
+                        transparent_codegen_type(&declared_ty).clone()
+                {
+                    if let Some(concrete) = self.load_concrete_type(name) {
+                        let s = Codegen::type_string_for_variant(&concrete);
+                        let global = self.const_string_abi(&s, "typeof").into_struct_value();
+                        return Ok(global.into());
                     }
+                    let fn_val = self
+                        .builder
+                        .get_insert_block()
+                        .and_then(inkwell::basic_block::BasicBlock::get_parent)
+                        .ok_or("internal: typeof outside function")?;
+                    return self.emit_union_typeof(ptr, variants, fn_val);
                 }
                 let hint = self.expr_type_hint(inner);
                 let type_str = if let Some(ty) = hint {
@@ -1565,14 +1560,14 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self
                     .expr_type_hint(object)
                     .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
-                if let ExprKind::StrLit(field) = index.kind() {
-                    if let Some(index) = self.struct_field_index(&object_type, field) {
-                        let value = self.emit_expr(object)?.into_struct_value();
-                        return self
-                            .builder
-                            .build_extract_value(value, index, field)
-                            .map_err(|error| error.to_string());
-                    }
+                if let ExprKind::StrLit(field) = index.kind()
+                    && let Some(index) = self.struct_field_index(&object_type, field)
+                {
+                    let value = self.emit_expr(object)?.into_struct_value();
+                    return self
+                        .builder
+                        .build_extract_value(value, index, field)
+                        .map_err(|error| error.to_string());
                 }
                 if let Type::Map(key_ty, value_ty) = transparent_codegen_type(&object_type) {
                     let key_ty = key_ty.as_ref().clone();
@@ -1696,21 +1691,20 @@ impl<'ctx> Codegen<'ctx> {
                     return Err(format!("internal: `{name}` not in codegen scope"));
                 };
                 let resolved_ty = transparent_codegen_type(&ty);
-                if let Type::Optional(inner) = &ty {
-                    if let Some(concrete) = self.load_concrete_type(name) {
-                        if transparent_codegen_type(&concrete) == transparent_codegen_type(inner) {
-                            let optional_ptr = self
-                                .builder
-                                .build_load(self.llvm_type(&ty), ptr, name)
-                                .unwrap()
-                                .into_pointer_value();
-                            let value = self
-                                .builder
-                                .build_load(self.llvm_type(inner), optional_ptr, name)
-                                .unwrap();
-                            return Ok(value);
-                        }
-                    }
+                if let Type::Optional(inner) = &ty
+                    && let Some(concrete) = self.load_concrete_type(name)
+                    && transparent_codegen_type(&concrete) == transparent_codegen_type(inner)
+                {
+                    let optional_ptr = self
+                        .builder
+                        .build_load(self.llvm_type(&ty), ptr, name)
+                        .unwrap()
+                        .into_pointer_value();
+                    let value = self
+                        .builder
+                        .build_load(self.llvm_type(inner), optional_ptr, name)
+                        .unwrap();
+                    return Ok(value);
                 }
                 if let Some(value) = self.load_narrowed_variant(name, ptr, resolved_ty) {
                     return value;
@@ -1915,23 +1909,22 @@ impl<'ctx> Codegen<'ctx> {
                     },
                 ..
             } => {
-                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
-                    if let Some(enum_info) = self.enums.get(type_name).cloned() {
-                        if let Some((_, _)) = enum_info.members.iter().find(|(m, _)| m == method) {
-                            let variant_index = enum_info
-                                .members
-                                .iter()
-                                .position(|(m, _)| m == method)
-                                .unwrap();
-                            return self.emit_enum_variant_constructor(
-                                type_name,
-                                method,
-                                variant_index,
-                                &enum_info,
-                                args,
-                            );
-                        }
-                    }
+                if let ExprKind::Ident(type_name) = object.as_ref().kind()
+                    && let Some(enum_info) = self.enums.get(type_name).cloned()
+                    && let Some((_, _)) = enum_info.members.iter().find(|(m, _)| m == method)
+                {
+                    let variant_index = enum_info
+                        .members
+                        .iter()
+                        .position(|(m, _)| m == method)
+                        .unwrap();
+                    return self.emit_enum_variant_constructor(
+                        type_name,
+                        method,
+                        variant_index,
+                        &enum_info,
+                        args,
+                    );
                 }
                 if let Some(result) = self.emit_test_method_call(object, method, args)? {
                     return Ok(result);
@@ -2037,10 +2030,10 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     return self.emit_expr_as(value, &resolved);
                 }
-                if matches!(transparent_codegen_type(&resolved), Type::F128) {
-                    if let ExprKind::FloatLit(literal) = value.kind() {
-                        return Ok(const_float_literal(self.context.f128_type(), literal).into());
-                    }
+                if matches!(transparent_codegen_type(&resolved), Type::F128)
+                    && let ExprKind::FloatLit(literal) = value.kind()
+                {
+                    return Ok(const_float_literal(self.context.f128_type(), literal).into());
                 }
                 if let Type::Optional(inner) = transparent_codegen_type(&resolved) {
                     let inner = inner.as_ref().clone();
@@ -2063,14 +2056,13 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::ConstAssert(inner),
                 ..
             } => {
-                if let ExprKind::ArrayLit(values) = inner.kind() {
-                    if let Type::Tuple(elements) = transparent_codegen_type(
+                if let ExprKind::ArrayLit(values) = inner.kind()
+                    && let Type::Tuple(elements) = transparent_codegen_type(
                         &tyrus_core::type_checker::const_assertion_type(inner),
                     )
                     .clone()
-                    {
-                        return self.emit_tuple_literal(values, &elements);
-                    }
+                {
+                    return self.emit_tuple_literal(values, &elements);
                 }
                 self.emit_expr(inner)
             }
@@ -2137,10 +2129,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_is(&mut self, expr: &Expr, ty: &Type) -> Result<BasicValueEnum<'ctx>, String> {
-        if let ExprKind::Ident(name) = expr.kind() {
-            if let Some(answer) = self.emit_error_subtype_is(name, ty)? {
-                return Ok(answer);
-            }
+        if let ExprKind::Ident(name) = expr.kind()
+            && let Some(answer) = self.emit_error_subtype_is(name, ty)?
+        {
+            return Ok(answer);
         }
         let expr_ty = self.expr_type_hint(expr);
         let resolved = expr_ty.as_ref().map(|t| self.resolve_type(t));
@@ -3434,26 +3426,25 @@ impl<'ctx> Codegen<'ctx> {
                 right,
             } => self.emit_logical_side_effect(op, left, right, fn_val),
             _ => {
-                if let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty)) {
-                    if matches!(transparent_codegen_type(&ty), Type::Function { .. })
-                        && matches!(
-                            expr.kind(),
-                            ExprKind::FnCall { .. }
-                                | ExprKind::MethodCall { .. }
-                                | ExprKind::CallValue { .. }
-                                | ExprKind::ArrowFn { .. }
-                        )
-                    {
-                        let value = self.emit_expr(expr)?;
-                        self.emit_closure_release(value)?;
-                        return Ok(());
-                    }
+                if let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty))
+                    && matches!(transparent_codegen_type(&ty), Type::Function { .. })
+                    && matches!(
+                        expr.kind(),
+                        ExprKind::FnCall { .. }
+                            | ExprKind::MethodCall { .. }
+                            | ExprKind::CallValue { .. }
+                            | ExprKind::ArrowFn { .. }
+                    )
+                {
+                    let value = self.emit_expr(expr)?;
+                    self.emit_closure_release(value)?;
+                    return Ok(());
                 }
                 let value = self.emit_expr(expr)?;
-                if !self.async_results.is_empty() {
-                    if let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty)) {
-                        self.emit_async_cleanup_source_expression(value, &ty, expr)?;
-                    }
+                if !self.async_results.is_empty()
+                    && let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty))
+                {
+                    self.emit_async_cleanup_source_expression(value, &ty, expr)?;
                 }
                 Ok(())
             }
@@ -3549,12 +3540,11 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(right_block);
         self.push_scope();
-        if matches!(op, BinOp::And) {
-            if let Some(name) = Self::detect_optional_presence_narrowing(left) {
-                if let Some(concrete) = self.optional_present_type(&name) {
-                    self.store_concrete_type(&name, concrete);
-                }
-            }
+        if matches!(op, BinOp::And)
+            && let Some(name) = Self::detect_optional_presence_narrowing(left)
+            && let Some(concrete) = self.optional_present_type(&name)
+        {
+            self.store_concrete_type(&name, concrete);
         }
         let right_value = self.emit_condition_value(right)?;
         self.pop_scope();
@@ -4196,16 +4186,16 @@ impl<'ctx> Codegen<'ctx> {
                     _ => None,
                 },
             };
-            if let Some(unified) = unified {
-                if self.ternary_branchless_type(&unified) {
-                    let then_val = self.emit_ternary_arm(then_expr, arm_ty.as_ref())?;
-                    let else_val = self.emit_ternary_arm(else_expr, arm_ty.as_ref())?;
-                    if then_val.get_type() == else_val.get_type() {
-                        return Ok(self
-                            .builder
-                            .build_select(cond_val, then_val, else_val, "tern.select")
-                            .unwrap());
-                    }
+            if let Some(unified) = unified
+                && self.ternary_branchless_type(&unified)
+            {
+                let then_val = self.emit_ternary_arm(then_expr, arm_ty.as_ref())?;
+                let else_val = self.emit_ternary_arm(else_expr, arm_ty.as_ref())?;
+                if then_val.get_type() == else_val.get_type() {
+                    return Ok(self
+                        .builder
+                        .build_select(cond_val, then_val, else_val, "tern.select")
+                        .unwrap());
                 }
             }
         }
@@ -4221,10 +4211,10 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(then_bb);
         self.push_scope();
-        if let Some(name) = Self::detect_optional_presence_narrowing(cond) {
-            if let Some(concrete) = self.optional_present_type(&name) {
-                self.store_concrete_type(&name, concrete);
-            }
+        if let Some(name) = Self::detect_optional_presence_narrowing(cond)
+            && let Some(concrete) = self.optional_present_type(&name)
+        {
+            self.store_concrete_type(&name, concrete);
         }
         let pending_before_then = self.pending_owned_native_result_refs();
         let then_val = self.emit_ternary_arm(then_expr, arm_ty.as_ref())?;

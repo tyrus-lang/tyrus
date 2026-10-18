@@ -145,7 +145,7 @@ impl<'ctx> Codegen<'ctx> {
         let path_ptr = spill_string(self, path, "db.async.target.slot")?;
         let sql_ptr = spill_string(self, sql.into(), "db.async.sql.slot")?;
         let parameters_ptr = spill_string(self, encoded_parameters.into(), "db.async.params.slot")?;
-        let count_sql_ptr = spill_string(self, count_sql.into(), "db.async.count.sql.slot")?;
+        let count_sql_ptr = spill_string(self, count_sql, "db.async.count.sql.slot")?;
         let count_parameters_ptr = spill_string(
             self,
             encoded_count_parameters.into(),
@@ -360,7 +360,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let concat = self.declare_libc_fn(
             "tyrus_string_concat",
-            &[self.string_abi_type().into(), self.string_abi_type().into()],
+            &[self.string_abi_type(), self.string_abi_type()],
             Some(self.string_abi_type()),
         );
         let (prefix_text, prefix_name, value_name, suffix_name, add_name) = if instant_parameter {
@@ -402,7 +402,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_string_release(partial)?;
         let add = self.declare_libc_fn(
             "tyrus_json_array_builder_add_raw",
-            &[pointer.into(), self.string_abi_type().into()],
+            &[pointer.into(), self.string_abi_type()],
             Some(self.context.i32_type().into()),
         );
         self.builder
@@ -915,6 +915,569 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.const_string_abi(&sql, name).into_struct_value())
     }
 
+    fn emit_db_model_mutation_call(
+        &mut self,
+        operation: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if type_args.len() != 1 {
+            return Err(format!(
+                "internal: checked model `{operation}` call has invalid type arguments"
+            ));
+        }
+        let Type::Named(model_name) = &type_args[0] else {
+            return Err(format!(
+                "internal: checked model `{operation}` type is invalid"
+            ));
+        };
+        let model = self
+            .db_models
+            .get(model_name)
+            .ok_or("internal: checked model mutation metadata is unavailable")?;
+        let required_arguments = if matches!(
+            operation,
+            "insertOne" | "insertMany" | "deleteOne" | "deleteMany"
+        ) {
+            1
+        } else {
+            2
+        };
+        if args.len() < required_arguments || args.len() > required_arguments + 1 {
+            return Err("internal: checked model mutation has invalid argument count".to_string());
+        }
+        let transaction_id = args.get(required_arguments).and_then(db_transaction_option);
+        if self.is_mongodb_database() {
+            let mutation = tyrus_core::db::mongo_model_mutation(
+                operation,
+                model,
+                &args[..required_arguments],
+                &self.interfaces,
+            )
+            .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
+            let descriptor = Expr::synthetic(ExprKind::StrLit(mutation.descriptor));
+            let fields = self
+                .declared_interfaces
+                .get(model_name)
+                .ok_or("internal: MongoDB Model interface fields are unavailable")?;
+            let result_type = Type::Result {
+                success: Box::new(
+                    tyrus_core::db::mongo_model_mutation_result_type(operation, fields)
+                        .ok_or("internal: checked model mutation result type is unavailable")?,
+                ),
+                error: Box::new(Type::Named("DbError".to_string())),
+            };
+            return self
+                .emit_db_async_query(
+                    9,
+                    &descriptor,
+                    &mutation.parameters,
+                    result_type,
+                    None,
+                    None,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .map(Some);
+        }
+        let mut query =
+            tyrus_core::db::mutation_query(operation, model, &args[..required_arguments])
+                .map_err(|_| "internal: checked model mutation arguments are invalid")?;
+        let result_success = tyrus_core::db::model_mutation_result_type(operation, model_name)
+            .ok_or("internal: checked model mutation result type is unavailable")?;
+        let mut operation_code = 0;
+        let mut mysql_readback = None;
+        let mut mysql_batch = None;
+        let mut read_before = false;
+        let mut use_inserted_id = false;
+        match operation {
+            "insertOne" | "updateOne" | "deleteOne" if self.supports_sql_returning() => {
+                query.sql.push_str(" RETURNING ");
+                query
+                    .sql
+                    .push_str(&tyrus_core::db::mutation_returning_clause(model));
+                operation_code = if transaction_id.is_some() { 15 } else { 1 };
+            }
+            "insertMany" if self.supports_sql_returning() => {
+                query.sql.push_str(" RETURNING ");
+                query
+                    .sql
+                    .push_str(&tyrus_core::db::mutation_returning_clause(model));
+                operation_code = if transaction_id.is_some() { 16 } else { 2 };
+            }
+            "updateMany" | "deleteMany" => {
+                operation_code = if transaction_id.is_some() { 21 } else { 20 };
+            }
+            "insertOne" if self.is_mysql_database() => {
+                let id_field = model
+                    .fields
+                    .iter()
+                    .find(|field| field.id)
+                    .ok_or("internal: MySQL Model has no id field")?;
+                let explicit_id = match args[0].kind() {
+                    ExprKind::ObjectLit(properties) => properties
+                        .iter()
+                        .find(|(name, _)| name == &id_field.field)
+                        .map(|(_, value)| value.clone()),
+                    _ => None,
+                };
+                mysql_readback = if let Some(value) = explicit_id {
+                    let filter =
+                        Expr::synthetic(ExprKind::ObjectLit(vec![(id_field.field.clone(), value)]));
+                    Some(tyrus_core::db::find_one_query(model, &filter).map_err(
+                        |_| "internal: checked MySQL insert id readback filter is invalid",
+                    )?)
+                } else {
+                    use_inserted_id = true;
+                    Some(
+                        tyrus_core::db::find_one_by_id_parameter_query(model)
+                            .map_err(|_| "internal: checked MySQL insert id readback is invalid")?,
+                    )
+                };
+                operation_code = 22;
+            }
+            "insertMany" if self.is_mysql_database() => {
+                let ExprKind::ArrayLit(rows) = args[0].kind() else {
+                    return Err("internal: checked MySQL insertMany rows are invalid".to_string());
+                };
+                let id_field = model
+                    .fields
+                    .iter()
+                    .find(|field| field.id)
+                    .ok_or("internal: MySQL Model has no id field")?;
+                let mut statements = Vec::with_capacity(rows.len());
+                let mut mutation_parameters = Vec::new();
+                let mut read_parameters = Vec::new();
+                for row in rows {
+                    let mutation = tyrus_core::db::mutation_query(
+                        "insertOne",
+                        model,
+                        std::slice::from_ref(row),
+                    )
+                    .map_err(|_| "internal: checked MySQL insertMany row is invalid")?;
+                    let explicit_id = match row.kind() {
+                        ExprKind::ObjectLit(properties) => properties
+                            .iter()
+                            .find(|(name, _)| name == &id_field.field)
+                            .map(|(_, value)| value.clone()),
+                        _ => None,
+                    };
+                    let (readback, use_id) = if let Some(value) = explicit_id {
+                        let filter = Expr::synthetic(ExprKind::ObjectLit(vec![(
+                            id_field.field.clone(),
+                            value,
+                        )]));
+                        (
+                            tyrus_core::db::find_one_query(model, &filter).map_err(
+                                |_| "internal: checked MySQL batch readback filter is invalid",
+                            )?,
+                            false,
+                        )
+                    } else {
+                        (
+                            tyrus_core::db::find_one_by_id_parameter_query(model)
+                                .map_err(|_| "internal: checked MySQL batch readback is invalid")?,
+                            true,
+                        )
+                    };
+                    let readback_sql =
+                        tyrus_core::db::mysql_instant_projection_sql(&readback.sql, model);
+                    statements.push(serde_json::json!({
+                        "sql": mutation.sql,
+                        "parameterCount": mutation.parameters.len(),
+                        "readSql": readback_sql,
+                        "readParameterCount": readback.parameters.len(),
+                        "useInsertedId": use_id,
+                    }));
+                    mutation_parameters.extend(mutation.parameters);
+                    read_parameters.extend(readback.parameters);
+                }
+                mysql_batch = Some((
+                    Expr::synthetic(ExprKind::StrLit(
+                        serde_json::to_string(&serde_json::json!({ "statements": statements }))
+                            .map_err(|_| "internal: MySQL batch descriptor serialization failed")?,
+                    )),
+                    mutation_parameters,
+                    read_parameters,
+                ));
+                operation_code = 23;
+            }
+            "updateOne" | "deleteOne" if self.is_mysql_database() => {
+                mysql_readback = Some(
+                    tyrus_core::db::find_one_query(model, &args[0])
+                        .map_err(|_| "internal: checked MySQL mutation readback is invalid")?,
+                );
+                read_before = operation == "deleteOne";
+                operation_code = 22;
+            }
+            _ => {}
+        }
+        if operation_code == 0 {
+            return Err(format!(
+                "internal: `{operation}` needs a backend-specific resource readback path"
+            ));
+        }
+        let query_sql = if self.is_postgresql_database() {
+            tyrus_core::db::postgresql_instant_projection_sql(&query.sql, model)
+        } else {
+            query.sql
+        };
+        let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
+        let result_type = Type::Result {
+            success: Box::new(result_success),
+            error: Box::new(Type::Named("DbError".to_string())),
+        };
+        if let Some((descriptor, mutation_parameters, read_parameters)) = mysql_batch {
+            return self
+                .emit_db_async_query_with_transaction(
+                    operation_code,
+                    &descriptor,
+                    &mutation_parameters,
+                    result_type,
+                    None,
+                    None,
+                    &read_parameters,
+                    None,
+                    None,
+                    None,
+                    None,
+                    transaction_id,
+                )
+                .map(Some);
+        }
+        if let Some(readback) = mysql_readback {
+            let readback_sql = tyrus_core::db::mysql_instant_projection_sql(&readback.sql, model);
+            let cursor_field = if use_inserted_id {
+                "insert-id"
+            } else if read_before {
+                "before"
+            } else {
+                "after"
+            };
+            return self
+                .emit_db_async_query_with_transaction(
+                    operation_code,
+                    &sql,
+                    &query.parameters,
+                    result_type,
+                    None,
+                    Some(&readback_sql),
+                    &readback.parameters,
+                    None,
+                    None,
+                    None,
+                    Some(cursor_field),
+                    transaction_id,
+                )
+                .map(Some);
+        }
+        self.emit_db_async_query_with_transaction(
+            operation_code,
+            &sql,
+            &query.parameters,
+            result_type,
+            None,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            transaction_id,
+        )
+        .map(Some)
+    }
+
+    fn emit_db_find_many_call(
+        &mut self,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if !(1..=2).contains(&args.len()) || type_args.len() != 1 {
+            return Err(
+                "internal: checked model `findMany` call has invalid arguments".to_string(),
+            );
+        }
+        let Type::Named(type_name) = &type_args[0] else {
+            return Err(
+                "internal: checked model `findMany` type is not a model interface".to_string(),
+            );
+        };
+        let model = self
+            .db_models
+            .get(type_name)
+            .cloned()
+            .ok_or("internal: checked model `findMany` metadata is unavailable")?;
+        let options: &[(String, Expr)] = if args.len() == 2 {
+            let ExprKind::ObjectLit(options) = args[1].kind() else {
+                return Err("internal: checked `findMany` options are invalid".to_string());
+            };
+            options.as_slice()
+        } else {
+            &[]
+        };
+        let includes =
+            if let Some((_, value)) = options.iter().find(|(name, _)| name == "include") {
+                let ExprKind::ArrayLit(items) = value.kind() else {
+                    return Err("internal: checked `findMany` include is invalid".to_string());
+                };
+                items
+                    .iter()
+                    .map(|item| match item.kind() {
+                        ExprKind::StrLit(field) => Ok(tyrus_core::db::DbRelationInclude {
+                            field: field.clone(),
+                            projection: None,
+                        }),
+                        ExprKind::ObjectLit(properties) if properties.len() == 1 => {
+                            let (field, projection) = &properties[0];
+                            let ExprKind::ArrayLit(names) = projection.kind() else {
+                                return Err("internal: checked relationship projection is invalid"
+                                    .to_string());
+                            };
+                            let selected =
+                                names
+                                    .iter()
+                                    .map(|name| match name.kind() {
+                                        ExprKind::StrLit(name) => Ok(name.clone()),
+                                        _ => Err("internal: checked projected field is invalid"
+                                            .to_string()),
+                                    })
+                                    .collect::<Result<Vec<_>, _>>()?;
+                            Ok(tyrus_core::db::DbRelationInclude {
+                                field: field.clone(),
+                                projection: Some(selected),
+                            })
+                        }
+                        _ => Err("internal: checked relationship include is invalid".to_string()),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                Vec::new()
+            };
+        let transaction_id = options
+            .iter()
+            .find(|(name, _)| name == "transaction")
+            .map(|(_, value)| value);
+        let mongo_pagination_requested = options.iter().any(|(name, value)| {
+            (name == "paginate" || name == "cursor")
+                && matches!(value.kind(), ExprKind::BoolLit(true))
+        });
+        if self.is_mongodb_database() && includes.is_empty() {
+            let query = tyrus_core::db::mongo_model_read(
+                &model,
+                &args[0],
+                tyrus_core::db::MongoReadKind::FindMany,
+                &self.interfaces,
+            )
+            .map_err(|_| "internal: checked MongoDB model `findMany` filter is invalid")?;
+            let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
+            let row_type = self.mongodb_model_row_type(type_name)?;
+            if mongo_pagination_requested {
+                let cursor_mode = options.iter().any(|(name, value)| {
+                    name == "cursor" && matches!(value.kind(), ExprKind::BoolLit(true))
+                });
+                let page_size = options
+                    .iter()
+                    .find(|(name, _)| name == "pageSize")
+                    .map(|(_, value)| value)
+                    .ok_or("internal: checked MongoDB pagination pageSize is missing")?;
+                let page_number = options
+                    .iter()
+                    .find(|(name, _)| name == "page")
+                    .map(|(_, value)| value);
+                let after = options
+                    .iter()
+                    .find(|(name, _)| name == "after")
+                    .map(|(_, value)| value);
+                let default_page = Expr::synthetic(ExprKind::UIntLit(1));
+                let page_number = page_number.or_else(|| (!cursor_mode).then_some(&default_page));
+                let result_type = Type::Result {
+                    success: Box::new(db_page_result_type(&row_type)),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                };
+                return self
+                    .emit_db_async_query(
+                        if cursor_mode { 11 } else { 10 },
+                        &descriptor,
+                        &query.parameters,
+                        result_type,
+                        None,
+                        None,
+                        &[],
+                        Some(page_size),
+                        page_number,
+                        after,
+                        None,
+                    )
+                    .map(Some);
+            }
+            let result_type = Type::Result {
+                success: Box::new(Type::Array(Box::new(row_type))),
+                error: Box::new(Type::Named("DbError".to_string())),
+            };
+            return self
+                .emit_db_async_query_with_transaction(
+                    8,
+                    &descriptor,
+                    &query.parameters,
+                    result_type,
+                    None,
+                    None,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    None,
+                    transaction_id,
+                )
+                .map(Some);
+        }
+        let row_type = if includes.iter().any(|include| include.projection.is_some()) {
+            tyrus_core::db::project_model_result_type(
+                type_name,
+                &self.db_models,
+                &self.declared_interfaces,
+                &includes,
+            )?
+        } else {
+            Type::Named(type_name.clone())
+        };
+        let relation_limit = options
+            .iter()
+            .find(|(name, _)| name == "relationLimit")
+            .and_then(|(_, value)| match value.kind() {
+                ExprKind::UIntLit(limit) => u64::try_from(*limit).ok(),
+                ExprKind::IntLit(limit) => u64::try_from(*limit).ok(),
+                _ => None,
+            });
+        let paginate = options.iter().any(|(name, value)| {
+            name == "paginate" && matches!(value.kind(), ExprKind::BoolLit(true))
+        });
+        if !includes.is_empty() && !paginate {
+            let query = tyrus_core::db::find_many_with_relations_query(
+                type_name,
+                &self.db_models,
+                &args[0],
+                &includes,
+                false,
+                false,
+                relation_limit,
+            )
+            .map_err(|_| "internal: checked model relationships are invalid")?;
+            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+            let result_type = Type::Result {
+                success: Box::new(Type::Array(Box::new(row_type.clone()))),
+                error: Box::new(Type::Named("DbError".to_string())),
+            };
+            return self
+                .emit_db_async_query_with_transaction(
+                    if transaction_id.is_some() { 16 } else { 2 },
+                    &sql,
+                    &query.parameters,
+                    result_type,
+                    Some(&row_type),
+                    None,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    None,
+                    transaction_id,
+                )
+                .map(Some);
+        }
+        if paginate {
+            let cursor_mode = options.iter().any(|(name, value)| {
+                name == "cursor" && matches!(value.kind(), ExprKind::BoolLit(true))
+            });
+            let query = if !includes.is_empty() {
+                tyrus_core::db::find_many_with_relations_query(
+                    type_name,
+                    &self.db_models,
+                    &args[0],
+                    &includes,
+                    true,
+                    cursor_mode,
+                    relation_limit,
+                )
+            } else if cursor_mode {
+                tyrus_core::db::find_many_cursor_query(&model, &args[0])
+            } else {
+                tyrus_core::db::find_many_page_query(&model, &args[0])
+            }
+            .map_err(|_| "internal: checked model `findMany` filter is invalid")?;
+            let page_size = options
+                .iter()
+                .find(|(name, _)| name == "pageSize")
+                .map(|(_, value)| value)
+                .ok_or("internal: checked `findMany` pageSize is missing")?;
+            let page_number = options
+                .iter()
+                .find(|(name, _)| name == "page")
+                .map(|(_, value)| value);
+            let default_page_number = Expr::synthetic(ExprKind::UIntLit(1));
+            let page_number =
+                page_number.or_else(|| (!cursor_mode).then_some(&default_page_number));
+            let after = options
+                .iter()
+                .find(|(name, _)| name == "after")
+                .map(|(_, value)| value);
+            let cursor_field = model
+                .fields
+                .iter()
+                .find(|field| field.id)
+                .map(|field| field.field.as_str());
+            let count = tyrus_core::db::count_query(&model, &args[0])
+                .map_err(|_| "internal: checked `findMany` count filter is invalid")?;
+            let rows_sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+            let result_type = Type::Result {
+                success: Box::new(db_page_result_type(&row_type)),
+                error: Box::new(Type::Named("DbError".to_string())),
+            };
+            return self
+                .emit_db_async_query_with_transaction(
+                    if cursor_mode { 5 } else { 4 },
+                    &rows_sql,
+                    &query.parameters,
+                    result_type,
+                    Some(&row_type),
+                    Some(&count.sql),
+                    &count.parameters,
+                    Some(page_size),
+                    page_number,
+                    after,
+                    if cursor_mode { cursor_field } else { None },
+                    transaction_id,
+                )
+                .map(Some);
+        }
+        let query = tyrus_core::db::find_many_query(&model, &args[0])
+            .map_err(|_| "internal: checked model `findMany` filter is invalid")?;
+        let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+        let result_type = Type::Result {
+            success: Box::new(Type::Array(Box::new(row_type.clone()))),
+            error: Box::new(Type::Named("DbError".to_string())),
+        };
+        self.emit_db_async_query_with_transaction(
+            if transaction_id.is_some() { 16 } else { 2 },
+            &sql,
+            &query.parameters,
+            result_type,
+            Some(&row_type),
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            transaction_id,
+        )
+        .map(Some)
+    }
+
     pub(crate) fn emit_db_call(
         &mut self,
         callee: &str,
@@ -1112,571 +1675,10 @@ impl<'ctx> Codegen<'ctx> {
                 .map(Some);
         }
         if let Some(operation) = tyrus_core::db::model_method_name(callee) {
-            if type_args.len() != 1 {
-                return Err(format!(
-                    "internal: checked model `{operation}` call has invalid type arguments"
-                ));
-            }
-            let Type::Named(model_name) = &type_args[0] else {
-                return Err(format!(
-                    "internal: checked model `{operation}` type is invalid"
-                ));
-            };
-            let model = self
-                .db_models
-                .get(model_name)
-                .ok_or("internal: checked model mutation metadata is unavailable")?;
-            let required_arguments = if matches!(
-                operation,
-                "insertOne" | "insertMany" | "deleteOne" | "deleteMany"
-            ) {
-                1
-            } else {
-                2
-            };
-            if args.len() < required_arguments || args.len() > required_arguments + 1 {
-                return Err(
-                    "internal: checked model mutation has invalid argument count".to_string(),
-                );
-            }
-            let transaction_id = args.get(required_arguments).and_then(db_transaction_option);
-            if self.is_mongodb_database() {
-                let mutation = tyrus_core::db::mongo_model_mutation(
-                    operation,
-                    model,
-                    &args[..required_arguments],
-                    &self.interfaces,
-                )
-                .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
-                let descriptor = Expr::synthetic(ExprKind::StrLit(mutation.descriptor));
-                let fields = self
-                    .declared_interfaces
-                    .get(model_name)
-                    .ok_or("internal: MongoDB Model interface fields are unavailable")?;
-                let result_type = Type::Result {
-                    success: Box::new(
-                        tyrus_core::db::mongo_model_mutation_result_type(operation, fields)
-                            .ok_or("internal: checked model mutation result type is unavailable")?,
-                    ),
-                    error: Box::new(Type::Named("DbError".to_string())),
-                };
-                return self
-                    .emit_db_async_query(
-                        9,
-                        &descriptor,
-                        &mutation.parameters,
-                        result_type,
-                        None,
-                        None,
-                        &[],
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                    .map(Some);
-            }
-            let mut query =
-                tyrus_core::db::mutation_query(operation, model, &args[..required_arguments])
-                    .map_err(|_| "internal: checked model mutation arguments are invalid")?;
-            let result_success = tyrus_core::db::model_mutation_result_type(operation, model_name)
-                .ok_or("internal: checked model mutation result type is unavailable")?;
-            let mut operation_code = 0;
-            let mut mysql_readback = None;
-            let mut mysql_batch = None;
-            let mut read_before = false;
-            let mut use_inserted_id = false;
-            match operation {
-                "insertOne" | "updateOne" | "deleteOne" if self.supports_sql_returning() => {
-                    query.sql.push_str(" RETURNING ");
-                    query
-                        .sql
-                        .push_str(&tyrus_core::db::mutation_returning_clause(model));
-                    operation_code = if transaction_id.is_some() { 15 } else { 1 };
-                }
-                "insertMany" if self.supports_sql_returning() => {
-                    query.sql.push_str(" RETURNING ");
-                    query
-                        .sql
-                        .push_str(&tyrus_core::db::mutation_returning_clause(model));
-                    operation_code = if transaction_id.is_some() { 16 } else { 2 };
-                }
-                "updateMany" | "deleteMany" => {
-                    operation_code = if transaction_id.is_some() { 21 } else { 20 };
-                }
-                "insertOne" if self.is_mysql_database() => {
-                    let id_field = model
-                        .fields
-                        .iter()
-                        .find(|field| field.id)
-                        .ok_or("internal: MySQL Model has no id field")?;
-                    let explicit_id = match args[0].kind() {
-                        ExprKind::ObjectLit(properties) => properties
-                            .iter()
-                            .find(|(name, _)| name == &id_field.field)
-                            .map(|(_, value)| value.clone()),
-                        _ => None,
-                    };
-                    mysql_readback = if let Some(value) = explicit_id {
-                        let filter = Expr::synthetic(ExprKind::ObjectLit(vec![(
-                            id_field.field.clone(),
-                            value,
-                        )]));
-                        Some(tyrus_core::db::find_one_query(model, &filter).map_err(
-                            |_| "internal: checked MySQL insert id readback filter is invalid",
-                        )?)
-                    } else {
-                        use_inserted_id = true;
-                        Some(
-                            tyrus_core::db::find_one_by_id_parameter_query(model).map_err(
-                                |_| "internal: checked MySQL insert id readback is invalid",
-                            )?,
-                        )
-                    };
-                    operation_code = 22;
-                }
-                "insertMany" if self.is_mysql_database() => {
-                    let ExprKind::ArrayLit(rows) = args[0].kind() else {
-                        return Err(
-                            "internal: checked MySQL insertMany rows are invalid".to_string()
-                        );
-                    };
-                    let id_field = model
-                        .fields
-                        .iter()
-                        .find(|field| field.id)
-                        .ok_or("internal: MySQL Model has no id field")?;
-                    let mut statements = Vec::with_capacity(rows.len());
-                    let mut mutation_parameters = Vec::new();
-                    let mut read_parameters = Vec::new();
-                    for row in rows {
-                        let mutation = tyrus_core::db::mutation_query(
-                            "insertOne",
-                            model,
-                            std::slice::from_ref(row),
-                        )
-                        .map_err(|_| "internal: checked MySQL insertMany row is invalid")?;
-                        let explicit_id = match row.kind() {
-                            ExprKind::ObjectLit(properties) => properties
-                                .iter()
-                                .find(|(name, _)| name == &id_field.field)
-                                .map(|(_, value)| value.clone()),
-                            _ => None,
-                        };
-                        let (readback, use_id) = if let Some(value) = explicit_id {
-                            let filter = Expr::synthetic(ExprKind::ObjectLit(vec![(
-                                id_field.field.clone(),
-                                value,
-                            )]));
-                            (
-                                tyrus_core::db::find_one_query(model, &filter).map_err(
-                                    |_| "internal: checked MySQL batch readback filter is invalid",
-                                )?,
-                                false,
-                            )
-                        } else {
-                            (
-                                tyrus_core::db::find_one_by_id_parameter_query(model).map_err(
-                                    |_| "internal: checked MySQL batch readback is invalid",
-                                )?,
-                                true,
-                            )
-                        };
-                        let readback_sql =
-                            tyrus_core::db::mysql_instant_projection_sql(&readback.sql, model);
-                        statements.push(serde_json::json!({
-                            "sql": mutation.sql,
-                            "parameterCount": mutation.parameters.len(),
-                            "readSql": readback_sql,
-                            "readParameterCount": readback.parameters.len(),
-                            "useInsertedId": use_id,
-                        }));
-                        mutation_parameters.extend(mutation.parameters);
-                        read_parameters.extend(readback.parameters);
-                    }
-                    mysql_batch = Some((
-                        Expr::synthetic(ExprKind::StrLit(
-                            serde_json::to_string(&serde_json::json!({ "statements": statements }))
-                                .map_err(
-                                    |_| "internal: MySQL batch descriptor serialization failed",
-                                )?,
-                        )),
-                        mutation_parameters,
-                        read_parameters,
-                    ));
-                    operation_code = 23;
-                }
-                "updateOne" | "deleteOne" if self.is_mysql_database() => {
-                    mysql_readback = Some(
-                        tyrus_core::db::find_one_query(model, &args[0])
-                            .map_err(|_| "internal: checked MySQL mutation readback is invalid")?,
-                    );
-                    read_before = operation == "deleteOne";
-                    operation_code = 22;
-                }
-                _ => {}
-            }
-            if operation_code == 0 {
-                return Err(format!(
-                    "internal: `{operation}` needs a backend-specific resource readback path"
-                ));
-            }
-            let query_sql = if self.is_postgresql_database() {
-                tyrus_core::db::postgresql_instant_projection_sql(&query.sql, model)
-            } else {
-                query.sql
-            };
-            let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
-            let result_type = Type::Result {
-                success: Box::new(result_success),
-                error: Box::new(Type::Named("DbError".to_string())),
-            };
-            if let Some((descriptor, mutation_parameters, read_parameters)) = mysql_batch {
-                return self
-                    .emit_db_async_query_with_transaction(
-                        operation_code,
-                        &descriptor,
-                        &mutation_parameters,
-                        result_type,
-                        None,
-                        None,
-                        &read_parameters,
-                        None,
-                        None,
-                        None,
-                        None,
-                        transaction_id,
-                    )
-                    .map(Some);
-            }
-            if let Some(readback) = mysql_readback {
-                let readback_sql =
-                    tyrus_core::db::mysql_instant_projection_sql(&readback.sql, model);
-                let cursor_field = if use_inserted_id {
-                    "insert-id"
-                } else if read_before {
-                    "before"
-                } else {
-                    "after"
-                };
-                return self
-                    .emit_db_async_query_with_transaction(
-                        operation_code,
-                        &sql,
-                        &query.parameters,
-                        result_type,
-                        None,
-                        Some(&readback_sql),
-                        &readback.parameters,
-                        None,
-                        None,
-                        None,
-                        Some(cursor_field),
-                        transaction_id,
-                    )
-                    .map(Some);
-            }
-            return self
-                .emit_db_async_query_with_transaction(
-                    operation_code,
-                    &sql,
-                    &query.parameters,
-                    result_type,
-                    None,
-                    None,
-                    &[],
-                    None,
-                    None,
-                    None,
-                    None,
-                    transaction_id,
-                )
-                .map(Some);
+            return self.emit_db_model_mutation_call(operation, type_args, args);
         }
         if callee == tyrus_core::db::FIND_MANY_TARGET {
-            if !(1..=2).contains(&args.len()) || type_args.len() != 1 {
-                return Err(
-                    "internal: checked model `findMany` call has invalid arguments".to_string(),
-                );
-            }
-            let Type::Named(type_name) = &type_args[0] else {
-                return Err(
-                    "internal: checked model `findMany` type is not a model interface".to_string(),
-                );
-            };
-            let model = self
-                .db_models
-                .get(type_name)
-                .cloned()
-                .ok_or("internal: checked model `findMany` metadata is unavailable")?;
-            let options: &[(String, Expr)] = if args.len() == 2 {
-                let ExprKind::ObjectLit(options) = args[1].kind() else {
-                    return Err("internal: checked `findMany` options are invalid".to_string());
-                };
-                options.as_slice()
-            } else {
-                &[]
-            };
-            let includes = if let Some((_, value)) =
-                options.iter().find(|(name, _)| name == "include")
-            {
-                let ExprKind::ArrayLit(items) = value.kind() else {
-                    return Err("internal: checked `findMany` include is invalid".to_string());
-                };
-                items
-                    .iter()
-                    .map(|item| match item.kind() {
-                        ExprKind::StrLit(field) => Ok(tyrus_core::db::DbRelationInclude {
-                            field: field.clone(),
-                            projection: None,
-                        }),
-                        ExprKind::ObjectLit(properties) if properties.len() == 1 => {
-                            let (field, projection) = &properties[0];
-                            let ExprKind::ArrayLit(names) = projection.kind() else {
-                                return Err("internal: checked relationship projection is invalid"
-                                    .to_string());
-                            };
-                            let selected =
-                                names
-                                    .iter()
-                                    .map(|name| match name.kind() {
-                                        ExprKind::StrLit(name) => Ok(name.clone()),
-                                        _ => Err("internal: checked projected field is invalid"
-                                            .to_string()),
-                                    })
-                                    .collect::<Result<Vec<_>, _>>()?;
-                            Ok(tyrus_core::db::DbRelationInclude {
-                                field: field.clone(),
-                                projection: Some(selected),
-                            })
-                        }
-                        _ => Err("internal: checked relationship include is invalid".to_string()),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                Vec::new()
-            };
-            let transaction_id = options
-                .iter()
-                .find(|(name, _)| name == "transaction")
-                .map(|(_, value)| value);
-            let mongo_pagination_requested = options.iter().any(|(name, value)| {
-                (name == "paginate" || name == "cursor")
-                    && matches!(value.kind(), ExprKind::BoolLit(true))
-            });
-            if self.is_mongodb_database() && includes.is_empty() {
-                let query = tyrus_core::db::mongo_model_read(
-                    &model,
-                    &args[0],
-                    tyrus_core::db::MongoReadKind::FindMany,
-                    &self.interfaces,
-                )
-                .map_err(|_| "internal: checked MongoDB model `findMany` filter is invalid")?;
-                let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
-                let row_type = self.mongodb_model_row_type(type_name)?;
-                if mongo_pagination_requested {
-                    let cursor_mode = options.iter().any(|(name, value)| {
-                        name == "cursor" && matches!(value.kind(), ExprKind::BoolLit(true))
-                    });
-                    let page_size = options
-                        .iter()
-                        .find(|(name, _)| name == "pageSize")
-                        .map(|(_, value)| value)
-                        .ok_or("internal: checked MongoDB pagination pageSize is missing")?;
-                    let page_number = options
-                        .iter()
-                        .find(|(name, _)| name == "page")
-                        .map(|(_, value)| value);
-                    let after = options
-                        .iter()
-                        .find(|(name, _)| name == "after")
-                        .map(|(_, value)| value);
-                    let default_page = Expr::synthetic(ExprKind::UIntLit(1));
-                    let page_number =
-                        page_number.or_else(|| (!cursor_mode).then_some(&default_page));
-                    let result_type = Type::Result {
-                        success: Box::new(db_page_result_type(&row_type)),
-                        error: Box::new(Type::Named("DbError".to_string())),
-                    };
-                    return self
-                        .emit_db_async_query(
-                            if cursor_mode { 11 } else { 10 },
-                            &descriptor,
-                            &query.parameters,
-                            result_type,
-                            None,
-                            None,
-                            &[],
-                            Some(page_size),
-                            page_number,
-                            after,
-                            None,
-                        )
-                        .map(Some);
-                }
-                let result_type = Type::Result {
-                    success: Box::new(Type::Array(Box::new(row_type))),
-                    error: Box::new(Type::Named("DbError".to_string())),
-                };
-                return self
-                    .emit_db_async_query_with_transaction(
-                        8,
-                        &descriptor,
-                        &query.parameters,
-                        result_type,
-                        None,
-                        None,
-                        &[],
-                        None,
-                        None,
-                        None,
-                        None,
-                        transaction_id,
-                    )
-                    .map(Some);
-            }
-            let row_type = if includes.iter().any(|include| include.projection.is_some()) {
-                tyrus_core::db::project_model_result_type(
-                    type_name,
-                    &self.db_models,
-                    &self.declared_interfaces,
-                    &includes,
-                )?
-            } else {
-                Type::Named(type_name.clone())
-            };
-            let relation_limit = options
-                .iter()
-                .find(|(name, _)| name == "relationLimit")
-                .and_then(|(_, value)| match value.kind() {
-                    ExprKind::UIntLit(limit) => u64::try_from(*limit).ok(),
-                    ExprKind::IntLit(limit) => u64::try_from(*limit).ok(),
-                    _ => None,
-                });
-            let paginate = options.iter().any(|(name, value)| {
-                name == "paginate" && matches!(value.kind(), ExprKind::BoolLit(true))
-            });
-            if !includes.is_empty() && !paginate {
-                let query = tyrus_core::db::find_many_with_relations_query(
-                    type_name,
-                    &self.db_models,
-                    &args[0],
-                    &includes,
-                    false,
-                    false,
-                    relation_limit,
-                )
-                .map_err(|_| "internal: checked model relationships are invalid")?;
-                let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
-                let result_type = Type::Result {
-                    success: Box::new(Type::Array(Box::new(row_type.clone()))),
-                    error: Box::new(Type::Named("DbError".to_string())),
-                };
-                return self
-                    .emit_db_async_query_with_transaction(
-                        if transaction_id.is_some() { 16 } else { 2 },
-                        &sql,
-                        &query.parameters,
-                        result_type,
-                        Some(&row_type),
-                        None,
-                        &[],
-                        None,
-                        None,
-                        None,
-                        None,
-                        transaction_id,
-                    )
-                    .map(Some);
-            }
-            if paginate {
-                let cursor_mode = options.iter().any(|(name, value)| {
-                    name == "cursor" && matches!(value.kind(), ExprKind::BoolLit(true))
-                });
-                let query = if !includes.is_empty() {
-                    tyrus_core::db::find_many_with_relations_query(
-                        type_name,
-                        &self.db_models,
-                        &args[0],
-                        &includes,
-                        true,
-                        cursor_mode,
-                        relation_limit,
-                    )
-                } else if cursor_mode {
-                    tyrus_core::db::find_many_cursor_query(&model, &args[0])
-                } else {
-                    tyrus_core::db::find_many_page_query(&model, &args[0])
-                }
-                .map_err(|_| "internal: checked model `findMany` filter is invalid")?;
-                let page_size = options
-                    .iter()
-                    .find(|(name, _)| name == "pageSize")
-                    .map(|(_, value)| value)
-                    .ok_or("internal: checked `findMany` pageSize is missing")?;
-                let page_number = options
-                    .iter()
-                    .find(|(name, _)| name == "page")
-                    .map(|(_, value)| value);
-                let default_page_number = Expr::synthetic(ExprKind::UIntLit(1));
-                let page_number =
-                    page_number.or_else(|| (!cursor_mode).then_some(&default_page_number));
-                let after = options
-                    .iter()
-                    .find(|(name, _)| name == "after")
-                    .map(|(_, value)| value);
-                let cursor_field = model
-                    .fields
-                    .iter()
-                    .find(|field| field.id)
-                    .map(|field| field.field.as_str());
-                let count = tyrus_core::db::count_query(&model, &args[0])
-                    .map_err(|_| "internal: checked `findMany` count filter is invalid")?;
-                let rows_sql = Expr::synthetic(ExprKind::StrLit(query.sql));
-                let result_type = Type::Result {
-                    success: Box::new(db_page_result_type(&row_type)),
-                    error: Box::new(Type::Named("DbError".to_string())),
-                };
-                return self
-                    .emit_db_async_query_with_transaction(
-                        if cursor_mode { 5 } else { 4 },
-                        &rows_sql,
-                        &query.parameters,
-                        result_type,
-                        Some(&row_type),
-                        Some(&count.sql),
-                        &count.parameters,
-                        Some(page_size),
-                        page_number,
-                        after,
-                        if cursor_mode { cursor_field } else { None },
-                        transaction_id,
-                    )
-                    .map(Some);
-            }
-            let query = tyrus_core::db::find_many_query(&model, &args[0])
-                .map_err(|_| "internal: checked model `findMany` filter is invalid")?;
-            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
-            let result_type = Type::Result {
-                success: Box::new(Type::Array(Box::new(row_type.clone()))),
-                error: Box::new(Type::Named("DbError".to_string())),
-            };
-            return self
-                .emit_db_async_query_with_transaction(
-                    if transaction_id.is_some() { 16 } else { 2 },
-                    &sql,
-                    &query.parameters,
-                    result_type,
-                    Some(&row_type),
-                    None,
-                    &[],
-                    None,
-                    None,
-                    None,
-                    None,
-                    transaction_id,
-                )
-                .map(Some);
+            return self.emit_db_find_many_call(type_args, args);
         }
         if callee == tyrus_core::db::QUERY_TARGET
             && matches!(args.first().map(Expr::kind), Some(ExprKind::StrLit(sql)) if tyrus_core::db::tokenize_sql(sql).ok().and_then(|tokens| tokens.first().map(|token| token.text.eq_ignore_ascii_case("SELECT"))).unwrap_or(false))

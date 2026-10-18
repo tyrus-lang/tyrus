@@ -46,12 +46,11 @@ impl BorrowChecker {
         narrowing: Option<(&str, bool)>,
         branch_true: bool,
     ) {
-        if let Some((name, non_null_when_true)) = narrowing {
-            if non_null_when_true == branch_true {
-                if let Some(var) = self.lookup_mut(name) {
-                    var.known_non_null = true;
-                }
-            }
+        if let Some((name, non_null_when_true)) = narrowing
+            && non_null_when_true == branch_true
+            && let Some(var) = self.lookup_mut(name)
+        {
+            var.known_non_null = true;
         }
     }
 
@@ -102,12 +101,11 @@ impl BorrowChecker {
         narrowing: Option<&(String, String, bool)>,
         branch_true: bool,
     ) {
-        if let Some((name, _type_name, is_type_in_then)) = narrowing {
-            if *is_type_in_then == branch_true {
-                if let Some(var) = self.lookup_mut(name) {
-                    var.known_non_null = true;
-                }
-            }
+        if let Some((name, _type_name, is_type_in_then)) = narrowing
+            && *is_type_in_then == branch_true
+            && let Some(var) = self.lookup_mut(name)
+        {
+            var.known_non_null = true;
         }
     }
 

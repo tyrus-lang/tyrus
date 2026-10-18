@@ -584,11 +584,11 @@ async fn perform_stream(
             let chunk = match response.chunk().await {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => {
-                    if let Some(decoder) = decoder.as_mut() {
-                        if let Err(error) = decoder.finish(&producer).await {
-                            producer.fail_with(error);
-                            return;
-                        }
+                    if let Some(decoder) = decoder.as_mut()
+                        && let Err(error) = decoder.finish(&producer).await
+                    {
+                        producer.fail_with(error);
+                        return;
                     }
                     producer.close();
                     return;

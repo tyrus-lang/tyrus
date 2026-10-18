@@ -529,13 +529,13 @@ pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String
     if !parameters.is_empty() {
         operation.insert("parameters".to_string(), Value::Array(parameters));
     }
-    if let Some((_, schema)) = route.request.iter().find(|(part, _)| *part == "body") {
-        if let Some(content) = describer.content(&Type::Named((*schema).to_string())) {
-            operation.insert(
-                "requestBody".to_string(),
-                json!({ "required": true, "content": content }),
-            );
-        }
+    if let Some((_, schema)) = route.request.iter().find(|(part, _)| *part == "body")
+        && let Some(content) = describer.content(&Type::Named((*schema).to_string()))
+    {
+        operation.insert(
+            "requestBody".to_string(),
+            json!({ "required": true, "content": content }),
+        );
     }
 
     let mut responses = Map::new();

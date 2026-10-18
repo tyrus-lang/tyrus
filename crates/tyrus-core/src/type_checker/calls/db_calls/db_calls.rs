@@ -172,6 +172,265 @@ impl TypeChecker {
         self.check_db_model_find_call(type_args, args, span, false, true)
     }
 
+    fn check_db_find_many_includes(
+        &mut self,
+        model_name: &str,
+        model: &crate::ast::DbModelMetadata,
+        args: &[Expr],
+    ) -> Vec<crate::db::DbRelationInclude> {
+        let mut includes = Vec::new();
+        let mut includes_collection_relation = false;
+        if args.len() == 2
+            && let ExprKind::ObjectLit(options) = args[1].kind()
+        {
+            if let Some((_, value)) = options.iter().find(|(name, _)| name == "include") {
+                if let ExprKind::ArrayLit(items) = value.kind() {
+                    let mut included_names = std::collections::HashSet::new();
+                    for item in items {
+                        let parsed = match item.kind() {
+                            ExprKind::StrLit(name) => Some((name.clone(), None)),
+                            ExprKind::ObjectLit(properties) if properties.len() == 1 => {
+                                let (name, projection) = &properties[0];
+                                match projection.kind() {
+                                    ExprKind::ArrayLit(selected) if !selected.is_empty() => {
+                                        let mut names = Vec::new();
+                                        let mut valid = true;
+                                        for field in selected {
+                                            if let ExprKind::StrLit(field_name) = field.kind() {
+                                                names.push(field_name.clone());
+                                            } else {
+                                                valid = false;
+                                                self.error_at_with_help(
+                                                        "E3304",
+                                                        "relationship projection fields must be string literals".to_string(),
+                                                        field.span,
+                                                        vec!["use an array such as `{ team: [\"id\", \"name\"] }`".to_string()],
+                                                    );
+                                            }
+                                        }
+                                        valid.then_some((name.clone(), Some(names)))
+                                    }
+                                    ExprKind::ArrayLit(_) => {
+                                        self.error_at_with_help(
+                                                "E3304",
+                                                "relationship projections must select at least one field".to_string(),
+                                                projection.span,
+                                                vec!["select one or more scalar fields from the related Model".to_string()],
+                                            );
+                                        None
+                                    }
+                                    _ => {
+                                        self.error_at_with_help(
+                                                "E3304",
+                                                "relationship projection must be an array of field names".to_string(),
+                                                projection.span,
+                                                vec!["use `{ team: [\"id\", \"name\"] }` inside `include`".to_string()],
+                                            );
+                                        None
+                                    }
+                                }
+                            }
+                            _ => None,
+                        };
+                        let Some((name, projection)) = parsed else {
+                            self.error_at_with_help(
+                                    "E3304",
+                                    "each `findMany` include must be a relationship name or a single-field projection object".to_string(),
+                                    item.span,
+                                    vec!["use `\"team\"` or `{ team: [\"id\", \"name\"] }` in `include`".to_string()],
+                                );
+                            continue;
+                        };
+                        if !included_names.insert(name.clone()) {
+                            self.error_at_with_help(
+                                "E3304",
+                                format!("relationship `{name}` is included more than once"),
+                                item.span,
+                                vec!["include each relationship only once".to_string()],
+                            );
+                            continue;
+                        }
+                        if let Some(relation) = model
+                            .relations
+                            .iter()
+                            .find(|relation| relation.field == name)
+                        {
+                            if self.db_backend.as_ref().is_some_and(|backend| {
+                                *backend != crate::db::DatabaseBackend::Sqlite
+                            }) {
+                                self.error_at_with_help(
+                                        "E3307",
+                                        format!("relation include `{name}` is not supported by the configured database backend"),
+                                        item.span,
+                                        vec![
+                                            "remove this relation from `include` or configure SQLite, which supports relation includes".to_string(),
+                                            "use explicitly supported scalar Model queries until this backend gains relation include support".to_string(),
+                                        ],
+                                    );
+                            }
+                            includes_collection_relation |= matches!(
+                                relation.kind,
+                                crate::ast::DbModelRelationKind::HasMany
+                                    | crate::ast::DbModelRelationKind::ManyToMany
+                            );
+                            if let Some(selected) = &projection {
+                                let target_fields = self
+                                    .interfaces
+                                    .get(&relation.target_model)
+                                    .map(|fields| {
+                                        fields
+                                            .iter()
+                                            .map(|field| field.name.clone())
+                                            .collect::<std::collections::HashSet<_>>()
+                                    })
+                                    .unwrap_or_default();
+                                let target_relations = self
+                                    .db_models
+                                    .get(&relation.target_model)
+                                    .map(|target| {
+                                        target
+                                            .relations
+                                            .iter()
+                                            .map(|nested| nested.field.clone())
+                                            .collect::<std::collections::HashSet<_>>()
+                                    })
+                                    .unwrap_or_default();
+                                let mut seen_fields = std::collections::HashSet::new();
+                                for selected_name in selected {
+                                    if !seen_fields.insert(selected_name) {
+                                        self.error_at_with_help(
+                                                "E3304",
+                                                format!("field `{selected_name}` is projected more than once"),
+                                                item.span,
+                                                vec!["list each projected related field once".to_string()],
+                                            );
+                                        continue;
+                                    }
+                                    if target_relations.contains(selected_name) {
+                                        self.error_at_with_help(
+                                                "E3304",
+                                                format!("nested relationship `{selected_name}` cannot be projected at this depth"),
+                                                item.span,
+                                                vec!["include relationships only one level deep and select scalar fields".to_string()],
+                                            );
+                                    } else if !target_fields.contains(selected_name) {
+                                        self.error_at_with_help(
+                                                "E3304",
+                                                format!("field `{selected_name}` does not exist on related Model `{}`", relation.target_model),
+                                                item.span,
+                                                vec!["select declared scalar fields from the related Model".to_string()],
+                                            );
+                                    }
+                                }
+                            }
+                            includes.push(crate::db::DbRelationInclude {
+                                field: name.clone(),
+                                projection,
+                            });
+                        } else {
+                            self.error_at_with_help(
+                                    "E3304",
+                                    format!("`{name}` is not a relationship field on Model `{model_name}`"),
+                                    item.span,
+                                    vec!["declare the relationship on the model or remove it from `include`".to_string()],
+                                );
+                        }
+                    }
+                } else {
+                    self.error_at_with_help(
+                            "E3304",
+                            "`findMany` `include` must be an array of relationship names or projections"
+                                .to_string(),
+                            value.span,
+                            vec!["pass an array such as `{ include: [\"team\"] }` or `{ include: [{ team: [\"id\"] }] }`".to_string()],
+                        );
+                }
+            }
+            let relation_limit = options.iter().find(|(name, _)| name == "relationLimit");
+            if let Some((_, value)) = relation_limit {
+                let limit = match value.kind() {
+                    ExprKind::UIntLit(limit) => u64::try_from(*limit).ok(),
+                    ExprKind::IntLit(limit) => u64::try_from(*limit).ok(),
+                    _ => None,
+                };
+                if !limit.is_some_and(|limit| (1..=crate::db::MAX_RELATION_ROWS).contains(&limit)) {
+                    self.error_at_with_help(
+                        "E3304",
+                        format!(
+                            "`relationLimit` must be a literal integer between 1 and {}",
+                            crate::db::MAX_RELATION_ROWS
+                        ),
+                        value.span,
+                        vec![format!(
+                            "set `relationLimit` to a literal from 1 through {}",
+                            crate::db::MAX_RELATION_ROWS
+                        )],
+                    );
+                }
+                if !includes_collection_relation {
+                    self.error_at_with_help(
+                            "E3304",
+                            "`relationLimit` requires an included `hasMany` or `manyToMany` relationship".to_string(),
+                            value.span,
+                            vec!["include a to-many relation or remove `relationLimit`".to_string()],
+                        );
+                }
+            } else if includes_collection_relation {
+                self.error_at_with_help(
+                    "E3304",
+                    "including a `hasMany` or `manyToMany` relationship requires `relationLimit`"
+                        .to_string(),
+                    options
+                        .iter()
+                        .find(|(name, _)| name == "include")
+                        .map_or(args[1].span, |(_, value)| value.span),
+                    vec![format!(
+                        "pass `{{relationLimit: 100}}` with a literal limit from 1 through {}",
+                        crate::db::MAX_RELATION_ROWS
+                    )],
+                );
+            }
+        }
+        includes
+    }
+
+    fn db_model_find_name(
+        &mut self,
+        method_name: &str,
+        type_args: &[Type],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<String> {
+        let Some(Type::Named(model_name)) = type_args.first() else {
+            self.error_at_with_help(
+                "E3304",
+                format!("`Model.{method_name}` requires an imported model interface"),
+                Span::new(span.start, span.start),
+                vec![format!(
+                    "import the model and call `User.{method_name}(filter)`"
+                )],
+            );
+            return None;
+        };
+        if !(1..=2).contains(&args.len()) {
+            self.error_at_with_help(
+                "E3304",
+                format!(
+                    "`Model.{method_name}` received an invalid number of arguments: {}",
+                    args.len()
+                ),
+                Span::new(span.start, span.end),
+                vec![if method_name == "findMany" {
+                    "pass a filter and optional pagination options".to_string()
+                } else {
+                    "pass one object literal containing the model filter".to_string()
+                }],
+            );
+            return None;
+        }
+        Some(model_name.clone())
+    }
+
     fn check_db_model_find_call(
         &mut self,
         type_args: &[Type],
@@ -202,34 +461,9 @@ impl TypeChecker {
         } else {
             "findMany"
         };
-        let Some(Type::Named(model_name)) = type_args.first() else {
-            self.error_at_with_help(
-                "E3304",
-                format!("`Model.{method_name}` requires an imported model interface"),
-                Span::new(span.start, span.start),
-                vec![format!(
-                    "import the model and call `User.{method_name}(filter)`"
-                )],
-            );
+        let Some(model_name) = self.db_model_find_name(method_name, type_args, args, span) else {
             return result;
         };
-        let valid_arity = (1..=2).contains(&args.len());
-        if !valid_arity {
-            self.error_at_with_help(
-                "E3304",
-                format!(
-                    "`Model.{method_name}` received an invalid number of arguments: {}",
-                    args.len()
-                ),
-                Span::new(span.start, span.end),
-                vec![if method_name == "findMany" {
-                    "pass a filter and optional pagination options".to_string()
-                } else {
-                    "pass one object literal containing the model filter".to_string()
-                }],
-            );
-            return result;
-        }
         if method_name == "findMany"
             && let Some((_, options)) = args.get(1).and_then(|options| match options.kind() {
                 ExprKind::ObjectLit(properties) => {
@@ -257,7 +491,7 @@ impl TypeChecker {
                 vec!["omit `transaction` when using pagination".to_string()],
             );
         }
-        let Some(model) = self.db_models.get(model_name).cloned() else {
+        let Some(model) = self.db_models.get(&model_name).cloned() else {
             self.error_at_with_help(
                 "E3304",
                 format!("type `{model_name}` is not a database model"),
@@ -281,223 +515,20 @@ impl TypeChecker {
                 );
             }
         }
-        if !self.check_mongo_model_capabilities(model_name, &model) {
+        if !self.check_mongo_model_capabilities(&model_name, &model) {
             return result;
         }
-        let Some(fields) = self.interfaces.get(model_name).cloned() else {
+        let Some(fields) = self.interfaces.get(&model_name).cloned() else {
             return result;
         };
-        let mut includes = Vec::new();
-        let mut includes_collection_relation = false;
-        if !single && !count && args.len() == 2 {
-            if let ExprKind::ObjectLit(options) = args[1].kind() {
-                if let Some((_, value)) = options.iter().find(|(name, _)| name == "include") {
-                    if let ExprKind::ArrayLit(items) = value.kind() {
-                        let mut included_names = std::collections::HashSet::new();
-                        for item in items {
-                            let parsed = match item.kind() {
-                                ExprKind::StrLit(name) => Some((name.clone(), None)),
-                                ExprKind::ObjectLit(properties) if properties.len() == 1 => {
-                                    let (name, projection) = &properties[0];
-                                    match projection.kind() {
-                                        ExprKind::ArrayLit(selected) if !selected.is_empty() => {
-                                            let mut names = Vec::new();
-                                            let mut valid = true;
-                                            for field in selected {
-                                                if let ExprKind::StrLit(field_name) = field.kind() {
-                                                    names.push(field_name.clone());
-                                                } else {
-                                                    valid = false;
-                                                    self.error_at_with_help(
-                                                        "E3304",
-                                                        "relationship projection fields must be string literals".to_string(),
-                                                        field.span,
-                                                        vec!["use an array such as `{ team: [\"id\", \"name\"] }`".to_string()],
-                                                    );
-                                                }
-                                            }
-                                            valid.then_some((name.clone(), Some(names)))
-                                        }
-                                        ExprKind::ArrayLit(_) => {
-                                            self.error_at_with_help(
-                                                "E3304",
-                                                "relationship projections must select at least one field".to_string(),
-                                                projection.span,
-                                                vec!["select one or more scalar fields from the related Model".to_string()],
-                                            );
-                                            None
-                                        }
-                                        _ => {
-                                            self.error_at_with_help(
-                                                "E3304",
-                                                "relationship projection must be an array of field names".to_string(),
-                                                projection.span,
-                                                vec!["use `{ team: [\"id\", \"name\"] }` inside `include`".to_string()],
-                                            );
-                                            None
-                                        }
-                                    }
-                                }
-                                _ => None,
-                            };
-                            let Some((name, projection)) = parsed else {
-                                self.error_at_with_help(
-                                    "E3304",
-                                    "each `findMany` include must be a relationship name or a single-field projection object".to_string(),
-                                    item.span,
-                                    vec!["use `\"team\"` or `{ team: [\"id\", \"name\"] }` in `include`".to_string()],
-                                );
-                                continue;
-                            };
-                            if !included_names.insert(name.clone()) {
-                                self.error_at_with_help(
-                                    "E3304",
-                                    format!("relationship `{name}` is included more than once"),
-                                    item.span,
-                                    vec!["include each relationship only once".to_string()],
-                                );
-                                continue;
-                            }
-                            if let Some(relation) = model
-                                .relations
-                                .iter()
-                                .find(|relation| relation.field == name)
-                            {
-                                if self.db_backend.as_ref().is_some_and(|backend| {
-                                    *backend != crate::db::DatabaseBackend::Sqlite
-                                }) {
-                                    self.error_at_with_help(
-                                        "E3307",
-                                        format!("relation include `{name}` is not supported by the configured database backend"),
-                                        item.span,
-                                        vec![
-                                            "remove this relation from `include` or configure SQLite, which supports relation includes".to_string(),
-                                            "use explicitly supported scalar Model queries until this backend gains relation include support".to_string(),
-                                        ],
-                                    );
-                                }
-                                includes_collection_relation |= matches!(
-                                    relation.kind,
-                                    crate::ast::DbModelRelationKind::HasMany
-                                        | crate::ast::DbModelRelationKind::ManyToMany
-                                );
-                                if let Some(selected) = &projection {
-                                    let target_fields = self
-                                        .interfaces
-                                        .get(&relation.target_model)
-                                        .map(|fields| {
-                                            fields
-                                                .iter()
-                                                .map(|field| field.name.clone())
-                                                .collect::<std::collections::HashSet<_>>()
-                                        })
-                                        .unwrap_or_default();
-                                    let target_relations = self
-                                        .db_models
-                                        .get(&relation.target_model)
-                                        .map(|target| {
-                                            target
-                                                .relations
-                                                .iter()
-                                                .map(|nested| nested.field.clone())
-                                                .collect::<std::collections::HashSet<_>>()
-                                        })
-                                        .unwrap_or_default();
-                                    let mut seen_fields = std::collections::HashSet::new();
-                                    for selected_name in selected {
-                                        if !seen_fields.insert(selected_name) {
-                                            self.error_at_with_help(
-                                                "E3304",
-                                                format!("field `{selected_name}` is projected more than once"),
-                                                item.span,
-                                                vec!["list each projected related field once".to_string()],
-                                            );
-                                            continue;
-                                        }
-                                        if target_relations.contains(selected_name) {
-                                            self.error_at_with_help(
-                                                "E3304",
-                                                format!("nested relationship `{selected_name}` cannot be projected at this depth"),
-                                                item.span,
-                                                vec!["include relationships only one level deep and select scalar fields".to_string()],
-                                            );
-                                        } else if !target_fields.contains(selected_name) {
-                                            self.error_at_with_help(
-                                                "E3304",
-                                                format!("field `{selected_name}` does not exist on related Model `{}`", relation.target_model),
-                                                item.span,
-                                                vec!["select declared scalar fields from the related Model".to_string()],
-                                            );
-                                        }
-                                    }
-                                }
-                                includes.push(crate::db::DbRelationInclude {
-                                    field: name.clone(),
-                                    projection,
-                                });
-                            } else {
-                                self.error_at_with_help(
-                                    "E3304",
-                                    format!("`{name}` is not a relationship field on Model `{model_name}`"),
-                                    item.span,
-                                    vec!["declare the relationship on the model or remove it from `include`".to_string()],
-                                );
-                            }
-                        }
-                    } else {
-                        self.error_at_with_help(
-                            "E3304",
-                            "`findMany` `include` must be an array of relationship names or projections"
-                                .to_string(),
-                            value.span,
-                            vec!["pass an array such as `{ include: [\"team\"] }` or `{ include: [{ team: [\"id\"] }] }`".to_string()],
-                        );
-                    }
-                }
-                let relation_limit = options.iter().find(|(name, _)| name == "relationLimit");
-                if let Some((_, value)) = relation_limit {
-                    let limit = match value.kind() {
-                        ExprKind::UIntLit(limit) => u64::try_from(*limit).ok(),
-                        ExprKind::IntLit(limit) => u64::try_from(*limit).ok(),
-                        _ => None,
-                    };
-                    if !limit
-                        .is_some_and(|limit| (1..=crate::db::MAX_RELATION_ROWS).contains(&limit))
-                    {
-                        self.error_at_with_help(
-                            "E3304",
-                            format!(
-                                "`relationLimit` must be a literal integer between 1 and {}",
-                                crate::db::MAX_RELATION_ROWS
-                            ),
-                            value.span,
-                            vec![format!(
-                                "set `relationLimit` to a literal from 1 through {}",
-                                crate::db::MAX_RELATION_ROWS
-                            )],
-                        );
-                    }
-                    if !includes_collection_relation {
-                        self.error_at_with_help(
-                            "E3304",
-                            "`relationLimit` requires an included `hasMany` or `manyToMany` relationship".to_string(),
-                            value.span,
-                            vec!["include a to-many relation or remove `relationLimit`".to_string()],
-                        );
-                    }
-                } else if includes_collection_relation {
-                    self.error_at_with_help(
-                        "E3304",
-                        "including a `hasMany` or `manyToMany` relationship requires `relationLimit`".to_string(),
-                        options.iter().find(|(name, _)| name == "include").map_or(args[1].span, |(_, value)| value.span),
-                        vec![format!("pass `{{relationLimit: 100}}` with a literal limit from 1 through {}", crate::db::MAX_RELATION_ROWS)],
-                    );
-                }
-            }
-        }
+        let includes = if !single && !count {
+            self.check_db_find_many_includes(&model_name, &model, args)
+        } else {
+            Vec::new()
+        };
         let row_type = if includes.iter().any(|include| include.projection.is_some()) {
             match crate::db::project_model_result_type(
-                model_name,
+                &model_name,
                 &self.db_models,
                 &self.interfaces,
                 &includes,
@@ -769,19 +800,19 @@ impl TypeChecker {
             .iter()
             .find(|(name, _)| name == "cursor")
             .is_some_and(|(_, value)| matches!(value.kind(), ExprKind::BoolLit(true)));
-        if let Some((_, cursor)) = options.iter().find(|(name, _)| name == "cursor") {
-            if !matches!(
+        if let Some((_, cursor)) = options.iter().find(|(name, _)| name == "cursor")
+            && !matches!(
                 cursor.kind(),
                 ExprKind::BoolLit(true) | ExprKind::BoolLit(false)
-            ) {
-                self.error_at_with_help(
-                    "E3304",
-                    "`cursor` must be the literal `true` when cursor pagination is selected"
-                        .to_string(),
-                    cursor.span,
-                    vec!["use `cursor: true` or omit `cursor` for numbered pagination".to_string()],
-                );
-            }
+            )
+        {
+            self.error_at_with_help(
+                "E3304",
+                "`cursor` must be the literal `true` when cursor pagination is selected"
+                    .to_string(),
+                cursor.span,
+                vec!["use `cursor: true` or omit `cursor` for numbered pagination".to_string()],
+            );
         }
         if options.iter().all(|(name, _)| name != "pageSize") {
             self.error_at_with_help(
@@ -835,15 +866,13 @@ impl TypeChecker {
                 vec!["remove `page` when `cursor: true` is set".to_string()],
             );
         }
-        if !cursor_mode {
-            if let Some((_, after)) = options.iter().find(|(name, _)| name == "after") {
-                self.error_at_with_help(
-                    "E3304",
-                    "`after` is only valid with cursor pagination".to_string(),
-                    after.span,
-                    vec!["set `cursor: true` or remove `after`".to_string()],
-                );
-            }
+        if !cursor_mode && let Some((_, after)) = options.iter().find(|(name, _)| name == "after") {
+            self.error_at_with_help(
+                "E3304",
+                "`after` is only valid with cursor pagination".to_string(),
+                after.span,
+                vec!["set `cursor: true` or remove `after`".to_string()],
+            );
         }
         true
     }
@@ -932,9 +961,10 @@ impl TypeChecker {
                     args.len()
                 ),
                 Span::new(span.start, span.end),
-                vec![format!(
-                    "pass the required arguments and optional `{{ transaction }}` options"
-                )],
+                vec![
+                    "pass the required arguments and optional `{ transaction }` options"
+                        .to_string(),
+                ],
             );
             return result;
         }
@@ -1132,28 +1162,26 @@ impl TypeChecker {
         }
         let mut supported = true;
         for field in &model.fields {
-            if field.id || field.field == "_id" || field.column == "_id" {
-                if let Some(declared) = self
+            if (field.id || field.field == "_id" || field.column == "_id")
+                && let Some(declared) = self
                     .interfaces
                     .get(model_name)
                     .and_then(|fields| fields.iter().find(|item| item.name == field.field))
-                {
-                    if !self.is_assignable(&Type::Str, &ValueType::Known(declared.ty.clone())) {
-                        self.error_at_with_help(
-                            "E3304",
-                            format!(
-                                "MongoDB identifier `{}.{}` must use the `ObjectId` type",
-                                model_name, field.field
-                            ),
-                            declared.span,
-                            vec![format!(
-                                "change `{}.{}` to `ObjectId`",
-                                model_name, field.field
-                            )],
-                        );
-                        supported = false;
-                    }
-                }
+                && !self.is_assignable(&Type::Str, &ValueType::Known(declared.ty.clone()))
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "MongoDB identifier `{}.{}` must use the `ObjectId` type",
+                        model_name, field.field
+                    ),
+                    declared.span,
+                    vec![format!(
+                        "change `{}.{}` to `ObjectId`",
+                        model_name, field.field
+                    )],
+                );
+                supported = false;
             }
             let unsupported = if field.unique {
                 Some((

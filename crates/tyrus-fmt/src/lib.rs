@@ -1043,14 +1043,12 @@ fn reinsert_comments(
 
         let indent = " ".repeat(line.len() - line.trim_start().len());
 
-        if preserve_blank_lines {
-            if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
-                if blank_before_comments[orig_idx]
-                    && result.last().is_some_and(|l| !l.trim().is_empty())
-                {
-                    result.push(String::new());
-                }
-            }
+        if preserve_blank_lines
+            && let Some(orig_idx) = fmt_to_orig[fmt_idx]
+            && blank_before_comments[orig_idx]
+            && result.last().is_some_and(|l| !l.trim().is_empty())
+        {
+            result.push(String::new());
         }
 
         if let Some(comments) = leading_for_fmt.remove(&fmt_idx) {
@@ -1059,14 +1057,12 @@ fn reinsert_comments(
             }
         }
 
-        if preserve_blank_lines {
-            if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
-                if blank_after_comments[orig_idx]
-                    && result.last().is_some_and(|l| !l.trim().is_empty())
-                {
-                    result.push(String::new());
-                }
-            }
+        if preserve_blank_lines
+            && let Some(orig_idx) = fmt_to_orig[fmt_idx]
+            && blank_after_comments[orig_idx]
+            && result.last().is_some_and(|l| !l.trim().is_empty())
+        {
+            result.push(String::new());
         }
 
         let is_code = !trimmed.starts_with("//") && !trimmed.starts_with("/*");
@@ -1167,10 +1163,11 @@ fn preserve_blank_lines_only(
         }
         last_was_blank = false;
 
-        if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
-            if orig_blank_before[orig_idx] && result.last().is_some_and(|l| !l.trim().is_empty()) {
-                result.push(String::new());
-            }
+        if let Some(orig_idx) = fmt_to_orig[fmt_idx]
+            && orig_blank_before[orig_idx]
+            && result.last().is_some_and(|l| !l.trim().is_empty())
+        {
+            result.push(String::new());
         }
 
         result.push(line.to_string());

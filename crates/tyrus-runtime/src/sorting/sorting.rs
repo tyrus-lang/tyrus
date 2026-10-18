@@ -479,37 +479,35 @@ fn sort_metrics(values: &[i32], kind: i32) -> (usize, usize) {
                 }
             }
         }
-        10 => {
-            if values.len() > 1 {
-                let (mut start, mut end) = (0, values.len() - 1);
-                while start < end {
-                    let mut changed = false;
-                    for index in start..end {
-                        comparisons += 1;
-                        if values[index] > values[index + 1] {
-                            swaps += 1;
-                            values.swap(index, index + 1);
-                            changed = true;
-                        }
+        10 if values.len() > 1 => {
+            let (mut start, mut end) = (0, values.len() - 1);
+            while start < end {
+                let mut changed = false;
+                for index in start..end {
+                    comparisons += 1;
+                    if values[index] > values[index + 1] {
+                        swaps += 1;
+                        values.swap(index, index + 1);
+                        changed = true;
                     }
-                    if !changed {
-                        break;
-                    }
-                    end -= 1;
-                    changed = false;
-                    for index in (start + 1..=end).rev() {
-                        comparisons += 1;
-                        if values[index - 1] > values[index] {
-                            swaps += 1;
-                            values.swap(index - 1, index);
-                            changed = true;
-                        }
-                    }
-                    if !changed {
-                        break;
-                    }
-                    start += 1;
                 }
+                if !changed {
+                    break;
+                }
+                end -= 1;
+                changed = false;
+                for index in (start + 1..=end).rev() {
+                    comparisons += 1;
+                    if values[index - 1] > values[index] {
+                        swaps += 1;
+                        values.swap(index - 1, index);
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+                start += 1;
             }
         }
         _ => {}

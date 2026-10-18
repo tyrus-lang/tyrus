@@ -142,10 +142,10 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
     ) -> Result<(), String> {
         let ty = &self.resolve_type(ty);
-        if let Type::Named(name) = transparent_codegen_type(ty) {
-            if let Some(repr) = self.http_schema_enum_repr(name) {
-                return self.emit_automatic_json_builder_add(builder, field, value, &repr);
-            }
+        if let Type::Named(name) = transparent_codegen_type(ty)
+            && let Some(repr) = self.http_schema_enum_repr(name)
+        {
+            return self.emit_automatic_json_builder_add(builder, field, value, &repr);
         }
         match transparent_codegen_type(ty) {
             Type::Array(element) => {
@@ -1330,14 +1330,14 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(status_slot, i32_type.const_zero())
             .map_err(|error| error.to_string())?;
-        self.emit_string_release(raw.into())?;
+        self.emit_string_release(raw)?;
         self.builder
             .build_unconditional_branch(done)
             .map_err(|error| error.to_string())?;
 
         self.builder.position_at_end(decode);
         let (inner_out, inner_status) = self.emit_automatic_json_field(document, field, inner)?;
-        self.emit_string_release(raw.into())?;
+        self.emit_string_release(raw)?;
         let inner_valid = self
             .builder
             .build_int_compare(
@@ -1495,7 +1495,7 @@ impl<'ctx> Codegen<'ctx> {
         let value = self.load_union_payload(
             &variants,
             result_slot,
-            &nested_type,
+            nested_type,
             "automatic.json.nested.value",
         )?;
         self.builder

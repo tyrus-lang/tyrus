@@ -118,16 +118,15 @@ pub fn analyze_confined_closures(program: &Program) -> ConfinedClosures {
 
 fn confined_in_body(body: &[Stmt], confined: &mut ConfinedClosures) {
     for stmt in body {
-        if let StmtKind::VarDecl { name, value, .. } = stmt.kind() {
-            if is_synchronous_closure_literal(value.as_ref())
-                && !leaves_frame(name, body, Subject::Closure)
-            {
-                confined.spans.insert(stmt.span);
-                if let Some(literal) = value.as_ref() {
-                    confined.literals.insert(literal.span);
-                }
-                confined.names.push(name.clone());
+        if let StmtKind::VarDecl { name, value, .. } = stmt.kind()
+            && is_synchronous_closure_literal(value.as_ref())
+            && !leaves_frame(name, body, Subject::Closure)
+        {
+            confined.spans.insert(stmt.span);
+            if let Some(literal) = value.as_ref() {
+                confined.literals.insert(literal.span);
             }
+            confined.names.push(name.clone());
         }
     }
     for stmt in body {
@@ -196,12 +195,10 @@ fn collect_assigning_expr(
     | ExprKind::PrefixDecr(inner)
     | ExprKind::PostfixIncr(inner)
     | ExprKind::PostfixDecr(inner) = expr.kind()
+        && let ExprKind::Ident(name) = inner.kind()
+        && !declared.contains(name)
     {
-        if let ExprKind::Ident(name) = inner.kind() {
-            if !declared.contains(name) {
-                assigned.push((name.clone(), span));
-            }
-        }
+        assigned.push((name.clone(), span));
     }
 }
 
@@ -329,11 +326,11 @@ fn analyze_body(body: &[Stmt], contained: &mut ContainedArrays, in_async: bool) 
             if let StmtKind::VarDecl {
                 name, ty, value, ..
             } = stmt.kind()
+                && is_fixed_size_array_literal(ty, value.as_ref())
+                && !escapes(name, body)
             {
-                if is_fixed_size_array_literal(ty, value.as_ref()) && !escapes(name, body) {
-                    contained.spans.insert(stmt.span);
-                    contained.names.push(name.clone());
-                }
+                contained.spans.insert(stmt.span);
+                contained.names.push(name.clone());
             }
         }
     }

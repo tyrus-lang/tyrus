@@ -148,6 +148,11 @@ use workspace::*;
 
 type AnalysisKey = (Url, Option<i32>, u64, String);
 type InflightAnalysis = Arc<tokio::sync::OnceCell<Arc<DocumentAnalysis>>>;
+type WorkspaceAnalysisEntries = HashMap<Url, (String, Arc<DocumentAnalysis>)>;
+type WorkspaceOccurrenceKey = (Url, String, bool);
+type WorkspaceOccurrence = (Url, Vec<std::ops::Range<usize>>);
+type WorkspaceOccurrenceEntries = HashMap<WorkspaceOccurrenceKey, Vec<WorkspaceOccurrence>>;
+type WorkspaceOccurrenceCache<S> = HashMap<WorkspaceOccurrenceKey, Vec<WorkspaceOccurrence>, S>;
 const ANALYSIS_WORKER_LIMIT: usize = 4;
 const BACKGROUND_ANALYSIS_WORKER_LIMIT: usize = ANALYSIS_WORKER_LIMIT - 1;
 const MAX_PENDING_DIAGNOSTIC_TASKS: usize = 256;
@@ -394,11 +399,10 @@ impl DocumentState {
 struct Backend {
     client: Client,
     documents: Arc<RwLock<HashMap<Url, DocumentState>>>,
-    workspace_analysis_cache: Arc<RwLock<HashMap<Url, (String, Arc<DocumentAnalysis>)>>>,
+    workspace_analysis_cache: Arc<RwLock<WorkspaceAnalysisEntries>>,
     import_dependencies: Arc<RwLock<HashMap<Url, HashSet<Url>>>>,
     workspace_definitions_cache: Arc<RwLock<HashMap<(Url, String), WorkspaceDefinitionCacheEntry>>>,
-    workspace_occurrences_cache:
-        Arc<RwLock<HashMap<(Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>>>>,
+    workspace_occurrences_cache: Arc<RwLock<WorkspaceOccurrenceEntries>>,
     workspace_exports_cache: Arc<RwLock<HashMap<PathBuf, WorkspaceExportCacheEntry>>>,
     workspace_files_cache: Arc<RwLock<HashMap<PathBuf, WorkspaceFilesCacheEntry>>>,
     workspace_index_generation: Arc<AtomicU64>,
@@ -455,10 +459,11 @@ pub(crate) fn cache_call_parameters(
     callee: String,
     parameters: Option<Vec<String>>,
 ) {
-    if cache.len() >= MAX_CACHED_CALL_PARAMETERS && !cache.contains_key(&callee) {
-        if let Some(victim) = cache.keys().min().cloned() {
-            cache.remove(&victim);
-        }
+    if cache.len() >= MAX_CACHED_CALL_PARAMETERS
+        && !cache.contains_key(&callee)
+        && let Some(victim) = cache.keys().min().cloned()
+    {
+        cache.remove(&victim);
     }
     cache.insert(callee, parameters);
 }
@@ -468,10 +473,11 @@ pub(crate) fn cache_inlay_hints(
     key: (u32, u32, u32, u32),
     hints: Vec<InlayHint>,
 ) {
-    if cache.len() >= 4 && !cache.contains_key(&key) {
-        if let Some(victim) = cache.keys().min().copied() {
-            cache.remove(&victim);
-        }
+    if cache.len() >= 4
+        && !cache.contains_key(&key)
+        && let Some(victim) = cache.keys().min().copied()
+    {
+        cache.remove(&victim);
     }
     cache.insert(key, Arc::new(hints));
 }

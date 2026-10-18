@@ -1195,32 +1195,32 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         depth: usize,
     ) -> Result<(), String> {
-        if depth > 0 {
-            if let Type::Array(inner) = value_type {
-                let array = value.into_struct_value();
-                let data = self
+        if depth > 0
+            && let Type::Array(inner) = value_type
+        {
+            let array = value.into_struct_value();
+            let data = self
+                .builder
+                .build_extract_value(array, 0, "flat_nested_data")
+                .unwrap()
+                .into_pointer_value();
+            let length = self
+                .builder
+                .build_extract_value(array, 1, "flat_nested_length")
+                .unwrap()
+                .into_int_value();
+            return self.emit_forward_loop(length, "array.flat.nested", |this, index| {
+                let slot = unsafe {
+                    this.builder
+                        .build_gep(this.llvm_type(inner), data, &[index], "flat_nested_index")
+                        .unwrap()
+                };
+                let nested = this
                     .builder
-                    .build_extract_value(array, 0, "flat_nested_data")
-                    .unwrap()
-                    .into_pointer_value();
-                let length = self
-                    .builder
-                    .build_extract_value(array, 1, "flat_nested_length")
-                    .unwrap()
-                    .into_int_value();
-                return self.emit_forward_loop(length, "array.flat.nested", |this, index| {
-                    let slot = unsafe {
-                        this.builder
-                            .build_gep(this.llvm_type(inner), data, &[index], "flat_nested_index")
-                            .unwrap()
-                    };
-                    let nested = this
-                        .builder
-                        .build_load(this.llvm_type(inner), slot, "flat_nested_value")
-                        .unwrap();
-                    this.emit_flattened_value(output, output_element, inner, nested, depth - 1)
-                });
-            }
+                    .build_load(this.llvm_type(inner), slot, "flat_nested_value")
+                    .unwrap();
+                this.emit_flattened_value(output, output_element, inner, nested, depth - 1)
+            });
         }
         if value_type != output_element {
             return Err(format!(

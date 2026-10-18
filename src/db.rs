@@ -270,13 +270,13 @@ fn diff_table(expected: &DbTableSchema, actual: &DbTableSchema, changes: &mut Ve
         }
     }
     for (name, expected_trigger) in &expected_triggers {
-        if let Some(actual_trigger) = actual_triggers.get(name) {
-            if expected_trigger.sql != actual_trigger.sql {
-                changes.push(format!(
-                    "~ trigger `{}.{}` definition changed",
-                    expected.name, expected_trigger.name
-                ));
-            }
+        if let Some(actual_trigger) = actual_triggers.get(name)
+            && expected_trigger.sql != actual_trigger.sql
+        {
+            changes.push(format!(
+                "~ trigger `{}.{}` definition changed",
+                expected.name, expected_trigger.name
+            ));
         }
     }
 }

@@ -859,10 +859,10 @@ fn deferred_var_names_cancellable(
                     return None;
                 }
             }
-            Item::Stmt(statement) => {
-                if !collect_deferred_stmt(statement, &mut names, cancellation) {
-                    return None;
-                }
+            Item::Stmt(statement)
+                if !collect_deferred_stmt(statement, &mut names, cancellation) =>
+            {
+                return None;
             }
             _ => {}
         }
@@ -920,10 +920,10 @@ fn collect_deferred_stmt(
         if !collect_deferred(then_block, names, cancellation) {
             return false;
         }
-        if let Some(else_block) = else_block {
-            if !collect_deferred(else_block, names, cancellation) {
-                return false;
-            }
+        if let Some(else_block) = else_block
+            && !collect_deferred(else_block, names, cancellation)
+        {
+            return false;
         }
     }
     match statement.kind() {
@@ -954,10 +954,10 @@ fn collect_deferred_stmt(
                     return false;
                 }
             }
-            if let Some(default) = default {
-                if !collect_deferred(default, names, cancellation) {
-                    return false;
-                }
+            if let Some(default) = default
+                && !collect_deferred(default, names, cancellation)
+            {
+                return false;
             }
         }
         StmtKind::Match { arms, default, .. } => {
@@ -969,10 +969,10 @@ fn collect_deferred_stmt(
                     return false;
                 }
             }
-            if let Some(default) = default {
-                if !collect_deferred(default, names, cancellation) {
-                    return false;
-                }
+            if let Some(default) = default
+                && !collect_deferred(default, names, cancellation)
+            {
+                return false;
             }
         }
         StmtKind::TryCatch {
@@ -986,10 +986,10 @@ fn collect_deferred_stmt(
             {
                 return false;
             }
-            if let Some(finally_body) = finally_body {
-                if !collect_deferred(finally_body, names, cancellation) {
-                    return false;
-                }
+            if let Some(finally_body) = finally_body
+                && !collect_deferred(finally_body, names, cancellation)
+            {
+                return false;
             }
         }
         _ => {}
@@ -1573,7 +1573,7 @@ fn no_shadow_cancellable(
         let mut outer = None;
         for candidate in &bindings {
             comparisons += 1;
-            if comparisons % 256 == 0 && cancellation_requested(cancellation) {
+            if comparisons.is_multiple_of(256) && cancellation_requested(cancellation) {
                 return Vec::new();
             }
             if candidate.name == inner.name
@@ -1859,10 +1859,10 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
             args,
             ..
         } => {
-            if let ExprKind::Ident(name) = object.as_ref().kind() {
-                if is_mutating_method(method) {
-                    names.insert(name.clone());
-                }
+            if let ExprKind::Ident(name) = object.as_ref().kind()
+                && is_mutating_method(method)
+            {
+                names.insert(name.clone());
             }
             walk_expr_assignments(object, names);
             args.iter()
@@ -2197,7 +2197,7 @@ fn is_catch_block_cancellable(
     let mut visited = 0usize;
     loop {
         visited += 1;
-        if visited % 256 == 0 && cancellation_requested(cancellation) {
+        if visited.is_multiple_of(256) && cancellation_requested(cancellation) {
             return false;
         }
         match tokens[cursor].token {
@@ -2343,14 +2343,14 @@ fn collect_match_duplicates(
     let mut seen: HashSet<String> = HashSet::default();
     let mut index = open + 1;
     while index < close {
-        if index % 256 == 0 && cancellation_requested(cancellation) {
+        if index.is_multiple_of(256) && cancellation_requested(cancellation) {
             return;
         }
         let start = index;
         let mut cursor = start;
         let mut depth = 1i32;
         while cursor < close {
-            if cursor % 256 == 0 && cancellation_requested(cancellation) {
+            if cursor.is_multiple_of(256) && cancellation_requested(cancellation) {
                 return;
             }
             match tokens[cursor].token {
@@ -2382,7 +2382,7 @@ fn collect_match_duplicates(
         ) {
             let mut body_depth = 0i32;
             while index < close {
-                if index % 256 == 0 && cancellation_requested(cancellation) {
+                if index.is_multiple_of(256) && cancellation_requested(cancellation) {
                     return;
                 }
                 match tokens[index].token {
@@ -2400,7 +2400,7 @@ fn collect_match_duplicates(
             }
         } else {
             while index < close && !matches!(tokens[index].token, Token::Semicolon) {
-                if index % 256 == 0 && cancellation_requested(cancellation) {
+                if index.is_multiple_of(256) && cancellation_requested(cancellation) {
                     return;
                 }
                 index += 1;
@@ -2424,7 +2424,7 @@ fn collect_duplicates(
     let mut depth = 1i32;
     let mut index = open + 1;
     while index < close {
-        if index % 256 == 0 && cancellation_requested(cancellation) {
+        if index.is_multiple_of(256) && cancellation_requested(cancellation) {
             return;
         }
         let token = &tokens[index].token;
@@ -2436,7 +2436,7 @@ fn collect_duplicates(
                 let mut cursor = start;
                 let mut label_depth = depth;
                 while cursor < close {
-                    if cursor % 256 == 0 && cancellation_requested(cancellation) {
+                    if cursor.is_multiple_of(256) && cancellation_requested(cancellation) {
                         return;
                     }
                     match tokens[cursor].token {
@@ -2667,10 +2667,10 @@ fn no_string_concat_in_loop_cancellable(
         if index % 256 == 0 && cancellation_requested(cancellation) {
             return Vec::new();
         }
-        if matches!(spanned.token, Token::For | Token::While | Token::Do) {
-            if let Some((open, _)) = brace_block_after_cancellable(tokens, index, cancellation) {
-                loop_opens.insert(open);
-            }
+        if matches!(spanned.token, Token::For | Token::While | Token::Do)
+            && let Some((open, _)) = brace_block_after_cancellable(tokens, index, cancellation)
+        {
+            loop_opens.insert(open);
         }
     }
 
@@ -2727,7 +2727,7 @@ fn brace_block_after_cancellable(
     if matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::LParen)) {
         let mut depth = 0i32;
         while let Some(token) = tokens.get(cursor) {
-            if cursor % 256 == 0 && cancellation_requested(cancellation) {
+            if cursor.is_multiple_of(256) && cancellation_requested(cancellation) {
                 return None;
             }
             match token.token {
@@ -2750,7 +2750,7 @@ fn brace_block_after_cancellable(
     let open = cursor;
     let mut depth = 0i32;
     while let Some(token) = tokens.get(cursor) {
-        if cursor % 256 == 0 && cancellation_requested(cancellation) {
+        if cursor.is_multiple_of(256) && cancellation_requested(cancellation) {
             return None;
         }
         match token.token {

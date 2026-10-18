@@ -62,10 +62,10 @@ pub(crate) fn first_thrown_tag_collision<'a>(
 ) -> Option<(String, String)> {
     let mut seen = std::collections::HashMap::new();
     for spelling in spellings {
-        if let Some(previous) = seen.insert(tag(spelling), spelling) {
-            if previous != spelling {
-                return Some((previous.to_string(), spelling.to_string()));
-            }
+        if let Some(previous) = seen.insert(tag(spelling), spelling)
+            && previous != spelling
+        {
+            return Some((previous.to_string(), spelling.to_string()));
         }
     }
     None
@@ -670,27 +670,26 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(then_bb);
         self.push_scope();
-        if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
-            if let Some(concrete) = self.typeof_branch_type(name, type_name, *type_in_then) {
-                self.store_concrete_type(name, concrete);
-            }
+        if let Some((name, type_name, type_in_then)) = &typeof_narrowing
+            && let Some(concrete) = self.typeof_branch_type(name, type_name, *type_in_then)
+        {
+            self.store_concrete_type(name, concrete);
         }
-        if let Some((name, target, target_in_then)) = &is_narrowing {
-            if !self.apply_error_subtype_narrowing(name, target, *target_in_then) {
-                if let Some(concrete) = self.is_branch_type(name, target, *target_in_then) {
-                    self.store_concrete_type(name, concrete);
-                }
-            }
+        if let Some((name, target, target_in_then)) = &is_narrowing
+            && !self.apply_error_subtype_narrowing(name, target, *target_in_then)
+            && let Some(concrete) = self.is_branch_type(name, target, *target_in_then)
+        {
+            self.store_concrete_type(name, concrete);
         }
-        if let Some(name) = &optional_narrowing {
-            if let Some(concrete) = self.optional_present_type(name) {
-                self.store_concrete_type(name, concrete);
-            }
+        if let Some(name) = &optional_narrowing
+            && let Some(concrete) = self.optional_present_type(name)
+        {
+            self.store_concrete_type(name, concrete);
         }
-        if let Some(path) = &optional_path_narrowing {
-            if let Some(scope) = self.narrowed_paths.last_mut() {
-                scope.insert(path.clone());
-            }
+        if let Some(path) = &optional_path_narrowing
+            && let Some(scope) = self.narrowed_paths.last_mut()
+        {
+            scope.insert(path.clone());
         }
         if let Some((name, success_in_then)) = &result_narrowing {
             if *success_in_then {
@@ -701,15 +700,15 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_concrete_type(name, concrete);
             }
         }
-        if let Some(narrowing) = &discriminant_narrowing {
-            if let Some(concrete) = self.discriminant_branch_type(
+        if let Some(narrowing) = &discriminant_narrowing
+            && let Some(concrete) = self.discriminant_branch_type(
                 &narrowing.name,
                 &narrowing.field,
                 &narrowing.literal,
                 narrowing.matches_in_then,
-            ) {
-                self.store_concrete_type(&narrowing.name, concrete);
-            }
+            )
+        {
+            self.store_concrete_type(&narrowing.name, concrete);
         }
         for stmt in then_block {
             self.emit_stmt(stmt, fn_val)?;
@@ -736,27 +735,26 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_concrete_type(name, concrete);
                 }
             }
-            if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
-                if let Some(concrete) = self.typeof_branch_type(name, type_name, !*type_in_then) {
-                    self.store_concrete_type(name, concrete);
-                }
+            if let Some((name, type_name, type_in_then)) = &typeof_narrowing
+                && let Some(concrete) = self.typeof_branch_type(name, type_name, !*type_in_then)
+            {
+                self.store_concrete_type(name, concrete);
             }
-            if let Some((name, target, target_in_then)) = &is_narrowing {
-                if !self.apply_error_subtype_narrowing(name, target, !*target_in_then) {
-                    if let Some(concrete) = self.is_branch_type(name, target, !*target_in_then) {
-                        self.store_concrete_type(name, concrete);
-                    }
-                }
+            if let Some((name, target, target_in_then)) = &is_narrowing
+                && !self.apply_error_subtype_narrowing(name, target, !*target_in_then)
+                && let Some(concrete) = self.is_branch_type(name, target, !*target_in_then)
+            {
+                self.store_concrete_type(name, concrete);
             }
-            if let Some(narrowing) = &discriminant_narrowing {
-                if let Some(concrete) = self.discriminant_branch_type(
+            if let Some(narrowing) = &discriminant_narrowing
+                && let Some(concrete) = self.discriminant_branch_type(
                     &narrowing.name,
                     &narrowing.field,
                     &narrowing.literal,
                     !narrowing.matches_in_then,
-                ) {
-                    self.store_concrete_type(&narrowing.name, concrete);
-                }
+                )
+            {
+                self.store_concrete_type(&narrowing.name, concrete);
             }
             for stmt in else_stmts {
                 self.emit_stmt(stmt, fn_val)?;
@@ -805,12 +803,11 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn apply_condition_narrowing(&mut self, cond: &Expr, in_then: bool) {
-        if in_then {
-            if let Some(name) = Self::detect_optional_presence_narrowing(cond) {
-                if let Some(concrete) = self.optional_present_type(&name) {
-                    self.store_concrete_type(&name, concrete);
-                }
-            }
+        if in_then
+            && let Some(name) = Self::detect_optional_presence_narrowing(cond)
+            && let Some(concrete) = self.optional_present_type(&name)
+        {
+            self.store_concrete_type(&name, concrete);
         }
         if let Some((name, success_in_then)) = Self::detect_result_narrowing(cond) {
             if success_in_then == in_then {
@@ -821,31 +818,27 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_concrete_type(&name, concrete);
             }
         }
-        if let Some((name, type_name, type_in_then)) = Self::detect_typeof_narrowing(cond) {
-            if let Some(concrete) =
+        if let Some((name, type_name, type_in_then)) = Self::detect_typeof_narrowing(cond)
+            && let Some(concrete) =
                 self.typeof_branch_type(&name, &type_name, type_in_then == in_then)
-            {
-                self.store_concrete_type(&name, concrete);
-            }
+        {
+            self.store_concrete_type(&name, concrete);
         }
-        if let Some((name, target, target_in_then)) = Self::detect_is_narrowing(cond) {
-            if !self.apply_error_subtype_narrowing(&name, &target, target_in_then == in_then) {
-                if let Some(concrete) =
-                    self.is_branch_type(&name, &target, target_in_then == in_then)
-                {
-                    self.store_concrete_type(&name, concrete);
-                }
-            }
+        if let Some((name, target, target_in_then)) = Self::detect_is_narrowing(cond)
+            && !self.apply_error_subtype_narrowing(&name, &target, target_in_then == in_then)
+            && let Some(concrete) = self.is_branch_type(&name, &target, target_in_then == in_then)
+        {
+            self.store_concrete_type(&name, concrete);
         }
-        if let Some(narrowing) = self.detect_discriminant_narrowing(cond) {
-            if let Some(concrete) = self.discriminant_branch_type(
+        if let Some(narrowing) = self.detect_discriminant_narrowing(cond)
+            && let Some(concrete) = self.discriminant_branch_type(
                 &narrowing.name,
                 &narrowing.field,
                 &narrowing.literal,
                 narrowing.matches_in_then == in_then,
-            ) {
-                self.store_concrete_type(&narrowing.name, concrete);
-            }
+            )
+        {
+            self.store_concrete_type(&narrowing.name, concrete);
         }
     }
 
@@ -1264,15 +1257,15 @@ impl<'ctx> Codegen<'ctx> {
                 return array.clone();
             }
         }
-        if let ExprKind::ObjectLit(fields) = expr.kind() {
-            if let Some(discriminated) = variants.iter().find(|variant| {
+        if let ExprKind::ObjectLit(fields) = expr.kind()
+            && let Some(discriminated) = variants.iter().find(|variant| {
                 fields.iter().any(|(field, value)| {
                     Self::is_narrowing_literal(value)
                         && Self::variant_discriminant_matches(variant, field, value)
                 })
-            }) {
-                return discriminated.clone();
-            }
+            })
+        {
+            return discriminated.clone();
         }
         if matches!(
             expr.kind(),
@@ -1281,13 +1274,11 @@ impl<'ctx> Codegen<'ctx> {
                 | ExprKind::UIntLit(_)
                 | ExprKind::FloatLit(_)
                 | ExprKind::BoolLit(_)
-        ) {
-            if let Some(literal) = variants
-                .iter()
-                .find(|variant| matches!(variant, Type::Lit(value) if value.kind() == expr.kind()))
-            {
-                return literal.clone();
-            }
+        ) && let Some(literal) = variants
+            .iter()
+            .find(|variant| matches!(variant, Type::Lit(value) if value.kind() == expr.kind()))
+        {
+            return literal.clone();
         }
         let Some(hint) = self.expr_type_hint(expr) else {
             return variants[0].clone();

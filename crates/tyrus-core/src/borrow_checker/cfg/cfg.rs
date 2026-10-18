@@ -472,32 +472,7 @@ impl CfgBuilder {
                     arm_entries,
                 )
             }
-            StmtKind::TryCatch {
-                try_body,
-                catch_body,
-                finally_body,
-                ..
-            } => {
-                let finally_entry = if let Some(fin) = finally_body {
-                    self.build_block(fin, next, loop_ctx)
-                } else {
-                    next
-                };
-                let catch_entry = self.build_block(catch_body, finally_entry, loop_ctx);
-                let try_entry = self.build_block(try_body, finally_entry, loop_ctx);
-
-                let mut try_nodes = Vec::new();
-                try_nodes.push(try_entry);
-                try_nodes.push(catch_entry);
-
-                self.add_node(
-                    stmt.span,
-                    HashSet::default(),
-                    HashSet::default(),
-                    Vec::new(),
-                    try_nodes,
-                )
-            }
+            StmtKind::TryCatch { .. } => self.build_try_catch(stmt, next, loop_ctx),
             _ => {
                 let mut defs = HashSet::default();
                 defined_names(stmt, &mut |name| {
@@ -513,6 +488,37 @@ impl CfgBuilder {
                 self.add_node(stmt.span, defs, reads, carriers, vec![next])
             }
         }
+    }
+
+    fn build_try_catch(
+        &mut self,
+        stmt: &Stmt,
+        next: usize,
+        loop_ctx: Option<&LoopContext>,
+    ) -> usize {
+        let StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } = stmt.kind()
+        else {
+            unreachable!()
+        };
+        let finally_entry = if let Some(finally_body) = finally_body {
+            self.build_block(finally_body, next, loop_ctx)
+        } else {
+            next
+        };
+        let catch_entry = self.build_block(catch_body, finally_entry, loop_ctx);
+        let try_entry = self.build_block(try_body, finally_entry, loop_ctx);
+        self.add_node(
+            stmt.span,
+            HashSet::default(),
+            HashSet::default(),
+            Vec::new(),
+            vec![try_entry, catch_entry],
+        )
     }
 }
 

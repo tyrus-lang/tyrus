@@ -166,9 +166,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(failed);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let string = self.string_abi_type();
-        let taken_type = self
-            .context
-            .struct_type(&[string.into(), string.into()], false);
+        let taken_type = self.context.struct_type(&[string, string], false);
         let taken_slot = self.entry_alloca(taken_type, &format!("{label}.error"))?;
         self.builder
             .build_store(taken_slot, taken_type.const_zero())

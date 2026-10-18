@@ -76,10 +76,10 @@ impl TypeChecker {
                 });
                 self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
                 self.require_integer_literal_fits(&resolved_ty, value);
-                if matches!(ty, Type::Infer) {
-                    if let ExprKind::ObjectLit(fields) = value.kind() {
-                        self.validate_object_literal_decorators(&resolved_ty, fields);
-                    }
+                if matches!(ty, Type::Infer)
+                    && let ExprKind::ObjectLit(fields) = value.kind()
+                {
+                    self.validate_object_literal_decorators(&resolved_ty, fields);
                 }
                 let kind = if matches!(actual, ValueType::Known(Type::Function { .. })) {
                     SymbolKind::Function
@@ -474,17 +474,17 @@ impl TypeChecker {
                         Some(name),
                     );
                 }
-                if let ExprKind::StrLit(field) = index.kind() {
-                    if self.is_struct_like(&target.ty) {
-                        let field_ty = self.check_field_on_value(target.ty.clone(), field);
-                        if let ValueType::Known(expected) = field_ty {
-                            let actual = self.check_expr_as(value, &expected);
-                            self.require_assignable(&expected, &actual, field, "E0308");
-                        } else {
-                            self.check_expr(value);
-                        }
-                        return;
+                if let ExprKind::StrLit(field) = index.kind()
+                    && self.is_struct_like(&target.ty)
+                {
+                    let field_ty = self.check_field_on_value(target.ty.clone(), field);
+                    if let ValueType::Known(expected) = field_ty {
+                        let actual = self.check_expr_as(value, &expected);
+                        self.require_assignable(&expected, &actual, field, "E0308");
+                    } else {
+                        self.check_expr(value);
                     }
+                    return;
                 }
                 if let ValueType::Known(Type::Map(key_ty, value_ty)) = &target.ty {
                     let key_ty = key_ty.as_ref().clone();
