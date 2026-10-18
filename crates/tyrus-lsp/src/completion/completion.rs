@@ -2139,6 +2139,7 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
             ("as", "import alias"),
             ("async", "async function marker"),
             ("await", "await a Promise<T>"),
+            ("typeof", "inspect a value's runtime type"),
             ("new", "constructor expression"),
             ("None", "explicit optional absence"),
             ("true", "boolean literal"),
@@ -4214,6 +4215,15 @@ pub(super) fn completion_starts_statement(source: &str, offset: usize) -> bool {
 mod tests {
     use super::*;
     use tyrus_core::analysis::analyze;
+
+    #[test]
+    fn keyword_completion_offers_typeof() {
+        let item = keyword_completion_items()
+            .into_iter()
+            .find(|item| item.label == "typeof")
+            .expect("typeof should be offered as a keyword completion");
+        assert_eq!(item.kind, Some(CompletionItemKind::KEYWORD));
+    }
 
     #[test]
     fn scans_enum_member_names_from_incomplete_source() {
