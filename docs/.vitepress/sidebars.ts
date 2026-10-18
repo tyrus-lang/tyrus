@@ -174,9 +174,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osSystemFonts: 'systemFonts',
     osAccessibleColorContrast: 'accessibleColorContrast',
     osHasCapability: 'hasCapability',
-    examples: 'Examples',
-    markdownExamples: 'Markdown Examples',
-    runtimeApiExamples: 'Runtime API Examples',
     unionFind: 'UnionFind',
     binaryHeap: 'BinaryHeap',
     binomialHeap: 'BinomialHeap',
@@ -372,9 +369,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osSystemFonts: 'systemFonts',
     osAccessibleColorContrast: 'accessibleColorContrast',
     osHasCapability: 'hasCapability',
-    examples: 'Exemplos',
-    markdownExamples: 'Exemplos de Markdown',
-    runtimeApiExamples: 'Exemplos da API de Runtime',
     unionFind: 'UnionFind',
     binaryHeap: 'BinaryHeap',
     binomialHeap: 'BinomialHeap',
@@ -570,9 +564,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osSystemFonts: 'systemFonts',
     osAccessibleColorContrast: 'accessibleColorContrast',
     osHasCapability: 'hasCapability',
-    examples: 'Ejemplos',
-    markdownExamples: 'Ejemplos de Markdown',
-    runtimeApiExamples: 'Ejemplos de la API de Runtime',
     unionFind: 'UnionFind',
     binaryHeap: 'BinaryHeap',
     binomialHeap: 'BinomialHeap',
@@ -1160,14 +1151,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.repl, link: withLocale('/tooling/repl') },
         { text: t.playground, link: withLocale('/tooling/playground') }
       ]
-    },
-    {
-      text: t.examples,
-      collapsed: true,
-      items: [
-        { text: t.markdownExamples, link: withLocale('/markdown-examples') },
-        { text: t.runtimeApiExamples, link: withLocale('/api-examples') }
-      ]
     }
   ]
 }
@@ -1177,24 +1160,18 @@ const ptSidebar = createMainSidebar('pt')
 const esSidebar = createMainSidebar('es')
 
 export const sidebar: DefaultTheme.Sidebar = {
-  '/api-examples': mainSidebar,
-  '/es/api-examples': esSidebar,
   '/es/changelog': esSidebar,
   '/es/docs/': esSidebar,
   '/es/language/': esSidebar,
-  '/es/markdown-examples': esSidebar,
   '/es/modules/': esSidebar,
   '/es/tooling/': esSidebar,
   '/changelog': mainSidebar,
   '/docs/': mainSidebar,
   '/language/': mainSidebar,
-  '/markdown-examples': mainSidebar,
   '/modules/': mainSidebar,
-  '/pt/api-examples': ptSidebar,
   '/pt/changelog': ptSidebar,
   '/pt/docs/': ptSidebar,
   '/pt/language/': ptSidebar,
-  '/pt/markdown-examples': ptSidebar,
   '/pt/modules/': ptSidebar,
   '/pt/tooling/': ptSidebar,
   '/tooling/': mainSidebar
@@ -1203,11 +1180,9 @@ export const sidebar: DefaultTheme.Sidebar = {
 export function createSidebar(locale: DocsLocale): DefaultTheme.Sidebar {
   if (locale === 'pt') {
     return {
-      '/pt/api-examples': ptSidebar,
       '/pt/changelog': ptSidebar,
       '/pt/docs/': ptSidebar,
       '/pt/language/': ptSidebar,
-      '/pt/markdown-examples': ptSidebar,
       '/pt/modules/': ptSidebar,
       '/pt/tooling/': ptSidebar
     }
@@ -1215,11 +1190,9 @@ export function createSidebar(locale: DocsLocale): DefaultTheme.Sidebar {
 
   if (locale === 'es') {
     return {
-      '/es/api-examples': esSidebar,
       '/es/changelog': esSidebar,
       '/es/docs/': esSidebar,
       '/es/language/': esSidebar,
-      '/es/markdown-examples': esSidebar,
       '/es/modules/': esSidebar,
       '/es/tooling/': esSidebar
     }
