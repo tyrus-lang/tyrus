@@ -68,11 +68,11 @@ Reading an uninitialized non-optional variable before assignment is an error, an
 
 ## No Shadowing Allowed
 
-Tyrus does not permit variable shadowing. Declaring a variable with a name that is already in scope, whether in the same block or an enclosing outer block, is forbidden.
+Tyrus does not permit variable shadowing within the same scope. To update a value, declare a mutable binding with `let` and reassign it instead of redeclaring the variable.
 
 <!-- @include: ../.fragments/language/variables/shadowing-valid.md -->
 
-Declaring an inner variable that shadows an outer binding is reported as a compile error.
+Attempting to redeclare a variable with `let` or `const` in the same scope is rejected by the compiler.
 
 ::: danger error
 <!-- @include: ../.fragments/language/variables/shadowing-error.md -->

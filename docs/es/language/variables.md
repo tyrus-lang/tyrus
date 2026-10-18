@@ -68,11 +68,11 @@ Leer una variable no opcional sin inicializar antes de la asignación es un erro
 
 ## Shadowing no permitido
 
-Tyrus no permite el shadowing de variables. Declarar una variable con un nombre que ya está en ámbito, ya sea en el mismo bloque o en un bloque externo envolvente, está prohibido.
+Tyrus no permite el shadowing de variables en el mismo ámbito. Para actualizar un valor, declare una vinculación mutable con `let` y realice una reasignación en lugar de volver a declarar la variable.
 
 <!-- @include: ../../.fragments/language/variables/shadowing-valid.md -->
 
-Declarar una variable interna que oculta un binding externo se reporta como un error de compilación.
+Intentar volver a declarar una variable con `let` o `const` en el mismo ámbito es rechazado por el compilador.
 
 ::: danger error
 <!-- @include: ../../.fragments/language/variables/shadowing-error.md -->
