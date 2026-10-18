@@ -926,6 +926,31 @@ fn undeclared_wildcard_read_points_at_the_read_not_the_discard_site() {
 }
 
 #[test]
+fn unresolved_read_after_a_local_borrow_does_not_report_the_borrow_as_invalid() {
+    let source = "function test() {\n    const original: string = \"tyrus\";\n    const borrowed: &string = &original;\n    print(borrowed);\n}\n\ntest();\nprint(original);\n";
+    let analysis = analyze(source);
+    let unresolved_read = source.rfind("original").unwrap();
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0425")
+        .expect("expected the out-of-scope read to be diagnosed");
+
+    assert_eq!(
+        diagnostic.range,
+        unresolved_read..unresolved_read + "original".len()
+    );
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0500"),
+        "a valid local borrow must not be blamed for a later unresolved read: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn expression_hover_stays_aligned_after_console_log() {
     let source = "const nested: [[i32, i32], boolean] = [[3, 4], true];\nconsole.log(nested);\nconst pair: [i32, string] = [1, \"two\"];\nconsole.log(pair);\n";
     let analysis = analyze(source);

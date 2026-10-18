@@ -11,6 +11,13 @@ pub(crate) fn push_checker_diagnostic(
 ) {
     let message = normalize_checker_message(message);
     let code = checker_diagnostic_code(code, &message);
+    if let Some(name) = checker_undeclared_variable_name(&message)
+        && diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E0425" && diagnostic.message.contains(&format!("`{name}`"))
+        })
+    {
+        return;
+    }
     if diagnostics
         .iter()
         .any(|diagnostic| diagnostic.message == message)
@@ -99,6 +106,15 @@ pub(crate) fn push_checker_diagnostic(
         related,
         help,
     });
+}
+
+fn checker_undeclared_variable_name(message: &str) -> Option<&str> {
+    [
+        "use of undeclared variable `",
+        "cannot borrow undeclared variable `",
+    ]
+    .iter()
+    .find_map(|prefix| message.strip_prefix(prefix)?.split('`').next())
 }
 
 pub(crate) fn normalize_checker_message(message: String) -> String {
