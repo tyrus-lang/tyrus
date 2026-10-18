@@ -13,7 +13,7 @@ REPL stands for **Read-Eval-Print Loop**: a program that reads an input, evaluat
 
 <!-- @include: ../.fragments/tooling/repl-start.md -->
 
-On startup, the REPL prints a cyan FIGlet banner reading `Tyrus REPL` followed by a hint to type `:help`.
+The transcript above shows the current startup banner and the exact output of `:help`.
 
 The REPL requires an interactive terminal. It refuses to run in a non-TTY environment such as a pipe.
 

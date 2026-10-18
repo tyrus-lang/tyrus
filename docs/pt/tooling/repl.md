@@ -13,7 +13,7 @@ REPL significa **Read-Eval-Print Loop**: um programa que lê uma entrada, avalia
 
 <!-- @include: ../../.fragments/tooling/repl-start.md -->
 
-Na inicialização, o REPL imprime um banner FIGlet ciano com o texto `Tyrus REPL` seguido de uma dica para digitar `:help`.
+A transcrição acima mostra o banner atual de inicialização e a saída exata de `:help`.
 
 O REPL exige um terminal interativo. Ele se recusa a executar em ambiente não TTY, como um pipe.
 

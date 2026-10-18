@@ -1,45 +1,36 @@
 ---
 title: Primeros Pasos
-description: Instala tyrus, crea un pequeño programa y ejecútalo localmente.
+description: Instala Tyrus y crea un proyecto con la CLI interactiva.
 ---
 
 # Primeros Pasos
 
-tyrus es un lenguaje compilado nativo con sintaxis concisa y reglas estrictas de seguridad. Esta documentación describe el build del repositorio y el flujo local de la CLI para v0.1.0.
+Instala Tyrus con el comando correspondiente a tu sistema operativo y crea un proyecto con la CLI interactiva.
 
-## Prerrequisitos
+## Instala Tyrus
 
-- LLVM 22 y Clang 22.
-- La CLI `tyrus` compilada desde este repositorio.
+### macOS, Linux y WSL
 
-## Compila e Instala el Compilador
+```sh
+curl -fsSL https://tyruslang.org/install.sh | sh
+```
 
-<!-- @include: ../../.fragments/docs/install-script.md -->
+### Windows PowerShell
 
-El script de instalación compila el compilador, el runtime y el Language Server, y luego instala el punto de entrada de la CLI usado por los ejemplos locales.
+```powershell
+irm https://tyruslang.org/install.ps1 | iex
+```
 
 ## Crea un Proyecto
 
-<!-- @include: ../../.fragments/docs/create-project.md -->
+Ejecuta:
 
-`tyrus new` también puede recibir un target explícitamente:
+```sh
+tyrus new
+```
 
-<!-- @include: ../../.fragments/docs/target-api.md -->
+La CLI pregunta el nombre y el target del proyecto. Para un proyecto de API, también pregunta si debe configurar una base de datos. Responde a las preguntas para generar el proyecto.
 
-Los targets soportados son `script`, `cli` y `api`. El proyecto generado inclui `tyrus.json`, configuración del formatter, configuración del linter y archivos fuente para el target seleccionado.
+## Siguientes Pasos
 
-## Primer Programa
-
-Edita el archivo obligatorio `src/main.tyr`:
-
-<!-- @include: ../../.fragments/docs/first-program.md -->
-
-Ejecútalo con:
-
-<!-- @include: ../../.fragments/docs/run.md -->
-
-La primera línea imprime el valor calculado y la segunda línea imprime el valor esperado para una verificación visual rápida.
-
-## Siguiente Paso
-
-Lee la [vista general de la sintaxis](./syntax.md) para conocer la sintaxis concisa de tyrus y sus comprobaciones nativas de seguridad.
+Lee la [guía de la CLI](../tooling/cli.md) para conocer los comandos disponibles o continúa con la [vista general de la sintaxis](./syntax.md).

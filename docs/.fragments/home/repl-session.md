@@ -1,15 +1,31 @@
 ```text
-$ tyrus repl
-Tyrus REPL (LLVM JIT) - Type :help for commands
+tyrus repl
+  ______                         ____  __________  __ 
+ /_  __/_  _________  _______   / __ \/ ____/ __ \/ / 
+  / / / / / / ___/ / / / ___/  / /_/ / __/ / /_/ / /  
+ / / / /_/ / /  / /_/ (__  )  / _, _/ /___/ ____/ /___
+/_/  \__, /_/   \__,_/____/  /_/ |_/_____/_/   /_____/
+    /____/                                            
 
-tyrus> const double = (x: i32): i32 => x * 2;
-tyrus> [10, 20, 30].map(double)
-[20, 40, 60]
+Type :help for available commands.
 
-tyrus> :type double
-(x: i32) => i32
+tyrus> :help
+Commands (prefix with :):
+  :help                              Show this help
+  :clear                             Clear screen and session buffer
+  :load <file>                       Load and evaluate a .tyr file
+  :type <expr>                       Show the inferred type of an expression
+  :doc <symbol>                      Show documentation for a symbol
+  :edit                              Edit session buffer in external editor ($EDITOR)
+  :save <name.tyr>                   Save session buffer to ~/.tyrus/repl/<name>.tyr
+  :restore <name|file> [--merge|-m]  Restore a saved session (resets first; --merge keeps the current buffer)
+  :delete <name>                     Delete a saved session from ~/.tyrus/repl
+  :list                              List sessions saved via :save (~/.tyrus/repl)
+  :reset                             Reset the entire session
+  :exit                              Exit the REPL
+  :quit                              Alias for :exit
+  :q                                 Alias for :exit
 
-tyrus> :save demo.tyr
-Session saved to ~/.tyrus/repl/demo.tyr
+Multi-line input is auto-detected by bracket matching.
+tyrus> 
 ```
-

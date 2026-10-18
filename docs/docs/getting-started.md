@@ -1,45 +1,36 @@
 ---
 title: Getting Started
-description: Install tyrus, create a small program, and run it locally.
+description: Install Tyrus and create a project with the interactive CLI.
 ---
 
 # Getting Started
 
-tyrus is a native compiled language with concise syntax and strict safety rules. This documentation describes the repository build and local CLI workflow for v0.1.0.
+Install Tyrus with the command for your operating system, then create a project with the interactive CLI.
 
-## Prerequisites
+## Install Tyrus
 
-- LLVM 22 and Clang 22.
-- The `tyrus` CLI built from this repository.
+### macOS, Linux, and WSL
 
-## Build and Install the Compiler
+```sh
+curl -fsSL https://tyruslang.org/install.sh | sh
+```
 
-<!-- @include: ../.fragments/docs/install-script.md -->
+### Windows PowerShell
 
-The script builds the compiler, runtime, and Language Server, then installs the CLI entry point used by local examples.
+```powershell
+irm https://tyruslang.org/install.ps1 | iex
+```
 
 ## Create a Project
 
-<!-- @include: ../.fragments/docs/create-project.md -->
+Run:
 
-`tyrus new` can also receive a target explicitly:
+```sh
+tyrus new
+```
 
-<!-- @include: ../.fragments/docs/target-api.md -->
+The CLI asks for the project name and target. For an API project, it also asks whether to configure a database. Answer the prompts to scaffold the project.
 
-Supported targets are `script`, `cli`, and `api`. The generated project includes `tyrus.json`, formatter configuration, lint configuration, and source files for the selected target.
+## Next Steps
 
-## First Program
-
-Edit the required `src/main.tyr` file:
-
-<!-- @include: ../.fragments/docs/first-program.md -->
-
-Run it with:
-
-<!-- @include: ../.fragments/docs/run.md -->
-
-The first line prints the computed value and the second line prints the expected value for quick visual verification.
-
-## Next Step
-
-Read the [syntax overview](./syntax.md) to see how tyrus combines concise syntax with native safety checks.
+Read the [CLI guide](../tooling/cli.md) for available commands, or continue with the [syntax overview](./syntax.md).
