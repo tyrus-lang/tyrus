@@ -13,6 +13,16 @@ Validator Decorations são anotações nativas de validação do tyrus. Elas pod
 
 Validators nativos verificam valores literais em tempo de compilação e executam em runtime para valores dinâmicos em parâmetros decorados, literais de objeto e updates de objeto.
 
+## Validator Decorations em arquivos `.env`
+
+O Tyrus aceita Validator Decorations em arquivos `.env` com ou sem `#` no início. Use a forma comentada quando outro loader de `.env`, como o Docker, também ler o arquivo; o Tyrus ainda interpreta a decoração, enquanto os outros loaders veem um comentário.
+
+```dotenv
+# @type(u16)
+# @port
+PORT=8080
+```
+
 ## Mensagens de erro
 
 Validators nativos permitem sobrescrever a mensagem padrão com uma string literal no último argumento aceito.

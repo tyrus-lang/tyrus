@@ -13,6 +13,16 @@ Validator Decorations are native validation annotations for tyrus. They can be a
 
 Built-in validators check literal values at compile time and run at runtime for dynamic values in decorated parameters, object literals and object updates.
 
+## Validator Decorations in `.env` Files
+
+Tyrus accepts Validator Decorations in `.env` files with or without a leading `#`. Use the commented form when another `.env` loader, such as Docker, also reads the file; Tyrus still parses the decoration while other loaders see a comment.
+
+```dotenv
+# @type(u16)
+# @port
+PORT=8080
+```
+
 ## Error Messages
 
 Built-in validators let you override their default message with a string literal as the last argument they accept.
