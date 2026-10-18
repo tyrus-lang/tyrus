@@ -979,6 +979,9 @@ impl LanguageServer for Backend {
             || schema_snapshot_changed
         {
             for uri in &affected_documents {
+                if global_context_changed && self.is_env_document(uri).await {
+                    continue;
+                }
                 if let Some(document) = self.documents.write().await.get_mut(uri) {
                     document.published_diagnostics.clear();
                 }

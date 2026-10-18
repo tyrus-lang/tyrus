@@ -309,6 +309,27 @@ impl LspProcess {
         }
     }
 
+    fn assert_no_empty_diagnostics_for(&self, uri: &str, duration: Duration) {
+        let deadline = std::time::Instant::now() + duration;
+        while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
+            match self.output.recv_timeout(remaining) {
+                Ok(message)
+                    if message.get("method").and_then(Value::as_str)
+                        == Some("textDocument/publishDiagnostics")
+                        && message["params"]["uri"] == uri
+                        && message["params"]["diagnostics"]
+                            .as_array()
+                            .is_some_and(Vec::is_empty) =>
+                {
+                    panic!("received unexpected empty diagnostics publication: {message}");
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
     fn assert_no_diagnostic_code_for(&self, uri: &str, code: &str, duration: Duration) {
         let deadline = std::time::Instant::now() + duration;
         while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
@@ -665,7 +686,7 @@ fn go_to_definition_uses_open_unsaved_import_targets_and_resolves_aliases() {
     fs::write(&source_path, source).expect("write client source");
     fs::write(&target_path, disk_target).expect("write on-disk module");
 
-    let mut lsp = LspProcess::start(workspace.path());
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
     lsp.open(&target_path, 1, open_target);
     lsp.open(&source_path, 1, source);
 
@@ -1758,6 +1779,43 @@ fn unrelated_nested_env_changes_do_not_invalidate_workspace_documents() {
     );
 
     lsp.assert_no_publication_for(&uri, Duration::from_millis(300));
+}
+
+#[test]
+fn watched_env_changes_keep_the_reloaded_env_diagnostics_published() {
+    let workspace = temp_workspace();
+    let env_path = workspace.path().join(".env");
+    let env_source = "@type(string)\n@minLength(5)\nTEST=test\n";
+    fs::write(
+        workspace.path().join("tyrus.json"),
+        tyrus_core::project::project_config_json("dotenv-watcher", None),
+    )
+    .expect("write project config");
+    fs::write(&env_path, env_source).expect("write env file");
+
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    let uri = file_uri(&env_path);
+    lsp.open(&env_path, 1, env_source);
+    let diagnostics = lsp.wait_for_publication(&uri);
+    assert!(
+        diagnostics
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["code"] == "E3143")),
+        "expected E3143 in initial env diagnostics: {diagnostics}"
+    );
+
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": uri, "type": 2}]}),
+    );
+    let diagnostics = lsp.wait_for_publication(&uri);
+    assert!(
+        diagnostics
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["code"] == "E3143")),
+        "expected E3143 after env reload: {diagnostics}"
+    );
+    lsp.assert_no_empty_diagnostics_for(&uri, Duration::from_millis(250));
 }
 
 #[test]
