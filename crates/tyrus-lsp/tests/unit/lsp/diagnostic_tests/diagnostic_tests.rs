@@ -799,6 +799,25 @@ pub(super) fn env_schema_diagnostic_maps_to_lsp_range_on_the_env_file() {
 }
 
 #[test]
+pub(super) fn env_validator_diagnostic_maps_to_lsp_value_range() {
+    let env_source = "@type(string)\n@minLength(5)\nTEST=test\n";
+    let (vars, parse_diagnostics) = tyrus_core::env::parse_env_source(env_source);
+    assert!(parse_diagnostics.is_empty());
+    let diagnostics = tyrus_core::env::check_env_schema(&vars);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3143")
+        .expect("expected the invalid environment value to be diagnosed");
+    let env_uri = Url::parse("file:///project/.env").unwrap();
+    let lsp = diagnostic_to_lsp(&env_uri, env_source, diagnostic);
+    assert_eq!(lsp.range.start.line, 2);
+    assert_eq!(lsp.range.start.character, 5);
+    assert_eq!(lsp.range.end.character, 9);
+    assert_eq!(lsp.code, Some(NumberOrString::String("E3143".to_string())));
+    assert_eq!(lsp.related_information.as_ref().map(Vec::len), Some(1));
+}
+
+#[test]
 pub(super) fn env_file_missing_diagnostic_anchors_on_the_env_file_value() {
     let dir = std::env::temp_dir().join(format!("tyrus-env-missing-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

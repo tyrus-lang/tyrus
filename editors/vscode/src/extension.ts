@@ -23,7 +23,11 @@ const warningLineDecoration = vscode.window.createTextEditorDecorationType({
 });
 
 function supportsDiagnosticDecoration(document: vscode.TextDocument): boolean {
-  return document.languageId === "tyrus" || document.languageId === "tyrus-env";
+  return (
+    document.languageId === "tyrus" ||
+    document.languageId === "tyrus-env" ||
+    document.languageId === "dotenv"
+  );
 }
 
 function updateDiagnosticDecorations(editor: vscode.TextEditor): void {
@@ -115,6 +119,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // Env files use their own language for highlighting; the server also
       // provides typed diagnostics and `@` decorator completion for them.
       { scheme: "file", language: "tyrus-env" },
+      // VS Code's dotenv language association can take precedence over the
+      // Tyrus association for `.env` files, so attach to it as well.
+      { scheme: "file", language: "dotenv" },
     ],
     // The server advertises document formatting (via tyrus-fmt) only when this
     // is enabled, so `tyrus.format.enable` keeps working through the LSP.

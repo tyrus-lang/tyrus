@@ -248,6 +248,35 @@ fn string_validators_apply_to_string_variables() {
 }
 
 #[test]
+fn string_length_validator_rejects_invalid_env_values() {
+    let source = "@type(string)\n@minLength(5)\nTEST=test\n";
+    let (vars, parse_diagnostics) = parse_env_source(source);
+    assert!(parse_diagnostics.is_empty());
+
+    let diagnostics = check_env_schema(&vars);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "E3143");
+    assert_eq!(&source[diagnostics[0].range.clone()], "test");
+    assert_eq!(
+        &source[diagnostics[0].related[0].range.clone()],
+        "@minLength(5)"
+    );
+}
+
+#[test]
+fn port_validator_rejects_unregistered_env_ports() {
+    let source = "@type(u32)\n@port\nPORT=1000\n";
+    let (vars, parse_diagnostics) = parse_env_source(source);
+    assert!(parse_diagnostics.is_empty());
+
+    let diagnostics = check_env_schema(&vars);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "E3143");
+    assert_eq!(&source[diagnostics[0].range.clone()], "1000");
+    assert_eq!(&source[diagnostics[0].related[0].range.clone()], "@port");
+}
+
+#[test]
 fn reports_validator_incompatible_with_declared_type() {
     let source = "@type(u32)\n@minLength(3)\nPORT=3000\n";
     let (vars, _) = parse_env_source(source);
