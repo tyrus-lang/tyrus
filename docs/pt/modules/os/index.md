@@ -5,7 +5,7 @@ description: Identificação multiplataforma do sistema operacional baseada no r
 
 # tyrus:os
 
-`tyrus:os` expõe informações multiplataforma sobre o sistema operacional em que o binário compilado está rodando: plataforma, arquitetura, hostname, versão do kernel, locale, a constante de fim de linha, o usuário ativo e diretórios padrão. É somente leitura e puramente informativo, informações no nível do processo (`pid`, `cwd()`, `memoryUsage()`, etc.) ficam no global embutido `process`, documentado em [Variáveis de Ambiente](../../docs/environment.md).
+`tyrus:os` expõe informações multiplataforma sobre o sistema operacional em que o binário compilado está rodando: plataforma, arquitetura, hostname, versão do kernel, locale, a constante de fim de linha, o usuário ativo e diretórios padrão. É somente leitura e puramente informativo, informações no nível do processo (`pid`, `cwd()`, `memoryUsage()`, etc.) ficam no global embutido `process`, documentado em [Variáveis de Ambiente](../../language/environment.md).
 
 ## Imports
 

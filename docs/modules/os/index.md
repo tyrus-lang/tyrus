@@ -5,7 +5,7 @@ description: Cross-platform operating system identification backed by the tyrus 
 
 # tyrus:os
 
-`tyrus:os` exposes cross-platform information about the operating system the compiled binary is running on: platform, architecture, hostname, kernel release, locale, the line-ending constant, the active user, and standard directories. It is read-only and purely informational, process-level information (`pid`, `cwd()`, `memoryUsage()`, etc.) lives on the built-in `process` global instead, documented in [Environment Variables](../../docs/environment.md#process-information).
+`tyrus:os` exposes cross-platform information about the operating system the compiled binary is running on: platform, architecture, hostname, kernel release, locale, the line-ending constant, the active user, and standard directories. It is read-only and purely informational, process-level information (`pid`, `cwd()`, `memoryUsage()`, etc.) lives on the built-in `process` global instead, documented in [Environment Variables](../../language/environment.md#process-information).
 
 ## Imports
 

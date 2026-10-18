@@ -611,7 +611,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.guideOverview, link: withLocale('/docs/') },
         { text: t.architecture, link: withLocale('/docs/architecture') },
         { text: t.configuration, link: withLocale('/docs/configuration') },
-        { text: t.environment, link: withLocale('/docs/environment') },
         { text: t.gettingStarted, link: withLocale('/docs/getting-started') },
         { text: t.syntaxOverview, link: withLocale('/docs/syntax') },
         { text: t.changelog, link: withLocale('/changelog') }
@@ -651,6 +650,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.regexp, link: withLocale('/language/regexp') },
         { text: t.asyncAwait, link: withLocale('/language/async-await') },
         { text: t.visibility, link: withLocale('/language/visibility') },
+        { text: t.environment, link: withLocale('/language/environment') },
         { text: t.errors, link: withLocale('/language/errors') },
         { text: t.keywords, link: withLocale('/language/keywords') }
       ]

@@ -19,5 +19,5 @@ description: Native text utility helpers exposed by tyrus.
 | [`figlet`](./figlet.md) | `(text: string, font?: "standard" | "small" | "big" | "slant") => string` | Renders text as FIGlet ASCII art. |
 
 ::: tip Environment variables are not imported from tyrus:utils
-Typed environment access uses `process.env` configured through `security.envFile`; see [Environment Variables](../../docs/environment.md).
+Typed environment access uses `process.env` configured through `security.envFile`; see [Environment Variables](../../language/environment.md).
 :::
