@@ -138,11 +138,15 @@ fn env_shell() -> String {
     shell.unwrap_or_else(|| "unknown".to_string())
 }
 
-fn base_dirs_home() -> String {
+fn base_dirs_path(select: impl FnOnce(&directories::BaseDirs) -> String) -> String {
     let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
     directories::BaseDirs::new()
-        .map(|dirs| dirs.home_dir().to_string_lossy().into_owned())
+        .map(|dirs| select(&dirs))
         .unwrap_or_default()
+}
+
+fn base_dirs_home() -> String {
+    base_dirs_path(|dirs| dirs.home_dir().to_string_lossy().into_owned())
 }
 
 #[unsafe(no_mangle)]
@@ -169,34 +173,19 @@ pub extern "C" fn tyrus_os_home_dir() -> TyrusString {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_cache_dir() -> TyrusString {
-    let dir = {
-        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
-        directories::BaseDirs::new()
-            .map(|dirs| dirs.cache_dir().to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
+    let dir = base_dirs_path(|dirs| dirs.cache_dir().to_string_lossy().into_owned());
     crate::strings::alloc_string(&dir)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_config_dir() -> TyrusString {
-    let dir = {
-        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
-        directories::BaseDirs::new()
-            .map(|dirs| dirs.config_dir().to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
+    let dir = base_dirs_path(|dirs| dirs.config_dir().to_string_lossy().into_owned());
     crate::strings::alloc_string(&dir)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_data_dir() -> TyrusString {
-    let dir = {
-        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
-        directories::BaseDirs::new()
-            .map(|dirs| dirs.data_dir().to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
+    let dir = base_dirs_path(|dirs| dirs.data_dir().to_string_lossy().into_owned());
     crate::strings::alloc_string(&dir)
 }
 
