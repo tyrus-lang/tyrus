@@ -33,31 +33,31 @@ Usage:
                             --sandbox skips env loading (for playground use)
                             --pgo-generate builds an instrumented binary that writes a profile
                             --pgo-use builds against the merged profile (needs --release)
-   tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
-   tyrus check               Type-check and borrow-check the project without generating code
-   tyrus test [<path>]       Run every `*.test.tyr` file in the project and report pass/fail
+  tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
+  tyrus check               Type-check and borrow-check the project without generating code
+  tyrus test [<path>]       Run every `*.test.tyr` file in the project and report pass/fail
                            <path> runs one test file, or every test file under a directory
-   tyrus run [<path>|<script>] [--release] [--rotate-seal-key] [-- <args>...]
+  tyrus run [<path>|<script>] [--release] [--rotate-seal-key] [-- <args>...]
                            Run a named tyrus.json script or compile and run a Tyrus entry
                            Arguments after `--` are passed to the script or program
-   tyrus watch [--run | --test | --command <cmd>] [--debounce <ms>] [--clear]
+  tyrus watch [--run | --test | --command <cmd>] [--debounce <ms>] [--clear]
                            Rebuild whenever a `.tyr` file or tyrus.json changes
                            --run starts the program after each successful build
                            --test runs the tests; --command runs a shell command instead
   tyrus dev [--debounce <ms>] [--clear]
                            Rebuild and restart the project after every source change
-   tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]
+  tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]
                            Format source files in the project
                            --init adds any missing options to tyrus-fmt.json (keeps existing)
                            --default resets tyrus-fmt.json to default options
-   tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]
+  tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]
                            Lint source files in the project
                            --init adds any missing rules to tyrus-lint.json (keeps existing)
                            --default resets tyrus-lint.json to default severities
-   tyrus explain <error-code>
+  tyrus explain <error-code>
                            Explain a public compiler diagnostic code such as E0308
-    tyrus repl                 Start an interactive REPL session
-   tyrus lsp                 Start the Language Server over stdio
+  tyrus repl                 Start an interactive REPL session
+  tyrus lsp                  Start the Language Server over stdio
   tyrus --version, -v       Print version
   tyrus --help, -h          Print this help
 "#
