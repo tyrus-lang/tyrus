@@ -106,7 +106,7 @@ done
 # suffixed ones are accepted too, and a run with none of them says so instead
 # of producing a report nobody can read.
 if [[ -z ${ASAN_SYMBOLIZER_PATH:-} ]]; then
-    for candidate in llvm-symbolizer llvm-symbolizer-18 llvm-symbolizer-17; do
+    for candidate in llvm-symbolizer-23 llvm-symbolizer llvm-symbolizer-18 llvm-symbolizer-17; do
         if command -v "${candidate}" >/dev/null 2>&1; then
             ASAN_SYMBOLIZER_PATH="$(command -v "${candidate}")"
             break

@@ -179,8 +179,8 @@ fn main() {
 /// Absent when the prefix is unset, which is the distribution-package case:
 /// `find_clang` then falls back to searching, as it always did.
 fn record_toolchain_clang() {
-    println!("cargo:rerun-if-env-changed=LLVM_SYS_221_PREFIX");
-    let Ok(prefix) = std::env::var("LLVM_SYS_221_PREFIX") else {
+    println!("cargo:rerun-if-env-changed=LLVM_SYS_231_PREFIX");
+    let Ok(prefix) = std::env::var("LLVM_SYS_231_PREFIX") else {
         return;
     };
     let bin = std::path::PathBuf::from(prefix).join("bin");

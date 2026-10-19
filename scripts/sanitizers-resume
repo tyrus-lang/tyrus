@@ -80,7 +80,7 @@ resume_dir="${target_dir}/reports/resume-${run_stamp}-$$"
 mkdir -p "${resume_dir}"
 
 if [[ -z ${ASAN_SYMBOLIZER_PATH:-} ]]; then
-    for candidate in llvm-symbolizer llvm-symbolizer-18 llvm-symbolizer-17; do
+    for candidate in llvm-symbolizer-23 llvm-symbolizer llvm-symbolizer-18 llvm-symbolizer-17; do
         if command -v "${candidate}" >/dev/null 2>&1; then
             ASAN_SYMBOLIZER_PATH="$(command -v "${candidate}")"
             break

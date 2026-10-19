@@ -249,7 +249,7 @@ pub(super) fn cmd_build(
                 .status()
                 .unwrap_or_else(|_| {
                     eprintln!(
-                        "error: `{clang}` not found. Install LLVM 22 (sudo apt install clang-22)."
+                        "error: `{clang}` not found. Install LLVM 23 (sudo apt install clang-23)."
                     );
                     process::exit(1);
                 });
@@ -272,7 +272,7 @@ pub(super) fn cmd_build(
                 llc_command.args(["-O3"]);
             }
             let status = llc_command.status().unwrap_or_else(|_| {
-                eprintln!("error: `{llc}` not found. Install LLVM 22 (sudo apt install llvm-22).");
+                eprintln!("error: `{llc}` not found. Install LLVM 23 (sudo apt install llvm-23).");
                 process::exit(1);
             });
             if !status.success() {
@@ -319,7 +319,7 @@ pub(super) fn cmd_build(
             ld_command.args(["-o", &wasm_arg]);
             let status = ld_command.status().unwrap_or_else(|_| {
                 eprintln!(
-                    "error: `{wasm_ld}` not found. Install LLVM 22 (sudo apt install lld-22)."
+                    "error: `{wasm_ld}` not found. Install LLVM 23 (sudo apt install lld-23)."
                 );
                 process::exit(1);
             });
@@ -470,7 +470,7 @@ pub(super) fn find_clang() -> String {
         return clang.to_string();
     }
     for candidate in &[
-        "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
+        "clang-23", "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
     ] {
         if process::Command::new(candidate)
             .arg("--version")

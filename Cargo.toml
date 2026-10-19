@@ -68,7 +68,7 @@ fontdb = "0"
 hostname = "0.4"
 if-addrs = "0.10"
 inquire = "0.9"
-inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm22-1"] }
+inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm23-1"] }
 libc = "0.2"
 tar = { version = "0.4", default-features = false }
 logos = "0.16"

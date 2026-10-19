@@ -2655,8 +2655,8 @@ dependencies = [
 
 [[package]]
 name = "inkwell"
-version = "0.9.0"
-source = "git+https://github.com/TheDan64/inkwell?branch=master#39f778fc393ee6d31d595ae1bb1c524b9d799e57"
+version = "0.10.0"
+source = "git+https://github.com/TheDan64/inkwell?branch=master#3cf0506a4167f149b8fb56fb9714571f927a2306"
 dependencies = [
  "bitflags 2.13.0",
  "inkwell_internals",
@@ -2667,12 +2667,12 @@ dependencies = [
 
 [[package]]
 name = "inkwell_internals"
-version = "0.14.0"
-source = "git+https://github.com/TheDan64/inkwell?branch=master#39f778fc393ee6d31d595ae1bb1c524b9d799e57"
+version = "0.15.0"
+source = "git+https://github.com/TheDan64/inkwell?branch=master#3cf0506a4167f149b8fb56fb9714571f927a2306"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.118",
+ "syn 3.0.3",
 ]
 
 [[package]]
@@ -3089,9 +3089,9 @@ checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
 
 [[package]]
 name = "llvm-sys"
-version = "221.0.1"
+version = "231.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2abcc34a3b190f03c2a61b555f218f529589ff13657bdd2ff8ac3e85f2abe6bb"
+checksum = "21cdb31b2047b57121a31a911af86e4bacb93d165843d27cea1e14e071ac2b4c"
 dependencies = [
  "anyhow",
  "cc",
@@ -5502,7 +5502,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

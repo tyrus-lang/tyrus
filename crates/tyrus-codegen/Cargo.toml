@@ -13,7 +13,7 @@ libc = "0.2"
 # `repl_session.rs` hand inkwell-owned pointers to it: two `llvm-sys` versions
 # in the graph are two distinct opaque types, and the mismatch surfaces as a
 # type error rather than as a version complaint.
-llvm-sys = "221.0.1"
+llvm-sys = "231.0.1"
 tyrus-core = { path = "../tyrus-core" }
 serde_json.workspace = true
 tyrus-decimal = { path = "../tyrus-decimal" }

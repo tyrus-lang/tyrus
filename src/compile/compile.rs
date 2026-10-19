@@ -70,7 +70,7 @@ impl ReplCompiler {
             .status()
             .map_err(|_| {
                 format!(
-                    "error: `{}` not found. Install LLVM 22 (sudo apt install clang-22).",
+                    "error: `{}` not found. Install LLVM 23 (sudo apt install clang-23).",
                     self.clang
                 )
             })?;
@@ -365,7 +365,7 @@ fn find_clang() -> String {
         return clang.to_string();
     }
     for candidate in &[
-        "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
+        "clang-23", "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
     ] {
         if process::Command::new(candidate)
             .arg("--version")
