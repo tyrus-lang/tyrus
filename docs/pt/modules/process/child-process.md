@@ -7,7 +7,16 @@ description: Controle um processo filho e transporte seus streams padrão.
 
 `ChildProcess` possui um programa externo iniciado e expõe seus descritores padrão como streams separados por capacidade.
 
-<SignatureBlock label="Assinatura">ChildProcess</SignatureBlock>
+```tyrus
+interface ChildProcess {
+    readonly pid: u32;
+    readonly stdin: WritableStream<u8[]>;
+    readonly stdout: ReadableStream<u8[]>;
+    readonly stderr: ReadableStream<u8[]>;
+    wait(): Promise<Result<i32, ProcessError>>;
+    kill(): Promise<Result<void, ProcessError>>;
+}
+```
 
 ## Membros
 
@@ -17,8 +26,8 @@ description: Controle um processo filho e transporte seus streams padrão.
 | `stdin` | `WritableStream<u8[]>` | Envia bytes para a entrada padrão. |
 | `stdout` | `ReadableStream<u8[]>` | Recebe bytes da saída padrão. |
 | `stderr` | `ReadableStream<u8[]>` | Recebe bytes do erro padrão. |
-| `wait` | `() => Promise<Result<i32, ProcessError>>` | Resolve com o código de saída ou um erro recuperável do processo. |
-| `kill` | `() => Promise<Result<void, ProcessError>>` | Solicita o encerramento e informa falhas recuperáveis. |
+| [`wait()`](./wait.md) | `() => Promise<Result<i32, ProcessError>>` | Resolve com o código de saída ou um erro recuperável do processo. |
+| [`kill()`](./kill.md) | `() => Promise<Result<void, ProcessError>>` | Solicita o encerramento e informa falhas recuperáveis. |
 
 ## Uso e erros
 

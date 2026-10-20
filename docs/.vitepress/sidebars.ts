@@ -8,6 +8,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     guideOverview: 'Overview',
     configuration: 'Project Configuration',
     environment: 'Environment Variables',
+    currentProcess: 'Current Process',
     gettingStarted: 'Getting Started',
     syntaxOverview: 'Syntax Overview',
     pathAliases: 'Path Aliases',
@@ -203,6 +204,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     guideOverview: 'Visão geral',
     configuration: 'Configuração do projeto',
     environment: 'Variáveis de ambiente',
+    currentProcess: 'Processo atual',
     gettingStarted: 'Primeiros passos',
     syntaxOverview: 'Visão geral da sintaxe',
     pathAliases: 'Aliases de caminho',
@@ -398,6 +400,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     guideOverview: 'Vista general',
     configuration: 'Configuración del proyecto',
     environment: 'Variables de entorno',
+    currentProcess: 'Proceso actual',
     gettingStarted: 'Primeros pasos',
     syntaxOverview: 'Vista general de la sintaxis',
     pathAliases: 'Aliases de ruta',
@@ -1048,6 +1051,9 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.guideOverview, link: withLocale('/modules/process/') },
             { text: 'exec', link: withLocale('/modules/process/exec') },
             { text: 'ChildProcess', link: withLocale('/modules/process/child-process') },
+            { text: 'wait()', link: withLocale('/modules/process/wait') },
+            { text: 'kill()', link: withLocale('/modules/process/kill') },
+            { text: t.currentProcess, link: withLocale('/modules/process/current-process') },
             { text: 'ProcessError', link: withLocale('/modules/process/errors') }
           ]
         },
