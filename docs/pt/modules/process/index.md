@@ -13,6 +13,26 @@ description: Inicie programas externos e transporte seus streams padrão progres
 
 `exec(command, args?)` não interpreta aspas, pipes, redirecionamentos ou outra sintaxe de shell. Passe cada argumento como um elemento `string`.
 
+## Processo Atual
+
+O namespace ambiente `process` expõe os argumentos de linha de comando e informações sobre o processo Tyrus em execução.
+
+`process.argv` são os argumentos do processo como um `string[]`. Um programa Tyrus é o próprio executável, então o índice `0` é o caminho do próprio programa e os argumentos do usuário começam no índice `1`.
+
+<!-- @include: ../../../.fragments/docs/environment/argv.md -->
+
+Execute com `tyrus run -- tyrus`; argumentos depois de `--` vão para o programa, e não para o compilador. Ler um argumento que pode não existir continua explícito, porque `at()` devolve `string?`.
+
+::: warning O índice 0 é o programa, não um interpretador
+Um binário compilado não tem interpretador na frente, então o primeiro argumento do usuário fica no índice `1`. Código portado de um runtime onde o índice `0` é o interpretador e o índice `1` é o script precisa de `slice(1)` aqui, e não `slice(2)`.
+:::
+
+`process.pid` e `process.ppid` são o PID do processo atual e o PID do seu pai, ambos `u32`. `process.cwd()` devolve o diretório de trabalho atual como `string`. `process.uptime()` devolve há quantos milissegundos o processo está em execução, como `u64`. `process.memoryUsage()` devolve um `MemoryInfo` com o tamanho residente do processo em bytes (`rss: u64`), o tyrus compila para código nativo e aloca memória pelo alocador da libc, sem heap gerenciado separado. `process.cpuUsage()` devolve um `CpuUsage` com tempo de CPU de usuário/sistema acumulado em microssegundos desde que o processo começou (`user: u64`, `system: u64`), como tempo acumulado, em vez de uma porcentagem instantânea; em alvos não-Unix devolve `{ user: 0, system: 0 }`.
+
+<!-- @include: ../../../.fragments/docs/environment/process-info.md -->
+
+`process.exit(code)` encerra o programa imediatamente com um código de saída explícito (um `i32`); seu tipo é `never`, então statements depois dele são inalcançáveis. Um programa que retorna normalmente sai com `0`.
+
 ## Itens exportados
 
 | Item | Assinatura | Finalidade |

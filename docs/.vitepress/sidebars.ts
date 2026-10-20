@@ -8,7 +8,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     guideOverview: 'Overview',
     configuration: 'Project Configuration',
     environment: 'Environment Variables',
-    process: 'Process APIs',
     gettingStarted: 'Getting Started',
     syntaxOverview: 'Syntax Overview',
     pathAliases: 'Path Aliases',
@@ -204,7 +203,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     guideOverview: 'Visão geral',
     configuration: 'Configuração do projeto',
     environment: 'Variáveis de ambiente',
-    process: 'APIs de Processo',
     gettingStarted: 'Primeiros passos',
     syntaxOverview: 'Visão geral da sintaxe',
     pathAliases: 'Aliases de caminho',
@@ -400,7 +398,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     guideOverview: 'Vista general',
     configuration: 'Configuración del proyecto',
     environment: 'Variables de entorno',
-    process: 'APIs de Proceso',
     gettingStarted: 'Primeros pasos',
     syntaxOverview: 'Vista general de la sintaxis',
     pathAliases: 'Aliases de ruta',
@@ -644,7 +641,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.asyncAwait, link: withLocale('/language/async-await') },
         { text: t.visibility, link: withLocale('/language/visibility') },
         { text: t.environment, link: withLocale('/language/environment') },
-        { text: t.process, link: withLocale('/language/process') },
         { text: t.errors, link: withLocale('/language/errors') },
         { text: t.keywords, link: withLocale('/language/keywords') }
       ]

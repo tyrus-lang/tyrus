@@ -34,6 +34,10 @@ Visit the [LSP editor support guide](https://tyruslang.org/docs/tooling/lsp) to 
 
 - [https://tyruslang.org](https://tyruslang.org)
 
+## Playground
+
+- [https://playground.tyruslang.org](https://playground.tyruslang.org)
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
