@@ -31,6 +31,12 @@ tyrus new
 
 The CLI asks for the project name and target. For an API project, it also asks whether to configure a database. Answer the prompts to scaffold the project.
 
+From the generated project directory, run:
+
+```sh
+tyrus run
+```
+
 ## Next Steps
 
-Read the [CLI guide](../tooling/cli.md) for available commands, or continue with the [syntax overview](./syntax.md).
+Read the [**CLI guide**](../tooling/cli.md) for available commands, or continue with [**Project Configuration**](./configuration.md).

@@ -31,6 +31,12 @@ tyrus new
 
 A CLI pergunta o nome e o target do projeto. Para um projeto de API, também pergunta se deve configurar um banco de dados. Responda às perguntas para gerar o projeto.
 
+No diretório do projeto gerado, execute:
+
+```sh
+tyrus run
+```
+
 ## Próximos Passos
 
-Leia o [guia da CLI](../tooling/cli.md) para conhecer os comandos disponíveis ou continue pela [visão geral da sintaxe](./syntax.md).
+Leia o [**guia da CLI**](../tooling/cli.md) para conhecer os comandos disponíveis ou continue com [**Configuração do Projeto**](./configuration.md).

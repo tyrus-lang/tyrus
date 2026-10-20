@@ -2,6 +2,8 @@
 
 **TypeScript syntax. Rust semantics.**
 
+![Tyrus](docs/public/tyrus-1200x630-compress.png)
+
 Tyrus is a native programming language with concise syntax and ownership and borrowing checks.
 
 ## Getting Started
@@ -26,11 +28,17 @@ tyrus new
 
 The CLI asks for the project name and target, then scaffolds the project from your answers.
 
-Install [Tyrus Language Support for VS Code](https://marketplace.visualstudio.com/items?itemName=tyrus.tyrus-language-support) for editor support.
+Visit the [LSP editor support guide](https://tyruslang.org/docs/tooling/lsp) to choose support for VS Code, Neovim, Zed, IntelliJ, or Kate.
 
-## Learn More
+## Documentation
 
-- [Documentation](https://tyruslang.org/)
-- [Examples](https://github.com/titenq/hello-tyrus)
-- [Source code](https://github.com/titenq/tyrus)
-- [Report an issue](https://github.com/titenq/tyrus/issues)
+- [https://tyruslang.org](https://tyruslang.org)
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+
+## License
+
+See [LICENSE](LICENSE) for the license terms.
+
