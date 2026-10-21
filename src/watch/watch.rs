@@ -185,6 +185,15 @@ fn project_name(root: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+fn build_profile(root: &Path) -> &'static str {
+    let manifest = std::fs::read_to_string(root.join("tyrus.json")).ok();
+    let optimized = manifest
+        .and_then(|manifest| serde_json::from_str::<serde_json::Value>(&manifest).ok())
+        .and_then(|value| value.get("build")?.get("optimize")?.as_bool())
+        .unwrap_or(false);
+    if optimized { "release" } else { "debug" }
+}
+
 fn stop(running: &mut Option<Child>) {
     let Some(mut child) = running.take() else {
         return;
@@ -307,8 +316,9 @@ fn cycle(
                 if options.action == WatchAction::Run {
                     match project_name(root) {
                         Some(name) => {
-                            let executable =
-                                crate::platform::executable_path(&root.join("target").join(&name));
+                            let executable = crate::platform::executable_path(
+                                &root.join("target").join(build_profile(root)).join(&name),
+                            );
                             match watched_program_command(&executable, graceful_interrupt)
                                 .current_dir(root)
                                 .spawn()

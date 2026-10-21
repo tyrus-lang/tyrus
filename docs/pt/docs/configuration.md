@@ -13,7 +13,7 @@ Um projeto tyrus gerado tem um manifesto pequeno, um ponto de entrada, arquivos 
 
 Este é o projeto `script` padrão. O template `cli` adiciona `src/prompts/setup.tyr` e usa `__tests__/example.test.tyr` no lugar do teste padrão. O template `api` adiciona `src/controllers/user.tyr`, `src/models/user.tyr`, `src/repositories/user.tyr`, `src/routes/user.tyr`, `src/schemas/user.tyr` e `src/services/user.tyr`, e também usa `__tests__/example.test.tyr`. O template `api` cria o diretório `data/` quando SQLite é selecionado.
 
-`src/main.tyr` é o arquivo de entrada obrigatório e deve declarar `const main = (): void => { ... };`. O caminho e a assinatura da função são fixos. Os artefatos de build são gravados em `target/`.
+`src/main.tyr` é o arquivo de entrada obrigatório e deve declarar `const main = (): void => { ... };`. O caminho e a assinatura da função são fixos. Os artefatos de build são gravados em `target/debug/` por padrão e em `target/release/` com `tyrus build --release`. `tyrus dev` usa `target/debug/`.
 
 ## tyrus.json
 

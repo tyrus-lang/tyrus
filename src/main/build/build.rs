@@ -164,7 +164,7 @@ pub(super) fn cmd_build(
     };
 
     // A test binary never overwrites the program's own binary: `tyrus build`
-    // writes `target/<project>`, while a test file compiles below
+    // writes `target/<profile>/<project>`, while a test file compiles below
     // `target/test/files/<file stem>`. Sharing the path meant a `tyrus test` run
     // silently replaced the artifact that profiling and leak checks measure.
     let (artifact_dir, artifact_stem) = if test_mode {
@@ -183,7 +183,9 @@ pub(super) fn cmd_build(
         fs::create_dir_all(&test_dir).unwrap();
         (test_dir, stem)
     } else {
-        (target_dir.clone(), project_name.clone())
+        let profile_dir = target_dir.join(profile);
+        fs::create_dir_all(&profile_dir).unwrap();
+        (profile_dir, project_name.clone())
     };
 
     let ll_stem = artifact_dir.join(&artifact_stem);
