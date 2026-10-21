@@ -357,17 +357,24 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $exitProject 'src') | Out-Null
           [IO.File]::WriteAllText((Join-Path $exitProject 'tyrus.json'), '{"project":{"name":"tyrus-exit-smoke","version":"0.1.0","authors":[],"description":"Exit status smoke test"},"dependencies":{}}')
           [IO.File]::WriteAllText((Join-Path $exitProject 'src/main.tyr'), 'function main(): void { process.exit(23); }')
+          $cliStdout = Join-Path $exitProject 'cli.stdout'
+          $cliStderr = Join-Path $exitProject 'cli.stderr'
           Push-Location $exitProject
           try {
-            & "$env:GITHUB_WORKSPACE/target/release/tyrus.exe" run
+            & "$env:GITHUB_WORKSPACE/target/release/tyrus.exe" run > $cliStdout 2> $cliStderr
             if ($LASTEXITCODE -ne 23) { throw "tyrus run returned exit code $LASTEXITCODE instead of 23." }
+            if ((Get-Item $cliStdout).Length -ne 0) { throw 'tyrus run wrote unexpected data to stdout before process.exit(23).' }
             & "$env:GITHUB_WORKSPACE/target/release/tyrus.exe" build
             if ($LASTEXITCODE -ne 0) { throw 'tyrus exit status smoke build failed.' }
           } finally {
             Pop-Location
           }
-          & (Join-Path $exitProject 'target/tyrus-exit-smoke.exe')
+          $binaryStdout = Join-Path $exitProject 'binary.stdout'
+          $binaryStderr = Join-Path $exitProject 'binary.stderr'
+          & (Join-Path $exitProject 'target/tyrus-exit-smoke.exe') > $binaryStdout 2> $binaryStderr
           if ($LASTEXITCODE -ne 23) { throw "Generated binary returned exit code $LASTEXITCODE instead of 23." }
+          if ((Get-Item $binaryStdout).Length -ne 0) { throw 'Generated binary wrote unexpected data to stdout before process.exit(23).' }
+          if ((Get-Item $binaryStderr).Length -ne 0) { throw 'Generated binary wrote unexpected data to stderr before process.exit(23).' }
       - name: Package Unix release
         if: runner.os != 'Windows'
         shell: bash
@@ -442,6 +449,7 @@ jobs:
           export PATH="$installed/bin:$PATH"
           unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH
           unset LLVM_SYS_231_PREFIX TYRUS_CLANG TYRUS_LLC TYRUS_WASM_LD TYRUS_LLVM_PROFDATA
+          unset TYRUS_RUNTIME_LIB TYRUS_NATIVE_LIBS_FILE
           "$installed/bin/tyrus" --version
           "$installed/bin/tyrus" check
           "$installed/bin/tyrus" run
@@ -508,6 +516,8 @@ jobs:
           Remove-Item Env:TYRUS_LLC -ErrorAction SilentlyContinue
           Remove-Item Env:TYRUS_WASM_LD -ErrorAction SilentlyContinue
           Remove-Item Env:TYRUS_LLVM_PROFDATA -ErrorAction SilentlyContinue
+          Remove-Item Env:TYRUS_RUNTIME_LIB -ErrorAction SilentlyContinue
+          Remove-Item Env:TYRUS_NATIVE_LIBS_FILE -ErrorAction SilentlyContinue
           & (Join-Path $installed 'bin/tyrus.exe') --version
           $packageProject = Join-Path $env:RUNNER_TEMP 'Tyrus Packaged Smoke 東京'
           New-Item -ItemType Directory -Force -Path (Join-Path $packageProject 'src'), (Join-Path $packageProject 'nested/src') | Out-Null
@@ -523,9 +533,11 @@ jobs:
           try {
             & (Join-Path $installed 'bin/tyrus.exe') check
             if ($LASTEXITCODE -ne 0) { throw 'Packaged tyrus check failed.' }
-            $runOutput = & (Join-Path $installed 'bin/tyrus.exe') run
+            $packageRunStderr = Join-Path $env:RUNNER_TEMP 'tyrus-package-run-stderr.txt'
+            $runOutput = & (Join-Path $installed 'bin/tyrus.exe') run 2> $packageRunStderr
             if ($LASTEXITCODE -ne 0) { throw 'Packaged tyrus run failed.' }
             if (($runOutput -join "`n").Trim() -ne "native release smoke`nnative release smoke`nroot path`n1`n1`ndisk usage ok") { throw "Unexpected packaged tyrus run output: $runOutput" }
+            if ((Get-Content $packageRunStderr | Select-Object -Last 1).Trim() -ne 'native release stderr') { throw 'Packaged tyrus run did not preserve stderr separately.' }
             & (Join-Path $installed 'bin/tyrus.exe') build
             if ($LASTEXITCODE -ne 0) { throw 'Packaged tyrus build failed.' }
           } finally {
@@ -541,6 +553,28 @@ jobs:
           } finally {
             Pop-Location
           }
+          $packageExitProject = Join-Path $env:RUNNER_TEMP 'Tyrus Packaged Exit Status Smoke'
+          New-Item -ItemType Directory -Force -Path (Join-Path $packageExitProject 'src') | Out-Null
+          [IO.File]::WriteAllText((Join-Path $packageExitProject 'tyrus.json'), '{"project":{"name":"tyrus-packaged-exit-smoke","version":"0.1.0","authors":[],"description":"Packaged exit status smoke test"},"dependencies":{}}')
+          [IO.File]::WriteAllText((Join-Path $packageExitProject 'src/main.tyr'), 'function main(): void { process.exit(23); }')
+          $packageCliStdout = Join-Path $packageExitProject 'cli.stdout'
+          $packageCliStderr = Join-Path $packageExitProject 'cli.stderr'
+          Push-Location $packageExitProject
+          try {
+            & (Join-Path $installed 'bin/tyrus.exe') run > $packageCliStdout 2> $packageCliStderr
+            if ($LASTEXITCODE -ne 23) { throw "Packaged tyrus run returned exit code $LASTEXITCODE instead of 23." }
+            if ((Get-Item $packageCliStdout).Length -ne 0) { throw 'Packaged tyrus run wrote unexpected data to stdout before process.exit(23).' }
+            & (Join-Path $installed 'bin/tyrus.exe') build
+            if ($LASTEXITCODE -ne 0) { throw 'Packaged exit status smoke build failed.' }
+          } finally {
+            Pop-Location
+          }
+          $packageBinaryStdout = Join-Path $packageExitProject 'binary.stdout'
+          $packageBinaryStderr = Join-Path $packageExitProject 'binary.stderr'
+          & (Join-Path $packageExitProject 'target/tyrus-packaged-exit-smoke.exe') > $packageBinaryStdout 2> $packageBinaryStderr
+          if ($LASTEXITCODE -ne 23) { throw "Packaged generated binary returned exit code $LASTEXITCODE instead of 23." }
+          if ((Get-Item $packageBinaryStdout).Length -ne 0) { throw 'Packaged generated binary wrote unexpected data to stdout before process.exit(23).' }
+          if ((Get-Item $packageBinaryStderr).Length -ne 0) { throw 'Packaged generated binary wrote unexpected data to stderr before process.exit(23).' }
           Push-Location $packageProject
           try {
             & (Join-Path $installed 'bin/tyrus.exe') build --release
