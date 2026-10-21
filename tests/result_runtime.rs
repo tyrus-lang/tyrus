@@ -59,13 +59,18 @@ impl ResultProject {
     }
 
     fn run(&self) -> Output {
-        Command::new(self.root.join("target").join(&self.name))
+        Command::new(self.root.join("target/debug").join(&self.name))
             .output()
             .unwrap()
     }
 
     fn emitted_ir(&self) -> String {
-        fs::read_to_string(self.root.join("target").join(format!("{}.ll", self.name))).unwrap()
+        fs::read_to_string(
+            self.root
+                .join("target/debug")
+                .join(format!("{}.ll", self.name)),
+        )
+        .unwrap()
     }
 }
 

@@ -17,6 +17,7 @@ static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 struct CryptoProject {
     root: PathBuf,
     name: String,
+    release: std::sync::atomic::AtomicBool,
 }
 
 impl CryptoProject {
@@ -55,7 +56,11 @@ impl CryptoProject {
         .unwrap();
         fs::write(root.join(".env"), "").unwrap();
         fs::write(root.join("src/main.tyr"), source).unwrap();
-        Self { root, name }
+        Self {
+            root,
+            name,
+            release: std::sync::atomic::AtomicBool::new(false),
+        }
     }
 
     fn build(&self, release: bool) -> Output {
@@ -64,11 +69,18 @@ impl CryptoProject {
         if release {
             command.arg("--release");
         }
+        self.release
+            .store(release, std::sync::atomic::Ordering::Relaxed);
         command.current_dir(&self.root).output().unwrap()
     }
 
     fn run(&self) -> Output {
-        Command::new(self.root.join("target").join(&self.name))
+        let profile = if self.release.load(std::sync::atomic::Ordering::Relaxed) {
+            "release"
+        } else {
+            "debug"
+        };
+        Command::new(self.root.join("target").join(profile).join(&self.name))
             .output()
             .unwrap()
     }

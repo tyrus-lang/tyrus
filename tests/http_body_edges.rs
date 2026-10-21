@@ -237,7 +237,7 @@ fn a_body_survives_being_empty_binary_or_never_finished() {
     );
 
     let server = ServerProcess(Some(
-        Command::new(root.join("target").join("http-body-edges"))
+        Command::new(root.join("target/debug").join("http-body-edges"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()

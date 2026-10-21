@@ -75,7 +75,7 @@ fn network_interface_enumeration_returns_a_result_with_the_native_array_layout()
     assert!(
         project
             .root
-            .join("target")
+            .join("target/debug")
             .join(format!("{}{}", project.name, std::env::consts::EXE_SUFFIX))
             .exists()
     );

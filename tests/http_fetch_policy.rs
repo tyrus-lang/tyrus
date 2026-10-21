@@ -112,7 +112,7 @@ fn run(name: &str, source: &str) -> String {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(name))
+    let output = Command::new(root.join("target/debug").join(name))
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -247,7 +247,7 @@ const main = (): void => {{
         "building the server failed:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let mut server = Command::new(root.join("target").join("fetch-policy-server"))
+    let mut server = Command::new(root.join("target/debug").join("fetch-policy-server"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()

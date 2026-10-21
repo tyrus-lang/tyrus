@@ -74,10 +74,11 @@ const main = (): void => {
     }
 
     fn run(&self) -> Output {
-        let executable =
-            self.root
-                .join("target")
-                .join(format!("{}{}", self.name, std::env::consts::EXE_SUFFIX));
+        let executable = self.root.join("target/debug").join(format!(
+            "{}{}",
+            self.name,
+            std::env::consts::EXE_SUFFIX
+        ));
         Command::new(executable)
             .current_dir(self.root.join("working/nested"))
             .output()

@@ -65,7 +65,7 @@ fn reveal_in_folder_result_is_available_to_generated_native_code() {
     assert!(
         project
             .root
-            .join("target")
+            .join("target/debug")
             .join(format!("{}{}", project.name, std::env::consts::EXE_SUFFIX))
             .exists()
     );

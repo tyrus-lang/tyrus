@@ -91,12 +91,12 @@ impl AsyncProject {
     }
 
     fn run(&self) -> Output {
-        let binary = self.root.join("target").join(&self.name);
+        let binary = self.root.join("target/debug").join(&self.name);
         Command::new(binary).output().unwrap()
     }
 
     fn run_with_env(&self, vars: &[(&str, &str)]) -> Output {
-        let binary = self.root.join("target").join(&self.name);
+        let binary = self.root.join("target/debug").join(&self.name);
         let mut command = Command::new(binary);
         for (name, value) in vars {
             command.env(name, value);
@@ -107,7 +107,12 @@ impl AsyncProject {
     /// The LLVM IR the build left behind, for asserting on what was emitted
     /// rather than only on what the program printed.
     fn emitted_ir(&self) -> String {
-        fs::read_to_string(self.root.join("target").join(format!("{}.ll", self.name))).unwrap()
+        fs::read_to_string(
+            self.root
+                .join("target/debug")
+                .join(format!("{}.ll", self.name)),
+        )
+        .unwrap()
     }
 }
 

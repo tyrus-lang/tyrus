@@ -97,7 +97,7 @@ const main = (): void => {
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let output = Command::new(root.join("target/validation-nested-test"))
+    let output = Command::new(root.join("target/debug/validation-nested-test"))
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -258,7 +258,7 @@ const main = (): void => {
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let output = Command::new(root.join("target/validation-aggregate-test"))
+    let output = Command::new(root.join("target/debug/validation-aggregate-test"))
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -343,7 +343,7 @@ const main = (): void => {
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let output = Command::new(root.join("target/validation-generic-test"))
+    let output = Command::new(root.join("target/debug/validation-generic-test"))
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -492,7 +492,7 @@ const main = (): void => {
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let output = Command::new(root.join("target/custom-validator-test"))
+    let output = Command::new(root.join("target/debug/custom-validator-test"))
         .output()
         .unwrap();
     assert!(output.status.success());

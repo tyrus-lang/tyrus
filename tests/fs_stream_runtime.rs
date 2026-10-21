@@ -82,7 +82,7 @@ function main(): void {
         "build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let mut executable = root.join("target").join(&name);
+    let mut executable = root.join("target/debug").join(&name);
     if cfg!(windows) {
         executable.set_extension("exe");
     }

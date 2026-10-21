@@ -40,7 +40,7 @@ fn build(root: &std::path::Path, binary_name: &str) -> std::path::PathBuf {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    root.join("target").join(binary_name)
+    root.join("target/debug").join(binary_name)
 }
 
 /// A piped stdout is not a terminal: a program whose stdout is captured through

@@ -80,7 +80,7 @@ fn stat_returns_metadata_or_a_structured_error() {
     assert!(
         project
             .root
-            .join("target")
+            .join("target/debug")
             .join(format!("{}{}", project.name, std::env::consts::EXE_SUFFIX))
             .exists()
     );

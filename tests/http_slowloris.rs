@@ -132,7 +132,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let server = Command::new(root.join("target").join(name))
+    let server = Command::new(root.join("target/debug").join(name))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()

@@ -71,7 +71,7 @@ fn build_and_run(name_prefix: &str, source: &str) -> String {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let binary = root.join("target").join(&name);
+    let binary = root.join("target/debug").join(&name);
     #[cfg(windows)]
     let binary = binary.with_extension("exe");
     let output = Command::new(binary).current_dir(&root).output().unwrap();

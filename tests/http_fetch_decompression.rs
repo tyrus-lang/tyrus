@@ -102,7 +102,7 @@ fn wait_until_serving(port: u16) {
 fn run_client(name: &str, source: &str) -> String {
     let root = project_root(name);
     build(&root, source);
-    let output = Command::new(root.join("target").join(name))
+    let output = Command::new(root.join("target/debug").join(name))
         .current_dir(&root)
         .output()
         .unwrap();
@@ -145,7 +145,7 @@ fn a_compressed_tyrus_response_arrives_decoded_unless_the_program_opts_out() {
     let server = ServerProcess(Some(
         Command::new(
             server_root
-                .join("target")
+                .join("target/debug")
                 .join("fetch-decompression-server"),
         )
         .stdout(std::process::Stdio::null())

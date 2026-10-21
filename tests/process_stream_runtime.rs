@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn generated_executable(root: &Path, name: &str) -> PathBuf {
-    let mut executable = root.join("target").join(name);
+    let mut executable = root.join("target/debug").join(name);
     if cfg!(windows) {
         executable.set_extension("exe");
     }

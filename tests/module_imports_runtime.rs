@@ -86,7 +86,7 @@ export const makePerson = (): Person => {
     }
 
     fn run(&self) -> Output {
-        Command::new(self.root.join("target").join(&self.name))
+        Command::new(self.root.join("target/debug").join(&self.name))
             .current_dir(&self.root)
             .output()
             .unwrap()

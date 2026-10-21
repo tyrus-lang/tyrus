@@ -54,7 +54,7 @@ fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Out
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    Command::new(root.join("target").join(binary_name))
+    Command::new(root.join("target/debug").join(binary_name))
         .output()
         .unwrap()
 }
@@ -163,7 +163,7 @@ fn console_warn_and_error_respect_force_color_and_no_color() {
         .output()
         .unwrap();
     assert!(build.status.success());
-    let binary = root.join("target").join("print-color-env");
+    let binary = root.join("target/debug").join("print-color-env");
 
     let forced = Command::new(&binary)
         .env("FORCE_COLOR", "1")
@@ -490,7 +490,7 @@ fn print_error_and_print_warn_respect_force_color_and_no_color() {
         .output()
         .unwrap();
     assert!(build.status.success());
-    let binary = root.join("target").join("print-error-warn-color-env");
+    let binary = root.join("target/debug").join("print-error-warn-color-env");
 
     let forced = Command::new(&binary)
         .env("FORCE_COLOR", "1")

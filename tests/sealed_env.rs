@@ -86,7 +86,7 @@ impl SealedProject {
     }
 
     fn binary(&self) -> PathBuf {
-        self.root.join("target").join(&self.name)
+        self.root.join("target/debug").join(&self.name)
     }
 
     fn sealed_artifact(&self) -> PathBuf {

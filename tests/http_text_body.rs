@@ -172,7 +172,7 @@ const main = (): void => {{
     );
 
     let server = ServerProcess(Some(
-        Command::new(root.join("target").join("http-text-body"))
+        Command::new(root.join("target/debug").join("http-text-body"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()

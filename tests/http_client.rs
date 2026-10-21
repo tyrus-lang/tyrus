@@ -235,7 +235,7 @@ fn fetch_reads_what_a_tyrus_server_wrote() {
     );
 
     let server = ServerProcess(Some(
-        Command::new(server_root.join("target").join("http-client-server"))
+        Command::new(server_root.join("target/debug").join("http-client-server"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -243,7 +243,7 @@ fn fetch_reads_what_a_tyrus_server_wrote() {
     ));
     wait_until_serving(port);
 
-    let output = Command::new(client_root.join("target").join("http-client"))
+    let output = Command::new(client_root.join("target/debug").join("http-client"))
         .output()
         .unwrap();
     drop(server);
@@ -313,15 +313,19 @@ async function main(): Promise<void> {{
         ),
     );
     let server = ServerProcess(Some(
-        Command::new(server_root.join("target").join("http-client-stream-server"))
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap(),
+        Command::new(
+            server_root
+                .join("target/debug")
+                .join("http-client-stream-server"),
+        )
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap(),
     ));
     wait_until_serving(port);
 
-    let output = Command::new(client_root.join("target").join("http-client-stream"))
+    let output = Command::new(client_root.join("target/debug").join("http-client-stream"))
         .output()
         .unwrap();
     drop(server);
@@ -386,15 +390,19 @@ async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpEr
         ),
     );
     let server = ServerProcess(Some(
-        Command::new(server_root.join("target").join("http-client-upload-server"))
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap(),
+        Command::new(
+            server_root
+                .join("target/debug")
+                .join("http-client-upload-server"),
+        )
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap(),
     ));
     wait_until_serving(port);
 
-    let output = Command::new(client_root.join("target").join("http-client-upload"))
+    let output = Command::new(client_root.join("target/debug").join("http-client-upload"))
         .current_dir(&client_root)
         .output()
         .unwrap();
@@ -470,10 +478,14 @@ async function main(): Promise<void> {{
 "#
         ),
     );
-    let output = Command::new(client_root.join("target").join("http-stream-copy-client"))
-        .current_dir(&client_root)
-        .output()
-        .unwrap();
+    let output = Command::new(
+        client_root
+            .join("target/debug")
+            .join("http-stream-copy-client"),
+    )
+    .current_dir(&client_root)
+    .output()
+    .unwrap();
     let _ = origin.kill();
     let _ = origin.wait();
 
@@ -583,10 +595,13 @@ async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpEr
 "#
         ),
     );
-    let output = Command::new(root.join("target").join("http-client-stream-redirect"))
-        .current_dir(&root)
-        .output()
-        .unwrap();
+    let output = Command::new(
+        root.join("target/debug")
+            .join("http-client-stream-redirect"),
+    )
+    .current_dir(&root)
+    .output()
+    .unwrap();
     let _ = server.kill();
     let _ = server.wait();
     let _ = fs::remove_dir_all(&root);
@@ -660,7 +675,7 @@ async function main(): Promise<void> {
 }
 "#,
     );
-    let output = Command::new(root.join("target").join("http-client-unreachable"))
+    let output = Command::new(root.join("target/debug").join("http-client-unreachable"))
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);
@@ -748,7 +763,7 @@ async function main(): Promise<void> {
 "#
         .replace("PORT_A", &first.to_string()),
     );
-    let output = Command::new(root.join("target").join("http-client-redirect"))
+    let output = Command::new(root.join("target/debug").join("http-client-redirect"))
         .output()
         .unwrap();
     let _ = origins.kill();
@@ -882,14 +897,14 @@ async function main(): Promise<void> {
     );
 
     let server = ServerProcess(Some(
-        Command::new(server_root.join("target").join("http-verbs-server"))
+        Command::new(server_root.join("target/debug").join("http-verbs-server"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap(),
     ));
     wait_until_serving(port);
-    let output = Command::new(client_root.join("target").join("http-verbs"))
+    let output = Command::new(client_root.join("target/debug").join("http-verbs"))
         .output()
         .unwrap();
     drop(server);
@@ -1002,7 +1017,7 @@ function main(): void {
         "a local named `fetch` was refused:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join("http-verbs-shadow"))
+    let output = Command::new(root.join("target/debug").join("http-verbs-shadow"))
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);
@@ -1056,7 +1071,7 @@ fn each_way_a_request_ends_has_a_code_of_its_own() {
             .replace("EDGE_PORT", &port.to_string())
             .replace("PLAIN_PORT", &plain.to_string()),
     );
-    let output = Command::new(root.join("target").join("http-client-edges"))
+    let output = Command::new(root.join("target/debug").join("http-client-edges"))
         .output()
         .unwrap();
     let _ = origin.kill();
@@ -1144,7 +1159,7 @@ async function main(): Promise<void> {
 "#
         .replace("COUNT_PORT", &port.to_string()),
     );
-    let output = Command::new(root.join("target").join("http-client-reuse"))
+    let output = Command::new(root.join("target/debug").join("http-client-reuse"))
         .output()
         .unwrap();
     assert!(
@@ -1410,14 +1425,14 @@ async function main(): Promise<void> {
     );
 
     let server = ServerProcess(Some(
-        Command::new(server_root.join("target").join("http-json-server"))
+        Command::new(server_root.join("target/debug").join("http-json-server"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap(),
     ));
     wait_until_serving(port);
-    let output = Command::new(client_root.join("target").join("http-json"))
+    let output = Command::new(client_root.join("target/debug").join("http-json"))
         .output()
         .unwrap();
     drop(server);
@@ -1521,7 +1536,7 @@ const main = async (): Promise<void> => {
         "an unannotated binding was refused:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join("http-infer-binding"))
+    let output = Command::new(root.join("target/debug").join("http-infer-binding"))
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);
@@ -1561,8 +1576,11 @@ async function main(): Promise<void> {
 }
 "#,
     );
-    let ir =
-        fs::read_to_string(root.join("target").join("http-client-header-coalesce.ll")).unwrap();
+    let ir = fs::read_to_string(
+        root.join("target/debug")
+            .join("http-client-header-coalesce.ll"),
+    )
+    .unwrap();
     assert!(
         ir.contains("coalesce.present.discard"),
         "the present branch must release the payload it cloned:\n{ir}"

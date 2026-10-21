@@ -98,7 +98,7 @@ fn the_script_project_builds_and_runs_as_generated() {
     assert!(run_stderr.contains("Compiling "), "{run_stderr}");
     assert!(run_stderr.contains("Finished →"), "{run_stderr}");
 
-    let binary = project.join("target").join("generated-script");
+    let binary = project.join("target/debug").join("generated-script");
     let output = Command::new(binary).current_dir(&project).output().unwrap();
     assert_success(&output, "running the generated script");
     assert_eq!(

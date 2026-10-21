@@ -467,7 +467,7 @@ fn accepts_at_runtime(cases: &[Case]) -> Vec<(bool, bool)> {
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let output = Command::new(root.join("target/validator-agreement-test"))
+    let output = Command::new(root.join("target/debug/validator-agreement-test"))
         .output()
         .unwrap();
     assert!(
@@ -597,7 +597,7 @@ const main = (): void => {
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let output = Command::new(root.join("target/validator-presence-test"))
+    let output = Command::new(root.join("target/debug/validator-presence-test"))
         .output()
         .unwrap();
     assert!(output.status.success());

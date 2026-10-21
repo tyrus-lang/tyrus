@@ -141,7 +141,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let server = Command::new(root.join("target").join(name))
+    let server = Command::new(root.join("target/debug").join(name))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -659,7 +659,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
     let certificates = root.join("dev-https");
-    let server = Command::new(root.join("target").join("http-dev-https"))
+    let server = Command::new(root.join("target/debug").join("http-dev-https"))
         .env("TYRUS_ENV", "development")
         .env("TYRUS_DEV_HTTPS_DIR", &certificates)
         .stdout(std::process::Stdio::piped())

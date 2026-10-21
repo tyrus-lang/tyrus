@@ -86,7 +86,7 @@ impl Project {
             String::from_utf8_lossy(&build.stderr)
         );
         let started = Instant::now();
-        let output: Output = Command::new(self.root.join("target").join(&self.name))
+        let output: Output = Command::new(self.root.join("target/debug").join(&self.name))
             .output()
             .unwrap();
         let elapsed = started.elapsed();

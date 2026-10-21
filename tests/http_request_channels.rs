@@ -256,7 +256,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let mut server = Command::new(root.join("target").join("http-request-channels"))
+    let mut server = Command::new(root.join("target/debug").join("http-request-channels"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -419,7 +419,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let mut server = Command::new(root.join("target").join("http-narrowed-query"))
+    let mut server = Command::new(root.join("target/debug").join("http-narrowed-query"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()

@@ -68,7 +68,7 @@ impl FloatProject {
             "build failed: {}",
             String::from_utf8_lossy(&build.stderr)
         );
-        let run = Command::new(self.root.join("target").join(&self.name))
+        let run = Command::new(self.root.join("target/debug").join(&self.name))
             .output()
             .unwrap();
         assert!(

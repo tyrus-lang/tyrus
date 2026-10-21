@@ -247,7 +247,7 @@ fn a_multipart_body_is_read_into_parts_and_bad_ones_are_refused() {
     );
 
     let server = ServerProcess(Some(
-        Command::new(root.join("target").join("http-multipart"))
+        Command::new(root.join("target/debug").join("http-multipart"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()

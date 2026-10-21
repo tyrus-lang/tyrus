@@ -179,7 +179,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let mut server = Command::new(root.join("target").join("http-rate-limit-scope"))
+    let mut server = Command::new(root.join("target/debug").join("http-rate-limit-scope"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()

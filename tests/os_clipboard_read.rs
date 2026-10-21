@@ -81,7 +81,7 @@ fn clipboard_read_returns_absence_or_a_structured_error_without_corrupting_the_r
     assert!(
         project
             .root
-            .join("target")
+            .join("target/debug")
             .join(format!("{}{}", project.name, std::env::consts::EXE_SUFFIX))
             .exists()
     );

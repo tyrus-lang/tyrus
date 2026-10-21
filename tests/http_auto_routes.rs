@@ -107,7 +107,7 @@ export default (router: HttpRouter): void => {
     }
 
     fn run(&self) -> Output {
-        let binary = self.root.join("target").join(&self.name);
+        let binary = self.root.join("target/debug").join(&self.name);
         #[cfg(windows)]
         let binary = binary.with_extension("exe");
         Command::new(binary)

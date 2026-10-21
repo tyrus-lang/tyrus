@@ -188,7 +188,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let mut server = Command::new(root.join("target").join("http-request-framing"))
+    let mut server = Command::new(root.join("target/debug").join("http-request-framing"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()

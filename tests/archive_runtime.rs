@@ -63,7 +63,7 @@ impl ArchiveProject {
             String::from_utf8_lossy(&build.stdout),
             String::from_utf8_lossy(&build.stderr)
         );
-        Command::new(self.root.join("target").join(&self.name))
+        Command::new(self.root.join("target/debug").join(&self.name))
             .current_dir(&self.root)
             .output()
             .unwrap()

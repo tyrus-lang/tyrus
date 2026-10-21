@@ -179,7 +179,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let mut server = Command::new(root.join("target").join("http-security-headers"))
+    let mut server = Command::new(root.join("target/debug").join("http-security-headers"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -291,7 +291,7 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let mut server = Command::new(root.join("target").join("http-no-security-headers"))
+    let mut server = Command::new(root.join("target/debug").join("http-no-security-headers"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()

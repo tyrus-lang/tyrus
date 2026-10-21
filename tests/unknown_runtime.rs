@@ -58,7 +58,7 @@ impl UnknownProject {
     }
 
     fn run(&self) -> Output {
-        Command::new(self.root.join("target").join(&self.name))
+        Command::new(self.root.join("target/debug").join(&self.name))
             .output()
             .unwrap()
     }

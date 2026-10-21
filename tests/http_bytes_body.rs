@@ -217,7 +217,7 @@ const main = (): void => {{
     );
 
     let server = ServerProcess(Some(
-        Command::new(root.join("target").join("http-bytes-body"))
+        Command::new(root.join("target/debug").join("http-bytes-body"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -430,7 +430,7 @@ const main = (): void => {{
     );
 
     let server = ServerProcess(Some(
-        Command::new(root.join("target").join("http-bytes-request"))
+        Command::new(root.join("target/debug").join("http-bytes-request"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -622,7 +622,7 @@ const main = (): void => {
         "build failed:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let ir = fs::read_to_string(root.join("target").join("http-inline-release.ll")).unwrap();
+    let ir = fs::read_to_string(root.join("target/debug").join("http-inline-release.ll")).unwrap();
     let _ = fs::remove_dir_all(&root);
 
     // The handler's own local: the copy is released before the implicit return.

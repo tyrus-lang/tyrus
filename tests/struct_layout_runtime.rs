@@ -96,7 +96,7 @@ fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Out
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    Command::new(root.join("target").join(binary_name))
+    Command::new(root.join("target/debug").join(binary_name))
         .output()
         .unwrap()
 }
@@ -434,7 +434,7 @@ function main(): void {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let mut server = Command::new(root.join("target").join("struct-layout-http"))
+    let mut server = Command::new(root.join("target/debug").join("struct-layout-http"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()

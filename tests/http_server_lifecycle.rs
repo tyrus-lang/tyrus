@@ -193,7 +193,7 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let server = Command::new(root.join("target").join("http-server-lifecycle"))
+    let server = Command::new(root.join("target/debug").join("http-server-lifecycle"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -288,7 +288,7 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let server = Command::new(root.join("target").join("http-server-drain"))
+    let server = Command::new(root.join("target/debug").join("http-server-drain"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -360,7 +360,7 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let server = Command::new(root.join("target").join("http-server-deadline"))
+    let server = Command::new(root.join("target/debug").join("http-server-deadline"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -448,7 +448,7 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let server = Command::new(root.join("target").join("http-server-deadline-cut"))
+    let server = Command::new(root.join("target/debug").join("http-server-deadline-cut"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -524,7 +524,7 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let server = Command::new(root.join("target").join("http-server-no-host"))
+    let server = Command::new(root.join("target/debug").join("http-server-no-host"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -599,7 +599,7 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let server = Command::new(root.join("target").join("http-server-deadline-error"))
+    let server = Command::new(root.join("target/debug").join("http-server-deadline-error"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -682,11 +682,14 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let server = Command::new(root.join("target").join("http-server-uncaught-shutdown"))
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let server = Command::new(
+        root.join("target/debug")
+            .join("http-server-uncaught-shutdown"),
+    )
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .unwrap();
     let server = ServerProcess::new(server);
 
     let ready = wait_until_serving(port, &get("/ready"));
@@ -845,7 +848,7 @@ fn a_termination_signal_drains_the_server_and_ends_the_process() {
         return;
     };
     build_project(&root, signal_server_source(port, 1500));
-    let child = Command::new(root.join("target").join("http-server-sigterm"))
+    let child = Command::new(root.join("target/debug").join("http-server-sigterm"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -889,7 +892,7 @@ fn ctrl_break_drains_the_http_server_and_ends_the_process() {
     };
     build_project(&root, signal_server_source(port, 1500));
     let executable = root
-        .join("target")
+        .join("target/debug")
         .join("http-server-ctrl-break")
         .with_extension("exe");
     use std::os::windows::process::CommandExt;
@@ -941,7 +944,7 @@ fn a_second_interrupt_ends_the_process_without_waiting() {
         return;
     };
     build_project(&root, signal_server_source(port, 30_000));
-    let child = Command::new(root.join("target").join("http-server-sigint-twice"))
+    let child = Command::new(root.join("target/debug").join("http-server-sigint-twice"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
