@@ -67,7 +67,7 @@ fn project_root(name: &str) -> std::path::PathBuf {
 /// its test then talks to the neighbour's server instead of its own. The counter
 /// never repeats inside the process, and the offset taken from the process id
 /// keeps two test binaries that run at once from starting at the same place.
-fn test_port() -> u16 {
+fn test_port() -> Option<u16> {
     const FIRST: u16 = 20_000;
     const COUNT: u16 = 40_000;
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
@@ -76,8 +76,18 @@ fn test_port() -> u16 {
     for _ in 0..COUNT {
         let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
-            return candidate;
+        match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+            Ok(listener) => {
+                drop(listener);
+                return Some(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(_) => {}
         }
     }
     panic!("no free port on the loopback interface");
@@ -141,7 +151,9 @@ fn build_project(root: &std::path::Path, source: String) {
 #[test]
 fn a_started_server_answers_and_a_closed_one_stops_answering() {
     let root = project_root("http-server-lifecycle");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(
         &root,
         format!(
@@ -226,7 +238,9 @@ const main = async (): Promise<void> => {{
 #[test]
 fn close_waits_for_a_request_that_is_already_running() {
     let root = project_root("http-server-drain");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(
         &root,
         format!(
@@ -301,7 +315,9 @@ const main = async (): Promise<void> => {{
 #[test]
 fn the_shutdown_deadline_bounds_how_long_close_waits() {
     let root = project_root("http-server-deadline");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(
         &root,
         format!(
@@ -384,7 +400,9 @@ const main = async (): Promise<void> => {{
 #[test]
 fn the_shutdown_deadline_ends_the_requests_that_outlast_it() {
     let root = project_root("http-server-deadline-cut");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(
         &root,
         format!(
@@ -469,7 +487,9 @@ const main = async (): Promise<void> => {{
 #[test]
 fn options_without_a_host_bind_every_interface() {
     let root = project_root("http-server-no-host");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(
         &root,
         format!(
@@ -527,7 +547,9 @@ const main = async (): Promise<void> => {{
 #[test]
 fn a_shutdown_that_missed_its_deadline_rejects_with_a_stable_code() {
     let root = project_root("http-server-deadline-error");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(
         &root,
         format!(
@@ -614,7 +636,9 @@ const main = async (): Promise<void> => {{
 #[test]
 fn an_uncaught_shutdown_failure_stops_the_program() {
     let root = project_root("http-server-uncaught-shutdown");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(
         &root,
         format!(
@@ -778,7 +802,7 @@ fn send_signal(child: &std::process::Child, signal: &str) {
     assert!(status.success(), "kill -{signal} failed");
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn wait_for_exit(server: &mut ServerProcess, within: Duration) -> std::process::ExitStatus {
     let deadline = Instant::now() + within;
     loop {
@@ -799,6 +823,17 @@ fn wait_for_exit(server: &mut ServerProcess, within: Duration) -> std::process::
     }
 }
 
+#[cfg(windows)]
+fn send_ctrl_break(child: &std::process::Child) {
+    let sent = unsafe {
+        windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent(
+            windows_sys::Win32::System::Console::CTRL_BREAK_EVENT,
+            child.id(),
+        )
+    } != 0;
+    assert!(sent, "GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT) failed");
+}
+
 /// A SIGTERM closes a `listen` server the way `close()` does: the request
 /// already running is answered, and the process ends with `0` once it has,
 /// after running the code written after `listen`.
@@ -806,7 +841,9 @@ fn wait_for_exit(server: &mut ServerProcess, within: Duration) -> std::process::
 #[test]
 fn a_termination_signal_drains_the_server_and_ends_the_process() {
     let root = project_root("http-server-sigterm");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(&root, signal_server_source(port, 1500));
     let child = Command::new(root.join("target").join("http-server-sigterm"))
         .stdout(std::process::Stdio::piped())
@@ -843,12 +880,66 @@ fn a_termination_signal_drains_the_server_and_ends_the_process() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn ctrl_break_drains_the_http_server_and_ends_the_process() {
+    let root = project_root("http-server-ctrl-break");
+    let Some(port) = test_port() else {
+        return;
+    };
+    build_project(&root, signal_server_source(port, 1500));
+    let executable = root
+        .join("target")
+        .join("http-server-ctrl-break")
+        .with_extension("exe");
+    use std::os::windows::process::CommandExt;
+    let child = Command::new(executable)
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server = ServerProcess::new(child);
+    assert_eq!(wait_until_serving(port, &get("/ready")).status, 200);
+
+    let slow = std::thread::spawn(move || send_once(port, &get("/slow"), Duration::from_secs(20)));
+    std::thread::sleep(Duration::from_millis(400));
+    send_ctrl_break(server.0.as_ref().unwrap());
+
+    let slow = slow.join().unwrap();
+    let status = wait_for_exit(&mut server, Duration::from_secs(20));
+    let output = server.into_output();
+    let _ = fs::remove_dir_all(&root);
+
+    let slow = slow.unwrap_or_else(|| {
+        panic!(
+            "the request in flight was dropped by Ctrl+Break; status: {status:?}; stdout: {}; stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    assert_eq!(slow.status, 200, "body: {}", slow.body);
+    assert_eq!(status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("after listen"),
+        "stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Received Ctrl+Break, shutting down"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A second signal does not wait for the drain.
 #[cfg(unix)]
 #[test]
 fn a_second_interrupt_ends_the_process_without_waiting() {
     let root = project_root("http-server-sigint-twice");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     build_project(&root, signal_server_source(port, 30_000));
     let child = Command::new(root.join("target").join("http-server-sigint-twice"))
         .stdout(std::process::Stdio::piped())

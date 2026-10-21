@@ -28,11 +28,17 @@ tyrus new
 
 The CLI asks for the project name and target, then scaffolds the project from your answers.
 
+The tag-triggered native release workflow is configured for Linux x86_64, macOS Apple Silicon, and Windows x86_64. It packages the CLI, native runtime, and matching LLVM tools after each platform's build and smoke checks pass.
+
 Visit the [LSP editor support guide](https://tyruslang.org/docs/tooling/lsp) to choose support for VS Code, Neovim, Zed, IntelliJ, or Kate.
 
 ## Documentation
 
 - [https://tyruslang.org](https://tyruslang.org)
+
+## Native APIs
+
+The `tyrus:fs` module provides cross-platform filesystem operations. Recoverable failures return `Result<T, FsError>`; `readlink` reports `ERR_FS_READLINK_FAILED` instead of disguising an error as an empty path. See the [filesystem API reference](https://tyruslang.org/docs/modules/fs/).
 
 ## Playground
 

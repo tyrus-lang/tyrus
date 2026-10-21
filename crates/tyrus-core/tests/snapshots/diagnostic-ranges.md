@@ -196,12 +196,6 @@ error[E0425]: use of undeclared identifier `missingName`
                       ^^^^^^^^^^^
   help: declare `missingName` before use, or check for a typo
 ```
-```text
-error[E0500]: use of undeclared variable `missingName`
-  at 2:17
-          console.log(missingName);
-                      ^^^^^^^^^^^
-```
 
 ## E0384: assignment to a const, with a later read
 

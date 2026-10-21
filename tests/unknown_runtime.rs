@@ -294,6 +294,20 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn f128_literals_keep_precision_beyond_f64() {
+    let project = UnknownProject::new(
+        "f128-precision",
+        r#"const main = (): void => {
+    const slightlyGreater: f128 = 1.0000000000000000000000000000000002;
+    const one: f128 = 1.0;
+    console.log(slightlyGreater === one);
+};
+"#,
+    );
+    assert_eq!(project.stdout(), "false\n");
+}
+
+#[test]
 fn an_f128_union_payload_is_stored_with_the_payload_alignment() {
     // The payload is an array of `i64` words, aligned to 8. A `fp128` stored
     // through it inherited its own 16-byte alignment, which emitted an aligned

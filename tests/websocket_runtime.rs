@@ -1,11 +1,25 @@
 //! End-to-end coverage for WebSocket routes and clients in `tyrus:http`.
 
-#![cfg(unix)]
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+fn loopback_bind_is_denied() -> bool {
+    match std::net::TcpListener::bind("127.0.0.1:0") {
+        Ok(listener) => {
+            drop(listener);
+            false
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!(
+                "SKIP: WebSocket testing requires permission to bind a local TCP listener ({error})."
+            );
+            true
+        }
+        Err(error) => panic!("could not bind the WebSocket test listener: {error}"),
+    }
+}
 
 /// Tells this binary's scratch projects apart. A name built only from a
 /// timestamp collided whenever two tests reached it inside the same tick, and
@@ -57,10 +71,10 @@ fn build_and_run(name_prefix: &str, source: &str) -> String {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
-        .current_dir(&root)
-        .output()
-        .unwrap();
+    let binary = root.join("target").join(&name);
+    #[cfg(windows)]
+    let binary = binary.with_extension("exe");
+    let output = Command::new(binary).current_dir(&root).output().unwrap();
     assert!(
         output.status.success(),
         "run failed:\nstdout:\n{}\nstderr:\n{}",
@@ -73,6 +87,9 @@ fn build_and_run(name_prefix: &str, source: &str) -> String {
 
 #[test]
 fn a_websocket_route_and_client_exchange_text_and_binary_messages() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let stdout = build_and_run(
         "websocket-echo",
         r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
@@ -139,6 +156,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn a_websocket_binary_duplex_preserves_whole_messages_end_to_end() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let stdout = build_and_run(
         "websocket-duplex",
         r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket } from "tyrus:http";
@@ -183,6 +203,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn an_inline_websocket_handler_that_closes_ends_the_client_receive() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let stdout = build_and_run(
         "websocket-inline-close",
         r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
@@ -215,6 +238,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn a_generated_server_shutdown_closes_a_pending_websocket_handler() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let stdout = build_and_run(
         "websocket-shutdown",
         r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
@@ -266,6 +292,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn a_websocket_close_takes_an_application_code_and_refuses_a_reserved_one() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let stdout = build_and_run(
         "websocket-close-code",
         r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
@@ -311,6 +340,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn a_websocket_pre_handler_refuses_an_unauthorized_upgrade() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let stdout = build_and_run(
         "websocket-pre-handler",
         r#"import { connectWebSocket, createRouter, HttpError, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, WebSocket } from "tyrus:http";

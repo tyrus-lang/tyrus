@@ -34,7 +34,7 @@ Network handles are explicit imported types. Methods borrow their handle, so a s
 | `ERR_NET_CLOSED` | The socket was closed. |
 | `ERR_NET_UNSUPPORTED` | The current platform has no implementation for the operation. |
 
-The initial support matrix is Linux for address parsing, resolution, TCP, UDP, ping, and traceroute; macOS and Windows support address parsing, resolution, TCP, and UDP, while ICMP probes fulfill with `Err(NetError)` using `ERR_NET_UNSUPPORTED` until their native backends are available.
+The initial support matrix is Linux and Windows for address parsing, resolution, TCP, UDP, ping, and traceroute; macOS supports address parsing, resolution, TCP, and UDP, while ICMP probes fulfill with `Err(NetError)` using `ERR_NET_UNSUPPORTED`.
 
 ## TCP
 
@@ -74,7 +74,7 @@ Closing a UDP socket makes later operations return `Err(NetError)` with `ERR_NET
 
 ## Network probes
 
-On Linux, `supportsIcmp()` reports whether the current execution environment permits both ICMP ping and traceroute sockets. `ping` sends one ICMP Echo request; `traceroute` sends UDP probes with increasing TTL values and reports responding IPv4 hops, using `"*"` for a hop that does not respond before the timeout. Other platforms currently return `false` and probes fulfill with `Err(NetError)` using `ERR_NET_UNSUPPORTED`; probes never replace ICMP with a TCP connection.
+`supportsIcmp()` reports whether the current platform can open its native ICMP probe handle or sockets. `ping` sends one ICMP Echo request. `traceroute` reports responding IPv4 hops, using "*" when a hop does not respond before the timeout; Linux sends UDP probes with increasing TTL values, while Windows sends ICMP Echo probes with increasing TTL values. macOS currently returns `false` and probes fulfill with `Err(NetError)` using `ERR_NET_UNSUPPORTED`; probes never replace ICMP with a TCP connection.
 
 | Item | Signature | Purpose |
 |------|-----------|---------|

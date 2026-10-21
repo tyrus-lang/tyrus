@@ -192,21 +192,19 @@ fn an_unoptimized_runtime_is_recognized_by_its_own_directory() {
 }
 
 #[test]
-fn installed_lto_runtime_is_used_only_when_release_lto_is_available() {
+fn optimized_native_runtime_is_selected_for_release_builds() {
     let executable_dir = Path::new("/home/user/.cargo/bin");
 
     assert_eq!(
-        runtime_library_candidates(executable_dir, false, false),
+        runtime_library_candidates(executable_dir, false),
         vec![
             PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime.a"),
             PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime.a"),
         ]
     );
     assert_eq!(
-        runtime_library_candidates(executable_dir, true, true),
+        runtime_library_candidates(executable_dir, true),
         vec![
-            PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime_lto.a"),
-            PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime_lto.a"),
             PathBuf::from("/home/user/.cargo/release/libtyrus_runtime.a"),
             PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime.a"),
             PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime.a"),
@@ -303,6 +301,37 @@ fn project_scripts_run_from_the_project_directory() {
         "ran"
     );
     assert!(run_project_script(&root, "unknown", &[]).unwrap().is_none());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn project_script_arguments_do_not_become_shell_commands() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus project script args {} {}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{"project":{"name":"app","version":"0.1.0"},"scripts":{"example":"echo ran > script-output.txt"}}"#,
+    )
+    .unwrap();
+
+    let status = run_project_script(
+        &root,
+        "example",
+        &[
+            "--".to_string(),
+            "safe \" & echo injected > injected.txt".to_string(),
+        ],
+    )
+    .unwrap()
+    .expect("the configured script must run");
+    assert!(status.success());
+    assert!(root.join("script-output.txt").is_file());
+    assert!(!root.join("injected.txt").exists());
     fs::remove_dir_all(&root).unwrap();
 }
 

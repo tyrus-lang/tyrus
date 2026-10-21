@@ -37,6 +37,7 @@ description: APIs nativas de filesystem con soporte async, respaldadas por el ru
 | [`chown`](./chown.md) | `(path: string, uid: u32, gid: u32) => Result<void, FsError>` | Cambia la propiedad del archivo. |
 | [`readlink`](./readlink.md) | `(path: string) => Result<string, FsError>` | Lee el objetivo de un enlace simbólico. |
 | [`symlink`](./symlink.md) | `(original: string, link: string) => Result<void, FsError>` | Crea un enlace simbólico. |
+| [`symlinkDir`](./symlink-dir.md) | `(original: string, link: string) => Result<void, FsError>` | Crea un enlace simbólico a un directorio. |
 | [`hardLink`](./hard-link.md) | `(original: string, link: string) => Result<void, FsError>` | Crea un enlace duro. |
 | [`canonicalize`](./canonicalize.md) | `(path: string) => Result<string, FsError>` | Resuelve a una ruta absoluta. |
 | [`glob`](./glob.md) | `(pattern: string) => Result<string[], FsError>` | Encuentra archivos por patrón glob. |

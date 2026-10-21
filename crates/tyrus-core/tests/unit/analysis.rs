@@ -920,8 +920,8 @@ fn undeclared_wildcard_read_points_at_the_read_not_the_discard_site() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "E0500")
-        .expect("expected an undeclared-variable diagnostic from the borrow checker");
+        .find(|diagnostic| diagnostic.code == "E0425")
+        .expect("expected an undeclared-identifier diagnostic");
     assert_eq!(diagnostic.range, read..read + 1);
 }
 

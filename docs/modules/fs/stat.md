@@ -7,6 +7,8 @@ description: Gets file statistics.
 
 Returns statistics about a file or directory. If the path does not exist or cannot be accessed, a zeroed `FileStats` struct is returned (no error thrown).
 
+When `path` is a symbolic link, the statistics describe its target and `isSymlink` is `true` for the original path.
+
 <SignatureBlock label="Signature">stat(path: string): FileStats</SignatureBlock>
 
 ## Fields
@@ -20,6 +22,8 @@ Returns statistics about a file or directory. If the path does not exist or cann
 | `modified` | `u64` | Last modification time (Unix epoch seconds). |
 | `created` | `u64` | Creation time (Unix epoch seconds). |
 | `permissions` | `u32` | File permission bits. |
+
+For an accessible path on non-Unix platforms, `permissions` is `0`; this API exposes POSIX permission bits and does not translate Windows ACLs.
 
 ## Example
 

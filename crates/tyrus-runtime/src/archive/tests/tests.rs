@@ -997,6 +997,17 @@ fn a_disk_that_fills_up_during_unpack_rolls_back_every_format() {
     }
 }
 
+#[cfg(any(unix, windows))]
+#[test]
+fn zip_space_preflight_reads_available_bytes_from_the_destination_volume() {
+    let scratch = Scratch::new();
+    let root = cap_std::fs::Dir::open_ambient_dir(&scratch.0, cap_std::ambient_authority())
+        .expect("the temporary destination directory must open");
+    let available = super::unpack::available_space(&root, &scratch.0)
+        .expect("Windows must report free space for the destination volume");
+    assert!(available > 0);
+}
+
 #[test]
 fn a_disk_that_fills_up_during_pack_leaves_no_archive_or_temporary_file() {
     let scratch = Scratch::new();

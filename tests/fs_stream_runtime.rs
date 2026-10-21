@@ -25,8 +25,9 @@ fn filesystem_stream_constructors_reach_the_native_runtime() {
             .as_nanos()
     );
     let name = format!("fs-stream-runtime-{suffix}");
-    let root = std::env::temp_dir().join(&name);
+    let root = std::env::temp_dir().join(format!("Tyrus Native {name} 東京"));
     fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("nested")).unwrap();
     fs::write(
         root.join("tyrus.json"),
         format!(
@@ -44,14 +45,22 @@ fn filesystem_stream_constructors_reach_the_native_runtime() {
     )
     .unwrap();
     fs::write(root.join("input.bin"), [0_u8, 255, 1, 2]).unwrap();
-    fs::write(
-        root.join("src/main.tyr"),
-        r#"import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
+    let input_path = if cfg!(windows) {
+        r".\\..\\input.bin"
+    } else {
+        "./../input.bin"
+    };
+    let output_path = if cfg!(windows) {
+        r".\\..\\output.bin"
+    } else {
+        "./../output.bin"
+    };
+    let source = r#"import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
 
 function main(): void {
-    match (readFileStream("input.bin")) {
+    match (readFileStream("../input.bin")) {
         Ok(source) => {
-            match (writeFileStream("output.bin")) {
+            match (writeFileStream("../output.bin")) {
                 Ok(destination) => { console.log("opened"); }
                 Err(error) => { console.error(error.code); }
             }
@@ -59,9 +68,10 @@ function main(): void {
         Err(error) => { console.error(error.code); }
     }
 }
-"#,
-    )
-    .unwrap();
+"#
+    .replace("../input.bin", input_path)
+    .replace("../output.bin", output_path);
+    fs::write(root.join("src/main.tyr"), source).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
@@ -72,8 +82,12 @@ function main(): void {
         "build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
-        .current_dir(&root)
+    let mut executable = root.join("target").join(&name);
+    if cfg!(windows) {
+        executable.set_extension("exe");
+    }
+    let output = Command::new(executable)
+        .current_dir(root.join("nested"))
         .output()
         .unwrap();
     assert!(
@@ -82,5 +96,6 @@ function main(): void {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "opened\n");
+    assert!(root.join("output.bin").exists());
     let _ = fs::remove_dir_all(root);
 }

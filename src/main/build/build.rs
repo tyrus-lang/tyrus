@@ -56,7 +56,7 @@ pub(super) fn cmd_build(
 
     let optimized = release || config.build.optimize;
     let profile = if optimized { "release" } else { "debug" };
-    println!(
+    eprintln!(
         "  Compiling {} v{} ({profile})",
         project_name, config.project.version
     );
@@ -215,7 +215,12 @@ pub(super) fn cmd_build(
         process::exit(1);
     });
 
-    let binary_path = artifact_dir.join(&artifact_stem);
+    let output_path = artifact_dir.join(&artifact_stem);
+    let binary_path = if compile_target == codegen::CompileTarget::Native {
+        crate::platform::executable_path(&output_path)
+    } else {
+        output_path
+    };
 
     match compile_target {
         codegen::CompileTarget::Native => {
@@ -223,39 +228,38 @@ pub(super) fn cmd_build(
             let mut clang_command = process::Command::new(&clang);
             clang_command.arg(&ll_path);
             if optimized {
-                clang_command.args(["-O3", "-DNDEBUG"]);
                 compile::configure_release_debug_stripping(&mut clang_command);
-                compile::configure_release_link_time_optimization(&mut clang_command);
-            } else {
-                clang_command.arg("-O0");
             }
-            clang_command.arg("-lm");
-            if let Some(runtime) = find_runtime_library(
-                optimized,
-                optimized && compile::release_link_time_optimization_is_available(),
-            ) {
-                clang_command.arg(runtime);
-                clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
+            compile::configure_clang_optimization(&mut clang_command, &clang, optimized);
+            let Some(runtime) = find_runtime_library(optimized) else {
+                eprintln!(
+                    "{}",
+                    crate::platform::missing_runtime_library_error(optimized)
+                );
+                process::exit(1);
+            };
+            clang_command.arg(runtime);
+            if let Err(message) =
+                crate::platform::configure_runtime_system_libraries(&mut clang_command, &clang)
+            {
+                eprintln!("error: {message}");
+                process::exit(1);
             }
-            compile::configure_sanitizer_linking(&mut clang_command);
-            compile::configure_dead_code_stripping(&mut clang_command);
-            if let Err(message) = compile::configure_pgo(&mut clang_command, pgo, &target_dir) {
+            compile::configure_sanitizer_linking(&mut clang_command, &clang);
+            if let Err(message) =
+                compile::configure_pgo(&mut clang_command, pgo, &target_dir, &clang)
+            {
                 eprintln!("{message}");
                 process::exit(1);
             }
-            let binary_arg = binary_path.to_string_lossy().to_string();
-            let status = clang_command
-                .args(["-o", &binary_arg])
-                .status()
-                .unwrap_or_else(|_| {
-                    eprintln!(
-                        "error: `{clang}` not found. Install LLVM 23 (sudo apt install clang-23)."
-                    );
-                    process::exit(1);
-                });
-
-            if !status.success() {
-                eprintln!("error: clang failed to compile the generated IR");
+            crate::platform::configure_clang_output(
+                &mut clang_command,
+                &clang,
+                binary_path.as_os_str(),
+            );
+            compile::configure_dead_code_stripping(&mut clang_command, &clang);
+            if let Err(message) = crate::platform::run_clang_link(&mut clang_command, &clang) {
+                eprintln!("{message}");
                 process::exit(1);
             }
         }
@@ -271,8 +275,11 @@ pub(super) fn cmd_build(
             if optimized {
                 llc_command.args(["-O3"]);
             }
-            let status = llc_command.status().unwrap_or_else(|_| {
-                eprintln!("error: `{llc}` not found. Install LLVM 23 (sudo apt install llvm-23).");
+            let status = llc_command.status().unwrap_or_else(|error| {
+                eprintln!(
+                    "{}",
+                    llvm_tool_start_error("LLVM code generator", &llc, "TYRUS_LLC", &error)
+                );
                 process::exit(1);
             });
             if !status.success() {
@@ -317,9 +324,10 @@ pub(super) fn cmd_build(
             }
             let wasm_arg = wasm_path.to_string_lossy().to_string();
             ld_command.args(["-o", &wasm_arg]);
-            let status = ld_command.status().unwrap_or_else(|_| {
+            let status = ld_command.status().unwrap_or_else(|error| {
                 eprintln!(
-                    "error: `{wasm_ld}` not found. Install LLVM 23 (sudo apt install lld-23)."
+                    "{}",
+                    llvm_tool_start_error("WebAssembly linker", &wasm_ld, "TYRUS_WASM_LD", &error)
                 );
                 process::exit(1);
             });
@@ -334,7 +342,7 @@ pub(super) fn cmd_build(
         }
     }
 
-    println!("  Finished → {}", binary_path.display());
+    eprintln!("  Finished → {}", binary_path.display());
     binary_path
 }
 
@@ -377,17 +385,15 @@ pub(super) fn parse_run_args(
 /// The runtime staticlib to link, preferring one built with the same
 /// optimization profile the user asked for.
 ///
-/// An installed compiler has separate native-object and LTO staticlibs. Debug
-/// builds use the native archive because the system linker may not understand
-/// LLVM bitcode. Release builds prefer the LTO archive only when a compatible
-/// `ld.lld` is available. In a development checkout, the compiler is usually
-/// `target/debug/tyrus`, so a release build instead prefers the native archive
-/// from the sibling `target/release` profile.
+/// Cross-language LTO is intentionally disabled until the Rust and Clang
+/// toolchains are verified to exchange compatible bitcode on every target.
+/// Release builds use the optimized native archive from the sibling
+/// `target/release` profile when the compiler runs from a development checkout.
 ///
 /// Measured on a loop of 300 000 awaited async calls: 4,63 s against 0,40 s,
 /// **11,6×**, from that one difference. Every benchmark run out of a
 /// development checkout was measuring the debug runtime.
-pub(super) fn find_runtime_library(optimized: bool, use_lto_runtime: bool) -> Option<PathBuf> {
+pub(super) fn find_runtime_library(optimized: bool) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from)
         && path.is_file()
     {
@@ -395,7 +401,7 @@ pub(super) fn find_runtime_library(optimized: bool, use_lto_runtime: bool) -> Op
     }
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
-    let candidates = runtime_library_candidates(executable_dir, optimized, use_lto_runtime);
+    let candidates = runtime_library_candidates(executable_dir, optimized);
     let chosen = candidates
         .into_iter()
         .find(|path| path.is_file())
@@ -409,21 +415,22 @@ pub(super) fn find_runtime_library(optimized: bool, use_lto_runtime: bool) -> Op
     Some(chosen)
 }
 
-pub(super) fn runtime_library_candidates(
-    executable_dir: &Path,
-    optimized: bool,
-    use_lto_runtime: bool,
-) -> Vec<PathBuf> {
+pub(super) fn runtime_library_candidates(executable_dir: &Path, optimized: bool) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    if use_lto_runtime {
-        candidates.push(executable_dir.join("libtyrus_runtime_lto.a"));
-        candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime_lto.a"));
-    }
     if optimized && let Some(profiles) = executable_dir.parent() {
-        candidates.push(profiles.join("release").join("libtyrus_runtime.a"));
+        candidates.extend(crate::platform::runtime_library_candidates(
+            &profiles.join("release"),
+            "tyrus_runtime",
+        ));
     }
-    candidates.push(executable_dir.join("libtyrus_runtime.a"));
-    candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime.a"));
+    candidates.extend(crate::platform::runtime_library_candidates(
+        executable_dir,
+        "tyrus_runtime",
+    ));
+    candidates.extend(crate::platform::runtime_library_candidates(
+        &executable_dir.join("../lib/tyrus"),
+        "tyrus_runtime",
+    ));
     candidates
 }
 
@@ -446,11 +453,7 @@ pub(super) fn find_development_runtime_library(executable_dir: &Path) -> Option<
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("libtyrus_runtime-") && name.ends_with(".a"))
-        })
+        .filter(|path| crate::platform::is_hashed_runtime_library(path, "tyrus_runtime"))
         .filter_map(|path| {
             let modified = path.metadata().ok()?.modified().ok()?;
             Some((modified, path))
@@ -461,62 +464,37 @@ pub(super) fn find_development_runtime_library(executable_dir: &Path) -> Option<
 }
 
 pub(super) fn find_clang() -> String {
-    if let Some(clang) = std::env::var_os("TYRUS_CLANG") {
-        return clang.to_string_lossy().into_owned();
-    }
-    if let Some(clang) = option_env!("TYRUS_TOOLCHAIN_CLANG")
-        && std::path::Path::new(clang).is_file()
-    {
-        return clang.to_string();
-    }
-    for candidate in &[
-        "clang-23", "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
-    ] {
-        if process::Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok()
-        {
-            return candidate.to_string();
-        }
-    }
-    "clang".to_string()
+    crate::platform::find_llvm_tool(
+        std::env::var_os("TYRUS_CLANG"),
+        option_env!("TYRUS_TOOLCHAIN_CLANG"),
+        &[
+            "clang-23", "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
+        ],
+    )
 }
 
 pub(super) fn find_llc() -> String {
-    if let Some(llc) = option_env!("TYRUS_TOOLCHAIN_LLC")
-        && Path::new(llc).is_file()
-    {
-        return llc.to_string();
-    }
-    for candidate in &["llc-22", "llc-21", "llc-20", "llc-19", "llc-18", "llc"] {
-        if process::Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok()
-        {
-            return candidate.to_string();
-        }
-    }
-    "llc".to_string()
+    crate::platform::find_llvm_tool(
+        std::env::var_os("TYRUS_LLC"),
+        option_env!("TYRUS_TOOLCHAIN_LLC"),
+        &[
+            "llc-23", "llc-22", "llc-21", "llc-20", "llc-19", "llc-18", "llc",
+        ],
+    )
 }
 
 pub(super) fn find_wasm_ld() -> String {
-    if let Some(wasm_ld) = option_env!("TYRUS_TOOLCHAIN_WASM_LD")
-        && Path::new(wasm_ld).is_file()
-    {
-        return wasm_ld.to_string();
-    }
-    for candidate in &["wasm-ld-17", "wasm-ld-16", "wasm-ld"] {
-        if process::Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok()
-        {
-            return candidate.to_string();
-        }
-    }
-    "wasm-ld".to_string()
+    crate::platform::find_llvm_tool(
+        std::env::var_os("TYRUS_WASM_LD"),
+        option_env!("TYRUS_TOOLCHAIN_WASM_LD"),
+        &[
+            "wasm-ld-23",
+            "wasm-ld-22",
+            "wasm-ld-17",
+            "wasm-ld-16",
+            "wasm-ld",
+        ],
+    )
 }
 
 /// Find the WASM runtime staticlib for linking.
@@ -534,4 +512,34 @@ pub(super) fn find_wasm_runtime_library() -> Option<PathBuf> {
         target_dir.join("wasm32-unknown-unknown/debug/libtyrus_runtime_wasm.a"),
     ];
     candidates.into_iter().find(|path| path.is_file())
+}
+
+fn llvm_tool_start_error(
+    component: &str,
+    executable: &str,
+    override_name: &str,
+    error: &std::io::Error,
+) -> String {
+    format!(
+        "error: could not start {component} `{executable}` ({error}); install LLVM 23.1.1, set `LLVM_SYS_231_PREFIX` to its installation directory or `{override_name}` to the executable path"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::llvm_tool_start_error;
+
+    #[test]
+    fn llvm_tool_start_errors_name_the_platform_neutral_override() {
+        let error = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let llc = llvm_tool_start_error("LLVM code generator", "llc", "TYRUS_LLC", &error);
+        assert!(llc.contains("LLVM code generator `llc`"));
+        assert!(llc.contains("`TYRUS_LLC`"));
+        assert!(!llc.contains("apt"));
+
+        let linker =
+            llvm_tool_start_error("WebAssembly linker", "wasm-ld", "TYRUS_WASM_LD", &error);
+        assert!(linker.contains("WebAssembly linker `wasm-ld`"));
+        assert!(linker.contains("`TYRUS_WASM_LD`"));
+    }
 }

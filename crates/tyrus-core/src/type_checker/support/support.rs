@@ -1080,9 +1080,16 @@ pub(super) fn native_function_type(name: &str) -> Option<Type> {
         }),
         "__tyrus_fs_readlink" => Some(Type::Function {
             params: vec![Type::Str],
-            ret: Box::new(Type::Str),
+            ret: Box::new(Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("FsError".to_string())),
+            }),
         }),
         "__tyrus_fs_symlink" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_symlink_dir" => Some(Type::Function {
             params: vec![Type::Str, Type::Str],
             ret: Box::new(Type::Void),
         }),
@@ -1096,7 +1103,10 @@ pub(super) fn native_function_type(name: &str) -> Option<Type> {
         }),
         "__tyrus_fs_glob" => Some(Type::Function {
             params: vec![Type::Str],
-            ret: Box::new(Type::Array(Box::new(Type::Str))),
+            ret: Box::new(Type::Result {
+                success: Box::new(Type::Array(Box::new(Type::Str))),
+                error: Box::new(Type::Named("FsError".to_string())),
+            }),
         }),
         "__tyrus_fs_search" => Some(Type::Function {
             params: vec![

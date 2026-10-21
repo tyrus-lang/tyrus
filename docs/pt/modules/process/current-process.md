@@ -49,7 +49,7 @@ interface CpuUsage {
 }
 ```
 
-`user` e `system` são o tempo de CPU acumulado em microssegundos desde o início do processo, não porcentagens. Em alvos não-Unix, ambos os campos são `0`.
+`user` e `system` são o tempo de CPU acumulado em microssegundos desde o início do processo, não porcentagens. Alvos Unix usam `getrusage`; no Windows, os contadores de 100 nanossegundos de `GetProcessTimes` são convertidos em microssegundos. Outros alvos retornam `0` nos dois campos.
 
 <!-- @include: ../../../.fragments/docs/environment/process-info.md -->
 

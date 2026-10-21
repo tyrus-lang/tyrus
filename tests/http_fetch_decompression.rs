@@ -5,7 +5,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::process::Command;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -36,17 +36,27 @@ fn project_root(name: &str) -> std::path::PathBuf {
     root
 }
 
-fn test_port() -> u16 {
+fn test_port() -> Option<u16> {
     const FIRST: u16 = 20_000;
     const COUNT: u16 = 40_000;
-    static NEXT: AtomicU16 = AtomicU16::new(0);
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
     static START: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    let start = *START.get_or_init(|| ((std::process::id() * 7) % u32::from(COUNT)) as u16);
+    let start = *START.get_or_init(|| (std::process::id() % u32::from(COUNT)) as u16);
     for _ in 0..COUNT {
-        let offset = NEXT.fetch_add(1, Ordering::Relaxed);
+        let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
-            return candidate;
+        match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+            Ok(listener) => {
+                drop(listener);
+                return Some(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(_) => {}
         }
     }
     panic!("no free port on the loopback interface");
@@ -127,7 +137,9 @@ const main = (): void => {
 
 #[test]
 fn a_compressed_tyrus_response_arrives_decoded_unless_the_program_opts_out() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let server_root = project_root("fetch-decompression-server");
     build(&server_root, &SERVER.replace("PORT", &port.to_string()));
     let server = ServerProcess(Some(
@@ -272,7 +284,16 @@ fn serve_fixtures(listener: std::net::TcpListener) {
 
 #[test]
 fn a_body_that_lies_or_explodes_is_refused_with_an_http_error() {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let listener = match std::net::TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!(
+                "SKIP: HTTP decompression testing requires permission to bind a local TCP listener ({error})."
+            );
+            return;
+        }
+        Err(error) => panic!("could not bind the HTTP decompression test listener: {error}"),
+    };
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || serve_fixtures(listener));
     let stdout = run_client(

@@ -10,7 +10,6 @@
 
 use std::fs;
 use std::process::Command;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Tells this binary's scratch projects apart. A name built only from a
@@ -64,19 +63,27 @@ fn project_root(name: &str) -> std::path::PathBuf {
 ///
 /// A counter is what makes the numbers distinct within this process, and the
 /// bind is what skips a number something outside it already holds.
-fn test_port() -> u16 {
+fn test_port() -> Option<u16> {
     const FIRST: u16 = 20_000;
     const COUNT: u16 = 40_000;
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    // Two test binaries running at once start from different offsets, which
-    // makes a collision between them unlikely rather than systematic.
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
     static START: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
     let start = *START.get_or_init(|| (std::process::id() % u32::from(COUNT)) as u16);
     for _ in 0..COUNT {
-        let offset = NEXT.fetch_add(1, Ordering::Relaxed);
+        let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
-            return candidate;
+        match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+            Ok(listener) => {
+                drop(listener);
+                return Some(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(_) => {}
         }
     }
     panic!("no free port on the loopback interface");
@@ -211,7 +218,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn fetch_reads_what_a_tyrus_server_wrote() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let server_root = project_root("http-client-server");
     build(
         &server_root,
@@ -264,7 +273,9 @@ fn fetch_reads_what_a_tyrus_server_wrote() {
 /// through the ordinary byte-stream interface instead of first collecting it.
 #[test]
 fn fetch_stream_exposes_the_response_body_as_a_readable_stream() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let server_root = project_root("http-client-stream-server");
     build(
         &server_root,
@@ -332,7 +343,9 @@ async function main(): Promise<void> {{
 /// and can be relayed by a streaming server without materializing the body.
 #[test]
 fn fetch_sends_a_readable_stream_body_without_buffering_it() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let server_root = project_root("http-client-upload-server");
     build(
         &server_root,
@@ -402,7 +415,9 @@ async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpEr
 /// to keep its bounded stream contract until the destination closes.
 #[test]
 fn generated_client_copies_a_progressive_http_response() {
-    let origin_port = test_port();
+    let Some(origin_port) = test_port() else {
+        return;
+    };
     let mut origin = Command::new("python3")
         .arg("-c")
         .arg(PROGRESSIVE_ORIGIN.replace("ORIGIN_PORT", &origin_port.to_string()))
@@ -518,7 +533,9 @@ threading.Event().wait()
 /// to replay a body whose producer has already been consumed.
 #[test]
 fn a_streamed_upload_preserves_the_redirect_response() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let mut server = Command::new("python3")
         .arg("-c")
         .arg(REDIRECT_UPLOAD_SERVER.replace("PORT", &port.to_string()))
@@ -672,8 +689,12 @@ async function main(): Promise<void> {
 /// from one of its own paths to another.
 #[test]
 fn a_redirect_to_another_origin_drops_the_credentials() {
-    let first = test_port();
-    let second = test_port();
+    let Some(first) = test_port() else {
+        return;
+    };
+    let Some(second) = test_port() else {
+        return;
+    };
     let mut origins = Command::new("python3")
         .arg("-c")
         .arg(
@@ -818,7 +839,9 @@ threading.Event().wait()
 /// which one wins.
 #[test]
 fn the_verbs_send_what_they_name() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let server_root = project_root("http-verbs-server");
     build(
         &server_root,
@@ -1000,8 +1023,12 @@ function main(): void {
 /// than a wrong code.
 #[test]
 fn each_way_a_request_ends_has_a_code_of_its_own() {
-    let port = test_port();
-    let plain = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
+    let Some(plain) = test_port() else {
+        return;
+    };
     let mut origin = Command::new("python3")
         .arg("-c")
         .arg(
@@ -1070,7 +1097,9 @@ fn each_way_a_request_ends_has_a_code_of_its_own() {
 /// the server side, because nothing on the client side shows it.
 #[test]
 fn requests_to_one_host_reuse_the_connection() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let mut counter = Command::new("python3")
         .arg("-c")
         .arg(COUNTER.replace("COUNT_PORT", &port.to_string()))
@@ -1324,7 +1353,9 @@ print(f"connections={connections}", flush=True)
 /// disagree.
 #[test]
 fn json_reads_the_body_through_the_shared_decoder() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let server_root = project_root("http-json-server");
     build(
         &server_root,

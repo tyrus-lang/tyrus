@@ -5,9 +5,9 @@ description: Lista las interfaces de red activas y sus direcciones IP locales me
 
 # networkInterfaces
 
-`networkInterfaces` devuelve un `NetworkInterface` por cada dirección IP local encontrada en cada adaptador de red activo, un adaptador con dirección IPv4 e IPv6 aporta dos entradas.
+`networkInterfaces` devuelve un `NetworkInterface` por cada dirección IP local encontrada en cada adaptador de red activo, un adaptador con dirección IPv4 e IPv6 aporta dos entradas. Los errores de enumeración devuelven `Err(OsError)` con el código `ERR_OS_NETWORK_INTERFACES_FAILED`.
 
-<SignatureBlock label="Firma">networkInterfaces(): NetworkInterface[]</SignatureBlock>
+<SignatureBlock label="Firma">networkInterfaces(): Result&lt;NetworkInterface[], OsError&gt;</SignatureBlock>
 
 
 

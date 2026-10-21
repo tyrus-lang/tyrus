@@ -1017,6 +1017,22 @@ mod tests {
         }
     }
 
+    fn loopback_bind_is_denied() -> bool {
+        match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => {
+                drop(listener);
+                false
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: runtime TCP tests require permission to bind a local TCP listener ({error})."
+                );
+                true
+            }
+            Err(error) => panic!("could not bind the runtime TCP test listener: {error}"),
+        }
+    }
+
     #[test]
     fn every_code_this_file_rejects_with_has_its_own_message() {
         let source = include_str!("net_tcp.rs");
@@ -1050,6 +1066,9 @@ mod tests {
 
     #[test]
     fn connects_reads_writes_and_closes_a_loopback_stream() {
+        if loopback_bind_is_denied() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
@@ -1099,6 +1118,9 @@ mod tests {
 
     #[tokio::test]
     async fn duplex_stream_half_close_keeps_the_read_side_alive() {
+        if loopback_bind_is_denied() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
@@ -1152,6 +1174,9 @@ mod tests {
 
     #[test]
     fn listens_accepts_and_reports_its_local_address() {
+        if loopback_bind_is_denied() {
+            return;
+        }
         let address = TyrusString::literal("127.0.0.1:0");
         let listen = unsafe { tyrus_net_tcp_listen(address.borrow(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(listen) };
@@ -1199,6 +1224,9 @@ mod tests {
 
     #[test]
     fn closing_a_listener_wakes_a_pending_accept() {
+        if loopback_bind_is_denied() {
+            return;
+        }
         let address = TyrusString::literal("127.0.0.1:0");
         let listen = unsafe { tyrus_net_tcp_listen(address.borrow(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(listen) };
@@ -1217,6 +1245,9 @@ mod tests {
 
     #[test]
     fn closing_a_stream_wakes_a_pending_read() {
+        if loopback_bind_is_denied() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
@@ -1252,6 +1283,9 @@ mod tests {
 
     #[test]
     fn read_timeout_returns_error_result_without_blocking_the_executor() {
+        if loopback_bind_is_denied() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {

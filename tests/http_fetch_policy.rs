@@ -71,7 +71,7 @@ fn project_root(name: &str) -> std::path::PathBuf {
 /// its test then talks to the neighbour's server instead of its own. The counter
 /// never repeats inside the process, and the offset taken from the process id
 /// keeps two test binaries that run at once from starting at the same place.
-fn test_port() -> u16 {
+fn test_port() -> Option<u16> {
     const FIRST: u16 = 20_000;
     const COUNT: u16 = 40_000;
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
@@ -80,8 +80,18 @@ fn test_port() -> u16 {
     for _ in 0..COUNT {
         let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
-            return candidate;
+        match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+            Ok(listener) => {
+                drop(listener);
+                return Some(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(_) => {}
         }
     }
     panic!("no free port on the loopback interface");
@@ -199,7 +209,9 @@ const main = async (): Promise<void> => {{
 /// if the exemption produced a connect error instead of a refusal.
 #[test]
 fn an_exempt_host_is_reached_while_the_rest_stays_refused() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let root = project_root("fetch-policy-server");
     fs::write(
         root.join("src").join("main.tyr"),
@@ -292,8 +304,12 @@ const main = async (): Promise<void> => {{
 /// passing the gate says nothing about the second, so every hop is checked.
 #[test]
 fn a_redirect_into_a_refused_destination_is_stopped() {
-    let port = test_port();
-    let target = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
+    let Some(target) = test_port() else {
+        return;
+    };
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     let redirector = std::thread::spawn(move || {
         // Exactly one connection: the client asks this host once, and the

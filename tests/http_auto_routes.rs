@@ -1,7 +1,5 @@
 //! End-to-end coverage for route plugins discovered under `src/routes/`.
 
-#![cfg(unix)]
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -109,7 +107,10 @@ export default (router: HttpRouter): void => {
     }
 
     fn run(&self) -> Output {
-        Command::new(self.root.join("target").join(&self.name))
+        let binary = self.root.join("target").join(&self.name);
+        #[cfg(windows)]
+        let binary = binary.with_extension("exe");
+        Command::new(binary)
             .current_dir(&self.root)
             .output()
             .unwrap()
@@ -124,6 +125,16 @@ impl Drop for AutoRouteProject {
 
 #[test]
 fn nested_default_route_plugin_is_registered_before_listen() {
+    match std::net::TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(listener) => drop(listener),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!(
+                "SKIP: HTTP auto route testing requires permission to bind a local TCP listener ({error})."
+            );
+            return;
+        }
+        Err(error) => panic!("could not bind the HTTP auto route test listener: {error}"),
+    }
     let project = AutoRouteProject::new();
     let build = project.build();
     assert!(

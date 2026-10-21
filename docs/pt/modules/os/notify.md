@@ -5,9 +5,9 @@ description: Mostre uma notificação nativa do sistema através do módulo nati
 
 # notify
 
-`notify` mostra uma notificação nativa do sistema.
+`notify` solicita uma notificação nativa do sistema e retorna um erro estruturado se o serviço da plataforma não conseguir exibi-la.
 
-<SignatureBlock label="Assinatura">notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
+<SignatureBlock label="Assinatura">notify(title: string, body: string, options?: NotifyOptions): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 
@@ -30,6 +30,12 @@ description: Mostre uma notificação nativa do sistema através do módulo nati
 | `Normal` | Prioridade padrão. |
 | `Critical` | Prioridade alta, alguns ambientes de desktop mantêm na tela até ser dispensada. |
 
-::: tip Sem servidor gráfico, sem notificação
-Numa máquina headless (um runner de CI, um container, um servidor sem sessão gráfica), isto é um no-op silencioso em vez de um erro, não há daemon de notificação pra mostrar nada.
+Retorna `Err(OsError)` com o código `ERR_OS_NOTIFICATION_FAILED` quando o serviço de notificações da plataforma está indisponível ou recusa a notificação. Um título ou corpo nulo retorna `ERR_OS_INVALID_ARGUMENT`.
+
+### Campos de OsError
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `code` | `string` | Um identificador de erro estável e legível por máquina. |
+| `message` | `string` | Uma descrição legível da falha. |
 :::

@@ -1,8 +1,6 @@
 //! End-to-end coverage for `reply.setCookies([...])` and `reply.clearCookies()`
 //! in `tyrus:http`.
 
-#![cfg(unix)]
-
 use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,6 +16,16 @@ static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 
 #[test]
 fn a_handler_sets_a_cookie_list_and_clears_the_cookies_the_request_sent() {
+    match std::net::TcpListener::bind("127.0.0.1:0") {
+        Ok(listener) => drop(listener),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!(
+                "SKIP: HTTP cookie testing requires permission to bind a local TCP listener ({error})."
+            );
+            return;
+        }
+        Err(error) => panic!("could not bind the HTTP cookie test listener: {error}"),
+    }
     let suffix = format!(
         "{}-{}-{}",
         std::process::id(),
@@ -103,10 +111,10 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
-        .current_dir(&root)
-        .output()
-        .unwrap();
+    let binary = root.join("target").join(&name);
+    #[cfg(windows)]
+    let binary = binary.with_extension("exe");
+    let output = Command::new(binary).current_dir(&root).output().unwrap();
     let _ = fs::remove_dir_all(&root);
     assert!(
         output.status.success(),

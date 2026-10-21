@@ -1,5 +1,5 @@
-// `readlink`, `canonicalize`, `tempFile`, and `tempDir().path` each return a
-// single owned string (`alloc_string`), and `symlink`/`hardLink` allocate
+// `readlink`, `canonicalize`, `tempFile`, and `tempDir().path` each return an
+// owned path string, and `symlink`/`hardLink` allocate
 // only internal, already-freed temporaries. Added as part of implementing
 // `tyrus-fs.md` to close a gap the review found: none of these had
 // leak-corpus coverage. Covers the loop case, an unbound temporary, a bound
@@ -19,9 +19,13 @@ const main = (): void => {
 
     for (let i: i32 = 0; i < 200; i += 1) {
         try {
-            const target: string = readlink("./fs-links-temp-link.txt");
-            console.log(target.length > 0);
-            console.log("assert:", true);
+            match (readlink("./fs-links-temp-link.txt")) {
+                Ok(target) => {
+                    console.log(target.length > 0);
+                    console.log("assert:", true);
+                }
+                Err(_) => {}
+            }
 
             // Unbound temporary: never named, swept by the same end-of-scope path.
             readlink("./fs-links-temp-link.txt");

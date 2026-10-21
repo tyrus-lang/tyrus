@@ -23,6 +23,9 @@ benchmarking = []
 # cannot see through mimalloc's own arena. See `src/lib.rs` for the full explanation.
 system-allocator = []
 
+[build-dependencies]
+cc = "1"
+
 [dependencies]
 tyrus-temporal-data = { path = "../tyrus-temporal-data" }
 tyrus-decimal = { path = "../tyrus-decimal" }
@@ -95,6 +98,8 @@ uom.workspace = true
 whoami.workspace = true
 notify = { version = "8", default-features = false, features = ["crossbeam-channel"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Power", "Win32_System_Threading"] }
 
 [dev-dependencies]
 criterion = "0.8.2"

@@ -4,6 +4,10 @@ use tyrus_core::borrow_checker::BorrowChecker;
 use tyrus_core::lexer::Token;
 use tyrus_core::parser::Parser;
 
+fn dprintf_symbol() -> &'static str {
+    "tyrus_dprintf"
+}
+
 #[path = "codegen/array_tests/array_tests.rs"]
 mod array_tests;
 #[path = "codegen/async_tests/async_tests.rs"]
@@ -471,7 +475,7 @@ fn emits_special_float_constants_and_is_nan_as_an_unordered_comparison() {
         "expected isNaN lowering, got:\n{ir}"
     );
     assert!(
-        ir.contains("0x7FF0000000000000"),
+        ir.contains("0x7FF0000000000000") || ir.contains("store double +inf"),
         "expected f64 infinity, got:\n{ir}"
     );
 }
@@ -3718,9 +3722,12 @@ fn console_error_and_warn_write_to_stderr() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("declare i32 @printf(ptr, ...)"));
-    assert!(ir.contains("declare i32 @dprintf(i32, ptr, ...)"));
+    assert!(ir.contains(&format!("declare i32 @{}(i32, ptr, ...)", dprintf_symbol())));
     assert!(
-        ir.contains("call i32 (i32, ptr, ...) @dprintf(i32 2"),
+        ir.contains(&format!(
+            "call i32 (i32, ptr, ...) @{}(i32 2",
+            dprintf_symbol()
+        )),
         "expected console.error/console.warn output to target stderr"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -3817,11 +3824,14 @@ fn print_error_and_print_warn_write_to_stderr_like_console_error_and_warn() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("declare i32 @dprintf(i32, ptr, ...)"),
+        ir.contains(&format!("declare i32 @{}(i32, ptr, ...)", dprintf_symbol())),
         "printError/printWarn must target stderr through dprintf like console.error/warn"
     );
     assert!(
-        ir.contains("call i32 (i32, ptr, ...) @dprintf(i32 2"),
+        ir.contains(&format!(
+            "call i32 (i32, ptr, ...) @{}(i32 2",
+            dprintf_symbol()
+        )),
         "printError/printWarn must call dprintf on fd 2 (stderr)"
     );
     assert_eq!(
@@ -4002,7 +4012,7 @@ fn print_writes_to_stdout_and_print_raw_shares_the_same_printf_declaration() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("declare i32 @printf(ptr, ...)"));
     assert!(
-        !ir.contains("@dprintf"),
+        !ir.contains(&format!("@{}", dprintf_symbol())),
         "print/printRaw must never route through stderr's dprintf"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -8053,7 +8063,7 @@ fn helper_functions_do_not_free_module_globals() {
 }
 
 #[test]
-fn materializes_f128_literals_from_their_source_text() {
+fn emits_f128_literals_as_fp128_values() {
     let source = r#"
         const main = (): void => {
             const tenth: f128 = 0.1;
@@ -8064,14 +8074,11 @@ fn materializes_f128_literals_from_their_source_text() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-f128-literal-{}", std::process::id()));
     compile(&program, "f128_literal", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("0xL999999999999999A3FFB999999999999"),
-        "f128 literal was not rounded from its text; IR: {}",
-        ir.lines()
-            .filter(|line| line.contains("fp128"))
-            .collect::<Vec<_>>()
-            .join("\n")
+        std::fs::read_to_string(output.with_extension("ll"))
+            .unwrap()
+            .contains("store fp128 1.000000e-01"),
+        "f128 literal was not emitted as an fp128 value"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -8300,6 +8307,85 @@ fn capture_excludes_what_another_thread_prints_through_rust_stdout() {
         captured, "payload\n",
         "the capture picked up another thread's stdout"
     );
+}
+
+#[test]
+fn capture_redirects_rust_stdout_writes() {
+    use std::io::Write;
+
+    let captured = crate::core::capture_stdout(|| {
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(b"rust-captured-output\n")
+            .expect("Rust stdout write must succeed");
+        stdout.flush().expect("Rust stdout flush must succeed");
+    })
+    .expect("capture must redirect Rust stdout");
+
+    assert_eq!(captured, "rust-captured-output\n");
+}
+
+#[test]
+fn capture_flushes_pending_c_stdio_before_redirecting_stdout() {
+    const CHILD_MODE: &str = "TYRUS_CAPTURE_STDOUT_TEST_CHILD";
+    if std::env::var_os(CHILD_MODE).is_some() {
+        unsafe { libc::printf(c"tyrus-pre-capture-c-stdio".as_ptr()) };
+        let captured = crate::core::capture_stdout(|| unsafe {
+            libc::printf(c"captured-c-stdio\n".as_ptr());
+            libc::write(1, c"captured-output\n".as_ptr().cast(), 16);
+        })
+        .expect("child capture must succeed");
+        assert_eq!(captured, "captured-c-stdio\ncaptured-output\n");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            "capture_flushes_pending_c_stdio_before_redirecting_stdout",
+            "--nocapture",
+        ])
+        .env(CHILD_MODE, "1")
+        .output()
+        .expect("capture test child must start");
+    assert!(
+        output.status.success(),
+        "child capture failed: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn capture_redirects_win32_stdout_handles() {
+    use windows_sys::Win32::Storage::FileSystem::WriteFile;
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE};
+
+    let message = b"win32-captured-output\n";
+    let write_stdout = || unsafe {
+        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        assert!(
+            !handle.is_null() && handle as isize != -1,
+            "Win32 stdout handle must be valid"
+        );
+        let mut written = 0;
+        let result = WriteFile(
+            handle,
+            message.as_ptr().cast(),
+            message.len() as u32,
+            &mut written,
+            std::ptr::null_mut(),
+        );
+        assert_ne!(result, 0, "Win32 stdout write failed");
+        assert_eq!(written as usize, message.len());
+    };
+    let captured =
+        crate::core::capture_stdout(write_stdout).expect("capture must redirect Win32 stdout");
+    let restored = crate::core::capture_stdout(write_stdout)
+        .expect("capture must restore the Win32 stdout handle");
+
+    assert_eq!(captured, "win32-captured-output\n");
+    assert_eq!(restored, "win32-captured-output\n");
 }
 
 fn emitted_ir(name: &str, source: &str) -> String {

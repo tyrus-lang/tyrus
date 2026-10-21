@@ -16,7 +16,9 @@ pub(crate) fn resolve(raw: &str) -> String {
         match component {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
-                resolved.pop();
+                if resolved.file_name().is_some() {
+                    resolved.pop();
+                }
             }
             std::path::Component::Normal(_)
             | std::path::Component::RootDir
@@ -61,8 +63,13 @@ mod tests {
     }
 
     #[test]
-    fn absolute_path_is_unchanged_besides_separators() {
-        assert_eq!(resolve("/usr/local/bin"), "/usr/local/bin");
+    fn absolute_path_normalizes_components_using_native_roots() {
+        let path = std::env::temp_dir()
+            .join("tyrus-path-normalization")
+            .join("..")
+            .join("bin");
+        let expected = std::env::temp_dir().join("bin");
+        assert_eq!(resolve(&path.to_string_lossy()), expected.to_string_lossy());
     }
 
     #[test]
@@ -103,8 +110,46 @@ mod tests {
     }
 
     #[test]
+    fn relative_paths_with_dot_segments_open_from_the_working_directory() {
+        let root = std::env::temp_dir().join(format!("tyrus-path-open-{}", uuid::Uuid::new_v4()));
+        let working_dir = root.join("working");
+        let sibling_dir = root.join("sibling");
+        std::fs::create_dir_all(&working_dir).unwrap();
+        std::fs::create_dir_all(&sibling_dir).unwrap();
+        std::fs::write(sibling_dir.join("fixture.txt"), "working-directory fixture").unwrap();
+
+        let content = with_cwd(&working_dir, || {
+            let parent_path = resolve("../sibling/./fixture.txt");
+            let native_path = if cfg!(windows) {
+                resolve("..\\sibling\\fixture.txt")
+            } else {
+                resolve("../sibling/fixture.txt")
+            };
+            assert_eq!(parent_path, native_path);
+            std::fs::read_to_string(parent_path).unwrap()
+        });
+
+        assert_eq!(content, "working-directory fixture");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn parent_dir_beyond_root_does_not_overflow() {
-        assert_eq!(resolve("/../../etc/passwd"), "/etc/passwd");
+        let mut root = std::path::PathBuf::new();
+        for component in std::env::current_dir().unwrap().components() {
+            match component {
+                std::path::Component::Prefix(_) | std::path::Component::RootDir => {
+                    root.push(component.as_os_str());
+                }
+                _ => break,
+            }
+        }
+        let beyond_root = root.join("..").join("..").join("etc").join("passwd");
+        let expected = root.join("etc").join("passwd");
+        assert_eq!(
+            resolve(&beyond_root.to_string_lossy()),
+            expected.to_string_lossy()
+        );
     }
 
     #[test]
@@ -113,5 +158,25 @@ mod tests {
             return;
         }
         assert_eq!(resolve("/usr\\local\\bin"), "/usr/local/bin");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unc_paths_preserve_the_server_and_share_root_while_normalizing() {
+        assert_eq!(
+            resolve(r"\\server\share\folder\..\file.txt"),
+            r"\\server\share\file.txt"
+        );
+        assert_eq!(
+            resolve(r"\\server\share\..\file.txt"),
+            r"\\server\share\file.txt"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_drive_paths_preserve_the_drive_root_while_normalizing() {
+        assert_eq!(resolve(r"C:\folder\..\file.txt"), r"C:\file.txt");
+        assert_eq!(resolve(r"C:\..\file.txt"), r"C:\file.txt");
     }
 }

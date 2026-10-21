@@ -25,6 +25,8 @@ Each `DirEntry` has readonly `name: string` and `type: DirEntryType` fields. `Di
 
 ## Error handling
 
+Returns `Err(FsError)` with code `ERR_FS_READ_FAILED` if the root directory or any directory traversed recursively cannot be read, or if an entry cannot be inspected. The operation does not return a partial listing.
+
 ::: danger error
 <!-- @include: ../../.fragments/modules/fs/readdir/error-handling.md -->
 :::

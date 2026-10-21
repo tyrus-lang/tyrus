@@ -8,10 +8,10 @@ install_dir="${TYRUS_INSTALL_DIR:-${cargo_home}/bin}"
 destination="${install_dir}/tyrus"
 runtime_dir="${TYRUS_RUNTIME_DIR:-${cargo_home}/lib/tyrus}"
 runtime_destination="${runtime_dir}/libtyrus_runtime.a"
-lto_runtime_destination="${runtime_dir}/libtyrus_runtime_lto.a"
 system_runtime_destination="${runtime_dir}/libtyrus_runtime_system.a"
-lto_target_dir="${project_dir}/target/tyrus-lto"
 system_runtime_target_dir="${project_dir}/target/tyrus-system-runtime"
+native_libs_manifest="${project_dir}/target/release/tyrus-native-libs.json"
+debug_native_libs_manifest="${project_dir}/target/debug/tyrus-native-libs.json"
 
 cd "${project_dir}"
 
@@ -21,6 +21,16 @@ echo "==> Building the runtime staticlib for tests"
 # `target/debug/libtyrus_runtime.a`, so refresh it before any test can link a
 # stale ABI after a runtime change or branch switch.
 cargo build --package tyrus-runtime
+
+echo "==> Collecting debug runtime linker arguments"
+native_output="$(mktemp)"
+trap 'rm -f "${native_output}"' EXIT
+cargo rustc --package tyrus-runtime --lib -- --print=native-static-libs > "${native_output}" 2>&1
+cat "${native_output}"
+native_target="$(rustc -vV | awk '/^host: / { print $2 }')"
+python3 scripts/ci/extract_native_static_libs.py "${native_output}" "${debug_native_libs_manifest}" --target "${native_target}"
+rm -f "${native_output}"
+trap - EXIT
 
 echo "==> Running tests"
 test_log="$(mktemp)"
@@ -42,18 +52,15 @@ fi
 echo "==> Building in release mode"
 cargo build --release --package tyrus --package tyrus-runtime
 
-# `-Clinker-plugin-lto` makes the runtime staticlib carry bitcode instead of
-# object code, which is what lets a `tyrus build --release` optimize across the
-# boundary between the generated program and the runtime. It is applied here
-# rather than in a profile because `lto` in Cargo is a whole-profile setting and
-# this must reach only the runtime.
-#
-# The LTO archive lives separately because debug builds use the system linker
-# and need the native-object archive. A bitcode-only `libtyrus_runtime.a` makes
-# `tyrus run` fail before symbol resolution when that linker has no LLVM plugin.
-RUSTFLAGS="${RUSTFLAGS:-} -Clinker-plugin-lto" \
-    CARGO_TARGET_DIR="${lto_target_dir}" \
-    cargo build --release --package tyrus-runtime
+echo "==> Collecting runtime linker arguments"
+native_output="$(mktemp)"
+trap 'rm -f "${native_output}"' EXIT
+cargo rustc --release --package tyrus-runtime --lib -- --print=native-static-libs > "${native_output}" 2>&1
+cat "${native_output}"
+native_target="$(rustc -vV | awk '/^host: / { print $2 }')"
+python3 scripts/ci/extract_native_static_libs.py "${native_output}" "${native_libs_manifest}" --target "${native_target}"
+rm -f "${native_output}"
+trap - EXIT
 
 # Sanitizer runtimes interpose libc allocation functions. mimalloc initializes
 # through those same functions, before AddressSanitizer has finished installing
@@ -79,12 +86,11 @@ install -m 644 target/release/libtyrus_runtime.a "${runtime_temporary}"
 mv -f "${runtime_temporary}" "${runtime_destination}"
 trap - EXIT
 
-echo "==> Updating ${lto_runtime_destination}"
-lto_runtime_temporary="$(mktemp "${runtime_dir}/.libtyrus_runtime_lto.XXXXXX")"
-trap 'rm -f "${lto_runtime_temporary}"' EXIT
-install -m 644 "${lto_target_dir}/release/libtyrus_runtime.a" "${lto_runtime_temporary}"
-mv -f "${lto_runtime_temporary}" "${lto_runtime_destination}"
-trap - EXIT
+if [ -f "${native_libs_manifest}" ]; then
+    install -m 644 "${native_libs_manifest}" "${runtime_dir}/tyrus-native-libs.json"
+else
+    rm -f "${runtime_dir}/tyrus-native-libs.json"
+fi
 
 echo "==> Updating ${system_runtime_destination}"
 system_runtime_temporary="$(mktemp "${runtime_dir}/.libtyrus_runtime_system.XXXXXX")"

@@ -14,6 +14,11 @@ pub(crate) enum WatchAction {
     Command(String),
 }
 
+enum WatchMessage {
+    Filesystem(notify::Result<notify::Event>),
+    Shutdown,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WatchOptions {
     pub(crate) action: WatchAction,
@@ -188,27 +193,25 @@ fn stop(running: &mut Option<Child>) {
     #[cfg(unix)]
     let graceful = {
         let sent = unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } == 0;
-        if sent {
-            let deadline = Instant::now() + Duration::from_millis(RESTART_GRACE_MILLIS);
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break true,
-                    Ok(None) if Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(20));
-                    }
-                    Ok(None) | Err(_) => break false,
-                }
-            }
-        } else {
-            false
-        }
+        sent && wait_for_graceful_exit(&mut child)
     };
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let graceful = {
+        let sent = unsafe {
+            windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent(
+                windows_sys::Win32::System::Console::CTRL_BREAK_EVENT,
+                child.id(),
+            )
+        } != 0;
+        sent && wait_for_graceful_exit(&mut child)
+    };
+
+    #[cfg(not(any(unix, windows)))]
     let graceful = false;
 
     if !graceful {
-        if cfg!(unix) {
+        if cfg!(any(unix, windows)) {
             eprintln!(
                 "[Restart] graceful shutdown exceeded {RESTART_GRACE_MILLIS}ms; forcing the previous process"
             );
@@ -216,6 +219,47 @@ fn stop(running: &mut Option<Child>) {
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+fn wait_for_graceful_exit(child: &mut Child) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(RESTART_GRACE_MILLIS);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) | Err(_) => return false,
+        }
+    }
+}
+
+#[cfg(unix)]
+type ShutdownSignals = signal_hook::iterator::Signals;
+
+#[cfg(not(unix))]
+type ShutdownSignals = ();
+
+#[cfg(unix)]
+fn register_shutdown_signals() -> Option<ShutdownSignals> {
+    signal_hook::iterator::Signals::new([signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM])
+        .ok()
+}
+
+fn receive_watch_message(
+    receiver: &mpsc::Receiver<WatchMessage>,
+    signals: &mut Option<ShutdownSignals>,
+    timeout: Duration,
+) -> Result<WatchMessage, mpsc::RecvTimeoutError> {
+    #[cfg(unix)]
+    if signals
+        .as_mut()
+        .is_some_and(|signals| signals.pending().next().is_some())
+    {
+        return Ok(WatchMessage::Shutdown);
+    }
+
+    receiver.recv_timeout(timeout.min(Duration::from_millis(100)))
 }
 
 fn shell(command: &str) -> Command {
@@ -237,7 +281,12 @@ fn seconds(started: Instant) -> String {
     format!("{:.1}s", started.elapsed().as_secs_f64())
 }
 
-fn cycle(root: &Path, options: &WatchOptions, running: &mut Option<Child>) {
+fn cycle(
+    root: &Path,
+    options: &WatchOptions,
+    running: &mut Option<Child>,
+    graceful_interrupt: bool,
+) {
     stop(running);
     if options.clear {
         eprint!("\x1b[2J\x1b[H");
@@ -258,7 +307,9 @@ fn cycle(root: &Path, options: &WatchOptions, running: &mut Option<Child>) {
                 if options.action == WatchAction::Run {
                     match project_name(root) {
                         Some(name) => {
-                            match Command::new(root.join("target").join(&name))
+                            let executable =
+                                crate::platform::executable_path(&root.join("target").join(&name));
+                            match watched_program_command(&executable, graceful_interrupt)
                                 .current_dir(root)
                                 .spawn()
                             {
@@ -299,6 +350,73 @@ fn cycle(root: &Path, options: &WatchOptions, running: &mut Option<Child>) {
     eprintln!("[Waiting]  Press Ctrl+C to stop...");
 }
 
+#[cfg(windows)]
+fn watched_program_command(executable: &Path, graceful_interrupt: bool) -> Command {
+    let mut command = Command::new(executable);
+    use std::os::windows::process::CommandExt;
+    if graceful_interrupt {
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
+    }
+    command
+}
+
+#[cfg(not(windows))]
+fn watched_program_command(executable: &Path, _graceful_interrupt: bool) -> Command {
+    Command::new(executable)
+}
+
+#[cfg(not(unix))]
+fn spawn_shutdown_listener(sender: mpsc::Sender<WatchMessage>) -> bool {
+    let (ready_sender, ready_receiver) = mpsc::sync_channel(0);
+    let listener = std::thread::Builder::new()
+        .name("tyrus-watch-shutdown".to_string())
+        .spawn(move || {
+            #[cfg(windows)]
+            {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                let Ok(runtime) = runtime else {
+                    let _ = ready_sender.send(false);
+                    return;
+                };
+                runtime.block_on(async move {
+                    let (Ok(mut interrupt), Ok(mut break_signal)) = (
+                        tokio::signal::windows::ctrl_c(),
+                        tokio::signal::windows::ctrl_break(),
+                    ) else {
+                        let _ = ready_sender.send(false);
+                        return;
+                    };
+                    let _ = ready_sender.send(true);
+                    tokio::select! {
+                        _ = interrupt.recv() => {},
+                        _ = break_signal.recv() => {},
+                    }
+                });
+            }
+            #[cfg(not(windows))]
+            {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                let Ok(runtime) = runtime else {
+                    let _ = ready_sender.send(false);
+                    return;
+                };
+                runtime.block_on(async move {
+                    let _ = ready_sender.send(true);
+                    let _ = tokio::signal::ctrl_c().await;
+                });
+            }
+            let _ = sender.send(WatchMessage::Shutdown);
+        });
+    if listener.is_err() {
+        return false;
+    }
+    ready_receiver.recv().unwrap_or(false)
+}
+
 pub(crate) fn run(root: &Path, options: WatchOptions) {
     if !root.join("tyrus.json").is_file() {
         eprintln!(
@@ -312,7 +430,7 @@ pub(crate) fn run(root: &Path, options: WatchOptions) {
     let mut watcher: Box<dyn notify::Watcher> = match notify::recommended_watcher({
         let sender = sender.clone();
         move |event| {
-            let _ = sender.send(event);
+            let _ = sender.send(WatchMessage::Filesystem(event));
         }
     }) {
         Ok(watcher) => Box::new(watcher),
@@ -321,9 +439,10 @@ pub(crate) fn run(root: &Path, options: WatchOptions) {
                 "warning: native file watching is unavailable ({native_error}); falling back to polling"
             );
             let config = notify::Config::default().with_poll_interval(Duration::from_millis(250));
+            let poll_sender = sender.clone();
             match notify::PollWatcher::new(
                 move |event| {
-                    let _ = sender.send(event);
+                    let _ = poll_sender.send(WatchMessage::Filesystem(event));
                 },
                 config,
             ) {
@@ -375,16 +494,48 @@ pub(crate) fn run(root: &Path, options: WatchOptions) {
     eprintln!("[Watching] {sources} files in {names}");
 
     let mut running = None;
-    cycle(root, &options, &mut running);
-    while let Ok(event) = receiver.recv() {
+    #[cfg(unix)]
+    let mut shutdown_signals = register_shutdown_signals();
+    #[cfg(not(unix))]
+    let mut shutdown_signals = None;
+    #[cfg(unix)]
+    let graceful_interrupt = shutdown_signals.is_some();
+    #[cfg(not(unix))]
+    let graceful_interrupt = spawn_shutdown_listener(sender);
+    if !graceful_interrupt {
+        eprintln!(
+            "warning: could not install a graceful shutdown listener; Ctrl+C will terminate watched processes directly"
+        );
+    }
+    cycle(root, &options, &mut running, graceful_interrupt);
+    loop {
+        let event = match receive_watch_message(
+            &receiver,
+            &mut shutdown_signals,
+            Duration::from_millis(100),
+        ) {
+            Ok(WatchMessage::Filesystem(event)) => event,
+            Ok(WatchMessage::Shutdown) | Err(_) => {
+                eprintln!("[Stopping] interrupt received; stopping the watched program...");
+                stop(&mut running);
+                return;
+            }
+        };
         let mut changed = changed_paths(event, root, &ignore);
         if changed.is_empty() {
             continue;
         }
         let deadline = Instant::now() + options.debounce;
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-            match receiver.recv_timeout(remaining) {
-                Ok(event) => changed.extend(changed_paths(event, root, &ignore)),
+            match receive_watch_message(&receiver, &mut shutdown_signals, remaining) {
+                Ok(WatchMessage::Filesystem(event)) => {
+                    changed.extend(changed_paths(event, root, &ignore));
+                }
+                Ok(WatchMessage::Shutdown) => {
+                    eprintln!("[Stopping] interrupt received; stopping the watched program...");
+                    stop(&mut running);
+                    return;
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     stop(&mut running);
@@ -400,9 +551,8 @@ pub(crate) fn run(root: &Path, options: WatchOptions) {
                 path.strip_prefix(root).unwrap_or(path).display()
             );
         }
-        cycle(root, &options, &mut running);
+        cycle(root, &options, &mut running, graceful_interrupt);
     }
-    stop(&mut running);
 }
 
 #[cfg(test)]

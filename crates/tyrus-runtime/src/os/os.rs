@@ -22,11 +22,59 @@ struct OsVoidResult {
     payload: OsVoidResultPayload,
 }
 
+#[repr(C)]
+union OsArrayResultPayload {
+    array: ManuallyDrop<TyrusArray>,
+    error: ManuallyDrop<OsErrorTaken>,
+    words: [u64; 4],
+}
+
+#[repr(C)]
+pub struct OsArrayResult {
+    tag: u8,
+    payload: OsArrayResultPayload,
+}
+
 const _: () = {
     assert!(std::mem::size_of::<OsErrorResult>() == 32);
     assert!(std::mem::size_of::<OsVoidResult>() == 40);
     assert!(std::mem::offset_of!(OsVoidResult, payload) == 8);
+    assert!(std::mem::size_of::<OsArrayResult>() == 40);
+    assert!(std::mem::offset_of!(OsArrayResult, payload) == 8);
 };
+
+fn os_array_result(result: Result<TyrusArray, OsErrorTaken>) -> OsArrayResult {
+    match result {
+        Ok(array) => OsArrayResult {
+            tag: 0,
+            payload: OsArrayResultPayload {
+                array: ManuallyDrop::new(array),
+            },
+        },
+        Err(error) => OsArrayResult {
+            tag: 1,
+            payload: OsArrayResultPayload {
+                error: ManuallyDrop::new(error),
+            },
+        },
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn os_array_result_uses_the_compiler_variant_tags() {
+    let array = TyrusArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    assert_eq!(os_array_result(Ok(array)).tag, 0);
+    let error = OsErrorTaken {
+        code: TyrusString::literal("ERR_OS_NETWORK_INTERFACES_FAILED"),
+        message: TyrusString::literal("failed to enumerate network interfaces"),
+    };
+    assert_eq!(os_array_result(Err(error)).tag, 1);
+}
 
 unsafe fn write_os_void_result(out: *mut OsVoidResult) {
     if out.is_null() {
@@ -443,39 +491,47 @@ pub struct NetworkInterface {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_os_network_interfaces(out_array: *mut TyrusArray) {
-    if out_array.is_null() {
+pub unsafe extern "C" fn tyrus_os_network_interfaces_result(out: *mut OsArrayResult) {
+    if out.is_null() {
         return;
     }
-    let mut interfaces: Vec<NetworkInterface> = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|interface| {
-            let (address, netmask, family) = match interface.addr {
-                if_addrs::IfAddr::V4(addr) => {
-                    (addr.ip.to_string(), addr.netmask.to_string(), "IPv4")
-                }
-                if_addrs::IfAddr::V6(addr) => {
-                    (addr.ip.to_string(), addr.netmask.to_string(), "IPv6")
-                }
-            };
-            NetworkInterface {
-                name: crate::strings::alloc_string(&interface.name),
-                address: crate::strings::alloc_string(&address),
-                netmask: crate::strings::alloc_string(&netmask),
-                family: crate::strings::alloc_string(family),
-            }
+    let result = if_addrs::get_if_addrs()
+        .map(|interfaces| {
+            interfaces
+                .into_iter()
+                .map(|interface| {
+                    let (address, netmask, family) = match interface.addr {
+                        if_addrs::IfAddr::V4(addr) => {
+                            (addr.ip.to_string(), addr.netmask.to_string(), "IPv4")
+                        }
+                        if_addrs::IfAddr::V6(addr) => {
+                            (addr.ip.to_string(), addr.netmask.to_string(), "IPv6")
+                        }
+                    };
+                    NetworkInterface {
+                        name: crate::strings::alloc_string(&interface.name),
+                        address: crate::strings::alloc_string(&address),
+                        netmask: crate::strings::alloc_string(&netmask),
+                        family: crate::strings::alloc_string(family),
+                    }
+                })
+                .collect::<Vec<_>>()
         })
-        .collect();
-    let ptr = interfaces.as_mut_ptr();
-    let len = interfaces.len();
-    let cap = interfaces.capacity();
-    std::mem::forget(interfaces);
-    unsafe {
-        (*out_array).data = ptr as *mut u8;
-        (*out_array).length = len;
-        (*out_array).capacity = cap;
-    }
+        .map(|mut interfaces| {
+            let array = TyrusArray {
+                data: interfaces.as_mut_ptr().cast(),
+                length: interfaces.len(),
+                capacity: interfaces.capacity(),
+            };
+            std::mem::forget(interfaces);
+            array
+        })
+        .map_err(|_| OsErrorTaken {
+            code: TyrusString::literal("ERR_OS_NETWORK_INTERFACES_FAILED"),
+            message: TyrusString::literal("failed to enumerate network interfaces"),
+        });
+    let result = os_array_result(result);
+    unsafe { std::ptr::write(out, result) };
 }
 
 thread_local! {
@@ -625,7 +681,11 @@ pub unsafe extern "C" fn tyrus_os_notify(
     options: *const NotifyOptionsFfi,
 ) {
     if title.is_null() || body.is_null() {
-        return;
+        os_error!(
+            c"ERR_OS_INVALID_ARGUMENT",
+            c"notification title and body must not be null",
+            ()
+        );
     }
     let title = unsafe { title.as_str() }.to_owned();
     let body = unsafe { body.as_str() }.to_owned();
@@ -646,18 +706,59 @@ pub unsafe extern "C" fn tyrus_os_notify(
             notification.timeout(notify_rust::Timeout::Milliseconds(timeout));
         }
     }
-    let _ = notification.show();
+    if notification.show().is_err() {
+        os_error!(
+            c"ERR_OS_NOTIFICATION_FAILED",
+            c"the platform notification service could not show the notification",
+            ()
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_notify_result(
+    title: TyrusString,
+    body: TyrusString,
+    options: *const NotifyOptionsFfi,
+    out: *mut u8,
+) {
+    tyrus_os_clear_error();
+    unsafe { tyrus_os_notify(title, body, options) };
+    unsafe { write_os_void_result(out.cast()) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
     if text.is_null() {
-        return;
+        os_error!(
+            c"ERR_OS_INVALID_ARGUMENT",
+            c"clipboard text must not be null",
+            ()
+        );
     }
     let text = unsafe { text.as_str() }.to_owned();
-    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        let _ = clipboard.set_text(text);
+    let mut clipboard = match arboard::Clipboard::new() {
+        Ok(clipboard) => clipboard,
+        Err(_) => os_error!(
+            c"ERR_OS_CLIPBOARD_UNAVAILABLE",
+            c"the system clipboard is unavailable",
+            ()
+        ),
+    };
+    if clipboard.set_text(text).is_err() {
+        os_error!(
+            c"ERR_OS_CLIPBOARD_WRITE_FAILED",
+            c"the system clipboard rejected the text",
+            ()
+        );
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_clipboard_write_result(text: TyrusString, out: *mut u8) {
+    tyrus_os_clear_error();
+    unsafe { tyrus_os_clipboard_write(text) };
+    unsafe { write_os_void_result(out.cast()) };
 }
 
 #[unsafe(no_mangle)]
@@ -748,8 +849,89 @@ static SLEEP_INHIBIT_CHILD: std::sync::Mutex<Option<std::process::Child>> =
     std::sync::Mutex::new(None);
 
 #[cfg(windows)]
-unsafe extern "system" {
-    fn SetThreadExecutionState(flags: u32) -> u32;
+struct WindowsSleepInhibitor {
+    release: std::sync::mpsc::SyncSender<std::sync::mpsc::SyncSender<bool>>,
+    worker: std::thread::JoinHandle<()>,
+}
+
+#[cfg(windows)]
+static WINDOWS_SLEEP_INHIBITOR: std::sync::Mutex<Option<WindowsSleepInhibitor>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+fn prevent_sleep_windows() -> bool {
+    use windows_sys::Win32::System::Power::{
+        ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+    };
+
+    let mut inhibitor = WINDOWS_SLEEP_INHIBITOR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if inhibitor.is_some() {
+        return true;
+    }
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(0);
+    let (release_tx, release_rx) =
+        std::sync::mpsc::sync_channel::<std::sync::mpsc::SyncSender<bool>>(0);
+    let worker = match std::thread::Builder::new()
+        .name("tyrus-sleep-inhibitor".to_string())
+        .spawn(move || {
+            let active = unsafe {
+                SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
+            } != 0;
+            if started_tx.send(active).is_err() || !active {
+                return;
+            }
+            if let Ok(released_tx) = release_rx.recv() {
+                let released = unsafe { SetThreadExecutionState(ES_CONTINUOUS) } != 0;
+                let _ = released_tx.send(released);
+            }
+        }) {
+        Ok(worker) => worker,
+        Err(_) => {
+            return os_error!(
+                c"ERR_OS_SLEEP_INHIBIT_FAILED",
+                c"could not start the Windows sleep-inhibition worker",
+                false
+            );
+        }
+    };
+    if !started_rx.recv().unwrap_or(false) {
+        let _ = worker.join();
+        return os_error!(
+            c"ERR_OS_SLEEP_INHIBIT_FAILED",
+            c"SetThreadExecutionState failed",
+            false
+        );
+    }
+    *inhibitor = Some(WindowsSleepInhibitor {
+        release: release_tx,
+        worker,
+    });
+    true
+}
+
+#[cfg(windows)]
+fn allow_sleep_windows() -> bool {
+    let inhibitor = WINDOWS_SLEEP_INHIBITOR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    let Some(inhibitor) = inhibitor else {
+        return true;
+    };
+    let (released_tx, released_rx) = std::sync::mpsc::sync_channel(0);
+    let release_requested = inhibitor.release.send(released_tx).is_ok();
+    let released = release_requested && released_rx.recv().unwrap_or(false);
+    let worker_stopped = inhibitor.worker.join().is_ok();
+    if !release_requested || !released || !worker_stopped {
+        return os_error!(
+            c"ERR_OS_SLEEP_ALLOW_FAILED",
+            c"SetThreadExecutionState failed while allowing sleep",
+            false
+        );
+    }
+    true
 }
 
 #[unsafe(no_mangle)]
@@ -811,21 +993,7 @@ pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
     }
     #[cfg(windows)]
     {
-        const ES_CONTINUOUS: u32 = 0x8000_0000;
-        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
-        const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
-        let previous = unsafe {
-            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
-        };
-        if previous == 0 {
-            os_error!(
-                c"ERR_OS_SLEEP_INHIBIT_FAILED",
-                c"SetThreadExecutionState failed",
-                false
-            )
-        } else {
-            true
-        }
+        prevent_sleep_windows()
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -850,16 +1018,7 @@ pub extern "C" fn tyrus_os_allow_sleep() -> bool {
     }
     #[cfg(windows)]
     {
-        const ES_CONTINUOUS: u32 = 0x8000_0000;
-        if unsafe { SetThreadExecutionState(ES_CONTINUOUS) } == 0 {
-            os_error!(
-                c"ERR_OS_SLEEP_ALLOW_FAILED",
-                c"SetThreadExecutionState failed",
-                false
-            )
-        } else {
-            true
-        }
+        allow_sleep_windows()
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -998,7 +1157,7 @@ fn passwd_shell() -> Option<String> {
     if shell.is_empty() { None } else { Some(shell) }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn command_exists(command: &str) -> bool {
     std::process::Command::new(command)
         .arg("--version")
@@ -1007,6 +1166,17 @@ fn command_exists(command: &str) -> bool {
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn command_succeeds(command: &str, arguments: &[&str]) -> bool {
+    std::process::Command::new(command)
+        .args(arguments)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 #[cfg(target_os = "linux")]
@@ -1067,7 +1237,7 @@ fn has_session_lock_capability() -> bool {
 
 #[cfg(target_os = "linux")]
 fn has_sleep_prevention_capability() -> bool {
-    command_exists("systemd-inhibit")
+    command_succeeds("systemd-inhibit", &["--list"])
 }
 
 #[cfg(target_os = "macos")]
@@ -1112,6 +1282,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn network_interface_enumeration_failure_is_a_structured_result() {
+        let result = os_array_result(Err(OsErrorTaken {
+            code: TyrusString::literal("ERR_OS_NETWORK_INTERFACES_FAILED"),
+            message: TyrusString::literal("failed to enumerate network interfaces"),
+        }));
+        assert_eq!(result.tag, 1);
+        let error = unsafe {
+            &*(&result.payload.error as *const ManuallyDrop<OsErrorTaken> as *const OsErrorTaken)
+        };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_OS_NETWORK_INTERFACES_FAILED"
+        );
+        assert_eq!(
+            unsafe { error.message.as_str() },
+            "failed to enumerate network interfaces"
+        );
+    }
+
+    #[test]
     fn platform_and_arch_return_a_known_ordinal() {
         assert!((0..=3).contains(&tyrus_os_platform()));
         assert!((0..=4).contains(&tyrus_os_arch()));
@@ -1135,6 +1325,45 @@ mod tests {
         assert_eq!(
             unsafe { error.message.as_str() },
             "path does not exist, or the trash service is unavailable"
+        );
+    }
+
+    #[test]
+    fn notify_result_reports_invalid_arguments_structurally() {
+        let mut out = std::mem::MaybeUninit::<OsVoidResult>::uninit();
+        unsafe {
+            tyrus_os_notify_result(
+                TyrusString::null(),
+                TyrusString::literal("body"),
+                std::ptr::null(),
+                out.as_mut_ptr().cast(),
+            )
+        };
+        let result = unsafe { out.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe {
+            &*(&result.payload.error as *const ManuallyDrop<OsErrorResult> as *const OsErrorResult)
+        };
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_OS_INVALID_ARGUMENT");
+        assert_eq!(
+            unsafe { error.message.as_str() },
+            "notification title and body must not be null"
+        );
+    }
+
+    #[test]
+    fn clipboard_write_result_reports_invalid_arguments_structurally() {
+        let mut out = std::mem::MaybeUninit::<OsVoidResult>::uninit();
+        unsafe { tyrus_os_clipboard_write_result(TyrusString::null(), out.as_mut_ptr().cast()) };
+        let result = unsafe { out.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe {
+            &*(&result.payload.error as *const ManuallyDrop<OsErrorResult> as *const OsErrorResult)
+        };
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_OS_INVALID_ARGUMENT");
+        assert_eq!(
+            unsafe { error.message.as_str() },
+            "clipboard text must not be null"
         );
     }
 
@@ -1344,6 +1573,13 @@ mod tests {
         let _ = tyrus_os_is_dark_mode();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn command_succeeds_requires_a_zero_exit_status() {
+        assert!(command_succeeds("sh", &["-c", "exit 0"]));
+        assert!(!command_succeeds("sh", &["-c", "exit 1"]));
+    }
+
     #[test]
     fn terminal_size_is_absent_or_has_two_positive_dimensions() {
         let pointer = tyrus_os_terminal_size();
@@ -1367,10 +1603,24 @@ mod tests {
     #[test]
     fn prevent_sleep_and_allow_sleep_round_trip() {
         let prevented = tyrus_os_prevent_sleep();
-        if !prevented {
-            tyrus_os_clear_error();
+        #[cfg(windows)]
+        {
+            assert!(prevented);
+            assert!(tyrus_os_prevent_sleep());
+            assert!(
+                std::thread::spawn(tyrus_os_allow_sleep).join().expect(
+                    "the Windows sleep-inhibition worker can be released from another thread"
+                )
+            );
+            assert!(tyrus_os_allow_sleep());
         }
-        assert!(tyrus_os_allow_sleep());
+        #[cfg(not(windows))]
+        {
+            if !prevented {
+                tyrus_os_clear_error();
+            }
+            assert!(tyrus_os_allow_sleep());
+        }
     }
 
     #[test]

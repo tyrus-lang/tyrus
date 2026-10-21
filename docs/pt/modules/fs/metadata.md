@@ -5,7 +5,7 @@ description: Obtém metadados detalhados de arquivos.
 
 # metadata
 
-Retorna metadados detalhados de um arquivo ou diretório. Ao contrário de `stat`, esta função segue links simbólicos e retorna `Err(FsError)` em caso de falha.
+Retorna metadados detalhados de um arquivo ou diretório. Quando `path` é um link simbólico, os campos de metadados descrevem o destino e `isSymlink` indica que o caminho original é um link. Retorna `Err(FsError)` em caso de falha.
 
 <SignatureBlock label="Assinatura">metadata(path: string): Result&lt;Metadata, FsError&gt;</SignatureBlock>
 
@@ -24,6 +24,8 @@ Retorna metadados detalhados de um arquivo ou diretório. Ao contrário de `stat
 | `uid` | `u32` | ID de usuário do proprietário do arquivo. |
 | `gid` | `u32` | ID do grupo do proprietário do arquivo. |
 | `mode` | `u32` | Tipo de arquivo e modo de permissões. |
+
+Em plataformas que não são Unix, `permissions`, `uid`, `gid` e `mode` são atualmente `0`. Esses campos expõem bits de permissão POSIX e IDs de proprietário Unix; as ACLs do Windows não são convertidas para essa representação.
 
 ## Tratamento de erros
 

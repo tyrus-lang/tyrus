@@ -150,8 +150,96 @@ fn reverse_ip(address: &str) -> Result<String, &'static str> {
 }
 
 #[cfg(not(unix))]
+#[cfg(not(windows))]
 fn reverse_ip(_address: &str) -> Result<String, &'static str> {
     Err("ERR_NET_UNSUPPORTED")
+}
+
+#[cfg(windows)]
+fn reverse_ip(address: &str) -> Result<String, &'static str> {
+    use windows_sys::Win32::Networking::WinSock::{
+        AF_INET, AF_INET6, GetNameInfoW, NI_NAMEREQD, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
+        SOCKADDR_IN6_0, WSACleanup, WSADATA, WSAStartup,
+    };
+
+    let address = address
+        .parse::<IpAddr>()
+        .map_err(|_| "ERR_NET_INVALID_ADDRESS")?;
+    let mut startup_data = WSADATA::default();
+    if unsafe { WSAStartup(0x0202, &mut startup_data) } != 0 {
+        return Err("ERR_NET_REVERSE_LOOKUP");
+    }
+    let _winsock = WinsockCleanup;
+    let mut host = [0u16; 1025];
+    let result = match address {
+        IpAddr::V4(address) => {
+            let socket = SOCKADDR_IN {
+                sin_family: AF_INET,
+                sin_port: 0,
+                sin_addr: windows_sys::Win32::Networking::WinSock::IN_ADDR {
+                    S_un: windows_sys::Win32::Networking::WinSock::IN_ADDR_0 {
+                        S_addr: u32::from_ne_bytes(address.octets()),
+                    },
+                },
+                sin_zero: [0; 8],
+            };
+            unsafe {
+                GetNameInfoW(
+                    (&socket as *const SOCKADDR_IN).cast::<SOCKADDR>(),
+                    std::mem::size_of::<SOCKADDR_IN>() as i32,
+                    host.as_mut_ptr(),
+                    host.len() as u32,
+                    std::ptr::null_mut(),
+                    0,
+                    NI_NAMEREQD as i32,
+                )
+            }
+        }
+        IpAddr::V6(address) => {
+            let socket = SOCKADDR_IN6 {
+                sin6_family: AF_INET6,
+                sin6_port: 0,
+                sin6_flowinfo: 0,
+                sin6_addr: windows_sys::Win32::Networking::WinSock::IN6_ADDR {
+                    u: windows_sys::Win32::Networking::WinSock::IN6_ADDR_0 {
+                        Byte: address.octets(),
+                    },
+                },
+                Anonymous: SOCKADDR_IN6_0 { sin6_scope_id: 0 },
+            };
+            unsafe {
+                GetNameInfoW(
+                    (&socket as *const SOCKADDR_IN6).cast::<SOCKADDR>(),
+                    std::mem::size_of::<SOCKADDR_IN6>() as i32,
+                    host.as_mut_ptr(),
+                    host.len() as u32,
+                    std::ptr::null_mut(),
+                    0,
+                    NI_NAMEREQD as i32,
+                )
+            }
+        }
+    };
+    if result != 0 {
+        return Err("ERR_NET_REVERSE_LOOKUP");
+    }
+    let length = host
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(host.len());
+    String::from_utf16(&host[..length]).map_err(|_| "ERR_NET_REVERSE_LOOKUP")
+}
+
+#[cfg(windows)]
+struct WinsockCleanup;
+
+#[cfg(windows)]
+impl Drop for WinsockCleanup {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Networking::WinSock::WSACleanup();
+        }
+    }
 }
 
 unsafe fn release_array(array: &mut TyrusArray) {

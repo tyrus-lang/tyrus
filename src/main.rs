@@ -13,6 +13,8 @@ mod compile;
 mod db;
 #[path = "mcp/mcp.rs"]
 mod mcp;
+#[path = "platform/platform.rs"]
+mod platform;
 #[path = "repl/repl.rs"]
 mod repl;
 #[path = "repl_transform/repl_transform.rs"]

@@ -358,7 +358,7 @@ pub(super) fn fs_chown_emits_call_to_tyrus_fs_chown() {
 }
 
 #[test]
-pub(super) fn fs_readlink_emits_call_to_tyrus_fs_readlink() {
+pub(super) fn fs_readlink_emits_call_to_tyrus_fs_readlink_result() {
     let source = r#"
         __tyrus_fs_readlink("./file.txt");
     "#;
@@ -372,8 +372,8 @@ pub(super) fn fs_readlink_emits_call_to_tyrus_fs_readlink() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call { ptr, i64 } @tyrus_fs_readlink("),
-        "expected call to tyrus_fs_readlink:\n{ir}"
+        ir.contains("call void @tyrus_fs_readlink_result("),
+        "expected call to tyrus_fs_readlink_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -442,7 +442,7 @@ pub(super) fn fs_canonicalize_emits_call_to_tyrus_fs_canonicalize() {
 }
 
 #[test]
-pub(super) fn fs_glob_emits_call_to_tyrus_fs_glob() {
+pub(super) fn fs_glob_emits_call_to_tyrus_fs_glob_result() {
     let source = r#"
         __tyrus_fs_glob("*.txt");
     "#;
@@ -456,8 +456,8 @@ pub(super) fn fs_glob_emits_call_to_tyrus_fs_glob() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_glob("),
-        "expected call to tyrus_fs_glob:\n{ir}"
+        ir.contains("call void @tyrus_fs_glob_result("),
+        "expected call to tyrus_fs_glob_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }

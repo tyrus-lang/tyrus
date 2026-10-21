@@ -706,21 +706,16 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.readlink` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_readlink",
+        self.emit_fs_result_call(
+            "tyrus_fs_readlink_result",
             &[self.string_abi_type()],
-            Some(self.string_abi_type()),
-        );
-        let result = self
-            .builder
-            .build_call(fn_val, &[path.into()], "fs.readlink.result")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_struct_value();
-        self.record_owned_native_result(result.into(), Type::Str);
-        Ok(result.into())
+            &[path.into()],
+            Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.readlink.result",
+        )
     }
 
     pub(super) fn emit_fs_symlink(
@@ -740,6 +735,26 @@ impl<'ctx> Codegen<'ctx> {
             &[self.string_abi_type(), self.string_abi_type()],
             &[original.into(), link.into()],
             "fs.symlink.result",
+        )
+    }
+
+    pub(super) fn emit_fs_symlink_dir(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if args.len() != 2 {
+            return Err(format!(
+                "error: `fs.symlinkDir` expects 2 arguments (original, link), found {}",
+                args.len()
+            ));
+        }
+        let original = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+        let link = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
+        self.emit_fs_void_result_call(
+            "tyrus_fs_symlink_dir_result",
+            &[self.string_abi_type(), self.string_abi_type()],
+            &[original.into(), link.into()],
+            "fs.symlink_dir.result",
         )
     }
 
@@ -802,30 +817,16 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.glob` pattern must be a string".to_string());
         }
         let pattern = pattern_value.into_struct_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let array_ty = self.context.struct_type(
-            &[
-                ptr_type.into(),
-                self.usize_type().into(),
-                self.usize_type().into(),
-            ],
-            false,
-        );
-        let out_slot = self.builder.build_alloca(array_ty, "fs.glob.out").unwrap();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_glob",
-            &[self.string_abi_type(), ptr_type.into()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[pattern.into(), out_slot.into()], "")
-            .unwrap();
-        let result = self
-            .builder
-            .build_load(array_ty, out_slot, "fs.glob.result")
-            .unwrap();
-        self.record_owned_native_result(result, Type::Array(Box::new(Type::Str)));
-        Ok(result)
+        self.emit_fs_result_call(
+            "tyrus_fs_glob_result",
+            &[self.string_abi_type()],
+            &[pattern.into()],
+            Type::Result {
+                success: Box::new(Type::Array(Box::new(Type::Str))),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.glob.result",
+        )
     }
 
     pub(super) fn emit_fs_search(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {

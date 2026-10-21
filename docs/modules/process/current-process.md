@@ -49,7 +49,7 @@ interface CpuUsage {
 }
 ```
 
-`user` and `system` are cumulative CPU time in microseconds since the process started, not percentages. On non-Unix targets, both fields are `0`.
+`user` and `system` are cumulative CPU time in microseconds since the process started, not percentages. Unix targets use `getrusage`; Windows converts the `GetProcessTimes` 100-nanosecond counters to microseconds. Other targets return `0` for both fields.
 
 <!-- @include: ../../.fragments/docs/environment/process-info.md -->
 

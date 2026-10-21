@@ -2572,6 +2572,18 @@ mod tests {
             "2"
         );
         assert_eq!(
+            run_step(
+                &mut session,
+                &dir,
+                &mut units,
+                "console.log(\"hello\".includes(\"he\"));",
+            )
+            .unwrap()
+            .trim(),
+            "true",
+            "the ORC JIT must resolve runtime symbols from the host process"
+        );
+        assert_eq!(
             run_step(&mut session, &dir, &mut units, "console.log(3);")
                 .unwrap()
                 .trim(),

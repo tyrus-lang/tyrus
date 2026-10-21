@@ -56,7 +56,7 @@ fn project_script_command(script: &str, script_args: &[String]) -> Command {
 
 #[cfg(windows)]
 fn quote_windows_command_argument(argument: &str) -> String {
-    format!("\"{}\"", argument.replace('"', "\\\""))
+    format!("\"{}\"", argument.replace('"', "\"\""))
 }
 
 pub(super) fn cmd_info(dir: &Path) {

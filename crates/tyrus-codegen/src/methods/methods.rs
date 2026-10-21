@@ -822,11 +822,11 @@ impl<'ctx> Codegen<'ctx> {
                 _ => unreachable!(),
             }
             .map_err(|error| error.to_string())?;
-            unsafe {
-                llvm_sys::core::LLVMSetFastMathFlags(
-                    result.as_value_ref(),
-                    llvm_sys::LLVMFastMathAllowReassoc,
-                );
+            let value = result.as_value_ref();
+            if unsafe { llvm_sys::core::LLVMCanValueUseFastMathFlags(value) } != 0 {
+                unsafe {
+                    llvm_sys::core::LLVMSetFastMathFlags(value, llvm_sys::LLVMFastMathAllowReassoc);
+                }
             }
             return Ok(result.into());
         }

@@ -1,7 +1,5 @@
 //! End-to-end coverage for `app.docs()` in `tyrus:http`.
 
-#![cfg(unix)]
-
 use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,8 +13,27 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// process id the system later reused, from being adopted as if it were ours.
 static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+fn loopback_bind_is_denied() -> bool {
+    match std::net::TcpListener::bind("127.0.0.1:0") {
+        Ok(listener) => {
+            drop(listener);
+            false
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!(
+                "SKIP: HTTP docs testing requires permission to bind a local TCP listener ({error})."
+            );
+            true
+        }
+        Err(error) => panic!("could not bind the HTTP docs test listener: {error}"),
+    }
+}
+
 #[test]
 fn a_router_serves_the_openapi_document_of_its_typed_routes() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let suffix = format!(
         "{}-{}-{}",
         std::process::id(),
@@ -103,10 +120,10 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
-        .current_dir(&root)
-        .output()
-        .unwrap();
+    let binary = root.join("target").join(&name);
+    #[cfg(windows)]
+    let binary = binary.with_extension("exe");
+    let output = Command::new(binary).current_dir(&root).output().unwrap();
     let _ = fs::remove_dir_all(&root);
     assert!(
         output.status.success(),
@@ -122,6 +139,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn the_document_carries_auth_examples_websocket_routes_and_the_page_its_css() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let suffix = format!(
         "{}-{}-{}",
         std::process::id(),
@@ -226,10 +246,10 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
-        .current_dir(&root)
-        .output()
-        .unwrap();
+    let binary = root.join("target").join(&name);
+    #[cfg(windows)]
+    let binary = binary.with_extension("exe");
+    let output = Command::new(binary).current_dir(&root).output().unwrap();
     let _ = fs::remove_dir_all(&root);
     assert!(
         output.status.success(),

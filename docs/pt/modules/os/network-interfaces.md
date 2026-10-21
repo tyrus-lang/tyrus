@@ -5,9 +5,9 @@ description: Liste as interfaces de rede ativas e seus endereços IP locais atra
 
 # networkInterfaces
 
-`networkInterfaces` devolve um `NetworkInterface` para cada endereço IP local encontrado em cada placa de rede ativa, uma placa com endereço IPv4 e IPv6 contribui com duas entradas.
+`networkInterfaces` devolve um `NetworkInterface` para cada endereço IP local encontrado em cada placa de rede ativa, uma placa com endereço IPv4 e IPv6 contribui com duas entradas. Falhas ao enumerar retornam `Err(OsError)` com o código `ERR_OS_NETWORK_INTERFACES_FAILED`.
 
-<SignatureBlock label="Assinatura">networkInterfaces(): NetworkInterface[]</SignatureBlock>
+<SignatureBlock label="Assinatura">networkInterfaces(): Result&lt;NetworkInterface[], OsError&gt;</SignatureBlock>
 
 
 

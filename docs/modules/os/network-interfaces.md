@@ -5,9 +5,9 @@ description: List active network interfaces and their local IP addresses through
 
 # networkInterfaces
 
-`networkInterfaces` returns one `NetworkInterface` per local IP address found on every active network adapter, an adapter with both an IPv4 and an IPv6 address contributes two entries.
+`networkInterfaces` returns one `NetworkInterface` per local IP address found on every active network adapter, an adapter with both an IPv4 and an IPv6 address contributes two entries. Enumeration failures return `Err(OsError)` with code `ERR_OS_NETWORK_INTERFACES_FAILED`.
 
-<SignatureBlock label="Signature">networkInterfaces(): NetworkInterface[]</SignatureBlock>
+<SignatureBlock label="Signature">networkInterfaces(): Result&lt;NetworkInterface[], OsError&gt;</SignatureBlock>
 
 
 

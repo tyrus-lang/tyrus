@@ -1,4 +1,4 @@
-// `glob`, `search`, and `diff` each return an owned `string[]` (`diff`
+// `glob` and `search` each return a `Result` containing an owned `string[]` (`diff`
 // returns four of them, in `DiffResult`) built by `collect_glob`/
 // `collect_search`/`collect_string_array` in `fs.rs`: a `TyrusStringArray`
 // buffer plus one `alloc_string`d pointer per match. Added as part of
@@ -23,9 +23,13 @@ const main = (): void => {
     } catch (e: FsError) {}
 
     for (let i: i32 = 0; i < 150; i += 1) {
-        const nested = glob(`${dir}/**/*.txt`);
-        console.log(nested.length);
-        console.log("assert:", 4);
+        match (glob(`${dir}/**/*.txt`)) {
+            Ok(nested) => {
+                console.log(nested.length);
+                console.log("assert:", 4);
+            }
+            Err(error) => { console.error(error.code); }
+        }
 
         // Unbound temporary: never named, swept by the same end-of-scope path.
         glob(`${dir}/*.txt`);
@@ -40,8 +44,13 @@ const main = (): void => {
             // this overwrites it.
             let rebound = glob(`${dir}/*.txt`);
             rebound = glob(`${dir}/sub/*.txt`);
-            console.log(rebound.length);
-            console.log("assert:", 1);
+            match (rebound) {
+                Ok(matches) => {
+                    console.log(matches.length);
+                    console.log("assert:", 1);
+                }
+                Err(error) => { console.error(error.code); }
+            }
 
             const changes: DiffResult = diff(dir, dir);
             console.log(changes.unchanged.length);

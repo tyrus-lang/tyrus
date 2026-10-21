@@ -5999,6 +5999,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "signal-hook",
  "sqlx",
  "tempfile",
  "tokio",
@@ -6009,6 +6010,7 @@ dependencies = [
  "tyrus-lsp",
  "tyrus-runtime",
  "unicode-normalization",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -6024,6 +6026,7 @@ dependencies = [
  "serde_json",
  "tyrus-core",
  "tyrus-decimal",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6093,6 +6096,7 @@ dependencies = [
  "axum",
  "brotli",
  "cap-std",
+ "cc",
  "crc32fast",
  "criterion",
  "crossterm",
@@ -6155,6 +6159,7 @@ dependencies = [
  "uom",
  "uuid",
  "whoami 1.6.1",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip 8.6.0",
 ]

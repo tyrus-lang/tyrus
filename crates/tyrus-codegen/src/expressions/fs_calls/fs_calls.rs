@@ -79,6 +79,9 @@ impl<'ctx> Codegen<'ctx> {
             "__tyrus_fs_symlink" => {
                 return (self.emit_fs_symlink(args)).map(Some);
             }
+            "__tyrus_fs_symlink_dir" => {
+                return (self.emit_fs_symlink_dir(args)).map(Some);
+            }
             "__tyrus_fs_hard_link" => {
                 return (self.emit_fs_hard_link(args)).map(Some);
             }

@@ -150,25 +150,29 @@ impl<'ctx> Codegen<'ctx> {
                 return Ok(Some(result));
             }
             "__tyrus_os_networkInterfaces" => {
-                let array_ty = self.llvm_type(&Type::Array(Box::new(Type::Named(
-                    "NetworkInterface".to_string(),
-                ))));
+                let result_type = Type::Result {
+                    success: Box::new(Type::Array(Box::new(Type::Named(
+                        "NetworkInterface".to_string(),
+                    )))),
+                    error: Box::new(Type::Named("OsError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
                 let slot = self
                     .builder
-                    .build_alloca(array_ty, "os.networkInterfaces")
+                    .build_alloca(result_llvm_type, "os.networkInterfaces")
                     .unwrap();
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                let fn_val =
-                    self.declare_libc_fn("tyrus_os_network_interfaces", &[pointer.into()], None);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_os_network_interfaces_result",
+                    &[pointer.into()],
+                    None,
+                );
                 self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
                 let result = self
                     .builder
-                    .build_load(array_ty, slot, "os.networkInterfaces.value")
+                    .build_load(result_llvm_type, slot, "os.networkInterfaces.value")
                     .unwrap();
-                self.record_owned_native_result(
-                    result,
-                    Type::Array(Box::new(Type::Named("NetworkInterface".to_string()))),
-                );
+                self.record_owned_native_result(result, result_type);
                 return Ok(Some(result));
             }
             "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
@@ -264,11 +268,21 @@ impl<'ctx> Codegen<'ctx> {
                     .build_alloca(self.llvm_type(&options_type), "os.notify.options")
                     .unwrap();
                 self.builder.build_store(options_slot, options).unwrap();
+                let result_type = Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("OsError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let result_slot = self
+                    .builder
+                    .build_alloca(result_llvm_type, "os.notify.result")
+                    .unwrap();
                 let fn_val = self.declare_libc_fn(
-                    "tyrus_os_notify",
+                    "tyrus_os_notify_result",
                     &[
                         self.string_abi_type(),
                         self.string_abi_type(),
+                        pointer.into(),
                         pointer.into(),
                     ],
                     None,
@@ -276,11 +290,21 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_call(
                         fn_val,
-                        &[title.into(), body.into(), options_slot.into()],
+                        &[
+                            title.into(),
+                            body.into(),
+                            options_slot.into(),
+                            result_slot.into(),
+                        ],
                         "",
                     )
                     .unwrap();
-                return Ok(Some(self.context.i32_type().const_zero().into()));
+                let result = self
+                    .builder
+                    .build_load(result_llvm_type, result_slot, "os.notify.result.value")
+                    .unwrap();
+                self.record_owned_native_result(result, result_type);
+                return Ok(Some(result));
             }
             "__tyrus_os_requestAttention" => {
                 if args.len() != 1 {
@@ -327,13 +351,34 @@ impl<'ctx> Codegen<'ctx> {
                     .map(Some);
                 }
                 let text = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                let result_type = Type::Result {
+                    success: Box::new(Type::Void),
+                    error: Box::new(Type::Named("OsError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let result_slot = self
+                    .builder
+                    .build_alloca(result_llvm_type, "os.clipboard_write.result")
+                    .unwrap();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let fn_val = self.declare_libc_fn(
-                    "tyrus_os_clipboard_write",
-                    &[self.string_abi_type()],
+                    "tyrus_os_clipboard_write_result",
+                    &[self.string_abi_type(), pointer.into()],
                     None,
                 );
-                self.builder.build_call(fn_val, &[text.into()], "").unwrap();
-                return Ok(Some(self.context.i32_type().const_zero().into()));
+                self.builder
+                    .build_call(fn_val, &[text.into(), result_slot.into()], "")
+                    .unwrap();
+                let result = self
+                    .builder
+                    .build_load(
+                        result_llvm_type,
+                        result_slot,
+                        "os.clipboard_write.result.value",
+                    )
+                    .unwrap();
+                self.record_owned_native_result(result, result_type);
+                return Ok(Some(result));
             }
             "__tyrus_os_openUrl" | "__tyrus_os_trash" => {
                 if args.len() != 1 {

@@ -1,6 +1,12 @@
 ```tyrus
-import { readlink } from "tyrus:fs";
+import { FsError, readlink } from "tyrus:fs";
 
-const target = readlink("./link");
-print(target); // "/path/to/original"
+match (readlink("./link")) {
+    Ok(target) => {
+        print(target); // "/path/to/original"
+    }
+    Err(error) => {
+        printError(error.code); // ERR_FS_READLINK_FAILED
+    }
+}
 ```

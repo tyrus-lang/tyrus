@@ -5,7 +5,7 @@ description: Altera as permissões de um arquivo.
 
 # chmod
 
-Altera as permissões de um arquivo ou diretório. O parâmetro `mode` recebe um valor do enum `FileMode`.
+Altera as permissões de um arquivo ou diretório. O parâmetro `mode` recebe um valor do enum `FileMode`. Em plataformas que não são Unix, retorna `Err` com o código `ERR_FS_CHMOD_FAILED`, pois os bits de permissão POSIX não são compatíveis.
 
 <SignatureBlock label="Assinatura">chmod(path: string, mode: FileMode): Result&lt;void, FsError&gt;</SignatureBlock>
 

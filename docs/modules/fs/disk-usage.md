@@ -6,6 +6,7 @@ description: Gets disk usage information.
 # diskUsage
 
 Returns disk usage information for the filesystem containing the given path.
+On Unix, `free` is the space available to this process according to `statvfs`; on Windows, it is the space available to the caller according to `GetDiskFreeSpaceExW`. `used` is the filesystem-wide used space, so `used + free` can be less than `total`.
 
 <SignatureBlock label="Signature">diskUsage(path: string): Result&lt;DiskUsage, FsError&gt;</SignatureBlock>
 

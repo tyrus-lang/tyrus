@@ -53,31 +53,25 @@ impl ReplCompiler {
         )
         .map_err(|e| format!("error[codegen]: {e}"))?;
 
-        let binary_path = output_dir.join(&self.project_name);
+        let binary_path = crate::platform::executable_path(&output_dir.join(&self.project_name));
 
         let mut clang_command = process::Command::new(&self.clang);
         clang_command.arg(&ll_path);
-        clang_command.arg("-O0");
-        clang_command.arg("-lm");
-        if let Some(ref runtime) = self.runtime_lib {
-            clang_command.arg(runtime);
-            clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
-        }
-        configure_sanitizer_linking(&mut clang_command);
-        configure_dead_code_stripping(&mut clang_command);
-        let status = clang_command
-            .args(["-o", &binary_path.to_string_lossy()])
-            .status()
-            .map_err(|_| {
-                format!(
-                    "error: `{}` not found. Install LLVM 23 (sudo apt install clang-23).",
-                    self.clang
-                )
-            })?;
-
-        if !status.success() {
-            return Err("error: clang failed to compile the generated IR".into());
-        }
+        configure_clang_optimization(&mut clang_command, &self.clang, false);
+        let runtime = self
+            .runtime_lib
+            .as_ref()
+            .ok_or_else(|| crate::platform::missing_runtime_library_error(false))?;
+        clang_command.arg(runtime);
+        crate::platform::configure_runtime_system_libraries(&mut clang_command, &self.clang)?;
+        configure_sanitizer_linking(&mut clang_command, &self.clang);
+        crate::platform::configure_clang_output(
+            &mut clang_command,
+            &self.clang,
+            binary_path.as_os_str(),
+        );
+        configure_dead_code_stripping(&mut clang_command, &self.clang);
+        crate::platform::run_clang_link(&mut clang_command, &self.clang)?;
 
         Ok(binary_path)
     }
@@ -103,6 +97,7 @@ impl ReplCompiler {
                     if !e.starts_with("error[jit]") {
                         return Err(e);
                     }
+                    eprintln!("warning: {}", jit_fallback_notice(&e));
                 }
             }
         }
@@ -137,6 +132,10 @@ impl ReplCompiler {
     }
 }
 
+fn jit_fallback_notice(error: &str) -> String {
+    format!("JIT execution failed ({error}); falling back to native compilation")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PgoMode {
     #[default]
@@ -157,7 +156,9 @@ pub(crate) fn configure_pgo(
     command: &mut process::Command,
     mode: PgoMode,
     target_dir: &Path,
+    clang: &str,
 ) -> Result<(), String> {
+    let clang_cl = crate::platform::clang_driver_is_clang_cl(clang);
     match mode {
         PgoMode::Off => Ok(()),
         PgoMode::Generate => {
@@ -165,7 +166,12 @@ pub(crate) fn configure_pgo(
             fs::create_dir_all(&directory).map_err(|error| {
                 format!("error: cannot create `{}`: {error}", directory.display())
             })?;
-            command.arg(format!("-fprofile-generate={}", directory.display()));
+            let flag = if clang_cl {
+                format!("/clang:-fprofile-generate={}", directory.display())
+            } else {
+                format!("-fprofile-generate={}", directory.display())
+            };
+            command.arg(flag);
             Ok(())
         }
         PgoMode::Use => {
@@ -177,7 +183,12 @@ pub(crate) fn configure_pgo(
                     profile.display()
                 ));
             }
-            command.arg(format!("-fprofile-use={}", profile.display()));
+            let flag = if clang_cl {
+                format!("/clang:-fprofile-use={}", profile.display())
+            } else {
+                format!("-fprofile-use={}", profile.display())
+            };
+            command.arg(flag);
             Ok(())
         }
     }
@@ -216,17 +227,13 @@ pub(crate) fn merge_pgo_profiles(target_dir: &Path) -> Result<PathBuf, String> {
 }
 
 fn find_llvm_profdata() -> String {
-    if let Some(tool) = std::env::var_os("TYRUS_LLVM_PROFDATA") {
+    if let Some(tool) =
+        crate::platform::nonempty_tool_override(std::env::var_os("TYRUS_LLVM_PROFDATA"))
+    {
         return tool.to_string_lossy().into_owned();
     }
-    let driver = find_clang();
-    if let Some(directory) = std::path::Path::new(&driver).parent() {
-        let sibling = directory.join("llvm-profdata");
-        if sibling.is_file() {
-            return sibling.to_string_lossy().into_owned();
-        }
-    }
-    for candidate in &[
+    let candidates = [
+        "llvm-profdata-23",
         "llvm-profdata-22",
         "llvm-profdata-21",
         "llvm-profdata-20",
@@ -234,25 +241,36 @@ fn find_llvm_profdata() -> String {
         "llvm-profdata-18",
         "llvm-profdata-17",
         "llvm-profdata",
-    ] {
-        if process::Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-        {
-            return (*candidate).to_string();
+    ];
+    if let Some(configured) = option_env!("TYRUS_TOOLCHAIN_LLVM_PROFDATA")
+        && std::path::Path::new(configured).is_file()
+    {
+        return configured.to_string();
+    }
+    let driver = find_clang();
+    if let Some(directory) = std::path::Path::new(&driver).parent() {
+        if let Some(tool) = crate::platform::sibling_llvm_tool(directory, &candidates) {
+            return tool.to_string_lossy().into_owned();
         }
     }
-    "llvm-profdata".to_string()
+    crate::platform::find_llvm_tool(
+        std::env::var_os("TYRUS_LLVM_PROFDATA"),
+        option_env!("TYRUS_TOOLCHAIN_LLVM_PROFDATA"),
+        &candidates,
+    )
 }
 
 /// Link generated executables to the AddressSanitizer runtime when the host
 /// compiler itself is running under the sanitizer test harness.
-pub(crate) fn configure_sanitizer_linking(command: &mut process::Command) {
+pub(crate) fn configure_sanitizer_linking(command: &mut process::Command, clang: &str) {
     if std::env::var_os("TYRUS_LINK_ADDRESS_SANITIZER").as_deref()
         == Some(std::ffi::OsStr::new("1"))
     {
-        command.arg("-fsanitize=address");
+        if crate::platform::clang_driver_is_clang_cl(clang) {
+            command.arg("/fsanitize=address");
+        } else {
+            command.arg("-fsanitize=address");
+        }
     }
 }
 
@@ -274,14 +292,43 @@ pub(crate) fn configure_sanitizer_linking(command: &mut process::Command) {
 /// script keeps `.init_array`, so constructors survive, and every native symbol
 /// the generated code calls is referenced from it by name.
 ///
-/// The flag is the linker's, not clang's, so it is spelled per platform, and
-/// left alone where this build has never been measured.
-pub(crate) fn configure_dead_code_stripping(command: &mut process::Command) {
-    command.args(["-ffunction-sections", "-fdata-sections"]);
-    if cfg!(target_os = "macos") {
-        command.arg("-Wl,-dead_strip");
-    } else if !cfg!(target_os = "windows") {
-        command.arg("-Wl,--gc-sections");
+/// Section generation uses Clang driver flags, while section collection uses
+/// linker flags; clang-cl gets its MSVC spellings, and unmeasured hosts keep
+/// their existing behavior.
+pub(crate) fn configure_dead_code_stripping(command: &mut process::Command, clang: &str) {
+    command.args(dead_code_stripping_arguments(
+        std::env::consts::OS,
+        crate::platform::clang_driver_is_clang_cl(clang),
+    ));
+}
+
+pub(crate) fn configure_clang_optimization(
+    command: &mut process::Command,
+    clang: &str,
+    optimized: bool,
+) {
+    if crate::platform::clang_driver_is_clang_cl(clang) {
+        command.arg(if optimized { "/O2" } else { "/Od" });
+        if optimized {
+            command.arg("/DNDEBUG");
+        }
+    } else if optimized {
+        command.args(["-O3", "-DNDEBUG"]);
+    } else {
+        command.arg("-O0");
+    }
+}
+
+fn dead_code_stripping_arguments(os: &str, clang_cl: bool) -> &'static [&'static str] {
+    match os {
+        "macos" => &["-ffunction-sections", "-fdata-sections", "-Wl,-dead_strip"],
+        "windows" if clang_cl => &["/Gy", "/Gw", "/link", "/OPT:REF"],
+        "windows" => &["-ffunction-sections", "-fdata-sections"],
+        _ => &[
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-Wl,--gc-sections",
+        ],
     }
 }
 
@@ -305,77 +352,27 @@ pub(crate) fn configure_dead_code_stripping(command: &mut process::Command) {
 /// an out-of-bounds index with the same text and the same exit status as an
 /// unstripped one, verified, not assumed.
 pub(crate) fn configure_release_debug_stripping(command: &mut process::Command) {
-    if cfg!(target_os = "macos") {
-        command.arg("-Wl,-S");
-    } else if !cfg!(target_os = "windows") {
-        command.arg("-Wl,--strip-debug");
+    if let Some(argument) = release_debug_stripping_argument(std::env::consts::OS) {
+        command.arg(argument);
     }
 }
 
-/// Optimize across the boundary between the generated code and the runtime.
-///
-/// Section collection already drops what the program never reaches, but it
-/// works on whole sections and cannot see *into* a runtime function. Link-time
-/// optimization can: the runtime staticlib carries bitcode, so the linker
-/// inlines `tyrus_string_release_buffer` and its siblings into the generated
-/// code and optimizes what is left.
-///
-/// Measured on `--release`, and the two halves behave differently, so neither
-/// is worth claiming alone:
-///
-/// * **Size shrinks the same for every program measured**, 3.3x, this is dead
-///   code that section granularity cannot reach.
-/// * **Speed depends on the shape of the program.** A loop making many small
-///   runtime calls (a template literal, `toUpperCase`, `split`, eight `push`es
-///   per iteration) ran 1.12x faster; one making few heavy calls (400 `push`es,
-///   then sorting and mapping 400 elements) gained nothing at all, because its
-///   time is spent inside the runtime rather than reaching it.
-///
-/// The cost is the link itself: 0.18s to 8.02s on the same program. That is why
-/// this is release-only, it does not belong anywhere near an edit-run loop.
-///
-/// Silent when the toolchain linker is unknown, which keeps a distribution
-/// package build working exactly as before. That fallback is also what makes
-/// the pairing safe: a runtime staticlib built without `-Clinker-plugin-lto`
-/// carries objects rather than bitcode, and linking it here simply optimizes
-/// nothing instead of failing.
-pub(crate) fn configure_release_link_time_optimization(command: &mut process::Command) {
-    let Some(lld) = release_link_time_optimization_linker() else {
-        return;
-    };
-    command.arg("-flto");
-    command.arg(format!("-fuse-ld={lld}"));
-}
-
-pub(crate) fn release_link_time_optimization_is_available() -> bool {
-    release_link_time_optimization_linker().is_some()
-}
-
-fn release_link_time_optimization_linker() -> Option<&'static str> {
-    option_env!("TYRUS_TOOLCHAIN_LLD").filter(|lld| std::path::Path::new(lld).is_file())
+fn release_debug_stripping_argument(os: &str) -> Option<&'static str> {
+    match os {
+        "macos" => Some("-Wl,-S"),
+        "windows" => None,
+        _ => Some("-Wl,--strip-debug"),
+    }
 }
 
 fn find_clang() -> String {
-    if let Some(clang) = std::env::var_os("TYRUS_CLANG") {
-        return clang.to_string_lossy().into_owned();
-    }
-    if let Some(clang) = option_env!("TYRUS_TOOLCHAIN_CLANG")
-        && std::path::Path::new(clang).is_file()
-    {
-        return clang.to_string();
-    }
-    for candidate in &[
-        "clang-23", "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
-    ] {
-        if process::Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok()
-        {
-            return candidate.to_string();
-        }
-    }
-    "clang".to_string()
+    crate::platform::find_llvm_tool(
+        std::env::var_os("TYRUS_CLANG"),
+        option_env!("TYRUS_TOOLCHAIN_CLANG"),
+        &[
+            "clang-23", "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
+        ],
+    )
 }
 
 fn find_runtime_library() -> Option<PathBuf> {
@@ -386,10 +383,12 @@ fn find_runtime_library() -> Option<PathBuf> {
     }
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
-    let candidates = [
-        executable_dir.join("libtyrus_runtime.a"),
-        executable_dir.join("../lib/tyrus/libtyrus_runtime.a"),
-    ];
+    let candidates = crate::platform::runtime_library_candidates(executable_dir, "tyrus_runtime")
+        .into_iter()
+        .chain(crate::platform::runtime_library_candidates(
+            &executable_dir.join("../lib/tyrus"),
+            "tyrus_runtime",
+        ));
     candidates
         .into_iter()
         .find(|path| path.is_file())
@@ -402,11 +401,7 @@ fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("libtyrus_runtime-") && name.ends_with(".a"))
-        })
+        .filter(|path| crate::platform::is_hashed_runtime_library(path, "tyrus_runtime"))
         .filter_map(|path| {
             let modified = path.metadata().ok()?.modified().ok()?;
             Some((modified, path))
@@ -423,7 +418,7 @@ mod tests {
     #[test]
     fn the_linker_is_told_to_collect_unreached_sections() {
         let mut command = process::Command::new("clang");
-        configure_dead_code_stripping(&mut command);
+        configure_dead_code_stripping(&mut command, "clang");
         let args: Vec<String> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -447,6 +442,47 @@ mod tests {
             collects,
             "expected the linker to collect sections: {args:?}"
         );
+    }
+
+    #[test]
+    fn dead_code_stripping_flags_cover_all_release_hosts() {
+        assert_eq!(
+            dead_code_stripping_arguments("linux", false),
+            [
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Wl,--gc-sections"
+            ]
+        );
+        assert_eq!(
+            dead_code_stripping_arguments("macos", false),
+            ["-ffunction-sections", "-fdata-sections", "-Wl,-dead_strip"]
+        );
+        assert_eq!(
+            dead_code_stripping_arguments("windows", false),
+            ["-ffunction-sections", "-fdata-sections"]
+        );
+        assert_eq!(
+            release_debug_stripping_argument("linux"),
+            Some("-Wl,--strip-debug")
+        );
+        assert_eq!(release_debug_stripping_argument("macos"), Some("-Wl,-S"));
+        assert_eq!(release_debug_stripping_argument("windows"), None);
+        assert_eq!(
+            dead_code_stripping_arguments("windows", true),
+            ["/Gy", "/Gw", "/link", "/OPT:REF"]
+        );
+    }
+
+    #[test]
+    fn clang_cl_uses_msvc_optimization_flags() {
+        let mut debug = process::Command::new("clang-cl");
+        configure_clang_optimization(&mut debug, "clang-cl", false);
+        assert_eq!(debug.get_args().collect::<Vec<_>>(), ["/Od"]);
+
+        let mut release = process::Command::new("clang-cl.exe");
+        configure_clang_optimization(&mut release, "clang-cl.exe", true);
+        assert_eq!(release.get_args().collect::<Vec<_>>(), ["/O2", "/DNDEBUG"]);
     }
 
     fn program_output(captured: &str) -> String {
@@ -481,6 +517,32 @@ mod tests {
             "test repl::tests::completer_suggests_console_members_with_optional_chain ... 42\n";
         assert_eq!(program_output(captured), "42");
         assert_eq!(program_output("test compile::tests::example ... ok\n"), "");
+    }
+
+    #[test]
+    fn jit_fallback_notice_explains_the_native_compilation_fallback() {
+        assert_eq!(
+            jit_fallback_notice("error[jit]: process symbol lookup failed"),
+            "JIT execution failed (error[jit]: process symbol lookup failed); falling back to native compilation"
+        );
+    }
+
+    #[test]
+    fn clang_cl_pgo_options_are_forwarded_to_the_clang_frontend() {
+        let target_dir = std::env::temp_dir().join(format!(
+            "tyrus-clang-cl-pgo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut command = process::Command::new("clang-cl");
+        configure_pgo(&mut command, PgoMode::Generate, &target_dir, "clang-cl").unwrap();
+        let argument = command.get_args().next().unwrap().to_string_lossy();
+        assert!(argument.starts_with("/clang:-fprofile-generate="));
+        assert!(argument.ends_with("/pgo"));
+        std::fs::remove_dir_all(target_dir).unwrap();
     }
 
     #[test]
@@ -659,13 +721,28 @@ const main = (): void => {
         let compiler = ReplCompiler::new();
         let dir = tempfile::TempDir::new().unwrap();
         let source = "const main = (): void => { console.log(\"hello\".includes(\"he\")); };\n";
-        let result = compiler.compile_and_run(source, dir.path());
-        if let Err(e) = &result {
-            assert!(
-                e.contains("error[jit]") || e.contains("clang"),
-                "unexpected error: {e}",
-            );
-        }
+        let result = compiler.jit_run(source, dir.path());
+        assert!(
+            result.is_ok(),
+            "JIT runtime symbol lookup failed: {result:?}"
+        );
+        assert_eq!(result.unwrap().trim(), "true");
+    }
+
+    #[test]
+    fn jit_async_main_runs_native_runtime_calls() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "\
+async function main(): Promise<void> {
+    await Promise.resolve<void>();
+    console.log(\"hello\".includes(\"he\"));
+}
+";
+        let result = compiler.jit_run(source, dir.path());
+        assert!(result.is_ok(), "JIT async execution failed: {result:?}");
+        assert_eq!(result.unwrap().trim(), "true");
     }
 
     /// JIT memory leak regression: compile and run a program via JIT 200

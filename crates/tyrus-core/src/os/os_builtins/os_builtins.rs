@@ -457,9 +457,12 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_os_networkInterfaces".to_string(),
                 ty: Type::Function {
                     params: Vec::new(),
-                    ret: Box::new(Type::Array(Box::new(Type::Named(
-                        "NetworkInterface".to_string(),
-                    )))),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Array(Box::new(Type::Named(
+                            "NetworkInterface".to_string(),
+                        )))),
+                        error: Box::new(Type::Named("OsError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,
@@ -570,7 +573,10 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                         Type::Str,
                         Type::Named("NotifyOptions".to_string()),
                     ],
-                    ret: Box::new(Type::Void),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Void),
+                        error: Box::new(Type::Named("OsError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,
@@ -656,7 +662,10 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_os_clipboardWrite".to_string(),
                 ty: Type::Function {
                     params: vec![Type::Str],
-                    ret: Box::new(Type::Void),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Void),
+                        error: Box::new(Type::Named("OsError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,

@@ -14,6 +14,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// process id the system later reused, from being adopted as if it were ours.
 static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+fn loopback_bind_is_denied() -> bool {
+    match std::net::TcpListener::bind("127.0.0.1:0") {
+        Ok(listener) => {
+            drop(listener);
+            false
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!(
+                "SKIP: loopback socket tests require permission to bind a local TCP listener ({error})."
+            );
+            true
+        }
+        Err(error) => panic!("could not bind the loopback test listener: {error}"),
+    }
+}
+
 struct AsyncProject {
     root: PathBuf,
     name: String,
@@ -5998,6 +6014,9 @@ async function main(): Promise<void> {
 /// `server.close()` inside the branch still saw the declared optional.
 #[test]
 fn an_optional_native_handle_survives_a_suspension() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let project = AsyncProject::new(
         r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
 import { sleepAsync } from "tyrus:task";
@@ -6050,6 +6069,9 @@ async function main(): Promise<void> {
 /// function, which LLVM rejects, so the program did not compile at all.
 #[test]
 fn a_json_route_registered_from_an_async_function_compiles() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let project = AsyncProject::new(
         r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
 import { sleepAsync } from "tyrus:task";
@@ -6211,6 +6233,9 @@ async function main(): Promise<void> {
 /// still owned by the source binding.
 #[test]
 fn a_server_widened_into_an_optional_keeps_one_reference() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let project = AsyncProject::new(
         r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
 import { sleepAsync } from "tyrus:task";
@@ -6456,6 +6481,9 @@ function main(): void {
 /// to never bind it, which is not a workaround anyone would find on purpose.
 #[test]
 fn a_socket_address_is_owned_enough_to_cross_an_await() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let project = AsyncProject::new(
         r#"import { NetError, tcpListen, TcpListener } from "tyrus:net";
 
@@ -6887,6 +6915,9 @@ async function main(): Promise<void> {}
 /// `read`/`write` of the `TcpStream` return `ERR_NET_STREAMED` afterwards.
 #[test]
 fn a_tcp_stream_becomes_a_half_closable_byte_duplex() {
+    if loopback_bind_is_denied() {
+        return;
+    }
     let project = AsyncProject::new(
         r#"import { NetError, TcpListener, TcpStream, tcpConnect, tcpListen } from "tyrus:net";
 import { DuplexStream, StreamError, WritableStream } from "tyrus:stream";

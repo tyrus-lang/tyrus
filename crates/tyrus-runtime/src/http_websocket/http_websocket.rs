@@ -1540,13 +1540,22 @@ mod tests {
         }
     }
 
-    async fn serve_router(router: axum::Router) -> (SocketAddr, TestServer) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    async fn serve_router(router: axum::Router) -> Option<(SocketAddr, TestServer)> {
+        let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: runtime WebSocket tests require permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(error) => panic!("could not bind the runtime WebSocket test listener: {error}"),
+        };
         let address = listener.local_addr().unwrap();
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
-        (address, TestServer { task })
+        Some((address, TestServer { task }))
     }
 
     fn test_config() -> Arc<std::sync::RwLock<crate::types::HttpServerConfig>> {
@@ -1691,8 +1700,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_route_and_a_client_exchange_whole_text_and_binary_messages() {
-        let (address, _server) =
-            serve_router(echo_route(Vec::new(), vec!["chat".into()], 1024)).await;
+        let Some((address, _server)) =
+            serve_router(echo_route(Vec::new(), vec!["chat".into()], 1024)).await
+        else {
+            return;
+        };
         let socket = connect(format!("ws://{address}/echo"), vec!["chat".into()])
             .await
             .unwrap();
@@ -1735,7 +1747,9 @@ mod tests {
             rate_limiter: None,
         });
         let router = axum::Router::new().route("/bye", websocket_route_service(route));
-        let (address, _server) = serve_router(router).await;
+        let Some((address, _server)) = serve_router(router).await else {
+            return;
+        };
         let socket = connect(format!("ws://{address}/bye"), Vec::new())
             .await
             .unwrap();
@@ -1748,7 +1762,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_above_the_route_limit_fails_the_server_receive() {
-        let (address, _server) = serve_router(echo_route(Vec::new(), Vec::new(), 8)).await;
+        let Some((address, _server)) = serve_router(echo_route(Vec::new(), Vec::new(), 8)).await
+        else {
+            return;
+        };
         let socket = connect(format!("ws://{address}/echo"), Vec::new())
             .await
             .unwrap();
@@ -1788,7 +1805,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_cross_site_upgrade_is_answered_with_forbidden() {
-        let (address, _server) = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await;
+        let Some((address, _server)) = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await
+        else {
+            return;
+        };
         let mut request = tungstenite::client::IntoClientRequest::into_client_request(
             format!("ws://{address}/echo").as_str(),
         )
@@ -1818,7 +1838,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_second_concurrent_receive_is_refused_as_busy() {
-        let (address, _server) = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await;
+        let Some((address, _server)) = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await
+        else {
+            return;
+        };
         let socket = connect(format!("ws://{address}/echo"), Vec::new())
             .await
             .unwrap();
@@ -1844,7 +1867,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_close_code_or_reason_a_program_may_not_send_is_refused() {
-        let (address, _server) = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await;
+        let Some((address, _server)) = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await
+        else {
+            return;
+        };
         let socket = connect(format!("ws://{address}/echo"), Vec::new())
             .await
             .unwrap();
@@ -1863,14 +1889,17 @@ mod tests {
     #[tokio::test]
     async fn a_server_shutdown_closes_open_sockets_and_waits_for_their_handlers() {
         let config = test_config();
-        let (address, _server) = serve_router(echo_route_with(
+        let Some((address, _server)) = serve_router(echo_route_with(
             Vec::new(),
             Vec::new(),
             1024,
             Arc::clone(&config),
             Vec::new(),
         ))
-        .await;
+        .await
+        else {
+            return;
+        };
         let socket = connect(format!("ws://{address}/echo"), Vec::new())
             .await
             .unwrap();
@@ -1901,14 +1930,17 @@ mod tests {
     #[tokio::test]
     async fn many_sockets_on_one_route_keep_their_own_messages_and_end_with_their_clients() {
         let config = test_config();
-        let (address, _server) = serve_router(echo_route_with(
+        let Some((address, _server)) = serve_router(echo_route_with(
             Vec::new(),
             Vec::new(),
             1024,
             Arc::clone(&config),
             Vec::new(),
         ))
-        .await;
+        .await
+        else {
+            return;
+        };
         let mut sockets = Vec::new();
         for _ in 0..8 {
             sockets.push(
@@ -1981,8 +2013,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_large_binary_message_below_the_limit_survives_the_round_trip() {
-        let (address, _server) =
-            serve_router(echo_route(Vec::new(), Vec::new(), 2 * 1024 * 1024)).await;
+        let Some((address, _server)) =
+            serve_router(echo_route(Vec::new(), Vec::new(), 2 * 1024 * 1024)).await
+        else {
+            return;
+        };
         let socket = connect(format!("ws://{address}/echo"), Vec::new())
             .await
             .unwrap();
@@ -2044,14 +2079,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_pre_handler_refuses_an_upgrade_before_it_is_accepted() {
-        let (address, _server) = serve_router(echo_route_with(
+        let Some((address, _server)) = serve_router(echo_route_with(
             Vec::new(),
             Vec::new(),
             1024,
             test_config(),
             vec![require_authorization],
         ))
-        .await;
+        .await
+        else {
+            return;
+        };
         assert_eq!(
             upgrade_status(address, None).await,
             Err(StatusCode::UNAUTHORIZED)
@@ -2067,14 +2105,17 @@ mod tests {
         let config = test_config();
         config.write().unwrap().rate_limit =
             Some(crate::http::RateLimiter::new_with_global(1, 60_000, -1));
-        let (address, _server) = serve_router(echo_route_with(
+        let Some((address, _server)) = serve_router(echo_route_with(
             Vec::new(),
             Vec::new(),
             1024,
             config,
             Vec::new(),
         ))
-        .await;
+        .await
+        else {
+            return;
+        };
         assert_eq!(upgrade_status(address, None).await, Ok(()));
         assert_eq!(
             upgrade_status(address, None).await,
@@ -2094,8 +2135,11 @@ mod tests {
             route_params: crate::http::RouteParams::parse("/echo"),
             rate_limiter: Some(crate::http::RateLimiter::new_with_global(1, 60_000, -1)),
         });
-        let (address, _server) =
-            serve_router(axum::Router::new().route("/echo", websocket_route_service(route))).await;
+        let Some((address, _server)) =
+            serve_router(axum::Router::new().route("/echo", websocket_route_service(route))).await
+        else {
+            return;
+        };
         assert_eq!(upgrade_status(address, None).await, Ok(()));
         assert_eq!(
             upgrade_status(address, None).await,

@@ -35,11 +35,12 @@ description: Native filesystem APIs backed by the tyrus runtime.
 | [`mime`](./mime.md) | `(path: string) => string?` | Gets MIME type from file extension. |
 | [`chmod`](./chmod.md) | `(path: string, mode: FileMode) => Result<void, FsError>` | Changes file permissions. |
 | [`chown`](./chown.md) | `(path: string, uid: u32, gid: u32) => Result<void, FsError>` | Changes file ownership. |
-| [`readlink`](./readlink.md) | `(path: string) => string` | Reads a symlink target. |
+| [`readlink`](./readlink.md) | `(path: string) => Result<string, FsError>` | Reads a symlink target or returns a structured filesystem error. |
 | [`symlink`](./symlink.md) | `(original: string, link: string) => Result<void, FsError>` | Creates a symlink. |
+| [`symlinkDir`](./symlink-dir.md) | `(original: string, link: string) => Result<void, FsError>` | Creates a directory symlink. |
 | [`hardLink`](./hard-link.md) | `(original: string, link: string) => Result<void, FsError>` | Creates a hard link. |
 | [`canonicalize`](./canonicalize.md) | `(path: string) => Result<string, FsError>` | Resolves to an absolute path. |
-| [`glob`](./glob.md) | `(pattern: string) => string[]` | Finds files matching a glob pattern. |
+| [`glob`](./glob.md) | `(pattern: string) => Result<string[], FsError>` | Finds files matching a glob pattern. |
 | [`search`](./search.md) | `(pattern: string, options?: SearchOptions) => Result<string[], FsError>` | Searches for files matching a pattern. |
 | [`diff`](./diff.md) | `(path1: string, path2: string) => Result<DiffResult, FsError>` | Compares two files or directories. |
 | [`atomicWrite`](./atomic-write.md) | `(path: string, data: string) => Result<void, FsError>` | Writes atomically (temp + rename). |

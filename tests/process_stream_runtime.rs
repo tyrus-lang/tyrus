@@ -1,8 +1,7 @@
 //! End-to-end coverage for `tyrus:process` and its stream descriptors.
 
-#![cfg(unix)]
-
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,6 +13,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// timestamp stays to keep a directory left behind by a crashed run, under a
 /// process id the system later reused, from being adopted as if it were ours.
 static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn generated_executable(root: &Path, name: &str) -> PathBuf {
+    let mut executable = root.join("target").join(name);
+    if cfg!(windows) {
+        executable.set_extension("exe");
+    }
+    executable
+}
 
 #[test]
 fn process_streams_reach_the_generated_native_program() {
@@ -45,13 +52,16 @@ fn process_streams_reach_the_generated_native_program() {
         ),
     )
     .unwrap();
-    fs::write(
-        root.join("src/main.tyr"),
-        r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
+    let child_expression = if cfg!(windows) {
+        r#"exec("powershell.exe", ["-NoProfile", "-Command", "[Console]::OpenStandardOutput().Write([Text.Encoding]::UTF8.GetBytes('stream'),0,6); exit 3"])"#
+    } else {
+        r#"exec("sh", ["-c", "printf stream; exit 3"])"#
+    };
+    let source = r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
 import { ReadableStream, WritableStream } from "tyrus:stream";
 
 async function main(): Promise<void> {
-    const child: ChildProcess = exec("sh", ["-c", "printf stream; exit 3"]) onfail {
+    const child: ChildProcess = CHILD_EXPRESSION onfail {
         console.error(child.code);
         return;
     };
@@ -67,9 +77,9 @@ async function main(): Promise<void> {
         Err(error) => { console.error(error.code); }
     }
 }
-"#,
-    )
-    .unwrap();
+"#
+    .replace("CHILD_EXPRESSION", child_expression);
+    fs::write(root.join("src/main.tyr"), source).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
@@ -81,7 +91,7 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
+    let output = Command::new(generated_executable(&root, &name))
         .current_dir(&root)
         .output()
         .unwrap();
@@ -132,9 +142,12 @@ fn a_child_process_passed_to_an_async_function_stays_usable_by_the_caller() {
         ),
     )
     .unwrap();
-    fs::write(
-        root.join("src/main.tyr"),
-        r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
+    let child_expression = if cfg!(windows) {
+        r#"exec("powershell.exe", ["-NoProfile", "-Command", "exit 4"])"#
+    } else {
+        r#"exec("sh", ["-c", "exit 4"])"#
+    };
+    let source = r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
 
 async function inspect(child: ChildProcess): Promise<void> {
     console.log("pid positive", child.pid > 0);
@@ -145,7 +158,7 @@ async function ignore(child: ChildProcess): Promise<void> {
 }
 
 async function main(): Promise<void> {
-    const child: ChildProcess = exec("sh", ["-c", "exit 4"]) onfail {
+    const child: ChildProcess = CHILD_EXPRESSION onfail {
         console.log("error", child.code);
         return;
     };
@@ -157,9 +170,9 @@ async function main(): Promise<void> {
         Err(error) => { console.log("error", error.code); }
     }
 }
-"#,
-    )
-    .unwrap();
+"#
+    .replace("CHILD_EXPRESSION", child_expression);
+    fs::write(root.join("src/main.tyr"), source).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
@@ -171,7 +184,7 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
+    let output = Command::new(generated_executable(&root, &name))
         .current_dir(&root)
         .output()
         .unwrap();
@@ -193,6 +206,7 @@ async function main(): Promise<void> {
 /// which codegen used to refuse twice: the array literal had no element type,
 /// and a `void` payload had "no native size".
 #[test]
+#[cfg(unix)]
 fn promise_all_over_pipe_to_relays_a_file_through_a_child_process() {
     let suffix = format!(
         "{}-{}-{}",
@@ -277,7 +291,7 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
+    let output = Command::new(generated_executable(&root, &name))
         .current_dir(&root)
         .output()
         .unwrap();
@@ -353,7 +367,7 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
+    let output = Command::new(generated_executable(&root, &name))
         .current_dir(&root)
         .output()
         .unwrap();
@@ -465,7 +479,7 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let output = Command::new(root.join("target").join(&name))
+    let output = Command::new(generated_executable(&root, &name))
         .current_dir(&root)
         .output()
         .unwrap();

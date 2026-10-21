@@ -25,6 +25,8 @@ Cada `DirEntry` tem os campos somente para leitura `name: string` e `type: DirEn
 
 ## Tratamento de erros
 
+Retorna `Err(FsError)` com o código `ERR_FS_READ_FAILED` se o diretório raiz ou qualquer diretório percorrido recursivamente não puder ser lido, ou se uma entrada não puder ser inspecionada. A operação não retorna uma listagem parcial.
+
 ::: danger error
 <!-- @include: ../../../.fragments/modules/fs/readdir/error-handling.md -->
 :::

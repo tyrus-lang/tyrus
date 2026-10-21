@@ -60,7 +60,7 @@ fn project_root(name: &str) -> std::path::PathBuf {
 /// its test then talks to the neighbour's server instead of its own. The counter
 /// never repeats inside the process, and the offset taken from the process id
 /// keeps two test binaries that run at once from starting at the same place.
-fn test_port() -> u16 {
+fn test_port() -> Option<u16> {
     const FIRST: u16 = 20_000;
     const COUNT: u16 = 40_000;
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
@@ -69,8 +69,18 @@ fn test_port() -> u16 {
     for _ in 0..COUNT {
         let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
-            return candidate;
+        match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+            Ok(listener) => {
+                drop(listener);
+                return Some(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(_) => {}
         }
     }
     panic!("no free port on the loopback interface");
@@ -233,7 +243,9 @@ fn wait_until_serving(port: u16) {
 /// An enum reaches the handler and comes back out with its declared value.
 #[test]
 fn an_enum_field_round_trips_as_its_declared_value() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-enum-round-trip", port);
     wait_until_serving(port);
 
@@ -257,7 +269,9 @@ fn an_enum_field_round_trips_as_its_declared_value() {
 
 #[test]
 fn an_empty_array_response_is_serialized_as_an_empty_json_array() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-empty-array-response", port);
     wait_until_serving(port);
 
@@ -274,7 +288,9 @@ fn an_empty_array_response_is_serialized_as_an_empty_json_array() {
 
 #[test]
 fn a_primitive_response_schema_is_serialized_as_json() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-primitive-response", port);
     wait_until_serving(port);
 
@@ -291,7 +307,9 @@ fn a_primitive_response_schema_is_serialized_as_json() {
 
 #[test]
 fn an_empty_array_field_in_an_object_response_is_serialized_as_empty() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-empty-array-field-response", port);
     wait_until_serving(port);
 
@@ -314,7 +332,9 @@ fn an_empty_array_field_in_an_object_response_is_serialized_as_empty() {
 /// invariant the enum exists to state would have been broken by a stranger.
 #[test]
 fn a_value_outside_the_enum_is_refused() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-enum-outside", port);
     wait_until_serving(port);
 

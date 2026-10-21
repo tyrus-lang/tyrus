@@ -78,8 +78,7 @@ pub unsafe extern "C" fn tyrus_print_str(value: TyrusString, fd: i32) {
         if value.is_null() || bytes == 0 {
             return;
         }
-        let stream = if fd == 2 { stderr } else { stdout };
-        libc::fwrite(value.as_raw_ptr().cast(), 1, bytes, stream);
+        tyrus_stdio_write(value.as_raw_ptr().cast(), bytes, fd);
     }
 }
 
@@ -87,16 +86,20 @@ pub(crate) fn write_stdout(text: &str) {
     if text.is_empty() {
         return;
     }
-    unsafe { libc::fwrite(text.as_ptr().cast(), 1, text.len(), stdout) };
+    unsafe {
+        tyrus_stdio_write(text.as_ptr().cast(), text.len(), 1);
+    }
 }
 
 pub(crate) fn flush_stdout() {
-    unsafe { libc::fflush(stdout) };
+    unsafe {
+        tyrus_stdio_flush(1);
+    }
 }
 
 unsafe extern "C" {
-    static stdout: *mut libc::FILE;
-    static stderr: *mut libc::FILE;
+    fn tyrus_stdio_write(buffer: *const libc::c_void, bytes: usize, descriptor: i32) -> usize;
+    fn tyrus_stdio_flush(descriptor: i32) -> i32;
 }
 
 #[cfg(test)]

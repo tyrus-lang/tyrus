@@ -663,8 +663,44 @@ fn platform_cpu_usage_micros() -> (u64, u64) {
 }
 
 #[cfg(not(unix))]
+#[cfg(not(windows))]
 fn platform_cpu_usage_micros() -> (u64, u64) {
     (0, 0)
+}
+
+#[cfg(windows)]
+fn platform_cpu_usage_micros() -> (u64, u64) {
+    use std::mem::MaybeUninit;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+    let mut creation = MaybeUninit::<FILETIME>::uninit();
+    let mut exit = MaybeUninit::<FILETIME>::uninit();
+    let mut kernel = MaybeUninit::<FILETIME>::uninit();
+    let mut user = MaybeUninit::<FILETIME>::uninit();
+    let succeeded = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            creation.as_mut_ptr(),
+            exit.as_mut_ptr(),
+            kernel.as_mut_ptr(),
+            user.as_mut_ptr(),
+        )
+    } != 0;
+    if !succeeded {
+        return (0, 0);
+    }
+    let kernel = unsafe { kernel.assume_init() };
+    let user = unsafe { user.assume_init() };
+    (
+        filetime_ticks_to_micros(user.dwHighDateTime, user.dwLowDateTime),
+        filetime_ticks_to_micros(kernel.dwHighDateTime, kernel.dwLowDateTime),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn filetime_ticks_to_micros(high: u32, low: u32) -> u64 {
+    (u64::from(high) << 32 | u64::from(low)) / 10
 }
 
 #[cfg(test)]
@@ -674,6 +710,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static CANCELLED_STDIN_WRITE_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn windows_filetime_conversion_preserves_microsecond_units() {
+        assert_eq!(filetime_ticks_to_micros(0, 10_000), 1_000);
+        assert_eq!(filetime_ticks_to_micros(1, 0), (1_u64 << 32) / 10);
+    }
 
     unsafe extern "C" fn drop_cancelled_stdin_payload(value: *mut std::ffi::c_void) {
         CANCELLED_STDIN_WRITE_DROPS.fetch_add(1, Ordering::Relaxed);
@@ -798,6 +840,52 @@ mod tests {
         assert_eq!(output, b"\0stream-bytes");
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn exec_captures_windows_stdout_stderr_and_exit_code() {
+        let command = unsafe { TyrusString::lend("cmd.exe") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("/D") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("/S") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("/C") }.expect("static argument is valid"),
+            unsafe {
+                TyrusString::lend("echo tyrus-output & echo tyrus-diagnostic 1>&2 & exit /B 7")
+            }
+            .expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let stderr = unsafe { tyrus_child_process_stderr(child) };
+        let mut output = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stdout).await.unwrap() } {
+            output.extend_from_slice(&chunk);
+        }
+        let mut diagnostics = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stderr).await.unwrap() } {
+            diagnostics.extend_from_slice(&chunk);
+        }
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_eq!(settled_wait_code(wait), 7);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_readable_stream_free(stdout);
+            crate::stream::tyrus_readable_stream_free(stderr);
+            tyrus_child_process_free(child);
+        }
+        assert_eq!(output, b"tyrus-output\r\n");
+        assert_eq!(diagnostics, b"tyrus-diagnostic\r\n");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn kill_unblocks_wait_for_a_running_process() {
@@ -826,6 +914,44 @@ mod tests {
         unsafe {
             let code = settled_wait_code(wait);
             assert!(code <= 0, "terminated process must not report success");
+            crate::tyrus_promise_free(wait);
+            tyrus_child_process_free(child);
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn kill_unblocks_wait_for_a_running_process() {
+        let command =
+            unsafe { TyrusString::lend("powershell.exe") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("-NoLogo") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NoProfile") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NonInteractive") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-Command") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("Start-Sleep -Seconds 30") }
+                .expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let kill = unsafe { tyrus_child_process_kill(child) };
+        unsafe {
+            assert_settled_kill_ok(kill);
+            crate::tyrus_promise_free(kill);
+        }
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            let code = settled_wait_code(wait);
+            assert_ne!(code, 0, "terminated process must not report success");
             crate::tyrus_promise_free(wait);
             tyrus_child_process_free(child);
         }
@@ -994,6 +1120,59 @@ mod tests {
         assert_eq!(output, b"received:payload");
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn closing_stdin_delivers_eof_to_the_child() {
+        let command =
+            unsafe { TyrusString::lend("powershell.exe") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("-NoLogo") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NoProfile") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NonInteractive") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-Command") }.expect("static argument is valid"),
+            unsafe {
+                TyrusString::lend(
+                    "$line = [Console]::In.ReadLine(); [Console]::Out.Write('received:' + $line)",
+                )
+            }
+            .expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdin = unsafe { tyrus_child_process_stdin(child) };
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        unsafe {
+            crate::stream::write_byte_stream(stdin, b"payload\n".to_vec())
+                .await
+                .unwrap();
+            crate::stream::close_byte_writable_stream(stdin)
+                .await
+                .unwrap();
+        }
+        let mut output = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stdout).await.unwrap() } {
+            output.extend_from_slice(&chunk);
+        }
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_eq!(settled_wait_code(wait), 0);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_writable_stream_free(stdin);
+            crate::stream::tyrus_readable_stream_free(stdout);
+            tyrus_child_process_free(child);
+        }
+        assert_eq!(output, b"received:payload");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn stdout_and_stderr_remain_independent_streams() {
@@ -1033,6 +1212,47 @@ mod tests {
         assert_eq!(diagnostics, b"diagnostic");
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stdout_and_stderr_remain_independent_streams() {
+        let command = unsafe { TyrusString::lend("cmd.exe") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("/D") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("/S") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("/C") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("echo output & echo diagnostic 1>&2") }
+                .expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let stderr = unsafe { tyrus_child_process_stderr(child) };
+        let mut output = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stdout).await.unwrap() } {
+            output.extend_from_slice(&chunk);
+        }
+        let mut diagnostics = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stderr).await.unwrap() } {
+            diagnostics.extend_from_slice(&chunk);
+        }
+        unsafe {
+            crate::stream::tyrus_readable_stream_free(stdout);
+            crate::stream::tyrus_readable_stream_free(stderr);
+            tyrus_child_process_free(child);
+        }
+        assert_eq!(output, b"output\r\n");
+        assert_eq!(diagnostics, b"diagnostic\r\n");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn stdout_backpressure_preserves_output_larger_than_the_stream_capacity() {
@@ -1066,6 +1286,49 @@ mod tests {
             tyrus_child_process_free(child);
         }
         assert_eq!(output.len(), PROCESS_STREAM_CAPACITY_BYTES * 2);
+        assert!(output.iter().all(|byte| *byte == 0));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stdout_backpressure_preserves_output_larger_than_the_stream_capacity() {
+        let command =
+            unsafe { TyrusString::lend("powershell.exe") }.expect("static command is valid");
+        let byte_count = PROCESS_STREAM_CAPACITY_BYTES * 2;
+        let script = format!(
+            "$bytes = New-Object byte[] {byte_count}; [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)"
+        );
+        let arguments = [
+            unsafe { TyrusString::lend("-NoLogo") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NoProfile") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NonInteractive") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-Command") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend(&script) }.expect("the PowerShell script is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let mut output = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stdout).await.unwrap() } {
+            output.extend_from_slice(&chunk);
+        }
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_eq!(settled_wait_code(wait), 0);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_readable_stream_free(stdout);
+            tyrus_child_process_free(child);
+        }
+        assert_eq!(output.len(), byte_count);
         assert!(output.iter().all(|byte| *byte == 0));
     }
 
@@ -1113,6 +1376,64 @@ mod tests {
         let wait = unsafe { tyrus_child_process_wait(child) };
         unsafe {
             assert_eq!(settled_wait_code(wait), -1);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_readable_stream_free(stdout);
+            tyrus_child_process_free(child);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelling_a_blocked_stdout_read_keeps_the_child_lifecycle_usable() {
+        let command =
+            unsafe { TyrusString::lend("powershell.exe") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("-NoLogo") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NoProfile") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NonInteractive") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-Command") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("Start-Sleep -Seconds 30") }
+                .expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let read = unsafe { crate::stream::tyrus_readable_stream_read(stdout) };
+        assert_eq!(
+            unsafe {
+                crate::tyrus_promise_request_cancel(
+                    read,
+                    TyrusString::literal("cancel process stdout read"),
+                )
+            },
+            1
+        );
+        unsafe {
+            crate::promise::wait_until_settled(read);
+            assert_eq!(
+                crate::tyrus_promise_state(read),
+                crate::TYRUS_PROMISE_CANCELLED
+            );
+            crate::tyrus_promise_free(read);
+        }
+
+        let kill = unsafe { tyrus_child_process_kill(child) };
+        unsafe {
+            assert_settled_kill_ok(kill);
+            crate::tyrus_promise_free(kill);
+        }
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_ne!(settled_wait_code(wait), 0);
             crate::tyrus_promise_free(wait);
             crate::stream::tyrus_readable_stream_free(stdout);
             tyrus_child_process_free(child);
@@ -1187,6 +1508,82 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn cancelling_a_blocked_stdin_write_releases_its_unaccepted_chunk() {
+        CANCELLED_STDIN_WRITE_DROPS.store(0, Ordering::Relaxed);
+        let command =
+            unsafe { TyrusString::lend("powershell.exe") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("-NoLogo") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NoProfile") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NonInteractive") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-Command") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("Start-Sleep -Seconds 30") }
+                .expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdin = unsafe { tyrus_child_process_stdin(child) };
+        let full_chunk = vec![0; PROCESS_STREAM_CAPACITY_BYTES];
+        tokio::time::timeout(std::time::Duration::from_secs(1), unsafe {
+            crate::stream::write_byte_stream(stdin, full_chunk.clone())
+        })
+        .await
+        .expect("the first stdin chunk must enter the stream")
+        .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), unsafe {
+            crate::stream::write_byte_stream(stdin, full_chunk)
+        })
+        .await
+        .expect("the adapter must dequeue the first stdin chunk")
+        .unwrap();
+
+        let blocked = unsafe {
+            crate::stream::tyrus_writable_stream_write(
+                stdin,
+                owned_byte_payload(PROCESS_STREAM_CAPACITY_BYTES),
+                PROCESS_STREAM_CAPACITY_BYTES,
+                Some(drop_cancelled_stdin_payload),
+            )
+        };
+        assert_eq!(
+            unsafe {
+                crate::tyrus_promise_request_cancel(
+                    blocked,
+                    TyrusString::literal("cancel process stdin write"),
+                )
+            },
+            1
+        );
+        unsafe {
+            crate::promise::wait_until_settled(blocked);
+            assert_eq!(
+                crate::tyrus_promise_state(blocked),
+                crate::TYRUS_PROMISE_CANCELLED
+            );
+            crate::tyrus_promise_free(blocked);
+        }
+        assert_eq!(CANCELLED_STDIN_WRITE_DROPS.load(Ordering::Relaxed), 1);
+
+        let kill = unsafe { tyrus_child_process_kill(child) };
+        unsafe {
+            assert_settled_kill_ok(kill);
+            crate::tyrus_promise_free(kill);
+            crate::stream::tyrus_writable_stream_free(stdin);
+            tyrus_child_process_free(child);
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn closing_stdout_releases_the_owned_process_descriptor() {
@@ -1198,6 +1595,50 @@ mod tests {
                     data: std::ptr::null(),
                     length: 0,
                     capacity: 0,
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let close = unsafe { crate::stream::tyrus_readable_stream_close(stdout) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(close), 1);
+            crate::tyrus_promise_free(close);
+        }
+
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_ne!(settled_wait_code(wait), 0);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_readable_stream_free(stdout);
+            tyrus_child_process_free(child);
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn closing_stdout_releases_the_owned_process_descriptor() {
+        let command =
+            unsafe { TyrusString::lend("powershell.exe") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("-NoLogo") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NoProfile") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-NonInteractive") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-Command") }.expect("static argument is valid"),
+            unsafe {
+                TyrusString::lend(
+                    "$stream = [Console]::OpenStandardOutput(); $buffer = [byte[]]::new(4096); while ($true) { $stream.Write($buffer, 0, $buffer.Length) }",
+                )
+            }
+            .expect("the PowerShell script is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
                 },
             )
         };

@@ -91,17 +91,17 @@ fn resolve_ipv4(address: &str) -> Result<Ipv4Addr, &'static str> {
         .ok_or("ERR_NET_UNSUPPORTED")
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 struct Socket(libc::c_int);
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Drop for Socket {
     fn drop(&mut self) {
         unsafe { libc::close(self.0) };
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn errno_code() -> &'static str {
     match std::io::Error::last_os_error().raw_os_error() {
         Some(libc::EPERM | libc::EACCES) => "ERR_NET_PERMISSION",
@@ -122,7 +122,20 @@ fn sockaddr(address: Ipv4Addr, port: u16) -> libc::sockaddr_in {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+fn sockaddr(address: Ipv4Addr, port: u16) -> libc::sockaddr_in {
+    libc::sockaddr_in {
+        sin_len: std::mem::size_of::<libc::sockaddr_in>() as u8,
+        sin_family: libc::AF_INET as _,
+        sin_port: port.to_be(),
+        sin_addr: libc::in_addr {
+            s_addr: u32::from_ne_bytes(address.octets()),
+        },
+        sin_zero: [0; 8],
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn set_timeout(fd: libc::c_int, timeout: Duration) -> Result<(), &'static str> {
     let timeout = libc::timeval {
         tv_sec: timeout.as_secs() as _,
@@ -144,7 +157,7 @@ fn set_timeout(fd: libc::c_int, timeout: Duration) -> Result<(), &'static str> {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn checksum(bytes: &[u8]) -> u16 {
     let mut sum = 0_u32;
     for chunk in bytes.chunks(2) {
@@ -193,7 +206,67 @@ fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Result<u64, &'static str> 
     Ok(started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Result<u64, &'static str> {
+    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_ICMP) };
+    if fd < 0 {
+        return Err(errno_code());
+    }
+    let socket = Socket(fd);
+    set_timeout(socket.0, timeout)?;
+    let target = sockaddr(address, 0);
+    if unsafe {
+        libc::connect(
+            socket.0,
+            (&target as *const libc::sockaddr_in).cast(),
+            std::mem::size_of::<libc::sockaddr_in>() as _,
+        )
+    } != 0
+    {
+        return Err(errno_code());
+    }
+
+    let mut packet = [0_u8; 16];
+    packet[0] = 8;
+    packet[4..6].copy_from_slice(&(unsafe { libc::getpid() } as u16).to_be_bytes());
+    packet[6..8].copy_from_slice(&1_u16.to_be_bytes());
+    let checksum = checksum(&packet).to_be_bytes();
+    packet[2..4].copy_from_slice(&checksum);
+    let started = Instant::now();
+    if unsafe { libc::send(socket.0, packet.as_ptr().cast(), packet.len(), 0) }
+        != packet.len() as isize
+    {
+        return Err(errno_code());
+    }
+
+    let mut response = [0_u8; 1500];
+    loop {
+        let received =
+            unsafe { libc::recv(socket.0, response.as_mut_ptr().cast(), response.len(), 0) };
+        if received < 0 {
+            return Err(errno_code());
+        }
+        let received = received as usize;
+        if received < 28 || (response[0] >> 4) != 4 {
+            continue;
+        }
+        let icmp_offset = usize::from(response[0] & 0x0f) * 4;
+        if received < icmp_offset.saturating_add(8) {
+            continue;
+        }
+        let icmp = &response[icmp_offset..];
+        let identifier = (unsafe { libc::getpid() } as u16).to_be_bytes();
+        if icmp[0] == 0
+            && icmp[1] == 0
+            && icmp[4..6] == identifier
+            && icmp[6..8] == 1_u16.to_be_bytes()
+        {
+            return Ok(started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn traceroute_ipv4(address: Ipv4Addr, timeout: Duration) -> Result<Vec<String>, &'static str> {
     let icmp_fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_ICMP) };
     if icmp_fd < 0 {
@@ -265,12 +338,149 @@ fn traceroute_ipv4(address: Ipv4Addr, timeout: Duration) -> Result<Vec<String>, 
     Ok(hops)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+struct IcmpHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl IcmpHandle {
+    fn open() -> Result<Self, &'static str> {
+        let handle = unsafe { windows_sys::Win32::NetworkManagement::IpHelper::IcmpCreateFile() };
+        if handle.is_null() || handle as isize == -1 {
+            Err(windows_error_code(unsafe {
+                windows_sys::Win32::Foundation::GetLastError()
+            }))
+        } else {
+            Ok(Self(handle))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for IcmpHandle {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::NetworkManagement::IpHelper::IcmpCloseHandle(self.0) };
+    }
+}
+
+#[cfg(windows)]
+fn windows_error_code(error: u32) -> &'static str {
+    match error {
+        5 => "ERR_NET_PERMISSION",
+        1460 | 11010 => "ERR_NET_TIMEOUT",
+        50 => "ERR_NET_UNSUPPORTED",
+        _ => "ERR_NET_PROBE",
+    }
+}
+
+#[cfg(windows)]
+fn send_icmp_echo(
+    handle: &IcmpHandle,
+    address: Ipv4Addr,
+    timeout: Duration,
+    ttl: u8,
+) -> Result<windows_sys::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY, &'static str> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{IP_OPTION_INFORMATION, IcmpSendEcho2};
+
+    let payload = [0_u8; 8];
+    let reply_bytes =
+        std::mem::size_of::<windows_sys::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY>()
+            .saturating_add(payload.len())
+            .saturating_add(8);
+    let words = reply_bytes.div_ceil(std::mem::size_of::<u64>());
+    let mut reply_buffer = vec![0_u64; words];
+    let mut options = IP_OPTION_INFORMATION::default();
+    options.Ttl = ttl;
+    let timeout_ms = timeout.as_millis().min(u128::from(u32::MAX)) as u32;
+    let count = unsafe {
+        IcmpSendEcho2(
+            handle.0,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null(),
+            u32::from_ne_bytes(address.octets()),
+            payload.as_ptr().cast(),
+            payload.len() as u16,
+            &options,
+            reply_buffer.as_mut_ptr().cast(),
+            (reply_buffer.len() * std::mem::size_of::<u64>()) as u32,
+            timeout_ms,
+        )
+    };
+    if count == 0 {
+        return Err(windows_error_code(unsafe {
+            windows_sys::Win32::Foundation::GetLastError()
+        }));
+    }
+    let reply = unsafe {
+        std::ptr::read(
+            reply_buffer
+                .as_ptr()
+                .cast::<windows_sys::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY>(),
+        )
+    };
+    Ok(reply)
+}
+
+#[cfg(windows)]
+fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Result<u64, &'static str> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::IP_SUCCESS;
+
+    let handle = IcmpHandle::open()?;
+    let reply = send_icmp_echo(&handle, address, timeout, 128)?;
+    if reply.Status != IP_SUCCESS {
+        return Err(windows_error_code(reply.Status));
+    }
+    Ok(u64::from(reply.RoundTripTime))
+}
+
+#[cfg(windows)]
+fn traceroute_ipv4(address: Ipv4Addr, timeout: Duration) -> Result<Vec<String>, &'static str> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE, IP_DEST_PORT_UNREACHABLE,
+        IP_DEST_PROT_UNREACHABLE, IP_REQ_TIMED_OUT, IP_SUCCESS, IP_TTL_EXPIRED_TRANSIT,
+    };
+
+    let handle = IcmpHandle::open()?;
+    let mut hops = Vec::with_capacity(30);
+    for ttl in 1_u8..=30 {
+        let reply = match send_icmp_echo(&handle, address, timeout, ttl) {
+            Ok(reply) => reply,
+            Err("ERR_NET_TIMEOUT") => {
+                hops.push("*".to_string());
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        match reply.Status {
+            IP_REQ_TIMED_OUT => hops.push("*".to_string()),
+            IP_TTL_EXPIRED_TRANSIT => {
+                hops.push(Ipv4Addr::from(reply.Address.to_ne_bytes()).to_string());
+            }
+            IP_SUCCESS => {
+                hops.push(Ipv4Addr::from(reply.Address.to_ne_bytes()).to_string());
+                break;
+            }
+            IP_DEST_NET_UNREACHABLE
+            | IP_DEST_HOST_UNREACHABLE
+            | IP_DEST_PROT_UNREACHABLE
+            | IP_DEST_PORT_UNREACHABLE => {
+                if reply.Address != 0 {
+                    hops.push(Ipv4Addr::from(reply.Address.to_ne_bytes()).to_string());
+                }
+                break;
+            }
+            status => return Err(windows_error_code(status)),
+        }
+    }
+    Ok(hops)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn ping_ipv4(_address: Ipv4Addr, _timeout: Duration) -> Result<u64, &'static str> {
     Err("ERR_NET_UNSUPPORTED")
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn traceroute_ipv4(_address: Ipv4Addr, _timeout: Duration) -> Result<Vec<String>, &'static str> {
     Err("ERR_NET_UNSUPPORTED")
 }
@@ -436,6 +646,10 @@ pub unsafe extern "C" fn tyrus_net_ping(
             }
         };
         let timeout = probe_timeout(timeout_ms);
+        if timeout.is_zero() {
+            fulfill_u64_result(promise, Err("ERR_NET_TIMEOUT"));
+            return promise;
+        }
         crate::tyrus_promise_retain(promise);
         let promise_address = promise as usize;
         executor().spawn(async move {
@@ -470,6 +684,10 @@ pub unsafe extern "C" fn tyrus_net_traceroute(
             }
         };
         let timeout = probe_timeout(timeout_ms);
+        if timeout.is_zero() {
+            fulfill_string_array_result(promise, Err("ERR_NET_TIMEOUT"));
+            return promise;
+        }
         crate::tyrus_promise_retain(promise);
         let promise_address = promise as usize;
         executor().spawn(async move {
@@ -503,7 +721,19 @@ pub extern "C" fn tyrus_net_supports_icmp() -> bool {
         }
         ping >= 0 && trace >= 0
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let icmp = unsafe { libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_ICMP) };
+        if icmp >= 0 {
+            unsafe { libc::close(icmp) };
+        }
+        icmp >= 0
+    }
+    #[cfg(windows)]
+    {
+        IcmpHandle::open().is_ok()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         false
     }
@@ -569,6 +799,18 @@ mod tests {
         unsafe { crate::tyrus_promise_free(trace) };
     }
 
+    #[test]
+    fn zero_timeout_returns_net_timeout_without_opening_sockets() {
+        let address = TyrusString::literal("127.0.0.1");
+        let timeout = 0_u64;
+        let ping = unsafe { tyrus_net_ping(address.borrow(), &timeout) };
+        let trace = unsafe { tyrus_net_traceroute(address.borrow(), &timeout) };
+        unsafe { assert_error::<u64>(ping, "ERR_NET_TIMEOUT") };
+        unsafe { crate::tyrus_promise_free(ping) };
+        unsafe { assert_error::<TyrusArray>(trace, "ERR_NET_TIMEOUT") };
+        unsafe { crate::tyrus_promise_free(trace) };
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_icmp_capability_matches_ping_socket_access() {
@@ -582,6 +824,47 @@ mod tests {
             unsafe { libc::close(trace) };
         }
         assert_eq!(tyrus_net_supports_icmp(), expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_icmp_capability_matches_ip_helper_handle_access() {
+        assert_eq!(tyrus_net_supports_icmp(), IcmpHandle::open().is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_icmp_capability_matches_raw_socket_access() {
+        let icmp = unsafe { libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_ICMP) };
+        let expected = icmp >= 0;
+        if expected {
+            unsafe { libc::close(icmp) };
+        }
+        assert_eq!(tyrus_net_supports_icmp(), expected);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_ping_and_traceroute_loopback_when_raw_icmp_is_permitted() {
+        if !tyrus_net_supports_icmp() {
+            return;
+        }
+        let address = Ipv4Addr::LOCALHOST;
+        assert!(ping_ipv4(address, Duration::from_secs(1)).is_ok());
+        let hops = traceroute_ipv4(address, Duration::from_secs(1)).unwrap();
+        assert_eq!(hops.last().map(String::as_str), Some("127.0.0.1"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ping_and_traceroute_reach_loopback_when_ip_helper_is_available() {
+        if !tyrus_net_supports_icmp() {
+            return;
+        }
+        let address = Ipv4Addr::LOCALHOST;
+        assert!(ping_ipv4(address, Duration::from_secs(1)).is_ok());
+        let hops = traceroute_ipv4(address, Duration::from_secs(1)).unwrap();
+        assert_eq!(hops.last().map(String::as_str), Some("127.0.0.1"));
     }
 
     #[cfg(target_os = "linux")]

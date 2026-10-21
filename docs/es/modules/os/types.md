@@ -109,7 +109,7 @@ A diferencia de los enums de abajo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `Netwo
 
 ## NetworkInterface
 
-`NetworkInterface` es el tipo de los elementos del array devuelto por [`networkInterfaces()`](./network-interfaces.md): una entrada por dirección IP local, así que un adaptador con dirección IPv4 e IPv6 aporta dos entradas.
+`NetworkInterface` es el tipo de los elementos del array devuelto en la variante `Ok` por [`networkInterfaces()`](./network-interfaces.md): una entrada por dirección IP local, así que un adaptador con dirección IPv4 e IPv6 aporta dos entradas.
 
 <!-- @include: ../../../.fragments/modules/os/usage-network-interfaces.md -->
 
@@ -124,7 +124,7 @@ A diferencia de los enums de abajo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `Netwo
 
 ## OsError
 
-`OsError` se devuelve en la variante `Err` por [`openUrl()`](./open-url.md), [`trash()`](./trash.md), [`preventSleep()`](./prevent-sleep.md) y [`allowSleep()`](./allow-sleep.md) cuando falla una operación, con un `code` estable y estructurado y un `message` legible.
+`OsError` se devuelve en la variante `Err` por [`openUrl()`](./open-url.md), [`trash()`](./trash.md), [`preventSleep()`](./prevent-sleep.md), [`allowSleep()`](./allow-sleep.md) y [`networkInterfaces()`](./network-interfaces.md) cuando falla una operación, con un `code` estable y estructurado y un `message` legible.
 
 `OsError` es un `Error`: un `catch (error)` sin anotación lo recibe, y `error is OsError` estrecha el binding a él, con todos los campos de `OsError`.
 

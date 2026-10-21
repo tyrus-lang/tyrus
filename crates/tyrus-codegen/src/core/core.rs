@@ -2972,7 +2972,12 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn declare_dprintf(&self) -> FunctionValue<'ctx> {
-        if let Some(function) = self.module.get_function("dprintf") {
+        let name = if self.target == CompileTarget::Native {
+            "tyrus_dprintf"
+        } else {
+            "dprintf"
+        };
+        if let Some(function) = self.module.get_function(name) {
             return function;
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -2980,7 +2985,7 @@ impl<'ctx> Codegen<'ctx> {
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into(), pointer.into()], true);
-        self.module.add_function("dprintf", function_type, None)
+        self.module.add_function(name, function_type, None)
     }
 
     pub(super) fn emit_native_constant(&self, target: &str) -> Option<BasicValueEnum<'ctx>> {
@@ -7628,9 +7633,12 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     let stdout_handle = std::io::stdout();
     let mut rust_stdout = stdout_handle.lock();
     let _ = std::io::Write::flush(&mut rust_stdout);
+    if unsafe { libc::fflush(std::ptr::null_mut()) } != 0 {
+        return Err("error: failed to flush C stdio before stdout capture".to_string());
+    }
 
     let mut fds: [i32; 2] = [-1, -1];
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+    if create_capture_pipe(&mut fds) != 0 {
         return Err("error: failed to create pipe for stdout capture".to_string());
     }
     let read_fd = fds[0];
@@ -7645,28 +7653,73 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
         return Err("error: failed to dup stdout".to_string());
     }
 
-    let reader = std::thread::spawn(move || {
-        let mut pipe = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(read_fd) };
-        let mut output = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut pipe, &mut output);
-        output
-    });
+    let reader = match std::thread::Builder::new()
+        .name("tyrus-stdout-capture".to_string())
+        .spawn(move || read_capture_pipe(read_fd))
+    {
+        Ok(reader) => reader,
+        Err(_) => {
+            unsafe {
+                libc::close(read_fd);
+                libc::close(write_fd);
+                libc::close(orig_stdout);
+            }
+            return Err("error: failed to start the stdout capture reader".to_string());
+        }
+    };
 
-    struct RestoreStdout(i32);
+    struct RestoreStdout {
+        descriptor: i32,
+    }
     impl Drop for RestoreStdout {
         fn drop(&mut self) {
             unsafe {
-                libc::dup2(self.0, 1);
-                libc::close(self.0);
+                libc::fflush(std::ptr::null_mut());
+                libc::dup2(self.descriptor, 1);
+                libc::close(self.descriptor);
+                #[cfg(windows)]
+                {
+                    let handle = libc::get_osfhandle(1);
+                    if handle != -1 {
+                        windows_sys::Win32::System::Console::SetStdHandle(
+                            windows_sys::Win32::System::Console::STD_OUTPUT_HANDLE,
+                            handle as windows_sys::Win32::Foundation::HANDLE,
+                        );
+                    }
+                }
             }
         }
     }
 
     {
-        let _restore = RestoreStdout(orig_stdout);
-        unsafe {
-            libc::dup2(write_fd, 1);
-            libc::close(write_fd);
+        let _restore = RestoreStdout {
+            descriptor: orig_stdout,
+        };
+        let redirected = unsafe { libc::dup2(write_fd, 1) };
+        unsafe { libc::close(write_fd) };
+        if redirected < 0 {
+            drop(_restore);
+            let _ = reader.join();
+            return Err("error: failed to redirect stdout for capture".to_string());
+        }
+
+        #[cfg(windows)]
+        {
+            let handle = unsafe { libc::get_osfhandle(1) };
+            if handle == -1
+                || unsafe {
+                    windows_sys::Win32::System::Console::SetStdHandle(
+                        windows_sys::Win32::System::Console::STD_OUTPUT_HANDLE,
+                        handle as windows_sys::Win32::Foundation::HANDLE,
+                    )
+                } == 0
+            {
+                drop(_restore);
+                let _ = reader.join();
+                return Err(
+                    "error: failed to redirect the Win32 stdout handle for capture".to_string(),
+                );
+            }
         }
 
         run();
@@ -7679,6 +7732,45 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
         .map_err(|_| "error: the stdout capture reader panicked".to_string())?;
 
     Ok(String::from_utf8_lossy(&output).into_owned())
+}
+
+#[cfg(not(windows))]
+fn create_capture_pipe(fds: &mut [i32; 2]) -> i32 {
+    unsafe { libc::pipe(fds.as_mut_ptr()) }
+}
+
+#[cfg(windows)]
+fn create_capture_pipe(fds: &mut [i32; 2]) -> i32 {
+    unsafe { libc::pipe(fds.as_mut_ptr(), 64 * 1024, libc::O_BINARY) }
+}
+
+#[cfg(not(windows))]
+fn read_capture_pipe(read_fd: i32) -> Vec<u8> {
+    let mut pipe = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(read_fd) };
+    let mut output = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut pipe, &mut output);
+    output
+}
+
+#[cfg(windows)]
+fn read_capture_pipe(read_fd: i32) -> Vec<u8> {
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        let count = unsafe {
+            libc::read(
+                read_fd,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as libc::c_uint,
+            )
+        };
+        if count <= 0 {
+            break;
+        }
+        output.extend_from_slice(&buffer[..count as usize]);
+    }
+    unsafe { libc::close(read_fd) };
+    output
 }
 
 pub(crate) const PURE_TOTAL_RUNTIME_FNS: &[&str] = &[

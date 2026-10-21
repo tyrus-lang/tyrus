@@ -537,7 +537,10 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_fs_readlink".to_string(),
                 ty: Type::Function {
                     params: vec![Type::Str],
-                    ret: Box::new(Type::Str),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Str),
+                        error: Box::new(Type::Named("FsError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,
@@ -551,6 +554,25 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
             "symlink".to_string(),
             ExportInfo {
                 target: "__tyrus_fs_symlink".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Void),
+                        error: Box::new(Type::Named("FsError".to_string())),
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "symlinkDir".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_symlink_dir".to_string(),
                 ty: Type::Function {
                     params: vec![Type::Str, Type::Str],
                     ret: Box::new(Type::Result {
@@ -610,7 +632,10 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_fs_glob".to_string(),
                 ty: Type::Function {
                     params: vec![Type::Str],
-                    ret: Box::new(Type::Array(Box::new(Type::Str))),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Array(Box::new(Type::Str))),
+                        error: Box::new(Type::Named("FsError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,

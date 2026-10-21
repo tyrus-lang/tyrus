@@ -743,7 +743,16 @@ mod tests {
                 .unwrap();
         let old_generation = old_pointer["generation"].as_str().unwrap().to_string();
 
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return;
+            }
+            Err(error) => panic!("could not bind the loopback HTTP test listener: {error}"),
+        };
         let address = listener.local_addr().unwrap();
         let index =
             b"# Tyrus Documentation v0.1.0\n\n- [Guide](https://tyruslang.org/guide) (guide.md)\n";

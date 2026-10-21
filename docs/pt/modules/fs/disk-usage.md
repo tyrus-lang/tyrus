@@ -6,6 +6,7 @@ description: Obtém informações sobre o uso do disco.
 # diskUsage
 
 Retorna informações de uso do disco do sistema de arquivos que contém o caminho informado.
+No Unix, `free` é o espaço disponível para este processo conforme `statvfs`; no Windows, é o espaço disponível para o chamador conforme `GetDiskFreeSpaceExW`. `used` representa o espaço usado em todo o sistema de arquivos, então `used + free` pode ser menor que `total`.
 
 <SignatureBlock label="Assinatura">diskUsage(path: string): Result&lt;DiskUsage, FsError&gt;</SignatureBlock>
 

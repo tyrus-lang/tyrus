@@ -5,9 +5,9 @@ description: Show a native desktop notification through the native tyrus:os modu
 
 # notify
 
-`notify` shows a native desktop notification.
+`notify` requests a native desktop notification and returns a structured error if the platform service cannot show it.
 
-<SignatureBlock label="Signature">notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
+<SignatureBlock label="Signature">notify(title: string, body: string, options?: NotifyOptions): Result&lt;void, OsError&gt;</SignatureBlock>
 
 
 
@@ -30,6 +30,12 @@ description: Show a native desktop notification through the native tyrus:os modu
 | `Normal` | Default priority. |
 | `Critical` | High priority, some desktop environments keep it on screen until dismissed. |
 
-::: tip No display server, no notification
-On a headless machine (a CI runner, a container, a server with no desktop session) this is a silent no-op rather than an error, there is no notification daemon to show anything.
+Returns `Err(OsError)` with code `ERR_OS_NOTIFICATION_FAILED` when the platform notification service is unavailable or rejects the notification. A null title or body returns `ERR_OS_INVALID_ARGUMENT`.
+
+### OsError Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `code` | `string` | A stable, machine-readable error identifier. |
+| `message` | `string` | A human-readable description of the failure. |
 :::

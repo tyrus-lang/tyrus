@@ -72,7 +72,7 @@ fn project_root(name: &str) -> std::path::PathBuf {
 /// advertised it. The counter never repeats inside the process, and the offset
 /// taken from the process id keeps two test binaries that run at once from
 /// starting at the same place.
-fn test_port() -> u16 {
+fn test_port() -> Option<u16> {
     const FIRST: u16 = 20_000;
     const COUNT: u16 = 40_000;
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
@@ -81,8 +81,18 @@ fn test_port() -> u16 {
     for _ in 0..COUNT {
         let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
-            return candidate;
+        match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+            Ok(listener) => {
+                drop(listener);
+                return Some(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(_) => {}
         }
     }
     panic!("no free port on the loopback interface");
@@ -264,7 +274,9 @@ fn tls_options() -> String {
 /// program named.
 #[test]
 fn a_server_with_a_certificate_serves_https() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-tls-serves", port, &tls_options());
     wait_until_serving_https(port);
 
@@ -287,7 +299,9 @@ fn a_server_with_a_certificate_serves_https() {
 /// ignored the `tls` option and was answering in the clear.
 #[test]
 fn a_plaintext_request_to_a_tls_port_is_not_served() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-tls-plaintext", port, &tls_options());
     wait_until_serving_https(port);
 
@@ -315,7 +329,9 @@ fn a_plaintext_request_to_a_tls_port_is_not_served() {
 /// would be one serving plaintext on a port meant to be encrypted.
 #[test]
 fn a_missing_certificate_is_reported_by_listen() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let options = format!(
         ", tls: {{ cert: \"{}\", key: \"{}\" }}",
         fixture("does-not-exist.cert.pem").display(),
@@ -342,7 +358,9 @@ fn a_missing_certificate_is_reported_by_listen() {
 /// every client being unable to connect.
 #[test]
 fn a_key_that_does_not_match_the_certificate_is_refused() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     // A second key, kept in its own directory so it outlives the project the
     // server is built in, and generated here so the mismatch is real rather
     // than a file that merely fails to parse.
@@ -496,7 +514,9 @@ fn h2_get<S: Read + Write>(
 /// as HTTP/2 frames comes back as a `200` header block with the handler's body.
 #[test]
 fn a_tls_server_negotiates_http2_and_answers_in_frames() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-tls-h2", port, &tls_options());
     wait_until_serving_https(port);
 
@@ -539,7 +559,9 @@ fn a_tls_server_negotiates_http2_and_answers_in_frames() {
 /// preface (prior knowledge), on the same port that serves HTTP/1.1.
 #[test]
 fn a_plaintext_server_answers_http2_with_prior_knowledge() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (root, server) = build_server("http-h2c", port, "");
     let deadline = Instant::now() + Duration::from_secs(30);
     let result = loop {
@@ -578,7 +600,9 @@ fn a_plaintext_server_answers_http2_with_prior_knowledge() {
 /// authority. A client that trusts only that authority is answered.
 #[test]
 fn development_https_serves_a_certificate_from_the_local_authority() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let root = project_root("http-dev-https");
     fs::write(
         root.join("tyrus.json"),

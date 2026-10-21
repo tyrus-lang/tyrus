@@ -1,3 +1,6 @@
+#[path = "src/platform/llvm_tool_path.rs"]
+mod llvm_tool_path;
+
 /// The profile directories the staticlib could be in, in search order.
 ///
 /// The cross-compiled directory comes first. Searching only the host one is how
@@ -39,20 +42,58 @@ fn find_staticlib() -> Option<std::path::PathBuf> {
         .find_map(|root| staticlib_in(&root))
 }
 
+fn target_is_msvc() -> bool {
+    std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|environment| environment == "msvc")
+}
+
+fn target_runtime_archive_names() -> [&'static str; 2] {
+    if target_is_msvc() {
+        ["tyrus_runtime.lib", ""]
+    } else {
+        ["libtyrus_runtime.a", ""]
+    }
+}
+
+fn target_hashed_runtime_archive_prefix() -> &'static str {
+    if target_is_msvc() {
+        "tyrus_runtime-"
+    } else {
+        "libtyrus_runtime-"
+    }
+}
+
+fn target_hashed_runtime_archive_extension() -> &'static str {
+    if target_is_msvc() { ".lib" } else { ".a" }
+}
+
+fn llvm_binary(bin: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    [name, &format!("{name}.exe")]
+        .into_iter()
+        .map(|candidate| bin.join(candidate))
+        .find(|candidate| candidate.is_file())
+}
+
 /// The canonical staticlib in `root`, or the newest hashed one Cargo left in
 /// its `deps` directory.
 fn staticlib_in(root: &std::path::Path) -> Option<std::path::PathBuf> {
-    let candidate = root.join("libtyrus_runtime.a");
-    if candidate.is_file() {
-        return Some(candidate);
+    for name in target_runtime_archive_names() {
+        if name.is_empty() {
+            continue;
+        }
+        let candidate = root.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
     }
+    let prefix = target_hashed_runtime_archive_prefix();
+    let extension = target_hashed_runtime_archive_extension();
     let mut candidates: Vec<_> = std::fs::read_dir(root.join("deps"))
         .ok()?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("libtyrus_runtime-") && name.ends_with(".a"))
+                .is_some_and(|name| name.starts_with(prefix) && name.ends_with(extension))
         })
         .collect();
     candidates.sort_by_key(|path| {
@@ -63,24 +104,157 @@ fn staticlib_in(root: &std::path::Path) -> Option<std::path::PathBuf> {
     candidates.pop()
 }
 
+fn llvm_tool(name: &str) -> Option<std::path::PathBuf> {
+    if let Some(candidate) = llvm_tool_path::prefixed_tool(
+        std::env::var_os("LLVM_SYS_231_PREFIX").as_deref(),
+        name,
+        cfg!(windows),
+    ) {
+        return Some(candidate);
+    }
+    for candidate in [name, &format!("{name}.exe")] {
+        if std::process::Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
+            return Some(candidate.into());
+        }
+    }
+    None
+}
+
+fn runtime_abi_symbols(objects: &[std::path::PathBuf]) -> Result<Vec<String>, String> {
+    let nm = llvm_tool("llvm-nm")
+        .or_else(|| llvm_tool("nm"))
+        .ok_or_else(|| {
+            llvm_tool_path::missing_tool_message("llvm-nm", "export JIT runtime symbols")
+        })?;
+    let output = std::process::Command::new(&nm)
+        .args(["--extern-only", "--defined-only", "--format=posix"])
+        .args(objects)
+        .output()
+        .map_err(|error| {
+            format!(
+                "failed to inspect runtime symbols with `{}`: {error}",
+                nm.display()
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "`{}` failed while inspecting runtime symbols",
+            nm.display()
+        ));
+    }
+    let mut symbols = std::collections::BTreeSet::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.trim_start_matches('_').starts_with("tyrus_") {
+            symbols.insert(symbol.to_string());
+        }
+    }
+    if symbols.is_empty() {
+        return Err("no exported `tyrus_*` runtime symbols were found for the JIT".to_string());
+    }
+    Ok(symbols.into_iter().collect())
+}
+
+fn write_runtime_exports(
+    out_dir: &std::path::Path,
+    objects: &[std::path::PathBuf],
+) -> Result<Option<std::path::PathBuf>, String> {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os != "linux" && target_os != "macos" && !target_is_msvc() {
+        return Ok(None);
+    }
+    let symbols = runtime_abi_symbols(objects)?;
+    let (file_name, contents) = if target_is_msvc() {
+        let entries = symbols.join("\n");
+        ("runtime_exports.def", format!("EXPORTS\n{entries}\n"))
+    } else if target_os == "linux" {
+        let entries = symbols
+            .iter()
+            .map(|symbol| format!("    {symbol};"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        ("runtime_exports.list", format!("{{\n{entries}\n}};\n"))
+    } else {
+        ("runtime_exports.list", format!("{}\n", symbols.join("\n")))
+    };
+    let path = out_dir.join(file_name);
+    std::fs::write(&path, contents)
+        .map_err(|error| format!("failed to write runtime export list: {error}"))?;
+    Ok(Some(path))
+}
+
+fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::Path) {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_is_msvc() {
+        println!("cargo:rustc-link-arg-bins=/FORCE:MULTIPLE");
+        println!("cargo:rustc-link-arg-tests=/FORCE:MULTIPLE");
+        if let Some(exports) = write_runtime_exports(out_dir, objects)
+            .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
+        {
+            println!("cargo:rustc-link-arg-bins=/DEF:{}", exports.display());
+            println!("cargo:rustc-link-arg-tests=/DEF:{}", exports.display());
+        }
+    } else if target_os == "macos" {
+        println!("cargo:rustc-link-arg-bins=-Wl,-multiply_defined,suppress");
+        println!("cargo:rustc-link-arg-tests=-Wl,-multiply_defined,suppress");
+        if let Some(exports) = write_runtime_exports(out_dir, objects)
+            .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
+        {
+            for target in ["bins", "tests"] {
+                println!("cargo:rustc-link-arg-{target}=-Xlinker");
+                println!("cargo:rustc-link-arg-{target}=-exported_symbols_list");
+                println!("cargo:rustc-link-arg-{target}=-Xlinker");
+                println!("cargo:rustc-link-arg-{target}={}", exports.display());
+            }
+        }
+    } else {
+        println!("cargo:rustc-link-arg-bins=-Wl,--allow-multiple-definition");
+        println!("cargo:rustc-link-arg-tests=-Wl,--allow-multiple-definition");
+        if target_os == "linux" {
+            if let Some(exports) = write_runtime_exports(out_dir, objects)
+                .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
+            {
+                for target in ["bins", "tests"] {
+                    println!("cargo:rustc-link-arg-{target}=-Xlinker");
+                    println!("cargo:rustc-link-arg-{target}=--dynamic-list");
+                    println!("cargo:rustc-link-arg-{target}=-Xlinker");
+                    println!("cargo:rustc-link-arg-{target}={}", exports.display());
+                }
+            }
+        } else if target_os == "windows" {
+            println!("cargo:rustc-link-arg-bins=-Wl,--export-all-symbols");
+            println!("cargo:rustc-link-arg-tests=-Wl,--export-all-symbols");
+        }
+    }
+}
+
 fn main() {
+    let target = std::env::var("TARGET").expect("Cargo must provide the compilation target");
+    println!("cargo:rustc-env=TYRUS_TARGET_TRIPLE={target}");
+
     // Watching the runtime's *sources*, not only the staticlib built from them.
     //
     // The staticlib is a build artifact of another crate, and the fingerprint
     // Cargo compares it against is the one recorded on the previous run, so on
     // the run that first produces a new staticlib, this script does not re-run
     // at all, and the objects extracted below stay a generation behind. That is
-    // invisible until the generation gap adds a symbol: `dlsym(3)` then finds
-    // nothing, and the JIT calls through a null function pointer the first time
-    // generated code reaches it. Watching the sources closes the gap, because a
+    // invisible until the generation gap adds a symbol: JIT process-symbol
+    // lookup cannot find it, and generated code can fail when it first reaches
+    // that runtime function. Watching the sources closes the gap, because a
     // runtime change always touches one of them.
     println!("cargo:rerun-if-changed=crates/tyrus-runtime/src");
 
-    // The LLVM MCJIT engine resolves symbols via dlsym(3) at runtime, but the
-    // tyrus-runtime C ABI functions (tyrus_*) are not referenced by any Rust
-    // code, so the linker never includes them from the rlib. To make them
-    // available to JIT-compiled code, we extract all object files from the
-    // tyrus-runtime staticlib and link each one directly.
+    // The JIT engines resolve runtime calls through host-process symbol lookup,
+    // but the tyrus-runtime C ABI functions (tyrus_*) are not referenced by
+    // Rust code, so the linker may discard them from the rlib. Extract every
+    // object from the runtime staticlib and link it directly, then export the
+    // C ABI symbols using the host linker's platform-specific export mechanism.
     if let Some(ref staticlib) = find_staticlib() {
         // Belt and braces with the source watch above: this catches a
         // staticlib that changed without its sources changing, such as a
@@ -98,24 +272,47 @@ fn main() {
         // entirely.
         let _ = std::fs::remove_dir_all(&extract_dir);
         std::fs::create_dir_all(&extract_dir).unwrap();
-        let status = std::process::Command::new("ar")
+        let archive_tool = llvm_tool("llvm-ar").unwrap_or_else(|| {
+            if target_is_msvc() {
+                panic!(
+                    "{}",
+                    llvm_tool_path::missing_tool_message(
+                        "llvm-ar",
+                        "extract the runtime archive for MSVC"
+                    )
+                )
+            }
+            "ar".into()
+        });
+        let status = std::process::Command::new(&archive_tool)
             .args(["x", &staticlib.to_string_lossy()])
             .current_dir(&extract_dir)
             .status()
-            .expect("ar extraction failed");
-        if status.success() {
+            .unwrap_or_else(|error| {
+                panic!(
+                    "failed to start archiver `{}` while extracting `{}`: {error}; install a compatible archiver and set `LLVM_SYS_231_PREFIX` or update `PATH`",
+                    archive_tool.display(),
+                    staticlib.display()
+                )
+            });
+        if !status.success() {
+            panic!(
+                "archiver `{}` failed with {} while extracting `{}`; check the archiver diagnostics above and verify that it supports the archive format",
+                archive_tool.display(),
+                status,
+                staticlib.display()
+            );
+        }
+        {
             let mut o_count = 0u32;
             let mut entries: Vec<_> = std::fs::read_dir(&extract_dir)
                 .unwrap()
                 .filter_map(std::result::Result::ok)
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "o"))
+                .filter(|p| p.extension().is_some_and(|e| e == "o" || e == "obj"))
                 .collect();
             entries.sort();
-            // Allow duplicate definitions: the rlib (linked by cargo) and these
-            // extracted objects may define the same Rust-mangled symbols.
-            println!("cargo:rustc-link-arg-bins=-Wl,--allow-multiple-definition");
-            println!("cargo:rustc-link-arg-tests=-Wl,--allow-multiple-definition");
+            emit_runtime_link_args(&entries, std::path::Path::new(&out_dir));
             for o in &entries {
                 println!("cargo:rustc-link-arg-bins={}", o.display());
                 println!("cargo:rustc-link-arg-tests={}", o.display());
@@ -143,7 +340,7 @@ fn main() {
         for root in staticlib_roots() {
             println!(
                 "cargo:rerun-if-changed={}",
-                root.join("libtyrus_runtime.a").display()
+                root.join(target_runtime_archive_names()[0]).display()
             );
             println!("cargo:rerun-if-changed={}", root.join("deps").display());
         }
@@ -159,10 +356,6 @@ fn main() {
              runtime symbol to null. Build it with `cargo build -p tyrus-runtime`."
         );
     }
-    // Export all symbols so LLVM MCJIT can resolve them via dlsym(3).
-    println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic");
-    println!("cargo:rustc-link-arg-tests=-Wl,--export-dynamic");
-
     record_toolchain_clang();
 }
 
@@ -184,20 +377,17 @@ fn record_toolchain_clang() {
         return;
     };
     let bin = std::path::PathBuf::from(prefix).join("bin");
-    let clang = bin.join("clang");
-    if clang.is_file() {
+    if let Some(clang) = llvm_binary(&bin, "clang") {
         println!("cargo:rustc-env=TYRUS_TOOLCHAIN_CLANG={}", clang.display());
     }
     // The WebAssembly path also consumes textual LLVM IR. Keep `llc` paired
     // with the inkwell LLVM exactly as `clang` is for native builds: an older
     // system `llc` can reject valid newer IR before the playground program
     // reaches its runtime or linker.
-    let llc = bin.join("llc");
-    if llc.is_file() {
+    if let Some(llc) = llvm_binary(&bin, "llc") {
         println!("cargo:rustc-env=TYRUS_TOOLCHAIN_LLC={}", llc.display());
     }
-    let wasm_ld = bin.join("wasm-ld");
-    if wasm_ld.is_file() {
+    if let Some(wasm_ld) = llvm_binary(&bin, "wasm-ld") {
         println!(
             "cargo:rustc-env=TYRUS_TOOLCHAIN_WASM_LD={}",
             wasm_ld.display()
@@ -209,8 +399,15 @@ fn record_toolchain_clang() {
     // linker would need a plugin. Recorded rather than searched for the same
     // reason as `clang`, a release tarball puts it under its own prefix, and
     // it is deliberately not on `PATH`.
-    let lld = bin.join("ld.lld");
-    if lld.is_file() {
+    let lld_name = match (
+        std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        std::env::var("CARGO_CFG_TARGET_ENV").as_deref(),
+    ) {
+        (Ok("macos"), _) => "ld64.lld",
+        (_, Ok("msvc")) => "lld-link",
+        _ => "ld.lld",
+    };
+    if let Some(lld) = llvm_binary(&bin, lld_name) {
         println!("cargo:rustc-env=TYRUS_TOOLCHAIN_LLD={}", lld.display());
     }
 }

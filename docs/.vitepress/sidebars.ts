@@ -899,6 +899,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'chown', link: withLocale('/modules/fs/chown') },
             { text: 'readlink', link: withLocale('/modules/fs/readlink') },
             { text: 'symlink', link: withLocale('/modules/fs/symlink') },
+            { text: 'symlinkDir', link: withLocale('/modules/fs/symlink-dir') },
             { text: 'hardLink', link: withLocale('/modules/fs/hard-link') },
             { text: 'canonicalize', link: withLocale('/modules/fs/canonicalize') },
             { text: 'glob', link: withLocale('/modules/fs/glob') },

@@ -150,7 +150,7 @@ tyrus-lsp = { path = "crates/tyrus-lsp" }
 tyrus-runtime = { path = "crates/tyrus-runtime" }
 sqlx.workspace = true
 mongodb.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 age.workspace = true
 directories.workspace = true
 jiff.workspace = true
@@ -173,14 +173,22 @@ tempfile = "3"
 zeroize.workspace = true
 unicode-normalization.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
+
 [dev-dependencies]
-rexpect = "0.7"
 # `tests/http_fetch_decompression.rs` serves bodies it compressed itself.
 flate2.workspace = true
 # The HTTPS tests need a client that speaks TLS. The synchronous `rustls`
 # connection is what the rest of those tests already look like: a `TcpStream`
 # and a couple of writes.
 rustls.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+rexpect = "0.7"
 
 [build-dependencies]
 tyrus-runtime = { path = "crates/tyrus-runtime" }

@@ -5,7 +5,7 @@ description: Gets detailed file metadata.
 
 # metadata
 
-Returns detailed metadata about a file or directory. Unlike `stat`, this function follows symbolic links and returns `Err(FsError)` on failure.
+Returns detailed metadata about a file or directory. Metadata fields describe the link target when `path` is a symbolic link, and `isSymlink` indicates that the original path is a link. Returns `Err(FsError)` on failure.
 
 <SignatureBlock label="Signature">metadata(path: string): Result&lt;Metadata, FsError&gt;</SignatureBlock>
 
@@ -24,6 +24,8 @@ Returns detailed metadata about a file or directory. Unlike `stat`, this functio
 | `uid` | `u32` | User ID of the file owner. |
 | `gid` | `u32` | Group ID of the file owner. |
 | `mode` | `u32` | File type and permission mode. |
+
+On non-Unix platforms, `permissions`, `uid`, `gid`, and `mode` are currently `0`. These fields expose POSIX permission bits and Unix owner IDs; Windows ACLs are not translated into this representation.
 
 ## Error handling
 

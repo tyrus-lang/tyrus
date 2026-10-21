@@ -1,4 +1,6 @@
 use std::fs;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,7 +13,29 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// process id the system later reused, from being adopted as if it were ours.
 static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn project_root(name: &str) -> std::path::PathBuf {
+struct ProjectRoot(PathBuf);
+
+impl Deref for ProjectRoot {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for ProjectRoot {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ProjectRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn project_root(name: &str) -> ProjectRoot {
     let suffix = format!(
         "{}-{}-{}",
         std::process::id(),
@@ -21,7 +45,7 @@ fn project_root(name: &str) -> std::path::PathBuf {
             .unwrap()
             .as_nanos()
     );
-    let root = std::env::temp_dir().join(format!("tyrus-{name}-{suffix}"));
+    let root = ProjectRoot(std::env::temp_dir().join(format!("tyrus-{name}-{suffix}")));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("tyrus.json"),

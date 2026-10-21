@@ -3113,7 +3113,26 @@ async fn watch_shutdown_signals() {
     shut_down_on_signal(name, second).await;
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+async fn watch_shutdown_signals() {
+    let Ok(mut break_signal) = tokio::signal::windows::ctrl_break() else {
+        return;
+    };
+    let name = tokio::select! {
+        _ = tokio::signal::ctrl_c() => "Ctrl+C",
+        _ = break_signal.recv() => "Ctrl+Break",
+    };
+    SIGNAL_SHUTDOWN_STARTED.store(true, Ordering::Release);
+    let second = async move {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => 130,
+            _ = break_signal.recv() => 130,
+        }
+    };
+    shut_down_on_signal(name, second).await;
+}
+
+#[cfg(not(any(unix, windows)))]
 async fn watch_shutdown_signals() {
     if tokio::signal::ctrl_c().await.is_err() {
         return;

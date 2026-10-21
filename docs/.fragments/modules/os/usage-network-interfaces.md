@@ -1,6 +1,9 @@
 ```tyrus
-import { NetworkInterface, networkInterfaces } from "tyrus:os";
+import { NetworkInterface, OsError, networkInterfaces } from "tyrus:os";
 
-const interfaces: NetworkInterface[] = networkInterfaces();
-print(`${interfaces.length} address(es), ${interfaces[0].name} (${interfaces[0].family})`);
+const result: Result<NetworkInterface[], OsError> = networkInterfaces();
+match (result) {
+    Ok(interfaces) => { print(`${interfaces.length} address(es)`); }
+    Err(error) => { printError(error.code); }
+}
 ```

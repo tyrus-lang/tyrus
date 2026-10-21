@@ -59,7 +59,7 @@ fn project_root(name: &str) -> std::path::PathBuf {
 /// its test then talks to the neighbour's server instead of its own. The counter
 /// never repeats inside the process, and the offset taken from the process id
 /// keeps two test binaries that run at once from starting at the same place.
-fn test_port() -> u16 {
+fn test_port() -> Option<u16> {
     const FIRST: u16 = 20_000;
     const COUNT: u16 = 40_000;
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
@@ -68,8 +68,18 @@ fn test_port() -> u16 {
     for _ in 0..COUNT {
         let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
-            return candidate;
+        match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+            Ok(listener) => {
+                drop(listener);
+                return Some(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(_) => {}
         }
     }
     panic!("no free port on the loopback interface");
@@ -170,7 +180,9 @@ fn wait_until_serving(port: u16) {
 /// Each variant goes out as its own object, discriminant included.
 #[test]
 fn each_union_variant_is_written_as_the_object_it_is() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let (_root, _server) = build_server("http-union-schema", port);
     wait_until_serving(port);
 
@@ -199,7 +211,9 @@ fn each_union_variant_is_written_as_the_object_it_is() {
 /// is, and read back by the discriminant choosing the variant.
 #[test]
 fn a_request_schema_reads_a_union_back_and_refuses_an_undeclared_variant() {
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     let root = project_root("http-union-request");
     std::fs::write(
         root.join("src").join("main.tyr"),

@@ -81,6 +81,7 @@ fi
 echo "==> Linking the Playground Fibonacci example and runtime string operations"
 workspace="$(mktemp -d)"
 trap 'rm -rf "${workspace}"' EXIT
+wasm_runtime="${project_dir}/${library}"
 mkdir -p "${workspace}/src"
 printf '{ "project": { "name": "wasm-link-check", "version": "0.1.0" } }\n' >"${workspace}/tyrus.json"
 cat >"${workspace}/src/main.tyr" <<'PROGRAM'
@@ -98,7 +99,7 @@ const main = (): void => {
 };
 PROGRAM
 
-if (cd "${workspace}" && "${project_dir}/target/debug/tyrus" build --compile-target wasm); then
+if (cd "${workspace}" && TYRUS_WASM_RUNTIME_LIB="${wasm_runtime}" "${project_dir}/target/debug/tyrus" build --compile-target wasm); then
     echo
     echo "WASM runtime is current and a program links."
 else

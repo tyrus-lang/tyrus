@@ -7,6 +7,8 @@ description: Obtém estatísticas de um arquivo.
 
 Retorna estatísticas de um arquivo ou diretório. Se o caminho não existir ou não puder ser acessado, retorna uma struct `FileStats` zerada (nenhum erro é lançado).
 
+Quando `path` é um link simbólico, as estatísticas descrevem o destino e `isSymlink` é `true` para o caminho original.
+
 <SignatureBlock label="Assinatura">stat(path: string): FileStats</SignatureBlock>
 
 ## Campos
@@ -20,6 +22,8 @@ Retorna estatísticas de um arquivo ou diretório. Se o caminho não existir ou 
 | `modified` | `u64` | Horário da última modificação (segundos desde a época Unix). |
 | `created` | `u64` | Horário de criação (segundos desde a época Unix). |
 | `permissions` | `u32` | Bits de permissões do arquivo. |
+
+Para um caminho acessível em plataformas que não são Unix, `permissions` é `0`; esta API expõe bits de permissão POSIX e não converte ACLs do Windows.
 
 ## Exemplo
 

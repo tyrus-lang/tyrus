@@ -15,22 +15,57 @@ After changing the runtime, rebuild its canonical static library before validati
 
 ## Development toolchain
 
-The reference toolchain is Rust 1.99.1 with LLVM 23.1.1. The LLVM version used by `rustc -vV` must match the LLVM used by Inkwell and `llvm-sys`, because the compiler and runtime rely on cross-language LTO. Install the matching LLVM release from the [official LLVM 23.1.1 release page](https://github.com/llvm/llvm-project/releases#release-llvmorg-23.1.1), then copy `.cargo/config.toml.example` to `.cargo/config.toml` and set `LLVM_SYS_231_PREFIX` to the LLVM installation directory. Do not commit `.cargo/config.toml`.
+The reference toolchain is Rust 1.99.1 with LLVM 23.1.1. Keep the LLVM version used by `rustc -vV` aligned with the LLVM used by Inkwell and `llvm-sys`. Cross-language LTO is disabled until the Rust and Clang toolchains are verified to exchange compatible bitcode on every supported target. Install the matching LLVM release from the [official LLVM 23.1.1 release page](https://github.com/llvm/llvm-project/releases#release-llvmorg-23.1.1), then copy `.cargo/config.toml.example` to `.cargo/config.toml` and set `LLVM_SYS_231_PREFIX` to the LLVM installation directory. The release workflow uses `LLVM-23.1.1-Linux-X64.tar.xz` on Linux, `LLVM-23.1.1-macOS-ARM64.tar.xz` on Apple Silicon, and `clang+llvm-23.1.1-x86_64-pc-windows-msvc.tar.xz` on Windows x86_64. On Linux, macOS, or WSL, set it with `export LLVM_SYS_231_PREFIX="/path/to/LLVM-23.1.1-<platform>"`; in PowerShell, set it with `$env:LLVM_SYS_231_PREFIX = 'C:\path\to\LLVM-23.1.1-<platform>'`. Do not commit `.cargo/config.toml`.
 
-The validation scripts require Bash and a Linux development toolchain. Windows contributors can run them inside WSL 2 with the required Rust, LLVM, Node.js, and editor tools installed in the Linux distribution. Keep the checkout in the WSL Linux filesystem, such as `/home/<user>/src/tyrus`, rather than under `/mnt/c`; see Microsoft's [WSL development environment guidance](https://learn.microsoft.com/windows/wsl/setup/environment) for setup and filesystem recommendations. These scripts are not directly runnable in PowerShell or Command Prompt.
+Confirm the active toolchain before building: `llvm-config --version` and `clang --version` must report LLVM/Clang 23.1.1, and `rustc -vV` must report Rust 1.99.1 with `LLVM version: 23.1.1`. In PowerShell, use `& "$env:LLVM_SYS_231_PREFIX\bin\llvm-config.exe" --version` and `& "$env:LLVM_SYS_231_PREFIX\bin\clang.exe" --version` when those executables are not on `PATH`.
+
+The supported release toolchains are pinned as follows:
+
+| Release target | Rust target | LLVM 23.1.1 archive | Native linker and SDK |
+|---------------|-------------|---------------------|-----------------------|
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | `LLVM-23.1.1-Linux-X64.tar.xz` | GNU or LLVM linker tools and glibc development files; the system C toolchain links the Rust workspace, and packaged Clang links generated Tyrus programs. |
+| macOS Apple Silicon | `aarch64-apple-darwin` | `LLVM-23.1.1-macOS-ARM64.tar.xz` | Xcode Command Line Tools provide the Apple linker and SDK; packaged Clang links generated Tyrus programs. |
+| Windows x86_64 | `x86_64-pc-windows-msvc` | `clang+llvm-23.1.1-x86_64-pc-windows-msvc.tar.xz` | Visual Studio Build Tools with the C++ workload and Windows SDK provide `link.exe`, `lib.exe`, and the MSVC environment; packaged Clang links generated Tyrus programs. |
+
+The LLVM archive supplies `llvm-ar` and `llvm-nm` for runtime object extraction and symbol discovery. Linux and macOS use GNU/Mach-O static libraries (`.a`); Windows uses MSVC static libraries (`.lib`). Rust, LLVM, the target linker, and SDK must all target the same host architecture. Cross-compilation is not supported by the release packages.
+
+The Bash validation scripts require a Linux development toolchain. Windows contributors can use `scripts/tyrus.ps1` from PowerShell to build, test, and install the native Windows CLI and runtime; it requires Rust 1.99.1, LLVM 23.1.1 with `LLVM_SYS_231_PREFIX` configured, Python 3, and Visual Studio Build Tools with the C++ workload and Windows SDK. The sanitizer, WebAssembly, and editor validation scripts remain Bash-only and can be run inside WSL 2 with their documented dependencies. Keep a WSL checkout in the Linux filesystem, such as `/home/<user>/src/tyrus`, rather than under `/mnt/c`; see Microsoft's [WSL development environment guidance](https://learn.microsoft.com/windows/wsl/setup/environment) for setup and filesystem recommendations.
+
+## Native release packages
+
+The tag-triggered release workflow builds `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` packages on native runners. It validates that a `v<workspace-version>` tag matches the workspace package version, runs platform smoke checks, packages the CLI, runtime, matching LLVM tools, and SHA-256 checksum, then publishes the assets only after the full matrix succeeds. Linux and macOS packages are `.tar.gz` archives; Windows packages are `.zip` archives. Extract the archive and add its `bin` directory to `PATH`; the included `README.txt` gives checksum and native-linker prerequisites for that platform. Native Tyrus programs require the platform C linker and SDK: glibc development files on Linux, Xcode Command Line Tools on macOS, or Visual Studio Build Tools with the C++ workload and Windows SDK on Windows. To prepare a release, update the workspace version, create a matching `v<version>` tag, and push the tag to GitHub; the workflow creates the release and attaches the verified platform packages.
+
+To start a release, update the workspace version, create the matching tag with `git tag v<version>`, and push it with `git push origin v<version>`. The tag must exactly match the workspace version, including any prerelease suffix; the workflow validates it before building.
 
 ## Validation before a pull request
 
-Before opening a pull request, run all four project validation and update scripts from the repository root, in this order:
+Before opening a pull request, run the native build and test script for your operating system from the repository root:
 
 ```sh
 ./scripts/tyrus
+```
+
+On Windows, run the PowerShell equivalent instead:
+
+```powershell
+.\scripts\tyrus.ps1
+```
+
+Then run the sanitizer and editor validation scripts on Linux/macOS or from WSL 2 on Windows. The WebAssembly runtime script is available in PowerShell on Windows:
+
+```sh
 ./scripts/sanitizers
 ./scripts/wasm
 ./scripts/editors
 ```
 
-These scripts build and install the local compiler and runtime, run the sanitizer suite, rebuild the WebAssembly runtime, and regenerate or validate editor integrations. `scripts/sanitizers` requires the Rust nightly toolchain and its `rust-src` component; the other scripts require the project toolchain and their documented platform tools. Review the output and resolve failures before submitting the pull request.
+On Windows, run the WebAssembly script in PowerShell:
+
+```powershell
+.\scripts\wasm.ps1
+```
+
+The PowerShell script accepts `debug` as its first argument for a debug runtime and `-Check` to link a minimal program against it. The sanitizer and editor scripts still require the Linux environment provided by WSL 2. These scripts build and install the local compiler and runtime, run the sanitizer suite, rebuild the WebAssembly runtime, and regenerate or validate editor integrations. `scripts/sanitizers` requires the Rust nightly toolchain and its `rust-src` component; the other scripts require the project toolchain and their documented platform tools. Review the output and resolve failures before submitting the pull request.
 
 ## Pull requests
 

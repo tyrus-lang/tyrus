@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Integration tests for the interactive tyrus REPL.
 //!
 //! These tests spawn a real `tyrus repl` process inside a PTY and drive it

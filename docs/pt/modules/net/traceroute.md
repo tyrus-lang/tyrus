@@ -5,9 +5,9 @@ description: Rastreia saltos IPv4 com sondagens UDP e respostas ICMP.
 
 # traceroute
 
-`traceroute` informa saltos IPv4 que respondem usando sondagens UDP com TTL crescente dentro de `Ok`; falhas recuperáveis da sondagem retornam como `Err(NetError)`.
+`traceroute` informa saltos IPv4 que respondem dentro de `Ok`; Linux e macOS usam sondagens UDP com TTL crescente e recebem respostas ICMP, enquanto Windows usa sondagens ICMP Echo com TTL crescente. Falhas recuperáveis da sondagem retornam como `Err(NetError)`.
 
-O resultado contém no máximo 30 saltos. Um salto que não responde até o timeout é representado por `"*"`. A função está disponível quando `supportsIcmp()` retorna true.
+O resultado contém no máximo 30 saltos. Um salto que não responde até o timeout é representado por `"*"`. A função está disponível quando `supportsIcmp()` retorna true. O macOS exige permissão para abrir um socket ICMP raw.
 
 <SignatureBlock label="Assinatura">traceroute(address: string, timeoutMs?: u64): Promise&lt;Result&lt;string[], NetError&gt;&gt;</SignatureBlock>
 

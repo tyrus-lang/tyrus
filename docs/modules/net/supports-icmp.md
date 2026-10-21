@@ -7,7 +7,7 @@ description: Detect whether ICMP network probes are available.
 
 `supportsIcmp` reports whether the current environment permits the sockets required by `ping` and `traceroute`.
 
-On Linux, the result checks both probe capabilities. On unsupported platforms or restricted sandboxes it returns `false`.
+On Linux, the result checks both socket capabilities. On macOS, it checks whether a raw ICMP socket can be opened. On Windows, it checks whether the native IP Helper ICMP handle can be opened. On unsupported platforms or restricted sandboxes it returns `false`.
 
 <SignatureBlock label="Signature">supportsIcmp(): boolean</SignatureBlock>
 

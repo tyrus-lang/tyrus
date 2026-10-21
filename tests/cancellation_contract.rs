@@ -375,7 +375,16 @@ const main = async (): Promise<void> => {
 fn cancelling_a_task_stops_the_transfer_it_was_waiting_on() {
     use std::io::{Read, Write};
 
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let listener = match std::net::TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!(
+                "SKIP: loopback cancellation testing requires permission to bind a local TCP listener ({error})."
+            );
+            return;
+        }
+        Err(error) => panic!("could not bind the loopback cancellation test listener: {error}"),
+    };
     let port = listener.local_addr().unwrap().port();
     let (report, delivered) = std::sync::mpsc::channel();
     let (accepted, connected) = std::sync::mpsc::channel();

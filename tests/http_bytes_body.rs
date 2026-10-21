@@ -59,7 +59,7 @@ fn project_root(name: &str) -> std::path::PathBuf {
 /// its test then talks to the neighbour's server instead of its own. The counter
 /// never repeats inside the process, and the offset taken from the process id
 /// keeps two test binaries that run at once from starting at the same place.
-fn test_port() -> u16 {
+fn test_port() -> Option<u16> {
     const FIRST: u16 = 20_000;
     const COUNT: u16 = 40_000;
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
@@ -68,8 +68,18 @@ fn test_port() -> u16 {
     for _ in 0..COUNT {
         let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
-            return candidate;
+        match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+            Ok(listener) => {
+                drop(listener);
+                return Some(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "SKIP: loopback HTTP testing requires permission to bind a local TCP listener ({error})."
+                );
+                return None;
+            }
+            Err(_) => {}
         }
     }
     panic!("no free port on the loopback interface");
@@ -127,7 +137,9 @@ fn assert_json_body(body: &[u8], expected: serde_json::Value, message: &str) {
 #[test]
 fn a_bytes_body_is_sent_unchanged_and_the_other_paths_are_untouched() {
     let root = project_root("http-bytes-body");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     fs::write(
         root.join("src").join("main.tyr"),
         format!(
@@ -352,7 +364,9 @@ fn post_raw(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<Ve
 #[test]
 fn a_request_body_arrives_as_the_bytes_that_were_sent() {
     let root = project_root("http-bytes-request");
-    let port = test_port();
+    let Some(port) = test_port() else {
+        return;
+    };
     fs::write(
         root.join("src").join("main.tyr"),
         format!(

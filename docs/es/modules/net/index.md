@@ -34,7 +34,7 @@ Los handles de red son tipos importados explícitos. Los métodos toman prestado
 | `ERR_NET_CLOSED` | El socket fue cerrado. |
 | `ERR_NET_UNSUPPORTED` | La plataforma actual no tiene implementación para la operación. |
 
-La matriz inicial de soporte es Linux para parsing de direcciones, resolución, TCP, UDP, ping y traceroute; macOS y Windows admiten parsing de direcciones, resolución, TCP y UDP, mientras que los sondeos ICMP devuelven `Err(NetError)` con `ERR_NET_UNSUPPORTED` hasta que sus backends nativos estén disponibles.
+La matriz inicial de soporte es Linux y Windows para parsing de direcciones, resolución, TCP, UDP, ping y traceroute; macOS admite parsing de direcciones, resolución, TCP y UDP, mientras que los sondeos ICMP devuelven `Err(NetError)` con `ERR_NET_UNSUPPORTED`.
 
 ## TCP
 
@@ -74,7 +74,7 @@ Cerrar un socket UDP hace que las operaciones posteriores devuelvan `Err(NetErro
 
 ## Sondeos de red
 
-En Linux, `supportsIcmp()` informa si el entorno de ejecución actual permite sockets para ping y traceroute ICMP. `ping` envía una solicitud ICMP Echo; `traceroute` envía sondeos UDP con TTL creciente e informa los saltos IPv4 que responden, usando `"*"` para un salto que no responde antes del timeout. Las demás plataformas devuelven `false` y los sondeos cumplen con `Err(NetError)` usando `ERR_NET_UNSUPPORTED`; los sondeos nunca sustituyen ICMP por una conexión TCP.
+`supportsIcmp()` informa si la plataforma puede abrir el identificador o los sockets nativos de sondeo ICMP. `ping` envía una solicitud ICMP Echo. `traceroute` informa los saltos IPv4 que responden, usando "*" cuando un salto no responde antes del timeout; Linux envía sondeos UDP con TTL creciente, mientras que Windows envía sondeos ICMP Echo con TTL creciente. macOS devuelve `false` y los sondeos cumplen con `Err(NetError)` usando `ERR_NET_UNSUPPORTED`; los sondeos nunca sustituyen ICMP por una conexión TCP.
 
 | Elemento | Firma | Finalidad |
 |------|------------|---------|

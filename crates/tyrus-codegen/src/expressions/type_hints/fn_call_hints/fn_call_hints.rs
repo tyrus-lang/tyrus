@@ -357,12 +357,16 @@ impl Codegen<'_> {
                         | "__tyrus_fs_chmod"
                         | "__tyrus_fs_chown"
                         | "__tyrus_fs_symlink"
+                        | "__tyrus_fs_symlink_dir"
                         | "__tyrus_fs_hard_link"
                         | "__tyrus_fs_atomic_write" => Some(Type::Result {
                             success: Box::new(Type::Void),
                             error: Box::new(Type::Named("FsError".to_string())),
                         }),
-                        "__tyrus_fs_readlink" => Some(Type::Str),
+                        "__tyrus_fs_readlink" => Some(Type::Result {
+                            success: Box::new(Type::Str),
+                            error: Box::new(Type::Named("FsError".to_string())),
+                        }),
                         "__tyrus_fs_canonicalize" | "__tyrus_fs_temp_file" => Some(Type::Result {
                             success: Box::new(Type::Str),
                             error: Box::new(Type::Named("FsError".to_string())),
@@ -389,7 +393,10 @@ impl Codegen<'_> {
                             success: Box::new(Type::Array(Box::new(Type::Str))),
                             error: Box::new(Type::Named("FsError".to_string())),
                         }),
-                        "__tyrus_fs_glob" => Some(Type::Array(Box::new(Type::Str))),
+                        "__tyrus_fs_glob" => Some(Type::Result {
+                            success: Box::new(Type::Array(Box::new(Type::Str))),
+                            error: Box::new(Type::Named("FsError".to_string())),
+                        }),
                         "__tyrus_fs_mime" => Some(Type::Optional(Box::new(Type::Str))),
                         "__tyrus_os_hostname"
                         | "__tyrus_os_release"
@@ -411,9 +418,12 @@ impl Codegen<'_> {
                         "__tyrus_os_cpus" => {
                             Some(Type::Array(Box::new(Type::Named("CpuInfo".to_string()))))
                         }
-                        "__tyrus_os_networkInterfaces" => Some(Type::Array(Box::new(Type::Named(
-                            "NetworkInterface".to_string(),
-                        )))),
+                        "__tyrus_os_networkInterfaces" => Some(Type::Result {
+                            success: Box::new(Type::Array(Box::new(Type::Named(
+                                "NetworkInterface".to_string(),
+                            )))),
+                            error: Box::new(Type::Named("OsError".to_string())),
+                        }),
                         "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
                             Some(Type::U64)
                         }
@@ -428,11 +438,12 @@ impl Codegen<'_> {
                         "__tyrus_net_parseSocketAddress" => Some(Type::Optional(Box::new(
                             Type::Named("SocketAddress".to_string()),
                         ))),
+                        "__tyrus_os_requestAttention" | "__tyrus_os_revealInFolder" => {
+                            Some(Type::Void)
+                        }
                         "__tyrus_os_notify"
-                        | "__tyrus_os_requestAttention"
-                        | "__tyrus_os_revealInFolder"
-                        | "__tyrus_os_clipboardWrite" => Some(Type::Void),
-                        "__tyrus_os_openUrl"
+                        | "__tyrus_os_clipboardWrite"
+                        | "__tyrus_os_openUrl"
                         | "__tyrus_os_trash"
                         | "__tyrus_os_preventSleep"
                         | "__tyrus_os_allowSleep" => Some(Type::Result {

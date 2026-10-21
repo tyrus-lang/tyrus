@@ -197,6 +197,7 @@ pub(super) fn unpack_until(
     let (root, created_root) = open_destination(destination)?;
     let mut extractor = Extractor {
         root,
+        destination: PathBuf::from(destination),
         overwrite: options.overwrite,
         strip: options.strip_components,
         limits,
@@ -255,6 +256,7 @@ pub(super) fn unpack_tar_from<R: Read>(
     let (root, created_root) = open_destination(destination)?;
     let mut extractor = Extractor {
         root,
+        destination: PathBuf::from(destination),
         overwrite: options.overwrite,
         strip: options.strip_components,
         limits,
@@ -433,6 +435,7 @@ struct EntrySource<'a> {
 
 struct Extractor {
     root: Dir,
+    destination: PathBuf,
     overwrite: bool,
     strip: u32,
     limits: Limits,
@@ -506,7 +509,7 @@ impl Extractor {
     /// destination, before a single file is created.
     fn check_free_space(&self, declared: u64) -> ArchiveResult<()> {
         let needed = declared.min(self.limits.bytes);
-        match available_space(&self.root) {
+        match available_space(&self.root, &self.destination) {
             Some(available) if needed > available => Err(ArchiveFailure::new(ERR_NO_SPACE)),
             _ => Ok(()),
         }
@@ -674,7 +677,7 @@ impl Extractor {
 /// when the platform or the file system cannot tell, and then the up-front
 /// check is skipped.
 #[cfg(unix)]
-fn available_space(root: &Dir) -> Option<u64> {
+pub(super) fn available_space(root: &Dir, _destination: &Path) -> Option<u64> {
     use std::os::fd::AsRawFd;
     let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: `root` owns an open directory descriptor for the whole call and
@@ -687,8 +690,29 @@ fn available_space(root: &Dir) -> Option<u64> {
     Some(blocks.saturating_mul(size))
 }
 
-#[cfg(not(unix))]
-fn available_space(_root: &Dir) -> Option<u64> {
+#[cfg(windows)]
+pub(super) fn available_space(_root: &Dir, destination: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let path = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let mut available = 0_u64;
+    let succeeded = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } != 0;
+    succeeded.then_some(available)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn available_space(_root: &Dir, _destination: &Path) -> Option<u64> {
     None
 }
 

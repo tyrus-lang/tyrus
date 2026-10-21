@@ -18,6 +18,10 @@ Compara dois arquivos ou diretórios e retorna um `DiffResult` que descreve as d
 | `modified` | `string[]` | Arquivos presentes em ambos, mas com conteúdo diferente. |
 | `unchanged` | `string[]` | Arquivos presentes em ambos com conteúdo idêntico. |
 
+## Tratamento de erros
+
+Retorna `Err(FsError)` com o código `ERR_FS_DIFF_FAILED` se algum caminho não puder ser inspecionado, um diretório não puder ser listado ou um arquivo correspondente não puder ser lido. A operação não informa falhas de leitura como diferenças.
+
 ## Exemplo
 
 <!-- @include: ../../../.fragments/modules/fs/diff/example.md -->

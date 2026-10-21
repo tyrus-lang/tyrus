@@ -34,7 +34,9 @@ impl Workspace {
                 .unwrap()
                 .as_nanos()
         );
-        let root = std::env::temp_dir().join(format!("tyrus-new-{label}-{suffix}"));
+        let root = std::env::temp_dir().join(format!(
+            "Tyrus Workspace 東京 with spaces/tyrus-new-{label}-{suffix}"
+        ));
         fs::create_dir_all(&root).unwrap();
         Self { root }
     }
@@ -74,12 +76,28 @@ fn build_generated_project(target: &str) -> (Workspace, PathBuf) {
     let project = workspace.root.join(&name);
     let built = workspace.tyrus(&project, &["build"]);
     assert_success(&built, "tyrus build");
+    let build_stdout = String::from_utf8_lossy(&built.stdout);
+    let build_stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(!build_stdout.contains("Compiling "), "{build_stdout}");
+    assert!(!build_stdout.contains("Finished →"), "{build_stdout}");
+    assert!(build_stderr.contains("Compiling "), "{build_stderr}");
+    assert!(build_stderr.contains("Finished →"), "{build_stderr}");
     (workspace, project)
 }
 
 #[test]
 fn the_script_project_builds_and_runs_as_generated() {
-    let (_workspace, project) = build_generated_project("script");
+    let (workspace, project) = build_generated_project("script");
+    let run = workspace.tyrus(&project, &["run"]);
+    assert_success(&run, "tyrus run");
+    assert_eq!(
+        String::from_utf8(run.stdout.clone()).unwrap(),
+        "hello, tyrus!\ndevelopment\n"
+    );
+    let run_stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run_stderr.contains("Compiling "), "{run_stderr}");
+    assert!(run_stderr.contains("Finished →"), "{run_stderr}");
+
     let binary = project.join("target").join("generated-script");
     let output = Command::new(binary).current_dir(&project).output().unwrap();
     assert_success(&output, "running the generated script");
