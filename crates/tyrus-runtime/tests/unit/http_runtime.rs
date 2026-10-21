@@ -9,6 +9,7 @@ use tyrus_string::TyrusString;
 static HEALTH_BODY_TEXT: &str = "{ \"status\": \"ok\" }";
 static NOT_FOUND_BODY_TEXT: &str = "{ \"error\": \"not found\" }";
 static RESPONSE_HOOK_CALLS: AtomicUsize = AtomicUsize::new(0);
+static SLOW_RESPONSE_ADDRESS: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "C" fn record_response(access: *const HttpAccessLog) {
     unsafe {
@@ -2435,10 +2436,11 @@ unsafe extern "C" fn slow_labelled_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     unsafe {
+        SLOW_RESPONSE_ADDRESS.store(response as usize, Ordering::SeqCst);
         assert_eq!(
             tyrus_http_reply_header(
                 response,
-                TyrusString::literal("x-slow").borrow(),
+                TyrusString::literal("x-cancelled-request-probe").borrow(),
                 TyrusString::literal("yes").borrow(),
             ),
             0
@@ -2465,6 +2467,7 @@ unsafe extern "C" fn slow_labelled_handler(
 
 #[tokio::test]
 async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
+    SLOW_RESPONSE_ADDRESS.store(0, Ordering::SeqCst);
     let router = tyrus_http_router_new();
     let path = TyrusString::literal("/slow");
     unsafe {
@@ -2487,8 +2490,6 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
         );
     }
     let app = unsafe { (*router).router.clone() };
-    let before = crate::http::reply_headers_len();
-
     let call = app.oneshot(
         Request::builder()
             .uri("/slow")
@@ -2502,15 +2503,23 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
             .is_err(),
         "the handler was expected to still be running"
     );
+    let response_address = SLOW_RESPONSE_ADDRESS.load(Ordering::SeqCst);
+    assert_ne!(response_address, 0);
+    assert!(crate::http::reply_headers_contains(
+        response_address as *const HttpResponse,
+        "x-cancelled-request-probe"
+    ));
     assert_eq!(
         crate::http::request_cookie_names_holding("cancelled-probe"),
         1
     );
 
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert_eq!(
-        crate::http::reply_headers_len(),
-        before,
+    assert!(
+        !crate::http::reply_headers_contains(
+            response_address as *const HttpResponse,
+            "x-cancelled-request-probe"
+        ),
         "an abandoned request left reply metadata behind"
     );
     assert_eq!(

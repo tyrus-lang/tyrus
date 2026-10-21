@@ -2180,8 +2180,10 @@ fn take_reply_headers(response: *const HttpResponse) -> Vec<(HeaderName, HeaderV
 }
 
 #[cfg(test)]
-pub(crate) fn reply_headers_len() -> usize {
-    reply_headers_lock().len()
+pub(crate) fn reply_headers_contains(response: *const HttpResponse, name: &str) -> bool {
+    reply_headers_lock()
+        .get(&reply_header_key(response))
+        .is_some_and(|headers| headers.iter().any(|(header, _)| header.as_str() == name))
 }
 
 fn clear_reply_headers(response: *const HttpResponse) {
