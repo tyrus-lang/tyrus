@@ -65,6 +65,33 @@ Usage:
     process::exit(0);
 }
 
+fn validate_build_args(args: &[String]) -> Result<(), String> {
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--release" | "--rotate-seal-key" | "--sandbox" | "--pgo-generate" | "--pgo-use" => {
+                index += 1
+            }
+            "--compile-target" => {
+                let Some(value) = args.get(index + 1) else {
+                    return Err("error: `--compile-target` requires `native` or `wasm`".into());
+                };
+                if !matches!(value.as_str(), "native" | "wasm") {
+                    return Err(format!(
+                        "error: unknown compile target `{value}` (expected `native` or `wasm`)"
+                    ));
+                }
+                index += 2;
+            }
+            flag if flag.starts_with('-') => {
+                return Err(format!("error: unknown option `{flag}`"));
+            }
+            value => return Err(format!("error: unexpected argument `{value}`")),
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn run() {
     let args: Vec<String> = env::args().collect();
 
@@ -94,6 +121,10 @@ pub(super) fn run() {
             );
         }
         Some("build") => {
+            validate_build_args(&args[2..]).unwrap_or_else(|error| {
+                eprintln!("{error}\nRun `tyrus --help` for usage.");
+                process::exit(1);
+            });
             let dir = env::current_dir().unwrap();
             let compile_target = parse_compile_target(&args[2..]);
             let sandbox = args.iter().any(|arg| arg == "--sandbox");
@@ -227,5 +258,35 @@ pub(super) fn run() {
             eprintln!("error: unknown command `{other}`\nRun `tyrus --help` for usage.");
             process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_build_args;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_string()).collect()
+    }
+
+    #[test]
+    fn build_args_accept_release_and_compile_target() {
+        assert!(
+            validate_build_args(&strings(&["--release", "--compile-target", "native",])).is_ok()
+        );
+    }
+
+    #[test]
+    fn build_args_reject_typoed_release_flag() {
+        let error = validate_build_args(&strings(&["--realease"]))
+            .expect_err("unknown build flags should fail");
+        assert!(error.contains("unknown option `--realease`"));
+    }
+
+    #[test]
+    fn build_args_reject_missing_compile_target() {
+        let error = validate_build_args(&strings(&["--compile-target"]))
+            .expect_err("compile target requires a value");
+        assert!(error.contains("requires `native` or `wasm`"));
     }
 }

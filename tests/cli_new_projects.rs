@@ -108,6 +108,30 @@ fn the_script_project_builds_and_runs_as_generated() {
 }
 
 #[test]
+fn debug_and_release_builds_keep_separate_artifacts() {
+    let (_workspace, project) = build_generated_project("script");
+    let release = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .args(["build", "--release"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert_success(&release, "tyrus build --release");
+    for profile in ["debug", "release"] {
+        let directory = project.join("target").join(profile);
+        assert!(directory.join("generated-script").is_file());
+        assert!(directory.join("generated-script.ll").is_file());
+    }
+}
+
+#[test]
+fn misspelled_release_flag_is_rejected() {
+    let workspace = Workspace::new("unknown-build-flag");
+    let output = workspace.tyrus(&workspace.root, &["build", "--realease"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option `--realease`"));
+}
+
+#[test]
 fn the_cli_project_builds_as_generated() {
     build_generated_project("cli");
 }
