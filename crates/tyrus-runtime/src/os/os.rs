@@ -139,16 +139,8 @@ fn os_clipboard_read_result_uses_the_compiler_variant_tags() {
     assert_eq!(error.tag, 1);
 }
 
-unsafe fn write_os_void_result(out: *mut OsVoidResult) {
-    if out.is_null() {
-        return;
-    }
-    let mut error = OsErrorTaken {
-        code: TyrusString::null(),
-        message: TyrusString::null(),
-    };
-    unsafe { tyrus_os_take_error(&mut error) };
-    let result = if error.code.is_null() {
+fn os_void_result(error: OsErrorTaken) -> OsVoidResult {
+    if error.code.is_null() {
         OsVoidResult {
             tag: 0,
             payload: OsVoidResultPayload { words: [0; 4] },
@@ -163,8 +155,35 @@ unsafe fn write_os_void_result(out: *mut OsVoidResult) {
                 }),
             },
         }
+    }
+}
+
+unsafe fn write_os_void_result(out: *mut OsVoidResult) {
+    if out.is_null() {
+        return;
+    }
+    let mut error = OsErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
     };
+    unsafe { tyrus_os_take_error(&mut error) };
+    let result = os_void_result(error);
     unsafe { std::ptr::write(out, result) };
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn os_void_result_uses_the_compiler_variant_tags() {
+    let success = os_void_result(OsErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    });
+    assert_eq!(success.tag, 0);
+    let failure = os_void_result(OsErrorTaken {
+        code: TyrusString::literal("ERR_OS_REVEAL_FAILED"),
+        message: TyrusString::literal("no file manager is registered to reveal this path"),
+    });
+    assert_eq!(failure.tag, 1);
 }
 
 #[unsafe(no_mangle)]
@@ -696,9 +715,9 @@ pub extern "C" fn tyrus_os_request_attention(critical: bool) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
+pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) -> bool {
     if path.is_null() {
-        return;
+        os_error!(c"ERR_OS_INVALID_ARGUMENT", c"path must not be null", false);
     }
     let path = unsafe { path.as_str() }.to_owned();
     let target = std::path::Path::new(&path);
@@ -707,7 +726,14 @@ pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
     } else {
         target.parent().unwrap_or(target)
     };
-    let _ = open::that(dir);
+    match open::that(dir) {
+        Ok(()) => true,
+        Err(_) => os_error!(
+            c"ERR_OS_REVEAL_FAILED",
+            c"no file manager is registered to reveal this path",
+            false
+        ),
+    }
 }
 
 unsafe fn unbox_str(boxed: *mut c_char) -> Option<String> {
@@ -1133,6 +1159,13 @@ pub unsafe extern "C" fn tyrus_os_trash_result(path: TyrusString, out: *mut u8) 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_reveal_in_folder_result(path: TyrusString, out: *mut u8) {
+    tyrus_os_clear_error();
+    let _ = unsafe { tyrus_os_reveal_in_folder(path) };
+    unsafe { write_os_void_result(out.cast()) };
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_prevent_sleep_result(out: *mut u8) {
     tyrus_os_clear_error();
     let _ = tyrus_os_prevent_sleep();
@@ -1459,6 +1492,19 @@ mod tests {
             unsafe { error.message.as_str() },
             "path does not exist, or the trash service is unavailable"
         );
+    }
+
+    #[test]
+    fn reveal_in_folder_result_reports_a_null_path_structurally() {
+        let mut out = std::mem::MaybeUninit::<OsVoidResult>::uninit();
+        unsafe { tyrus_os_reveal_in_folder_result(TyrusString::null(), out.as_mut_ptr().cast()) };
+        let result = unsafe { out.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe {
+            &*(&result.payload.error as *const ManuallyDrop<OsErrorResult> as *const OsErrorResult)
+        };
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_OS_INVALID_ARGUMENT");
+        assert_eq!(unsafe { error.message.as_str() }, "path must not be null");
     }
 
     #[test]

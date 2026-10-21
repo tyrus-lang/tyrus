@@ -608,7 +608,10 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_os_revealInFolder".to_string(),
                 ty: Type::Function {
                     params: vec![Type::Str],
-                    ret: Box::new(Type::Void),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Void),
+                        error: Box::new(Type::Named("OsError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,

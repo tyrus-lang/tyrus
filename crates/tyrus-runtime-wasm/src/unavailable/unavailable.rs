@@ -1155,8 +1155,15 @@ pub extern "C" fn tyrus_os_request_attention(critical: bool) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_os_reveal_in_folder(_path: TyrusString) {
+pub unsafe extern "C" fn tyrus_os_reveal_in_folder(_path: TyrusString) -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "revealInFolder");
+    false
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_reveal_in_folder_result(_path: TyrusString, out: *mut u8) {
+    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "revealInFolder");
+    unsafe { finish_os_void_result(out) };
 }
 
 #[unsafe(no_mangle)]

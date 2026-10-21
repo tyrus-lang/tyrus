@@ -348,23 +348,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return Ok(Some(self.context.i32_type().const_zero().into()));
             }
-            "__tyrus_os_revealInFolder" => {
-                if args.len() != 1 {
-                    return (Err(format!(
-                        "error: `revealInFolder` expects 1 argument, found {}",
-                        args.len()
-                    )))
-                    .map(Some);
-                }
-                let path = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_os_reveal_in_folder",
-                    &[self.string_abi_type()],
-                    None,
-                );
-                self.builder.build_call(fn_val, &[path.into()], "").unwrap();
-                return Ok(Some(self.context.i32_type().const_zero().into()));
-            }
             "__tyrus_os_clipboardWrite" => {
                 if args.len() != 1 {
                     return (Err(format!(
@@ -403,24 +386,26 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, result_type);
                 return Ok(Some(result));
             }
-            "__tyrus_os_openUrl" | "__tyrus_os_trash" => {
+            "__tyrus_os_openUrl" | "__tyrus_os_trash" | "__tyrus_os_revealInFolder" => {
                 if args.len() != 1 {
                     return (Err(format!(
                         "error: `{}` expects 1 argument, found {}",
                         if callee == "__tyrus_os_openUrl" {
                             "openUrl"
-                        } else {
+                        } else if callee == "__tyrus_os_trash" {
                             "trash"
+                        } else {
+                            "revealInFolder"
                         },
                         args.len()
                     )))
                     .map(Some);
                 }
                 let target = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
-                let c_fn_name = if callee == "__tyrus_os_openUrl" {
-                    "tyrus_os_open_url_result"
-                } else {
-                    "tyrus_os_trash_result"
+                let c_fn_name = match callee {
+                    "__tyrus_os_openUrl" => "tyrus_os_open_url_result",
+                    "__tyrus_os_trash" => "tyrus_os_trash_result",
+                    _ => "tyrus_os_reveal_in_folder_result",
                 };
                 let result_type = Type::Result {
                     success: Box::new(Type::Void),

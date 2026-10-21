@@ -444,13 +444,12 @@ impl Codegen<'_> {
                         "__tyrus_net_parseSocketAddress" => Some(Type::Optional(Box::new(
                             Type::Named("SocketAddress".to_string()),
                         ))),
-                        "__tyrus_os_requestAttention" | "__tyrus_os_revealInFolder" => {
-                            Some(Type::Void)
-                        }
+                        "__tyrus_os_requestAttention" => Some(Type::Void),
                         "__tyrus_os_notify"
                         | "__tyrus_os_clipboardWrite"
                         | "__tyrus_os_openUrl"
                         | "__tyrus_os_trash"
+                        | "__tyrus_os_revealInFolder"
                         | "__tyrus_os_preventSleep"
                         | "__tyrus_os_allowSleep" => Some(Type::Result {
                             success: Box::new(Type::Void),
