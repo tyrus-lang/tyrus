@@ -52,6 +52,39 @@ fn set_fs_error(code: &'static CStr, message: &'static CStr) {
     LAST_FS_ERROR.with(|slot| slot.set(Some((code, message))));
 }
 
+fn replace_file_atomically(source: &Path, destination: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        };
+
+        let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination: Vec<u16> = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let succeeded = unsafe {
+            MoveFileExW(
+                source.as_ptr(),
+                destination.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if succeeded == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(source, destination)
+    }
+}
+
 macro_rules! fs_error {
     ($code:expr_2021, $message:expr_2021, ()) => {{
         set_fs_error($code, $message);
@@ -974,6 +1007,19 @@ pub struct FsFileStats {
 }
 
 #[repr(C)]
+union FsFileStatsResultPayload {
+    error: ManuallyDrop<FsErrorTaken>,
+    stats: ManuallyDrop<FsFileStats>,
+    words: [u64; 5],
+}
+
+#[repr(C)]
+pub struct FsFileStatsResult {
+    tag: u8,
+    payload: FsFileStatsResultPayload,
+}
+
+#[repr(C)]
 pub struct FsMetadata {
     pub size: u64,
     pub is_file: bool,
@@ -1002,6 +1048,9 @@ pub struct FsMetadataResult {
 }
 
 const _: () = {
+    assert!(std::mem::size_of::<FsFileStats>() == 40);
+    assert!(std::mem::size_of::<FsFileStatsResult>() == 48);
+    assert!(std::mem::offset_of!(FsFileStatsResult, payload) == 8);
     assert!(std::mem::size_of::<FsMetadata>() == 56);
     assert!(std::mem::size_of::<FsMetadataResult>() == 64);
     assert!(std::mem::offset_of!(FsMetadataResult, payload) == 8);
@@ -1031,6 +1080,7 @@ pub unsafe extern "C" fn tyrus_fs_stat(path: TyrusString, out: *mut FsFileStats)
         return;
     }
     let Ok(text) = path_text(&path) else {
+        set_fs_error(c"ERR_FS_INVALID_PATH", c"path must be a valid string");
         unsafe {
             std::ptr::write_bytes(out, 0, 1);
         }
@@ -1064,10 +1114,42 @@ pub unsafe extern "C" fn tyrus_fs_stat(path: TyrusString, out: *mut FsFileStats)
                 (*out).permissions = permissions;
             }
         }
-        Err(_) => unsafe {
-            std::ptr::write_bytes(out, 0, 1);
-        },
+        Err(_) => {
+            set_fs_error(c"ERR_FS_STAT_FAILED", c"failed to read file statistics");
+            unsafe { std::ptr::write_bytes(out, 0, 1) };
+        }
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_fs_stat_result(path: TyrusString, out: *mut FsFileStatsResult) {
+    if out.is_null() {
+        return;
+    }
+    LAST_FS_ERROR.with(|slot| slot.set(None));
+    let mut stats = std::mem::MaybeUninit::<FsFileStats>::zeroed();
+    unsafe { tyrus_fs_stat(path, stats.as_mut_ptr()) };
+    let mut error = FsErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { tyrus_fs_take_error(&mut error) };
+    let result = if error.code.is_null() {
+        FsFileStatsResult {
+            tag: 0,
+            payload: FsFileStatsResultPayload {
+                stats: ManuallyDrop::new(unsafe { stats.assume_init() }),
+            },
+        }
+    } else {
+        FsFileStatsResult {
+            tag: 1,
+            payload: FsFileStatsResultPayload {
+                error: ManuallyDrop::new(error),
+            },
+        }
+    };
+    unsafe { ptr::write(out, result) };
 }
 
 #[unsafe(no_mangle)]
@@ -2345,13 +2427,24 @@ pub unsafe extern "C" fn tyrus_fs_atomic_write(path: TyrusString, data: TyrusStr
         fs_error!(c"ERR_FS_INVALID_DATA", c"data must be a valid string", ());
     };
     let resolved = resolve_path(&path_str);
-    let temp_path = format!("{resolved}.tmp.tyrus");
-    if fs::write(&temp_path, data_str).is_err() {
-        let _ = fs::remove_file(&temp_path);
+    let target = Path::new(&resolved);
+    let parent = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary = match tempfile::Builder::new()
+        .prefix(".tyrus-atomic-")
+        .tempfile_in(parent)
+    {
+        Ok(file) => file,
+        Err(_) => fs_error!(c"ERR_FS_WRITE_FAILED", c"failed to create temp file", ()),
+    };
+    if temporary.write_all(data_str.as_bytes()).is_err() {
         fs_error!(c"ERR_FS_WRITE_FAILED", c"failed to write temp file", ());
     }
-    if fs::rename(&temp_path, &resolved).is_err() {
-        let _ = fs::remove_file(&temp_path);
+    let (file, temp_path) = temporary.into_parts();
+    drop(file);
+    if replace_file_atomically(&temp_path, target).is_err() {
         fs_error!(
             c"ERR_FS_WRITE_FAILED",
             c"failed to finalize atomic write",

@@ -11,6 +11,30 @@ mod sync_result_tests {
     }
 
     #[test]
+    fn atomic_write_replaces_an_existing_file() {
+        let target = std::env::temp_dir().join(format!(
+            "tyrus-fs-atomic-replace-{}.txt",
+            uuid::Uuid::new_v4()
+        ));
+        fs::write(&target, "original").unwrap();
+
+        for value in ["first replacement", "second replacement"] {
+            let mut result = std::mem::MaybeUninit::<FsSyncResult>::uninit();
+            unsafe {
+                tyrus_fs_atomic_write_result(
+                    TyrusString::lend(&target.to_string_lossy()).unwrap(),
+                    TyrusString::lend(value).unwrap(),
+                    result.as_mut_ptr(),
+                )
+            };
+            assert_eq!(unsafe { result.assume_init() }.tag, 0);
+            assert_eq!(fs::read_to_string(&target).unwrap(), value);
+        }
+
+        fs::remove_file(target).unwrap();
+    }
+
+    #[test]
     fn read_file_sync_result_contains_success_and_structured_error_variants() {
         let root = std::env::temp_dir().join(format!("tyrus-fs-result-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
@@ -615,6 +639,22 @@ mod sync_result_tests {
         assert_eq!(result.tag, 1);
         let error = unsafe { &*(&result.payload.error as *const _ as *const FsErrorTaken) };
         assert_eq!(unsafe { error.code.as_str() }, "ERR_FS_DIFF_FAILED");
+    }
+
+    #[test]
+    fn stat_reports_a_structured_error_for_a_missing_path() {
+        let missing = std::env::temp_dir()
+            .join(format!("tyrus-fs-stat-missing-{}", uuid::Uuid::new_v4()))
+            .to_string_lossy()
+            .into_owned();
+        let mut result = std::mem::MaybeUninit::<FsFileStatsResult>::uninit();
+        unsafe { tyrus_fs_stat_result(TyrusString::lend(&missing).unwrap(), result.as_mut_ptr()) };
+        let result = unsafe { result.assume_init() };
+        assert_eq!(result.tag, 1);
+        let error = unsafe {
+            &*(&result.payload.error as *const ManuallyDrop<FsErrorTaken> as *const FsErrorTaken)
+        };
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_FS_STAT_FAILED");
     }
 
     #[test]

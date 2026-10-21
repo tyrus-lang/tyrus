@@ -5,11 +5,11 @@ description: Leia o texto atual da área de transferência do sistema através d
 
 # clipboardRead
 
-`clipboardRead` lê o texto atual da área de transferência do sistema.
+`clipboardRead` lê o texto atual da área de transferência do sistema e retorna um erro estruturado se o serviço estiver indisponível ou não puder ser lido.
 
-<SignatureBlock label="Assinatura">clipboardRead(): string?</SignatureBlock>
+<SignatureBlock label="Assinatura">clipboardRead(): Result&lt;string?, OsError&gt;</SignatureBlock>
 
 
 
 <!-- @include: ../../../.fragments/modules/os/usage-clipboard-read.md -->
-Devolve ausência, não um erro, se a área de transferência está vazia, contém conteúdo que não é texto (uma imagem, uma lista de arquivos), ou não pode ser alcançada (sem serviço de área de transferência, ex.: uma máquina headless). Veja [`clipboardWrite`](./clipboard-write.md) para uma ressalva relacionada de timing específica do X11 ao ler de volta um valor que este mesmo programa acabou de escrever.
+Retorna `Ok(ausente)` se a área de transferência estiver vazia ou contiver conteúdo que não seja texto (uma imagem ou uma lista de arquivos). Retorna `Err` com `ERR_OS_CLIPBOARD_UNAVAILABLE` se nenhum serviço de área de transferência estiver acessível, como em uma máquina headless, ou `ERR_OS_CLIPBOARD_READ_FAILED` se o texto não puder ser lido. Veja [`clipboardWrite`](./clipboard-write.md) para uma ressalva relacionada de timing específica do X11 ao ler de volta um valor que este mesmo programa acabou de escrever.

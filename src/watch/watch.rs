@@ -515,8 +515,13 @@ pub(crate) fn run(root: &Path, options: WatchOptions) {
             Duration::from_millis(100),
         ) {
             Ok(WatchMessage::Filesystem(event)) => event,
-            Ok(WatchMessage::Shutdown) | Err(_) => {
+            Ok(WatchMessage::Shutdown) => {
                 eprintln!("[Stopping] interrupt received; stopping the watched program...");
+                stop(&mut running);
+                return;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 stop(&mut running);
                 return;
             }

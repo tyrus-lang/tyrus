@@ -30,8 +30,11 @@ const main = (): void => {
             chmod(`${dir}/moved.txt`, FileMode.AllRead);
             atomicWrite(`${dir}/atomic.txt`, "atomic content");
 
-            const info: FileStats = stat(`${dir}/moved.txt`);
-            console.log(info.size > 0);
+            const statResult: Result<FileStats, FsError> = stat(`${dir}/moved.txt`);
+            match (statResult) {
+                Ok(info) => { console.log(info.size > 0); }
+                Err(_) => { console.log(false); }
+            }
             console.log("assert:", true);
 
             // Unbound temporary: never named, swept by the same end-of-scope path.
@@ -39,13 +42,19 @@ const main = (): void => {
 
             // Rebind: any owned payload the previous value held must be
             // released before this overwrites it.
-            let rebound: Metadata = metadata(`${dir}/moved.txt`);
+            let rebound: Result<Metadata, FsError> = metadata(`${dir}/moved.txt`);
             rebound = metadata(`${dir}/atomic.txt`);
-            console.log(rebound.size > 0);
+            match (rebound) {
+                Ok(value) => { console.log(value.size > 0); }
+                Err(_) => { console.log(false); }
+            }
             console.log("assert:", true);
 
-            const usage: DiskUsage = diskUsage(dir);
-            console.log(usage.total > 0);
+            const usage: Result<DiskUsage, FsError> = diskUsage(dir);
+            match (usage) {
+                Ok(value) => { console.log(value.total > 0); }
+                Err(_) => { console.log(false); }
+            }
             console.log("assert:", true);
 
             removeAll(dir);

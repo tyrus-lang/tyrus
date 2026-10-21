@@ -29,7 +29,7 @@ description: Native filesystem APIs backed by the tyrus runtime.
 | [`cp`](./cp.md) | (src: string, dest: string, options?: CpOptions) => Result<void, FsError> | Copies a file or directory. |
 | [`mv`](./mv.md) | (src: string, dest: string) => Result<void, FsError> | Moves a file or directory. |
 | [`removeAll`](./remove-all.md) | (path: string) => Result<void, FsError> | Recursively removes a directory. |
-| [`stat`](./stat.md) | `(path: string) => FileStats` | Gets file statistics. |
+| [`stat`](./stat.md) | `(path: string) => Result<FileStats, FsError>` | Gets file statistics or a structured filesystem error. |
 | [`metadata`](./metadata.md) | `(path: string) => Result<Metadata, FsError>` | Gets detailed file metadata. |
 | [`diskUsage`](./disk-usage.md) | `(path: string) => Result<DiskUsage, FsError>` | Gets disk usage information. |
 | [`mime`](./mime.md) | `(path: string) => string?` | Gets MIME type from file extension. |

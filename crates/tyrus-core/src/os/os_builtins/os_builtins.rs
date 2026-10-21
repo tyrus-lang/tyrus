@@ -681,7 +681,10 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_os_clipboardRead".to_string(),
                 ty: Type::Function {
                     params: Vec::new(),
-                    ret: Box::new(Type::Optional(Box::new(Type::Str))),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Optional(Box::new(Type::Str))),
+                        error: Box::new(Type::Named("OsError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,

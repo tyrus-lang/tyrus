@@ -14,6 +14,34 @@ fn os_recoverable_operations_return_result_instead_of_throws() {
 }
 
 #[test]
+fn clipboard_read_returns_an_optional_value_or_a_structured_os_error() {
+    let info = crate::module_loader::native_export_analysis_info("tyrus:os", "clipboardRead")
+        .expect("clipboardRead is exported");
+    assert!(info.throws.is_empty());
+    assert!(matches!(
+        info.ty,
+        Type::Function { ret, .. }
+            if matches!(ret.as_ref(), Type::Result { success, error }
+                if **success == Type::Optional(Box::new(Type::Str))
+                    && **error == Type::Named("OsError".to_string()))
+    ));
+}
+
+#[test]
+fn fs_stat_returns_metadata_or_a_structured_error() {
+    let info = crate::module_loader::native_export_analysis_info("tyrus:fs", "stat")
+        .expect("stat is exported");
+    assert!(info.throws.is_empty());
+    assert!(matches!(
+        info.ty,
+        Type::Function { ret, .. }
+            if matches!(ret.as_ref(), Type::Result { success, error }
+                if **success == Type::Named("FileStats".to_string())
+                    && **error == Type::Named("FsError".to_string()))
+    ));
+}
+
+#[test]
 fn encoding_base_namespaces_are_exported() {
     for namespace in ["base64", "base64Url", "base32"] {
         let (_, fields, _) = native_export_info("tyrus:encoding", namespace).unwrap();

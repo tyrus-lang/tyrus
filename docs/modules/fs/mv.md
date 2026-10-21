@@ -5,7 +5,7 @@ description: Moves (renames) a file or directory.
 
 # mv
 
-Moves (renames) a file or directory from `src` to `dest`. This is a rename operation on the same filesystem; for cross-device moves, the file is copied and then deleted.
+Moves (renames) a file or directory from `src` to `dest` on the same filesystem. Cross-device moves return `ERR_FS_MV_FAILED`; the source is left in place.
 
 <SignatureBlock label="Signature">mv(src: string, dest: string): Result&lt;void, FsError&gt;</SignatureBlock>
 

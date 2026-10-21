@@ -536,22 +536,16 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.stat` path must be a string".to_string());
         }
         let path = path_value.into_struct_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let stats_ty = self.llvm_type(&Type::Named("FileStats".to_string()));
-        let out_slot = self.builder.build_alloca(stats_ty, "fs.stat.out").unwrap();
-        let fn_val = self.declare_libc_fn(
-            "tyrus_fs_stat",
-            &[self.string_abi_type(), ptr_type.into()],
-            None,
-        );
-        self.builder
-            .build_call(fn_val, &[path.into(), out_slot.into()], "")
-            .unwrap();
-        let result = self
-            .builder
-            .build_load(stats_ty, out_slot, "fs.stat.result")
-            .unwrap();
-        Ok(result)
+        self.emit_fs_result_call(
+            "tyrus_fs_stat_result",
+            &[self.string_abi_type()],
+            &[path.into()],
+            Type::Result {
+                success: Box::new(Type::Named("FileStats".to_string())),
+                error: Box::new(Type::Named("FsError".to_string())),
+            },
+            "fs.stat.result",
+        )
     }
 
     pub(super) fn emit_fs_metadata(

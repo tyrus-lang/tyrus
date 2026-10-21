@@ -1056,7 +1056,10 @@ pub(super) fn native_function_type(name: &str) -> Option<Type> {
         }),
         "__tyrus_fs_stat" => Some(Type::Function {
             params: vec![Type::Str],
-            ret: Box::new(Type::Named("FileStats".to_string())),
+            ret: Box::new(Type::Result {
+                success: Box::new(Type::Named("FileStats".to_string())),
+                error: Box::new(Type::Named("FsError".to_string())),
+            }),
         }),
         "__tyrus_fs_metadata" => Some(Type::Function {
             params: vec![Type::Str],

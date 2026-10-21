@@ -1,8 +1,7 @@
 ```tyrus
-import { clipboardRead } from "tyrus:os";
+import { OsError, clipboardRead } from "tyrus:os";
 
-const clipboard: string? = clipboardRead();
-if (clipboard) {
-    print(clipboard);
+function readClipboard(): Result<string?, OsError> {
+    return clipboardRead();
 }
 ```

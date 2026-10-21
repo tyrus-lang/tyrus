@@ -73,16 +73,12 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, Type::Str);
                 return Ok(Some(result));
             }
-            "__tyrus_os_desktopDir"
-            | "__tyrus_os_documentsDir"
-            | "__tyrus_os_whoami"
-            | "__tyrus_os_clipboardRead" => {
+            "__tyrus_os_desktopDir" | "__tyrus_os_documentsDir" | "__tyrus_os_whoami" => {
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let c_fn_name = match callee {
                     "__tyrus_os_desktopDir" => "tyrus_os_desktop_dir",
                     "__tyrus_os_documentsDir" => "tyrus_os_documents_dir",
-                    "__tyrus_os_whoami" => "tyrus_os_whoami",
-                    _ => "tyrus_os_clipboard_read",
+                    _ => "tyrus_os_whoami",
                 };
                 let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
                 let result = self
@@ -93,6 +89,33 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap();
                 self.record_owned_native_result(result, Type::Optional(Box::new(Type::Str)));
+                return Ok(Some(result));
+            }
+            "__tyrus_os_clipboardRead" => {
+                let result_type = Type::Result {
+                    success: Box::new(Type::Optional(Box::new(Type::Str))),
+                    error: Box::new(Type::Named("OsError".to_string())),
+                };
+                let result_llvm_type = self.llvm_type(&result_type);
+                let result_slot = self
+                    .builder
+                    .build_alloca(result_llvm_type, "os.clipboard_read.result")
+                    .unwrap();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let fn_val =
+                    self.declare_libc_fn("tyrus_os_clipboard_read_result", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[result_slot.into()], "")
+                    .unwrap();
+                let result = self
+                    .builder
+                    .build_load(
+                        result_llvm_type,
+                        result_slot,
+                        "os.clipboard_read.result.value",
+                    )
+                    .unwrap();
+                self.record_owned_native_result(result, result_type);
                 return Ok(Some(result));
             }
             "__tyrus_os_appDataDir" => {

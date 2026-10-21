@@ -31,10 +31,52 @@ struct OsVoidResult {
     payload: OsVoidResultPayload,
 }
 
+#[repr(C)]
+union OsClipboardReadResultPayload {
+    value: *mut c_void,
+    error: ManuallyDrop<OsErrorTaken>,
+    words: [u64; 4],
+}
+
+#[repr(C)]
+pub struct OsClipboardReadResult {
+    tag: u8,
+    payload: OsClipboardReadResultPayload,
+}
+
+#[repr(C)]
+struct FsFileStats {
+    size: u64,
+    is_file: bool,
+    is_dir: bool,
+    is_symlink: bool,
+    modified: u64,
+    created: u64,
+    permissions: u32,
+}
+
+#[repr(C)]
+union FsFileStatsResultPayload {
+    error: ManuallyDrop<FsErrorTaken>,
+    stats: ManuallyDrop<FsFileStats>,
+    words: [u64; 5],
+}
+
+#[repr(C)]
+pub struct FsFileStatsResult {
+    tag: u8,
+    payload: FsFileStatsResultPayload,
+}
+
 const _: () = {
     assert!(std::mem::size_of::<OsErrorResult>() == 2 * std::mem::size_of::<TyrusString>());
     assert!(std::mem::size_of::<OsVoidResult>() == 40);
     assert!(std::mem::offset_of!(OsVoidResult, payload) == 8);
+    assert!(std::mem::size_of::<OsClipboardReadResult>() == 40);
+    assert!(std::mem::offset_of!(OsClipboardReadResult, payload) == 8);
+    assert!(std::mem::size_of::<FsFileStats>() == 40);
+    assert!(std::mem::size_of::<FsFileStatsResult>() == 48);
+    assert!(std::mem::offset_of!(FsFileStatsResult, payload) == 8);
 };
 
 unsafe fn finish_os_void_result(out: *mut u8) {
@@ -536,6 +578,37 @@ pub unsafe extern "C" fn tyrus_fs_take_error(out: *mut FsErrorTaken) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_fs_stat_result(_path: TyrusString, out: *mut FsFileStatsResult) {
+    unavailable!(FS_ERROR, "ERR_FS_UNAVAILABLE", "stat");
+    if out.is_null() {
+        return;
+    }
+    let mut error = FsErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { tyrus_fs_take_error(&mut error) };
+    let result = FsFileStatsResult {
+        tag: 1,
+        payload: FsFileStatsResultPayload {
+            error: ManuallyDrop::new(FsErrorTaken {
+                code: if error.code.is_null() {
+                    TyrusString::literal("ERR_FS_UNAVAILABLE")
+                } else {
+                    error.code
+                },
+                message: if error.message.is_null() {
+                    TyrusString::literal("stat is unavailable in this runtime")
+                } else {
+                    error.message
+                },
+            }),
+        },
+    };
+    unsafe { std::ptr::write(out.cast(), result) };
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fs_read_file_stream(
     _path: TyrusString,
 ) -> *const TyrusReadableStream {
@@ -939,6 +1012,37 @@ pub extern "C" fn tyrus_os_arch() -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_clipboard_write(_text: TyrusString) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "clipboardWrite");
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_clipboard_read_result(out: *mut OsClipboardReadResult) {
+    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "clipboardRead");
+    if out.is_null() {
+        return;
+    }
+    let mut error = OsErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { tyrus_os_take_error(&mut error) };
+    let result = OsClipboardReadResult {
+        tag: 1,
+        payload: OsClipboardReadResultPayload {
+            error: ManuallyDrop::new(OsErrorTaken {
+                code: if error.code.is_null() {
+                    TyrusString::literal("ERR_OS_UNAVAILABLE")
+                } else {
+                    error.code
+                },
+                message: if error.message.is_null() {
+                    TyrusString::literal("clipboardRead is unavailable in this runtime")
+                } else {
+                    error.message
+                },
+            }),
+        },
+    };
+    unsafe { std::ptr::write(out.cast(), result) };
 }
 
 #[unsafe(no_mangle)]

@@ -40,6 +40,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           targets: ${{ matrix.triple }}
+      - name: Verify the pinned Rust toolchain
+        shell: bash
+        run: |
+          rust_version="$(rustc -V | awk '{print $2}')"
+          rust_llvm_version="$(rustc -vV | sed -n 's/^LLVM version: //p')"
+          test "$rust_version" = '1.99.1'
+          test "$rust_llvm_version" = '23.1.1'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -122,7 +129,8 @@ jobs:
           prefix="$(dirname "$(dirname "$llvm_config")")"
           echo "LLVM_SYS_231_PREFIX=$prefix" >> "$GITHUB_ENV"
           echo "$prefix/bin" >> "$GITHUB_PATH"
-          "$prefix/bin/llvm-config" --version
+          llvm_version="$("$prefix/bin/llvm-config" --version)"
+          test "$llvm_version" = '23.1.1'
       - name: Install LLVM on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -139,7 +147,8 @@ jobs:
           $prefix = Split-Path (Split-Path $llvmConfig.FullName -Parent) -Parent
           "LLVM_SYS_231_PREFIX=$prefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           (Join-Path $prefix 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & (Join-Path $prefix 'bin/llvm-config.exe') --version
+          $llvmVersion = (& (Join-Path $prefix 'bin/llvm-config.exe') --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $llvmVersion -ne '23.1.1') { throw "Expected LLVM 23.1.1, found $llvmVersion." }
       - name: Build runtime and CLI on Unix
         if: runner.os != 'Windows'
         shell: bash
@@ -207,7 +216,7 @@ jobs:
           printf 'nested extra path' > "$project/nested/src/extra.txt"
           printf 'native release smoke' > "$RUNNER_TEMP/message.txt"
           cat > "$project/src/main.tyr" <<'EOF'
-          import { DiskUsage, FsError, diskUsage, glob, readFileSync } from "tyrus:fs";
+          import { DiskUsage, FsError, diskUsage, glob, readFileSync, stat } from "tyrus:fs";
 
           function reportPath(path: string): void {
               match (readFileSync(path)) {
@@ -233,6 +242,10 @@ jobs:
               match (diskUsage(".")) {
                   Ok(usage) => { if (usage.total > 0) { console.log("disk usage ok"); } }
                   Err(error) => { console.error(error.code); }
+              }
+              match (stat("message.txt")) {
+                  Ok(_) => {}
+                  Err(error) => { console.error(error.code); process.exit(91); }
               }
           }
           EOF
@@ -285,7 +298,7 @@ jobs:
           [IO.File]::WriteAllText((Join-Path $project 'nested/src/extra.txt'), 'nested extra path')
           [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'message.txt'), 'native release smoke')
           @'
-          import { DiskUsage, FsError, diskUsage, glob, readFileSync } from "tyrus:fs";
+          import { DiskUsage, FsError, diskUsage, glob, readFileSync, stat } from "tyrus:fs";
 
           function reportPath(path: string): void {
               match (readFileSync(path)) {
@@ -311,6 +324,10 @@ jobs:
               match (diskUsage(".")) {
                   Ok(usage) => { if (usage.total > 0) { console.log("disk usage ok"); } }
                   Err(error) => { console.error(error.code); }
+              }
+              match (stat("message.txt")) {
+                  Ok(_) => {}
+                  Err(error) => { console.error(error.code); process.exit(91); }
               }
           }
           '@ | Set-Content -Encoding utf8 (Join-Path $project 'src/main.tyr')

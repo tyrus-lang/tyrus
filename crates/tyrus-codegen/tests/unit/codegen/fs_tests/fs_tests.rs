@@ -232,7 +232,7 @@ pub(super) fn fs_remove_all_emits_call_to_tyrus_fs_remove_all_result() {
 }
 
 #[test]
-pub(super) fn fs_stat_emits_call_to_tyrus_fs_stat() {
+pub(super) fn fs_stat_emits_call_to_tyrus_fs_stat_result() {
     let source = r#"
         __tyrus_fs_stat("./message.txt");
     "#;
@@ -246,8 +246,8 @@ pub(super) fn fs_stat_emits_call_to_tyrus_fs_stat() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @tyrus_fs_stat("),
-        "expected call to tyrus_fs_stat:\n{ir}"
+        ir.contains("call void @tyrus_fs_stat_result("),
+        "expected call to tyrus_fs_stat_result:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }

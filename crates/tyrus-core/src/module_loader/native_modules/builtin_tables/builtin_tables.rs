@@ -390,7 +390,10 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_fs_stat".to_string(),
                 ty: Type::Function {
                     params: vec![Type::Str],
-                    ret: Box::new(Type::Named("FileStats".to_string())),
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Named("FileStats".to_string())),
+                        error: Box::new(Type::Named("FsError".to_string())),
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,

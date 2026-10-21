@@ -29,7 +29,7 @@ description: APIs nativas de filesystem con soporte async, respaldadas por el ru
 | [`cp`](./cp.md) | (src: string, dest: string, options?: CpOptions) => Result<void, FsError> | Copia un archivo o directorio. |
 | [`mv`](./mv.md) | (src: string, dest: string) => Result<void, FsError> | Mueve un archivo o directorio. |
 | [`removeAll`](./remove-all.md) | (path: string) => Result<void, FsError> | Elimina recursivamente un directorio. |
-| [`stat`](./stat.md) | `(path: string) => FileStats` | Obtiene estadísticas del archivo. |
+| [`stat`](./stat.md) | `(path: string) => Result<FileStats, FsError>` | Obtiene estadísticas del archivo o un error estructurado del sistema de archivos. |
 | [`metadata`](./metadata.md) | `(path: string) => Result<Metadata, FsError>` | Obtiene metadatos detallados. |
 | [`diskUsage`](./disk-usage.md) | `(path: string) => Result<DiskUsage, FsError>` | Obtiene información de uso de disco. |
 | [`mime`](./mime.md) | `(path: string) => string?` | Obtiene el tipo MIME de la extensión. |

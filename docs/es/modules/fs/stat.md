@@ -5,11 +5,11 @@ description: Obtiene estadísticas de un archivo.
 
 # stat
 
-Devuelve estadísticas de un archivo o directorio. Si la ruta no existe o no se puede acceder a ella, devuelve una struct `FileStats` con valores cero (no se produce ningún error).
+Devuelve estadísticas de un archivo o directorio. Las rutas no válidas devuelven `Err` con `ERR_FS_INVALID_PATH`; las rutas que no se pueden inspeccionar devuelven `Err` con `ERR_FS_STAT_FAILED`.
 
 Si `path` es un enlace simbólico, las estadísticas describen el destino e `isSymlink` es `true` para la ruta original.
 
-<SignatureBlock label="Firma">stat(path: string): FileStats</SignatureBlock>
+<SignatureBlock label="Firma">stat(path: string): Result&lt;FileStats, FsError&gt;</SignatureBlock>
 
 ## Campos
 

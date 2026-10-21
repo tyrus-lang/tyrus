@@ -105,7 +105,7 @@ fn compile_module_to_ir(source: &str, label: &str) -> String {
 
 #[test]
 fn emits_automatic_copy_and_structural_equality_for_data_interfaces() {
-    let ir = compile_to_ir(
+    let ir = compile_module_to_ir(
         r#"
             interface User {
                 name: string;
@@ -9252,6 +9252,22 @@ fn uncaught_native_errors_print_their_code_or_message() {
     );
     assert!(!ir.contains("tyrus_os_take_error"), "{ir}");
     assert!(!ir.contains("tyrus_fs_take_error"), "{ir}");
+}
+
+#[test]
+fn clipboard_read_emits_the_structured_os_result_abi() {
+    let ir = compile_module_to_ir(
+        r#"
+            import { OsError, clipboardRead } from "tyrus:os";
+
+            function readClipboard(): Result<string?, OsError> {
+                return clipboardRead();
+            }
+        "#,
+        "clipboard-read-result",
+    );
+    assert!(ir.contains("tyrus_os_clipboard_read_result"), "{ir}");
+    assert!(!ir.contains("tyrus_os_clipboard_read()"), "{ir}");
 }
 
 #[test]

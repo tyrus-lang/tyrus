@@ -5,11 +5,11 @@ description: Gets file statistics.
 
 # stat
 
-Returns statistics about a file or directory. If the path does not exist or cannot be accessed, a zeroed `FileStats` struct is returned (no error thrown).
+Returns statistics about a file or directory. Invalid paths return `Err` with `ERR_FS_INVALID_PATH`; paths that cannot be inspected return `Err` with `ERR_FS_STAT_FAILED`.
 
 When `path` is a symbolic link, the statistics describe its target and `isSymlink` is `true` for the original path.
 
-<SignatureBlock label="Signature">stat(path: string): FileStats</SignatureBlock>
+<SignatureBlock label="Signature">stat(path: string): Result&lt;FileStats, FsError&gt;</SignatureBlock>
 
 ## Fields
 

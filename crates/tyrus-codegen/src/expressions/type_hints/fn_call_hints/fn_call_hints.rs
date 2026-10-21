@@ -371,7 +371,10 @@ impl Codegen<'_> {
                             success: Box::new(Type::Str),
                             error: Box::new(Type::Named("FsError".to_string())),
                         }),
-                        "__tyrus_fs_stat" => Some(Type::Named("FileStats".to_string())),
+                        "__tyrus_fs_stat" => Some(Type::Result {
+                            success: Box::new(Type::Named("FileStats".to_string())),
+                            error: Box::new(Type::Named("FsError".to_string())),
+                        }),
                         "__tyrus_fs_metadata" => Some(Type::Result {
                             success: Box::new(Type::Named("Metadata".to_string())),
                             error: Box::new(Type::Named("FsError".to_string())),
@@ -412,8 +415,11 @@ impl Codegen<'_> {
                         | "__tyrus_os_appDataDir" => Some(Type::Str),
                         "__tyrus_os_desktopDir"
                         | "__tyrus_os_documentsDir"
-                        | "__tyrus_os_whoami"
-                        | "__tyrus_os_clipboardRead" => Some(Type::Optional(Box::new(Type::Str))),
+                        | "__tyrus_os_whoami" => Some(Type::Optional(Box::new(Type::Str))),
+                        "__tyrus_os_clipboardRead" => Some(Type::Result {
+                            success: Box::new(Type::Optional(Box::new(Type::Str))),
+                            error: Box::new(Type::Named("OsError".to_string())),
+                        }),
                         "__tyrus_os_userInfo" => Some(Type::Named("UserInfo".to_string())),
                         "__tyrus_os_cpus" => {
                             Some(Type::Array(Box::new(Type::Named("CpuInfo".to_string()))))

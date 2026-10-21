@@ -35,12 +35,27 @@ pub struct OsArrayResult {
     payload: OsArrayResultPayload,
 }
 
+#[repr(C)]
+union OsClipboardReadResultPayload {
+    value: BoxedPayload,
+    error: ManuallyDrop<OsErrorTaken>,
+    words: [u64; 4],
+}
+
+#[repr(C)]
+pub struct OsClipboardReadResult {
+    tag: u8,
+    payload: OsClipboardReadResultPayload,
+}
+
 const _: () = {
     assert!(std::mem::size_of::<OsErrorResult>() == 32);
     assert!(std::mem::size_of::<OsVoidResult>() == 40);
     assert!(std::mem::offset_of!(OsVoidResult, payload) == 8);
     assert!(std::mem::size_of::<OsArrayResult>() == 40);
     assert!(std::mem::offset_of!(OsArrayResult, payload) == 8);
+    assert!(std::mem::size_of::<OsClipboardReadResult>() == 40);
+    assert!(std::mem::offset_of!(OsClipboardReadResult, payload) == 8);
 };
 
 fn os_array_result(result: Result<TyrusArray, OsErrorTaken>) -> OsArrayResult {
@@ -60,6 +75,33 @@ fn os_array_result(result: Result<TyrusArray, OsErrorTaken>) -> OsArrayResult {
     }
 }
 
+fn os_clipboard_read_result(value: BoxedPayload, error: OsErrorTaken) -> OsClipboardReadResult {
+    if error.code.is_null() {
+        OsClipboardReadResult {
+            tag: 0,
+            payload: OsClipboardReadResultPayload { value },
+        }
+    } else {
+        OsClipboardReadResult {
+            tag: 1,
+            payload: OsClipboardReadResultPayload {
+                error: ManuallyDrop::new(error),
+            },
+        }
+    }
+}
+
+fn clipboard_read_error(error: &arboard::Error) -> Option<(&'static CStr, &'static CStr)> {
+    if matches!(error, arboard::Error::ContentNotAvailable) {
+        None
+    } else {
+        Some((
+            c"ERR_OS_CLIPBOARD_READ_FAILED",
+            c"the system clipboard text could not be read",
+        ))
+    }
+}
+
 #[cfg(kani)]
 #[kani::proof]
 fn os_array_result_uses_the_compiler_variant_tags() {
@@ -74,6 +116,27 @@ fn os_array_result_uses_the_compiler_variant_tags() {
         message: TyrusString::literal("failed to enumerate network interfaces"),
     };
     assert_eq!(os_array_result(Err(error)).tag, 1);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn os_clipboard_read_result_uses_the_compiler_variant_tags() {
+    let empty = os_clipboard_read_result(
+        std::ptr::null_mut(),
+        OsErrorTaken {
+            code: TyrusString::null(),
+            message: TyrusString::null(),
+        },
+    );
+    assert_eq!(empty.tag, 0);
+    let error = os_clipboard_read_result(
+        std::ptr::null_mut(),
+        OsErrorTaken {
+            code: TyrusString::literal("ERR_OS_CLIPBOARD_UNAVAILABLE"),
+            message: TyrusString::literal("the system clipboard is unavailable"),
+        },
+    );
+    assert_eq!(error.tag, 1);
 }
 
 unsafe fn write_os_void_result(out: *mut OsVoidResult) {
@@ -763,13 +826,42 @@ pub unsafe extern "C" fn tyrus_os_clipboard_write_result(text: TyrusString, out:
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_clipboard_read() -> BoxedPayload {
-    let Ok(mut clipboard) = arboard::Clipboard::new() else {
-        return std::ptr::null_mut();
+    let mut clipboard = match arboard::Clipboard::new() {
+        Ok(clipboard) => clipboard,
+        Err(_) => {
+            set_os_error(
+                c"ERR_OS_CLIPBOARD_UNAVAILABLE",
+                c"the system clipboard is unavailable",
+            );
+            return std::ptr::null_mut();
+        }
     };
-    let Ok(text) = clipboard.get_text() else {
-        return std::ptr::null_mut();
+    let text = match clipboard.get_text() {
+        Ok(text) => text,
+        Err(error) => {
+            if let Some((code, message)) = clipboard_read_error(&error) {
+                set_os_error(code, message);
+            }
+            return std::ptr::null_mut();
+        }
     };
     box_optional_string(crate::strings::alloc_string(&text))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_os_clipboard_read_result(out: *mut OsClipboardReadResult) {
+    if out.is_null() {
+        return;
+    }
+    tyrus_os_clear_error();
+    let value = tyrus_os_clipboard_read();
+    let mut error = OsErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { tyrus_os_take_error(&mut error) };
+    let result = os_clipboard_read_result(value, error);
+    unsafe { std::ptr::write(out, result) };
 }
 
 #[unsafe(no_mangle)]
@@ -1280,6 +1372,47 @@ pub extern "C" fn tyrus_os_has_capability(capability: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_read_distinguishes_empty_content_from_platform_errors() {
+        assert!(clipboard_read_error(&arboard::Error::ContentNotAvailable).is_none());
+        let (code, message) = clipboard_read_error(&arboard::Error::ClipboardOccupied)
+            .expect("clipboard access failures must remain distinguishable from empty content");
+        assert_eq!(code.to_str().unwrap(), "ERR_OS_CLIPBOARD_READ_FAILED");
+        assert_eq!(
+            message.to_str().unwrap(),
+            "the system clipboard text could not be read"
+        );
+    }
+
+    #[test]
+    fn clipboard_read_result_encodes_optional_value_and_structured_error() {
+        let empty = os_clipboard_read_result(
+            std::ptr::null_mut(),
+            OsErrorTaken {
+                code: TyrusString::null(),
+                message: TyrusString::null(),
+            },
+        );
+        assert_eq!(empty.tag, 0);
+        assert!(unsafe { empty.payload.value.is_null() });
+
+        let error = os_clipboard_read_result(
+            std::ptr::null_mut(),
+            OsErrorTaken {
+                code: TyrusString::literal("ERR_OS_CLIPBOARD_UNAVAILABLE"),
+                message: TyrusString::literal("the system clipboard is unavailable"),
+            },
+        );
+        assert_eq!(error.tag, 1);
+        let error = unsafe {
+            &*(&error.payload.error as *const ManuallyDrop<OsErrorTaken> as *const OsErrorTaken)
+        };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_OS_CLIPBOARD_UNAVAILABLE"
+        );
+    }
 
     #[test]
     fn network_interface_enumeration_failure_is_a_structured_result() {
