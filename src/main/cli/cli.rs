@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
@@ -27,7 +28,7 @@ Usage:
   tyrus mcp status                Show MCP cache and configured clients
   tyrus mcp uninstall             Remove Tyrus MCP configuration and cache
   tyrus mcp serve                 Run the MCP server over stdio (started by clients)
-  tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
+  tyrus build [<path>] [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
                [--pgo-generate | --pgo-use]
                             Compile the project in the current directory
                             --sandbox skips env loading (for playground use)
@@ -65,8 +66,9 @@ Usage:
     process::exit(0);
 }
 
-fn validate_build_args(args: &[String]) -> Result<(), String> {
+fn validate_build_args(args: &[String]) -> Result<Option<PathBuf>, String> {
     let mut index = 0;
+    let mut entry = None;
     while index < args.len() {
         match args[index].as_str() {
             "--release" | "--rotate-seal-key" | "--sandbox" | "--pgo-generate" | "--pgo-use" => {
@@ -86,10 +88,15 @@ fn validate_build_args(args: &[String]) -> Result<(), String> {
             flag if flag.starts_with('-') => {
                 return Err(format!("error: unknown option `{flag}`"));
             }
-            value => return Err(format!("error: unexpected argument `{value}`")),
+            value => {
+                if entry.replace(PathBuf::from(value)).is_some() {
+                    return Err(format!("error: unexpected argument `{value}`"));
+                }
+                index += 1;
+            }
         }
     }
-    Ok(())
+    Ok(entry)
 }
 
 pub(super) fn run() {
@@ -121,7 +128,7 @@ pub(super) fn run() {
             );
         }
         Some("build") => {
-            validate_build_args(&args[2..]).unwrap_or_else(|error| {
+            let entry = validate_build_args(&args[2..]).unwrap_or_else(|error| {
                 eprintln!("{error}\nRun `tyrus --help` for usage.");
                 process::exit(1);
             });
@@ -135,7 +142,7 @@ pub(super) fn run() {
                 release,
                 args.iter().any(|arg| arg == "--rotate-seal-key"),
                 false,
-                None,
+                entry.as_deref(),
                 compile_target,
                 sandbox,
                 pgo,
@@ -264,6 +271,7 @@ pub(super) fn run() {
 #[cfg(test)]
 mod tests {
     use super::validate_build_args;
+    use std::path::PathBuf;
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| (*arg).to_string()).collect()
@@ -271,8 +279,17 @@ mod tests {
 
     #[test]
     fn build_args_accept_release_and_compile_target() {
-        assert!(
-            validate_build_args(&strings(&["--release", "--compile-target", "native",])).is_ok()
+        assert_eq!(
+            validate_build_args(&strings(&["--release", "--compile-target", "native"])).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn build_args_accept_entry_path() {
+        assert_eq!(
+            validate_build_args(&strings(&["src/main.tyr"])).unwrap(),
+            Some(PathBuf::from("src/main.tyr"))
         );
     }
 
