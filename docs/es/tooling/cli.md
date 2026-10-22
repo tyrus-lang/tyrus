@@ -110,53 +110,6 @@ Crea manualmente programas de seed como archivos `.tyr` en `db/seeds/`. El histo
 | `tyrus mcp serve` | Inicia el servidor MCP stdio; los clientes configurados ejecutan este comando. |
 | `tyrus repl` | Inicia la consola interactiva REPL. |
 
-## Suites de prueba
-
-Las suites se escriben con `describe`, `it` (o su alias `test`) y `expect` del módulo `tyrus:test`, en archivos `*.test.tyr`. `beforeAll`, `afterAll`, `beforeEach` y `afterEach` registran hooks; `beforeEach` y `afterEach` también se aplican a todas las suites anidadas. Las pruebas y las suites anidadas se ejecutan en el orden en que se escribieron.
-
-<!-- @include: ../../.fragments/tooling/cli/test-suites.md -->
-
-Todo matcher se puede invertir con `.not`, como en `expect(value).not.toBe(0)`. El valor pasado a `expect` se evalúa exactamente una vez. Un matcher que falla reprueba la prueba con un mensaje que nombra los valores comparados, como `expected 15 to be 10`.
-
-| Matcher | Pasa cuando |
-| --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | los valores son iguales: un escalar, un objeto campo a campo, o un array elemento a elemento, hasta el final |
-| `toBeTruthy()`, `toBeFalsy()` | el valor es truthy o falsy |
-| `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | un valor opcional está ausente o presente |
-| `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | el número es mayor que `n` (o igual a él) |
-| `toBeLessThan(n)`, `toBeLessThanOrEqual(n)` | el número es menor que `n` (o igual a él) |
-| `toBeCloseTo(n)` | el float está a lo sumo a `0.005` de `n` |
-| `toHaveLength(n)` | la string o el array tiene longitud `n` |
-| `toContain(value)` | la string contiene la substring, o el array contiene el elemento |
-| `toMatch(text)` | la string contiene `text` |
-| `toThrow()`, `toThrow(message)` | llamar a la función lanza (y la `string` lanzada es igual a `message`); la función debe declarar `throws` y no recibir argumentos |
-
-`test.skip` y `describe.skip` mantienen una prueba o una suite registradas y listadas sin ejecutarlas, así que su cuerpo aún debe compilar. `test.only` y `describe.only` enfocan un archivo: cuando alguna prueba está enfocada, solo se ejecutan las pruebas enfocadas y el resto cuenta como omitidas, y `.skip` prevalece sobre `.only`. `test.todo(name)` lista una prueba que aún no se ha escrito. `it` acepta los mismos modificadores.
-
-<!-- @include: ../../.fragments/tooling/cli/test-modifiers.md -->
-
-Un archivo de prueba es cualquier archivo cuyo nombre termina en `.test.tyr`, esté donde esté en el proyecto. `__tests__/` es la carpeta convencional para ellos, pero no obligatoria: una prueba también puede estar junto al código que cubre. `tyrus test` encuentra todos los archivos de prueba, omitiendo `target/` y los directorios ocultos, compila cada uno en su propio binario y lo ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y una ejecución con más de un archivo termina con un resumen combinado. Un separador distingue el resultado de cada archivo de esos totales agregados; los conteos distintos de cero de passed, failed, skipped y todo aparecen en negrita verde, rojo, amarillo y gris, respectivamente. Pasa un archivo para ejecutar solo ese archivo, o un directorio para ejecutar los archivos de prueba que contiene.
-
-Solo un archivo de prueba puede importar `tyrus:test`. El import se rechaza en cualquier otro lugar (`E0434`), incluso en un módulo auxiliar que una prueba importe, así que el runner que el módulo arma nunca llega a un binario de producción.
-
-<!-- @include: ../../.fragments/tooling/cli/test-options.md -->
-
-Los archivos de prueba se compilan y ejecutan en paralelo, tantos a la vez como procesadores haya. La salida se agrupa por archivo y se imprime en orden de descubrimiento, sin importar en qué orden terminaron los procesos, y los colores siguen la terminal y `NO_COLOR`.
-
-Una prueba que falla imprime su mensaje debajo de su nombre, y el proceso termina con estado 1 cuando alguna prueba falla.
-
-<!-- @include: ../../.fragments/tooling/cli/test-report.md -->
-
-## Aserciones
-
-Tres aserciones son nativas del lenguaje y funcionan en cualquier lugar, incluidos los archivos de prueba: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares y `assertThrows(fn)`, que lanza cuando `fn` retorna sin lanzar, con `assertThrows(fn, expectedMessage)` comparando también la `string` lanzada. Dentro de un callback ejecutable de `it` o `test`, las aserciones nativas que fallan se recopilan para que la ejecución continúe; la prueba falla una vez, mostrando el número de fallos de aserción y un enlace de archivo, línea y columna para cada fallo en terminales compatibles. En otros lugares, una aserción que falla lanza normalmente.
-
-<!-- @include: ../../.fragments/tooling/cli/assertions.md -->
-
-::: warning `assertThrows` exige un efecto declarado
-La función debe declarar lo que lanza y no recibir argumentos. Una función sin cláusula `throws` se rechaza en tiempo de compilación: no habría tipo que capturar, y la aserción pasaría para una función que nunca puede lanzar.
-:::
-
 ## Convenciones de salida
 
 La salida normal del programa pertenece a stdout. La salida de compilador, linter, fallo de runtime, prompt y progreso pertenece a stderr para que los programas generados sigan siendo amigables con pipes.
