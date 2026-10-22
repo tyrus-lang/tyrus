@@ -51,7 +51,7 @@ A value that is not a positive integer is ignored with a warning on stderr rathe
 
 ## Sealed Env
 
-Set `security.envSealed` to `true` to encrypt the env source into `target/.env.sealed` with `age`. The generated binary then requires `.env.sealed` next to the executable and rejects mismatched fingerprints or keys. Use `tyrus build --rotate-seal-key` to generate a new key pair and reseal.
+Set `security.envSealed` to `true` to encrypt the env source into `target/<profile>/.env.sealed` with `age`. The generated binary then requires `.env.sealed` next to the executable and rejects mismatched fingerprints or keys. Use `tyrus build --rotate-seal-key` to generate a new key pair and reseal.
 
 ## .env.example
 

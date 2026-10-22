@@ -51,7 +51,7 @@ Un valor que no sea un entero positivo se ignora con una advertencia en stderr e
 
 ## Env Sealed
 
-Define `security.envSealed` como `true` para cifrar la fuente del env en `target/.env.sealed` con `age`. El binario generado pasa a exigir `.env.sealed` junto al ejecutable y rechaza fingerprints o claves incompatibles. Usa `tyrus build --rotate-seal-key` para generar un nuevo par de claves y reseal.
+Define `security.envSealed` como `true` para cifrar la fuente del env en `target/<profile>/.env.sealed` con `age`. El binario generado pasa a exigir `.env.sealed` junto al ejecutable y rechaza fingerprints o claves incompatibles. Usa `tyrus build --rotate-seal-key` para generar un nuevo par de claves y reseal.
 
 ## .env.example
 

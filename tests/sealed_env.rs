@@ -90,7 +90,7 @@ impl SealedProject {
     }
 
     fn sealed_artifact(&self) -> PathBuf {
-        self.root.join("target").join(".env.sealed")
+        self.root.join("target/debug").join(".env.sealed")
     }
 
     /// Runs the built binary with `extra` added to its environment.

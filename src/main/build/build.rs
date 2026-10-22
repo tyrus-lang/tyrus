@@ -142,12 +142,18 @@ pub(super) fn cmd_build(
             eprintln!("error: `security.envSealed` requires `security.envFile` to be configured");
             process::exit(1);
         };
-        let sealed =
-            sealed_env::prepare(project_name, &schema.source, &target_dir, rotate_seal_key)
-                .unwrap_or_else(|e| {
-                    eprintln!("error: {e}");
-                    process::exit(1);
-                });
+        let seal_artifact_dir = target_dir.join(profile);
+        fs::create_dir_all(&seal_artifact_dir).unwrap();
+        let sealed = sealed_env::prepare(
+            project_name,
+            &schema.source,
+            &seal_artifact_dir,
+            rotate_seal_key,
+        )
+        .unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            process::exit(1);
+        });
         eprintln!("  Sealed env → {}", sealed.sealed_path.display());
         if sealed.generated_key {
             eprintln!("  Generated seal key → {}", sealed.key_path.display());

@@ -56,7 +56,7 @@ features:
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g></svg></template>
 <template #title>Env selado e espelho</template>
-<template #description>Criptografe o .env em target/.env.sealed com impressões digitais binárias. O espelho .env.example é sincronizado automaticamente a cada mudança.</template>
+<template #description>Criptografe o .env em target/<profile>/.env.sealed com impressões digitais binárias. O espelho .env.example é sincronizado automaticamente a cada mudança.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></svg></template>
@@ -135,7 +135,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Proteção de segredos em produção</p>
 <h2>Env selado e .env.example sincronizado.</h2>
-<p>A configuração <code>security.envSealed</code> criptografa o <code>.env</code> em <code>target/.env.sealed</code> com chaves assimétricas e insere uma impressão digital no binário para que contêineres nunca exponham segredos em texto puro. Em desenvolvimento, o compilador espelha chaves e comentários em <code>.env.example</code> com valores limpos automaticamente.</p>
+<p>A configuração <code>security.envSealed</code> criptografa o <code>.env</code> em <code>target/<profile>/.env.sealed</code> com chaves assimétricas e insere uma impressão digital no binário para que contêineres nunca exponham segredos em texto puro. Em desenvolvimento, o compilador espelha chaves e comentários em <code>.env.example</code> com valores limpos automaticamente.</p>
 </div>
 <div>
 

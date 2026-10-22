@@ -56,7 +56,7 @@ features:
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g></svg></template>
 <template #title>Sealed env and mirror</template>
-<template #description>Encrypt .env into target/.env.sealed with binary fingerprints. The .env.example mirror automatically stays in sync on every change.</template>
+<template #description>Encrypt .env into target/<profile>/.env.sealed with binary fingerprints. The .env.example mirror automatically stays in sync on every change.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></svg></template>
@@ -135,7 +135,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Production secret protection</p>
 <h2>Sealed env and auto-synced .env.example.</h2>
-<p>Setting <code>security.envSealed</code> encrypts <code>.env</code> into <code>target/.env.sealed</code> with asymmetric keys and embeds a binary fingerprint so containers never deploy plaintext secrets. In development, the compiler automatically mirrors keys and comments into <code>.env.example</code> with values cleared.</p>
+<p>Setting <code>security.envSealed</code> encrypts <code>.env</code> into <code>target/<profile>/.env.sealed</code> with asymmetric keys and embeds a binary fingerprint so containers never deploy plaintext secrets. In development, the compiler automatically mirrors keys and comments into <code>.env.example</code> with values cleared.</p>
 </div>
 <div>
 
