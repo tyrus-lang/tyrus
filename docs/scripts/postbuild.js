@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -49,6 +49,24 @@ function pageTitle(sourcePath, content) {
   return title || sourcePath.split('/').pop().replace(/\.md$/, '').replaceAll('-', ' ')
 }
 
+function collectHtml(directory, files = []) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const fullPath = join(directory, entry.name)
+    if (entry.isDirectory()) collectHtml(fullPath, files)
+    else if (entry.isFile() && entry.name.endsWith('.html') && entry.name !== '404.html') files.push(fullPath)
+  }
+  return files
+}
+
+function escapeXml(value) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
+}
+
 const files = collectMarkdown(DOCS_ROOT).sort((left, right) => left.localeCompare(right, 'en'))
 const versionSource = readFileSync(join(DOCS_ROOT, '.vitepress', 'versions.ts'), 'utf8')
 const docsVersion = versionSource.match(/latestDocsVersion[\s\S]*?tag:\s*'([^']+)'/)?.[1]
@@ -79,4 +97,20 @@ const full = [
 
 writeFileSync(join(DIST_ROOT, 'llms.txt'), index)
 writeFileSync(join(DIST_ROOT, 'llms-full.txt'), full)
+const sitemapUrls = collectHtml(DIST_ROOT)
+  .map((filePath) => {
+    const relativePath = relative(DIST_ROOT, filePath).replaceAll(sep, '/')
+    const route = relativePath === 'index.html' ? '' : relativePath.replace(/index\.html$/, '').replace(/\.html$/, '')
+    return new URL(`${BASE_PATH}${route}`, SITE_ORIGIN).toString()
+  })
+  .sort((left, right) => left.localeCompare(right, 'en'))
+const sitemap = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+  ...sitemapUrls.map((url) => `  <url><loc>${escapeXml(url)}</loc></url>`),
+  '</urlset>',
+  ''
+].join('\n')
+writeFileSync(join(DIST_ROOT, 'sitemap.xml'), sitemap)
 process.stdout.write(`Generated llms.txt and llms-full.txt from ${pages.length} English documentation pages.\n`)
+process.stdout.write(`Generated sitemap.xml with ${sitemapUrls.length} public pages.\n`)
