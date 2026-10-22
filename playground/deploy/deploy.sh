@@ -43,6 +43,9 @@ mkdir -p /tmp/playground-deploy/backend
 cp -r "$BACKEND_DIR"/dist /tmp/playground-deploy/backend/
 cp "$BACKEND_DIR"/package.json /tmp/playground-deploy/backend/
 cp "$BACKEND_DIR"/package-lock.json /tmp/playground-deploy/backend/ 2>/dev/null || true
+mkdir -p /tmp/playground-deploy/backend/installers
+cp "$ROOT_DIR"/../docs/public/install.sh /tmp/playground-deploy/backend/installers/
+cp "$ROOT_DIR"/../docs/public/install.ps1 /tmp/playground-deploy/backend/installers/
 echo "  Backend staged."
 
 # Deploy via rsync

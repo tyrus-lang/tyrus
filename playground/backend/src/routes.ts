@@ -500,6 +500,76 @@ export async function playgroundRoutes(app: FastifyInstance) {
     return reply.send({ status: "ok", cache: compileCache.size });
   });
 
+  const installerDownloads = app.mongo.db!.collection<{
+    _id: "install.sh" | "install.ps1";
+    count: number;
+  }>("installer_downloads");
+
+  app.get<{ Params: { installer: string } }>(
+    "/downloads/:installer",
+    async (request, reply) => {
+      const installer = request.params.installer;
+      if (installer !== "install.sh" && installer !== "install.ps1") {
+        return reply.status(404).send({ error: "Installer not found" });
+      }
+
+      let contents: string;
+      try {
+        const installerDirectories = process.env.TYRUS_INSTALLER_DIR
+          ? [process.env.TYRUS_INSTALLER_DIR]
+          : [join(process.cwd(), "installers"), join(process.cwd(), "../../docs/public")];
+        let loaded = false;
+        contents = "";
+        for (const directory of installerDirectories) {
+          try {
+            contents = await readFile(join(directory, installer), "utf8");
+            loaded = true;
+            break;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+        }
+        if (!loaded) throw new Error("installer asset was not found");
+      } catch {
+        request.log.error({ installer }, "Installer asset is unavailable");
+        return reply.status(503).send({ error: "Installer temporarily unavailable" });
+      }
+
+      if (request.method === "GET") {
+        await installerDownloads.updateOne(
+          { _id: installer },
+          { $inc: { count: 1 } },
+          { upsert: true },
+        );
+      }
+
+      return reply
+        .header("Cache-Control", "no-store")
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .header("Content-Disposition", `attachment; filename="${installer}"`)
+        .send(contents);
+    },
+  );
+
+  app.get<{ Headers: { authorization?: string } }>(
+    "/downloads/stats",
+    async (request, reply) => {
+      const authHeader = request.headers.authorization;
+      if (!authHeader?.startsWith("Bearer ")) {
+        return reply.status(401).send({ error: "Authorization required" });
+      }
+      if (!isValidAdminToken(authHeader.slice(7))) {
+        return reply.status(403).send({ error: "Invalid admin token" });
+      }
+
+      const counts = await installerDownloads
+        .find({}, { projection: { _id: 1, count: 1 } })
+        .sort({ _id: 1 })
+        .toArray();
+      return reply.send({ downloads: counts });
+    },
+  );
+
   app.post<{ Body: CreatePlaygroundRequest }>(
     "/playground",
     { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },

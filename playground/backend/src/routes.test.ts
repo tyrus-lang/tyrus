@@ -116,6 +116,54 @@ describe("POST /api/playground", () => {
   });
 });
 
+describe("installer download accounting", () => {
+  it("counts installer GET requests without storing client data", async () => {
+    const previousToken = process.env.PLAYGROUND_ADMIN_TOKEN;
+    process.env.PLAYGROUND_ADMIN_TOKEN = "installer-stats-test-token";
+
+    try {
+      const shellDownload = await app.inject({ method: "GET", url: "/api/downloads/install.sh" });
+      expect(shellDownload.statusCode).toBe(200);
+      expect(shellDownload.body).toContain("#!/usr/bin/env sh");
+      expect(shellDownload.headers["cache-control"]).toBe("no-store");
+
+      const secondShellDownload = await app.inject({ method: "GET", url: "/api/downloads/install.sh" });
+      expect(secondShellDownload.statusCode).toBe(200);
+
+      const headRequest = await app.inject({ method: "HEAD", url: "/api/downloads/install.sh" });
+      expect(headRequest.statusCode).toBe(200);
+
+      const powershellDownload = await app.inject({ method: "GET", url: "/api/downloads/install.ps1" });
+      expect(powershellDownload.statusCode).toBe(200);
+      expect(powershellDownload.body).toContain("$repository = 'titenq/tyrus'");
+
+      const unauthorized = await app.inject({ method: "GET", url: "/api/downloads/stats" });
+      expect(unauthorized.statusCode).toBe(401);
+
+      const stats = await app.inject({
+        method: "GET",
+        url: "/api/downloads/stats",
+        headers: { authorization: "Bearer installer-stats-test-token" },
+      });
+      expect(stats.statusCode).toBe(200);
+      const downloadStats = stats.json().downloads as Array<Record<string, unknown>>;
+      expect(downloadStats).toEqual([
+        { _id: "install.ps1", count: 1 },
+        { _id: "install.sh", count: 2 },
+      ]);
+      for (const item of downloadStats) {
+        expect(Object.keys(item)).toHaveLength(2);
+      }
+
+      const invalid = await app.inject({ method: "GET", url: "/api/downloads/other.sh" });
+      expect(invalid.statusCode).toBe(404);
+    } finally {
+      if (previousToken === undefined) delete process.env.PLAYGROUND_ADMIN_TOKEN;
+      else process.env.PLAYGROUND_ADMIN_TOKEN = previousToken;
+    }
+  });
+});
+
 describe("GET /api/playground/:shortId", () => {
   let shortId: string;
 

@@ -270,6 +270,21 @@ Run [`deploy/check-server.sh`](deploy/check-server.sh) on the server; it reports
 
 After that, `deploy.sh` is idempotent: it reinstalls the unit and snippet each time, so a change to either ships with the next deploy.
 
+### Installer download counts
+
+The installer sources live in `../docs/public/install.sh` and `../docs/public/install.ps1`; VitePress publishes them as `/install.sh` and `/install.ps1`. To count requests in MongoDB, include [`deploy/tyruslang-downloads.nginx.conf`](deploy/tyruslang-downloads.nginx.conf) in the HTTPS server block for `tyruslang.org`. The locations proxy the scripts to the Playground API, which increments `installer_downloads` and returns the file. The Playground deploy copies the same sources beside the backend. The counter stores only one aggregate per installer, with no IP address, user agent, or per-request record.
+
+The main `tyruslang.org` host must support an Nginx proxy include for these two paths. Its site deployment is not configured in this repository, so apply the locations to that host separately. If the domain is served by a static host, configure its server-side proxy equivalent; serving the files directly from static storage bypasses the counter.
+
+To test against the deployed service, download an installer with a GET and read the aggregate using the server's `PLAYGROUND_ADMIN_TOKEN`:
+
+```bash
+curl -fsSL https://tyruslang.org/install.sh -o /tmp/tyrus-install.sh
+curl -fsS -H "Authorization: Bearer $PLAYGROUND_ADMIN_TOKEN" https://playground.tyruslang.org/api/downloads/stats
+```
+
+The stats endpoint is admin-token protected. HEAD requests and failed requests do not increment the count. A request is counted when the backend accepts the GET and returns the script; the backend cannot verify whether the client saved the complete response or executed it.
+
 ## Architecture
 
 1. User writes code in Monaco Editor.
