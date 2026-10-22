@@ -29,13 +29,13 @@ The supported release toolchains are pinned as follows:
 
 The LLVM archive supplies `llvm-ar` and `llvm-nm` for runtime object extraction and symbol discovery. Linux and macOS use GNU/Mach-O static libraries (`.a`); Windows uses MSVC static libraries (`.lib`). Rust, LLVM, the target linker, and SDK must all target the same host architecture. Cross-compilation is not supported by the release packages.
 
-The Bash validation scripts require a Linux development toolchain. Windows contributors can use `scripts/tyrus.ps1` from PowerShell to build, test, and install the native Windows CLI and runtime; it requires Rust 1.99.1, LLVM 23.1.1 with `LLVM_SYS_231_PREFIX` configured, Python 3, and Visual Studio Build Tools with the C++ workload and Windows SDK. The sanitizer, WebAssembly, and editor validation scripts remain Bash-only and can be run inside WSL 2 with their documented dependencies. Keep a WSL checkout in the Linux filesystem, such as `/home/<user>/src/tyrus`, rather than under `/mnt/c`; see Microsoft's [WSL development environment guidance](https://learn.microsoft.com/windows/wsl/setup/environment) for setup and filesystem recommendations.
+The Bash validation scripts support Linux and macOS. Windows contributors can use `scripts/tyrus.ps1` from PowerShell to build, test, and install the native Windows CLI and runtime; it requires Rust 1.99.1, LLVM 23.1.1 with `LLVM_SYS_231_PREFIX` configured, Python 3, and Visual Studio Build Tools with the C++ workload and Windows SDK. Run the sanitizer and editor validation scripts inside WSL 2 on Windows, with their documented dependencies. Keep a WSL checkout in the Linux filesystem, such as `/home/<user>/src/tyrus`, rather than under `/mnt/c`; see Microsoft's [WSL development environment guidance](https://learn.microsoft.com/windows/wsl/setup/environment) for setup and filesystem recommendations.
 
 ## Native release packages
 
-The tag-triggered release workflow builds `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` packages on native runners. It validates that a `v<workspace-version>` tag matches the workspace package version, runs platform smoke checks, packages the CLI, runtime, matching LLVM tools, and SHA-256 checksum, then publishes the assets only after the full matrix succeeds. Linux and macOS packages are `.tar.gz` archives; Windows packages are `.zip` archives. Extract the archive and add its `bin` directory to `PATH`; the included `README.txt` gives checksum and native-linker prerequisites for that platform. Native Tyrus programs require the platform C linker and SDK: glibc development files on Linux, Xcode Command Line Tools on macOS, or Visual Studio Build Tools with the C++ workload and Windows SDK on Windows. To prepare a release, update the workspace version, create a matching `v<version>` tag, and push the tag to GitHub; the workflow creates the release and attaches the verified platform packages.
+The tag-triggered release workflow builds `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` packages on native runners. It validates that a `v<workspace-version>` tag matches the workspace package version, runs platform smoke checks, packages the CLI, runtime, matching LLVM tools, and SHA-256 checksum, then publishes the assets only after the full matrix succeeds. Linux and macOS packages are `.tar.gz` archives; Windows packages are `.zip` archives. Extract the archive and add its `bin` directory to `PATH`; the included `README.txt` gives checksum and native-linker prerequisites for that platform. Native Tyrus programs require the platform C linker and SDK: glibc development files on Linux, Xcode Command Line Tools on macOS, or Visual Studio Build Tools with the C++ workload and Windows SDK on Windows.
 
-To start a release, update the workspace version, create the matching tag with `git tag v<version>`, and push it with `git push origin v<version>`. The tag must exactly match the workspace version, including any prerelease suffix; the workflow validates it before building.
+To start a release, update the workspace version, create the matching tag with `git tag v<version>`, and push it with `git push origin v<version>`. The tag must exactly match the workspace version, including any prerelease suffix; the workflow validates it before building and then creates the release with the verified platform packages.
 
 ## Validation before a pull request
 
@@ -51,7 +51,7 @@ On Windows, run the PowerShell equivalent instead:
 .\scripts\tyrus.ps1
 ```
 
-Then run the sanitizer and editor validation scripts on Linux/macOS or from WSL 2 on Windows. The WebAssembly runtime script is available in PowerShell on Windows:
+On Linux and macOS, run the sanitizer, WebAssembly, and editor validation scripts:
 
 ```sh
 ./scripts/sanitizers
@@ -59,13 +59,13 @@ Then run the sanitizer and editor validation scripts on Linux/macOS or from WSL 
 ./scripts/editors
 ```
 
-On Windows, run the WebAssembly script in PowerShell:
+On Windows, run the sanitizer and editor scripts from WSL 2, then run the WebAssembly validation in PowerShell:
 
 ```powershell
 .\scripts\wasm.ps1
 ```
 
-The PowerShell script accepts `debug` as its first argument for a debug runtime and `-Check` to link a minimal program against it. The sanitizer and editor scripts still require the Linux environment provided by WSL 2. These scripts build and install the local compiler and runtime, run the sanitizer suite, rebuild the WebAssembly runtime, and regenerate or validate editor integrations. `scripts/sanitizers` requires the Rust nightly toolchain and its `rust-src` component; the other scripts require the project toolchain and their documented platform tools. Review the output and resolve failures before submitting the pull request.
+The PowerShell WebAssembly script accepts `debug` as its first argument for a debug runtime and `-Check` to link a minimal program against the runtime. The Bash WebAssembly script accepts `release` or `debug` and an optional `--check` argument. `scripts/tyrus` builds and installs the native compiler and runtime, `scripts/sanitizers` runs the sanitizer suite, `scripts/wasm` rebuilds the WebAssembly runtime, and `scripts/editors` regenerates or validates editor integrations. The sanitizer script requires the Rust nightly toolchain and its `rust-src` component; the other scripts require the project toolchain and their documented platform tools. Review the output and resolve failures before submitting the pull request.
 
 ## Pull requests
 
@@ -73,12 +73,12 @@ Open a pull request against the `main` branch after the required validation pass
 
 ## Public compiler diagnostic codes
 
-Public compiler diagnostics use a unique `E####` code and are registered in `crates/tyrus-core/src/diagnostics/codes.rs`.
+Public compiler diagnostics use a unique `E####` code and are registered in `crates/tyrus-core/src/diagnostics/codes/codes.rs`.
 
 - Add the code, concise English title, category, and documentation anchor to the canonical registry before emitting it.
-- Do not reuse or change the meaning of an existing code. Mark retired codes as `Deprecated` in the registry instead.
+- Before the first language release, remove retired diagnostics from the registry and tests; their numbers may be reused. After the first release, keep retired codes marked `Deprecated` and never reuse or change the meaning of a published code.
 - Keep context-dependent messages, labels, ranges, `help:`, and Quick Fixes at the diagnostic emission site.
 - Use `tyrus explain <code>` to verify the public terminal reference.
 - Regenerate the documentation table with `cargo run -p xtask` and verify it with `cargo run -p xtask -- --check`.
 
-Lint rules use their rule name and remain registered in `crates/tyrus-lint/src/config.rs`. Runtime and native-module errors use their own public `ERR_<MODULE>_<REASON>` contracts. Do not assign either category an `E####` code unless it becomes a compiler language diagnostic.
+Lint rules use their rule name and remain registered in `crates/tyrus-lint/src/config/config.rs`. Runtime and native-module errors use their own public `ERR_<MODULE>_<REASON>` contracts. Do not assign either category an `E####` code unless it becomes a compiler language diagnostic.
