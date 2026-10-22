@@ -71,6 +71,8 @@ The PowerShell WebAssembly script accepts `debug` as its first argument for a de
 
 Open a pull request against the `main` branch after the required validation passes. Describe the user-visible change, summarize the implementation, list the validation commands and their results, and link any related issue. Keep each pull request focused so reviewers can understand and verify it independently.
 
+Read the [Code of Conduct](CODE_OF_CONDUCT.md) before participating in project spaces. Report suspected security vulnerabilities privately according to the [Security Policy](SECURITY.md); do not disclose them through public issues or pull requests.
+
 ## Public compiler diagnostic codes
 
 Public compiler diagnostics use a unique `E####` code and are registered in `crates/tyrus-core/src/diagnostics/codes/codes.rs`.
