@@ -1,2 +1,0 @@
-interface Basket { items: i32[]; }
-const main = (): void => { let basket: Basket = { items: [1, 2] }; let alias: i32[] = basket.items; alias.push(3); };

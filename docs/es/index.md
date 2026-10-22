@@ -56,7 +56,7 @@ features:
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g></svg></template>
 <template #title>Env sellado y espejo</template>
-<template #description>Cifra .env en target/<profile>/.env.sealed con huellas digitales binarias. El espejo .env.example se sincroniza automáticamente con cada cambio.</template>
+<template #description>Cifra .env en target/&lt;profile&gt;/.env.sealed con huellas digitales binarias. El espejo .env.example se sincroniza automáticamente con cada cambio.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></svg></template>
@@ -135,7 +135,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Protección de secretos en producción</p>
 <h2>Env sellado y .env.example sincronizado.</h2>
-<p>La configuración <code>security.envSealed</code> cifra <code>.env</code> en <code>target/<profile>/.env.sealed</code> con claves asimétricas e inserta una huella digital en el binario para que los contenedores nunca expongan secretos en texto plano. En desarrollo, el compilador refleja claves y comentarios en <code>.env.example</code> con valores limpios automáticamente.</p>
+<p>La configuración <code>security.envSealed</code> cifra <code>.env</code> en <code>target/&lt;profile&gt;/.env.sealed</code> con claves asimétricas e inserta una huella digital en el binario para que los contenedores nunca expongan secretos en texto plano. En desarrollo, el compilador refleja claves y comentarios en <code>.env.example</code> con valores limpios automáticamente.</p>
 </div>
 <div>
 
