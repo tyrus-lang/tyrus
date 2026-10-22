@@ -38,10 +38,6 @@ Visit the [LSP editor support guide](https://tyruslang.org/docs/tooling/lsp) to 
 
 - [https://tyruslang.org](https://tyruslang.org)
 
-## Native APIs
-
-The `tyrus:fs` module provides cross-platform filesystem operations. Recoverable failures return `Result<T, FsError>`; `atomicWrite` replaces an existing file atomically on Linux, macOS, and Windows, `stat` reports `ERR_FS_INVALID_PATH` or `ERR_FS_STAT_FAILED` instead of returning zeroed metadata, and `readlink` reports `ERR_FS_READLINK_FAILED` instead of disguising an error as an empty path. The `tyrus:os` module's `clipboardRead` returns `Result<string?, OsError>` so an empty clipboard stays distinct from an unavailable service or read failure, and `revealInFolder` returns `Result<void, OsError>` when the system cannot open a file manager for a path. See the [filesystem API reference](https://tyruslang.org/docs/modules/fs/) and the [operating system API reference](https://tyruslang.org/docs/modules/os/).
-
 ## Playground
 
 - [https://playground.tyruslang.org](https://playground.tyruslang.org)

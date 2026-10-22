@@ -742,7 +742,9 @@ fn repeated_go_to_definition_reuses_the_versioned_import_target() {
 
     let first = lsp.request("textDocument/definition", params.clone());
     assert_eq!(first["uri"], file_uri(&target_path));
-    let trace = lsp.drain_trace().join("\n");
+    let trace = lsp
+        .wait_for_trace_event("event=workspace_definition_cache_hit")
+        .join("\n");
     assert!(
         trace.contains("event=workspace_definition_cache_hit"),
         "a warm export index should serve a direct definition: {trace}"
@@ -750,7 +752,9 @@ fn repeated_go_to_definition_reuses_the_versioned_import_target() {
 
     let second = lsp.request("textDocument/definition", params);
     assert_eq!(second, first);
-    let trace = lsp.drain_trace().join("\n");
+    let trace = lsp
+        .wait_for_trace_event("event=workspace_definition_cache_hit")
+        .join("\n");
     assert!(
         trace.contains("event=workspace_definition_cache_hit"),
         "{trace}"
@@ -782,7 +786,9 @@ fn repeated_go_to_definition_reuses_the_versioned_import_target() {
     );
     assert_eq!(changed["uri"], file_uri(&target_path));
     assert_eq!(changed["range"]["start"]["line"], 1);
-    let trace = lsp.drain_trace().join("\n");
+    let trace = lsp
+        .wait_for_trace_event("stage=provider_definition")
+        .join("\n");
     assert!(
         !trace.contains("event=workspace_definition_cache_hit"),
         "{trace}"
