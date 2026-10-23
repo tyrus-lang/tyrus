@@ -197,6 +197,14 @@ features:
 </section>
 
 <section class="tyrus-home-section">
+<p class="tyrus-home-eyebrow">Qualidade do código</p>
+<div class="tyrus-home-glow-grid tyrus-home-tooling-grid">
+<a class="tyrus-home-card" href="/pt/tooling/formatter"><strong>Tyrus Formatter</strong><span>Formate arquivos `.tyr` de maneira consistente com `tyrus fmt` e ajuste o resultado pela configuração do projeto.</span><span>Leia o guia do Formatter</span></a>
+<a class="tyrus-home-card" href="/pt/tooling/linter"><strong>Tyrus Lint</strong><span>Encontre problemas de estilo, correção, segurança, desempenho e arquitetura, com correções automáticas seguras para regras compatíveis.</span><span>Leia o guia do Lint</span></a>
+</div>
+</section>
+
+<section class="tyrus-home-section">
 <p class="tyrus-home-eyebrow">Baterias incluídas</p>
 <h2>Módulos nativos integrados.</h2>
 <p>Tudo o que é necessário para construir serviços backend resilientes, ferramentas de CLI e software de sistemas já faz parte do runtime do Tyrus.</p>
