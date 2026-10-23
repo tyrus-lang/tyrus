@@ -81,6 +81,20 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
 <div>
+<p class="tyrus-home-eyebrow">Limpieza por ámbito</p>
+<h2>Ejecuta la limpieza siempre o solo ante errores.</h2>
+<p><code>defer</code> se ejecuta al salir del ámbito. <code>errdefer</code> se ejecuta solo cuando un retorno opcional o <code>Result</code> sale con error, haciendo explícita la reversión.</p>
+<p><a href="/es/language/control-flow#defer-and-errdefer">Más información sobre la limpieza diferida</a></p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/defer-errdefer.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
 <p class="tyrus-home-eyebrow">Pattern matching exhaustivo</p>
 <h2>Cualquier forma. Cada rama estrechada.</h2>
 <p>Unions marcadas, variantes de enums algebraicos y <code>match</code> con guard clauses dan flujo de control exhaustivo. El compilador garantiza que cada variante se maneja y estrecha los tipos en cada brazo.</p>
@@ -107,6 +121,34 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
 <div>
+<p class="tyrus-home-eyebrow">Éxito y fallo explícitos</p>
+<h2>Representa errores recuperables con <code>Result</code>.</h2>
+<p><code>Result&lt;T, E&gt;</code> contiene un valor <code>Ok</code> o un valor <code>Err</code>. Combina ambas variantes o propaga el error con <code>?</code>.</p>
+<p><a href="/es/language/types#result-values">Más información sobre Result</a></p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/result.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Gestión de errores en la llamada</p>
+<h2>Mantén claro el camino exitoso con <code>onfail</code>.</h2>
+<p>Adjunta un handler de error al inicializador de un <code>Result</code>. El handler recibe el error, mientras que la variable contiene el valor exitoso si la ejecución continúa.</p>
+<p><a href="/es/language/types#inline-failure-handling">Más información sobre onfail</a></p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/onfail.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
 <p class="tyrus-home-eyebrow">Operador pipe</p>
 <h2>Los datos fluyen de arriba a abajo.</h2>
 <p>El operador <code>|&gt;</code> enhebra valores a través de cadenas de funciones. El token <code>%</code> permite colocar el valor pipeado exactamente donde debe estar, sin variables intermedias, sin anidamiento.</p>
@@ -114,6 +156,20 @@ features:
 <div>
 
 <!-- @include: ../.fragments/home/pipe-operator.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Código asíncrono nativo</p>
+<h2>Escribe funciones async y espera sus resultados.</h2>
+<p>Las funciones <code>async</code> devuelven <code>Promise&lt;T&gt;</code>. Usa <code>await</code> para obtener el valor cuando termine la operación asíncrona.</p>
+<p><a href="/es/language/async-await">Más información sobre async y await</a></p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/async-await.md -->
 
 </div>
 </section>
@@ -140,6 +196,20 @@ features:
 <div>
 
 <!-- @include: ../.fragments/home/sealed-env.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">ORM y ODM tipados</p>
+<h2>Usa una API de Model con SQL y MongoDB.</h2>
+<p>Define modelos como interfaces tipadas y consulta de forma asíncrona. La misma API de Model funciona con bases de datos relacionales y MongoDB, y devuelve los errores recuperables en <code>Result</code>.</p>
+<p><a href="/es/modules/db/">Explora el módulo de bases de datos</a></p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/orm-odm.md -->
 
 </div>
 </section>

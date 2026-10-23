@@ -1,0 +1,18 @@
+```tyrus
+function transfer(ok: boolean): Result<void, string> {
+    defer print("cleanup"); // cleanup
+    errdefer print("rollback"); // rollback
+
+    if (!ok) {
+        return Err("transfer failed");
+    }
+    return Ok();
+}
+
+const main = () => {
+    match (transfer(false)) {
+        Ok() => {}
+        Err(_) => {}
+    }
+};
+```

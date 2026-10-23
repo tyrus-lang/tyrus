@@ -81,6 +81,20 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
 <div>
+<p class="tyrus-home-eyebrow">Scope-based cleanup</p>
+<h2>Run cleanup always, or only on errors.</h2>
+<p><code>defer</code> runs when the scope exits. <code>errdefer</code> runs only when a <code>Result</code> or optional return exits with an error, making rollback paths explicit.</p>
+<p><a href="/language/control-flow#defer-and-errdefer">Learn about deferred cleanup</a></p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/defer-errdefer.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
 <p class="tyrus-home-eyebrow">Exhaustive pattern matching</p>
 <h2>Match any shape. Narrow every branch.</h2>
 <p>Tagged unions, algebraic enum variants, and <code>match</code> with guard clauses give you exhaustive control flow. The compiler ensures every variant is handled and narrows types inside each arm.</p>
@@ -107,6 +121,34 @@ features:
 
 <section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
 <div>
+<p class="tyrus-home-eyebrow">Explicit success and failure</p>
+<h2>Represent recoverable errors with <code>Result</code>.</h2>
+<p><code>Result&lt;T, E&gt;</code> carries either an <code>Ok</code> value or an <code>Err</code> value. Match both variants or propagate an error with <code>?</code>.</p>
+<p><a href="/language/types#result-values">Learn about Result</a></p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/result.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Handle errors at the call site</p>
+<h2>Keep the success path clear with <code>onfail</code>.</h2>
+<p>Attach an error handler to a <code>Result</code> initializer. The handler sees the error, while the binding holds the success value when execution continues.</p>
+<p><a href="/language/types#inline-failure-handling">Learn about onfail</a></p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/onfail.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split tyrus-home-split--reversed">
+<div>
 <p class="tyrus-home-eyebrow">Pipe operator</p>
 <h2>Data flows top to bottom.</h2>
 <p>The <code>|&gt;</code> operator threads values through function chains. The <code>%</code> topic token lets you place the piped value exactly where it belongs, no intermediate variables, no nesting.</p>
@@ -114,6 +156,20 @@ features:
 <div>
 
 <!-- @include: ./.fragments/home/pipe-operator.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Native asynchronous code</p>
+<h2>Write async functions and await their results.</h2>
+<p><code>async</code> functions return <code>Promise&lt;T&gt;</code>. Use <code>await</code> to read the value when the asynchronous operation completes.</p>
+<p><a href="/language/async-await">Learn about async and await</a></p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/async-await.md -->
 
 </div>
 </section>
@@ -140,6 +196,20 @@ features:
 <div>
 
 <!-- @include: ./.fragments/home/sealed-env.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Typed ORM and ODM</p>
+<h2>Use one Model API with SQL and MongoDB.</h2>
+<p>Define models as typed interfaces and query them asynchronously. The same Model API supports relational databases and MongoDB, with recoverable failures returned as <code>Result</code>.</p>
+<p><a href="/modules/db/">Explore the database module</a></p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/orm-odm.md -->
 
 </div>
 </section>
