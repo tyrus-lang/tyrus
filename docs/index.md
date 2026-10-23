@@ -19,7 +19,7 @@ hero:
       link: /modules/
 features:
   - title: Native binaries
-    details: LLVM-backed compilation for .tyr files with a native runtime and no external runtime dependency.
+    details: Native compilation of .tyr files with LLVM and a runtime included in the executable.
   - title: Safety by default
     details: Ownership, borrowing, Non-Lexical Lifetimes, numeric bounds, validators, and exhaustiveness enforced before production.
   - title: Enterprise API tooling
