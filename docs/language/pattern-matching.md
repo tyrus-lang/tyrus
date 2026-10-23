@@ -83,6 +83,6 @@ Match an algebraic enum by variant and bind one name per payload field. A varian
 
 For closed subjects such as enum, boolean, literal union and tagged union values, `match` should cover every variant or include `_`. Unreachable arms are reported as warnings.
 
-::: tip Switch has a dedicated page
-Use [`switch`](./switch.md) for literal dispatch over primitive values. Use `match` when destructuring, narrowing or exhaustiveness matters.
+::: tip Switch is covered in Control Flow
+Use [`switch`](./control-flow.md#switch-and-match) for literal dispatch over primitive values. Use `match` when destructuring, narrowing or exhaustiveness matters.
 :::

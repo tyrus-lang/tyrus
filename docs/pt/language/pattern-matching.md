@@ -83,6 +83,6 @@ Faça match de um enum algébrico por variante e ligue um nome para cada campo d
 
 Para subjects fechados como enum, boolean, literal union e tagged union, `match` deve cobrir toda variante ou incluir `_`. Arms inalcançáveis são reportados como warnings.
 
-::: tip Switch tem uma página dedicada
-Use [`switch`](./switch.md) para dispatch literal sobre valores primitivos. Use `match` quando destructuring, narrowing ou exaustividade importam.
+::: tip Switch está documentado em Fluxo de controle
+Use [`switch`](./control-flow.md#switch-e-match) para dispatch literal sobre valores primitivos. Use `match` quando destructuring, narrowing ou exaustividade importam.
 :::
