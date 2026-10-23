@@ -11,8 +11,8 @@ function transfer(ok: boolean): Result<void, string> {
 
 const main = () => {
     match (transfer(false)) {
-        Ok() => {}
-        Err(_) => {}
+        Ok() => print("transfer complete"); // transfer complete
+        Err(error) => printError(error); // transfer failed
     }
 };
 ```
