@@ -36,17 +36,7 @@ Cada termo na cadeia é avaliado exatamente uma vez, mesmo quando participa de d
 
 ## Pipeline
 
-<!-- @include: ../../.fragments/language/operators/pipeline.md -->
-
-Sem `%`, o valor à esquerda é inserido como primeiro argumento da chamada à direita. Com `%`, o valor à esquerda é inserido exatamente na posição do topic. O operador é açúcar em tempo de compilação e não cria objeto de pipeline em runtime.
-
-Cadeias de pipeline se compõem com closures e métodos funcionais, fazendo transformações de dados serem lidas de cima para baixo:
-
-<!-- @include: ../../.fragments/language/operators/pipeline-closures.md -->
-
-O token de topic `%` é útil quando uma função precisa do valor pipeado em uma posição diferente do primeiro argumento:
-
-<!-- @include: ../../.fragments/language/operators/pipeline-topic.md -->
+Consulte o [guia do operador pipe](./pipe-operator.md) para conhecer o operador `|>`, o token de topic `%` e a composição de pipelines.
 
 ## Ternário
 

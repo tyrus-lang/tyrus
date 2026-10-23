@@ -36,17 +36,7 @@ Each term in the chain is evaluated exactly once, even when it takes part in two
 
 ## Pipeline
 
-<!-- @include: ../.fragments/language/operators/pipeline.md -->
-
-Without `%`, the left value is inserted as the first argument of the right call. With `%`, the left value is inserted exactly at the topic position. The operator is compile-time sugar and has no runtime pipeline object.
-
-Pipeline chains compose with closures and functional methods, making data transformations read top-to-bottom:
-
-<!-- @include: ../.fragments/language/operators/pipeline-closures.md -->
-
-The topic token `%` is useful when a function needs the piped value in a position other than the first argument:
-
-<!-- @include: ../.fragments/language/operators/pipeline-topic.md -->
+See the [Pipe Operator guide](./pipe-operator.md) for the `|>` operator, the `%` topic token, and pipeline composition.
 
 ## Ternary
 

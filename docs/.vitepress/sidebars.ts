@@ -620,7 +620,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.operators, link: withLocale('/language/operators') },
         { text: t.controlFlow, link: withLocale('/language/control-flow') },
         { text: t.patternMatching, link: withLocale('/language/pattern-matching') },
-        { text: t.pipeOperator, link: withLocale('/language/operators#pipeline') },
+        { text: t.pipeOperator, link: withLocale('/language/pipe-operator') },
         { text: t.functionsGenerics, link: withLocale('/language/functions-generics') },
         { text: t.objects, link: withLocale('/language/objects') },
         {
