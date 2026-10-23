@@ -3,6 +3,7 @@ const findAccount = (id: i32): Account? => {
     if (id > 0) {
         return { id, nickname: "ada" };
     }
+    
     return;  // absence
 };
 

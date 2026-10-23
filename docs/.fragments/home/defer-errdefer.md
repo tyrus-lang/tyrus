@@ -6,10 +6,11 @@ function transfer(ok: boolean): Result<void, string> {
     if (!ok) {
         return Err("transfer failed");
     }
+    
     return Ok();
 }
 
-const main = () => {
+const main = (): void => {
     match (transfer(false)) {
         Ok() => print("transfer complete"); // transfer complete
         Err(error) => printError(error); // transfer failed
