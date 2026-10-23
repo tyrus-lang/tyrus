@@ -1,13 +1,17 @@
 ```tyrus
-import { readFileSync, writeFileSync } from "tyrus:fs";
+import { writeFileSync, type FsError } from "tyrus:fs";
 import { input, confirm } from "tyrus:cli";
 import { styleText } from "tyrus:utils";
 
-const name: string = input({ message: "Project name?" });
-const proceed: boolean = confirm({ message: `Create "${name}"?` });
+const main = (): void => {
+    const name: string = input({ message: "Project name?" });
+    const proceed: boolean = confirm({ message: `Create "${name}"?` });
 
-if (proceed) {
-    writeFileSync(`${name}/main.tyr`, `print("hello from ${name}");`, "utf8");
-    print(styleText("green", `Created ${name}`)); // "\x1b[32mCreated project\x1b[0m"
-}
+    if (proceed) {
+        match (writeFileSync(`${name}/main.tyr`, `print("hello from ${name}");`)) {
+            Ok() => print(styleText("green", `Created ${name}`));
+            Err(error) => printError(error.message);
+        }
+    }
+};
 ```

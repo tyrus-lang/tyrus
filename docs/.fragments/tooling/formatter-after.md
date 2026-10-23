@@ -1,10 +1,17 @@
 ```tyrus
-import { readFileSync } from "tyrus:fs";
+import { readFileSync, type FsError } from "tyrus:fs";
 
-import { add } from "./math";
+const add = (left: i32, right: i32): i32 => left + right;
 
-const result = {
-    value: add(1, 2),
-    source: readFileSync("README.md", "utf8"),
+interface FormatResult {
+    value: i32;
+    source: Result<string, FsError>;
+}
+
+const main = (): void => {
+    const result: FormatResult = {
+        value: add(1, 2),
+        source: readFileSync("README.md"),
+    };
 };
 ```

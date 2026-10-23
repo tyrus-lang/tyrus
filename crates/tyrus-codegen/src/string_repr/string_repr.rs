@@ -114,6 +114,7 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?
             .into_int_value();
+        let count = self.truncate_to_usize(count);
         let ordering = self
             .builder
             .build_call(
@@ -162,6 +163,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_select(shorter, left_len, right_len, name)
             .map_err(|error| error.to_string())?
             .into_int_value();
+        let common = self.truncate_to_usize(common);
         let prefix = self
             .builder
             .build_call(

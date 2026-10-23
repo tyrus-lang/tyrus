@@ -1388,6 +1388,72 @@ pub unsafe extern "C" fn tyrus_promise_free(promise: *mut TyrusPromise) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_promise_all(
+    _inputs: *const *mut TyrusPromise,
+    _len: usize,
+) -> *mut TyrusPromise {
+    unsafe { promise_combinators_unavailable() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_promise_race(
+    _inputs: *const *mut TyrusPromise,
+    _len: usize,
+) -> *mut TyrusPromise {
+    unsafe { promise_combinators_unavailable() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_promise_any(
+    _inputs: *const *mut TyrusPromise,
+    _len: usize,
+) -> *mut TyrusPromise {
+    unsafe { promise_combinators_unavailable() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_promise_all_settled(
+    _inputs: *const *mut TyrusPromise,
+    _len: usize,
+) -> *mut TyrusPromise {
+    unsafe { promise_combinators_unavailable() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_promise_all_typed(
+    _inputs: *const *mut TyrusPromise,
+    _len: usize,
+    _element_size: usize,
+    _drop_array: TyrusPromiseDrop,
+) -> *mut TyrusPromise {
+    unsafe { promise_combinators_unavailable() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
+    _inputs: *const *mut TyrusPromise,
+    _len: usize,
+    _element_size: usize,
+    _result_size: usize,
+    _payload_offset: usize,
+    _fulfilled_value_offset: usize,
+    _rejected_reason_offset: usize,
+    _rejected_code_offset: usize,
+    _drop_array: TyrusPromiseDrop,
+) -> *mut TyrusPromise {
+    unsafe { promise_combinators_unavailable() }
+}
+
+unsafe fn promise_combinators_unavailable() -> ! {
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: Promise combinators are not available in the playground sandbox"
+                .as_ptr(),
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_fulfill(
     promise: *mut TyrusPromise,
     value: *mut c_void,

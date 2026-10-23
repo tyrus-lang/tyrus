@@ -1,9 +1,13 @@
 ```tyrus
-import { exists, readFileSync } from "tyrus:fs";
+import { exists, readFileSync, type FsError } from "tyrus:fs";
 
-const path: string = "config.json";
-if (exists(path)) {
-    const config: string = readFileSync(path);
-    print(config);
-}
+const main = (): void => {
+    const path: string = "config.json";
+    if (exists(path)) {
+        match (readFileSync(path)) {
+            Ok(config) => print(config);
+            Err(error) => printError(error.message);
+        }
+    }
+};
 ```

@@ -346,3 +346,26 @@ fn wasm_string_runtime_calls_use_indirect_abi_thunks() {
         "the real runtime declaration must receive the result and argument addresses:\n{ir}"
     );
 }
+
+#[test]
+fn wasm_string_comparison_uses_target_sized_memcmp_length() {
+    let ir = ir_for(
+        "string-comparison-memcmp-size",
+        r#"
+            const main = (): void => {
+                const matches: boolean = "fast-result" === "slow-result";
+                print(matches);
+            };
+        "#,
+        CompileTarget::Wasm,
+    );
+
+    assert!(
+        ir.contains("call i32 @memcmp(ptr"),
+        "WASM string comparison must call memcmp with target-sized length values:\n{ir}"
+    );
+    assert!(
+        ir.contains("declare i32 @memcmp(ptr, ptr, i32)"),
+        "WASM memcmp must not receive an i64 size_t:\n{ir}"
+    );
+}

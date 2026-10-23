@@ -5,6 +5,15 @@ interface ConfigError extends Error {
     path: string;
 }
 
+function readText(path: string): string throws FsError {
+    let contents: string = "";
+    match (readFileSync(path)) {
+        Ok(text) => { contents = text; }
+        Err(error) => { throw error; }
+    }
+    return contents;
+}
+
 function loadConfig(path: string): string throws ConfigError {
     const failure: ConfigError = { message: "config is missing", code: "ERR_CONFIG", path: path };
     throw failure;
@@ -12,8 +21,7 @@ function loadConfig(path: string): string throws ConfigError {
 
 function readSettings(): string throws Error {
     try {
-        const text: string = readFileSync("settings.json");
-        return text + loadConfig("app.json");
+        return readText("settings.json") + loadConfig("app.json");
     } catch (error) {
         if (error is ConfigError) {
             console.error(`${error.code}: ${error.path}`);

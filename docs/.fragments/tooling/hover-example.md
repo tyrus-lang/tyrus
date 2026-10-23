@@ -1,3 +1,3 @@
 ```text
-readFileSync: (path: string, encoding: string) => string
+readFileSync: (path: string) => Result<string, FsError>
 ```
