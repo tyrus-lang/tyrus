@@ -196,11 +196,31 @@ features:
 </div>
 </section>
 
-<section class="tyrus-home-section">
-<p class="tyrus-home-eyebrow">Code quality</p>
-<div class="tyrus-home-glow-grid tyrus-home-tooling-grid">
-<a class="tyrus-home-card" href="/tooling/formatter"><strong>Tyrus Formatter</strong><span>Format `.tyr` files consistently with `tyrus fmt`, and tune the result with project configuration.</span><span>Read the Formatter guide</span></a>
-<a class="tyrus-home-card" href="/tooling/linter"><strong>Tyrus Lint</strong><span>Find style, correctness, safety, performance, and architecture issues, with safe automatic fixes for supported rules.</span><span>Read the Lint guide</span></a>
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Source formatting</p>
+<h2>Tyrus Formatter</h2>
+<p><code>tyrus fmt</code> formats `.tyr` files consistently and applies the options in the project's <code>tyrus-fmt.json</code>.</p>
+<p><a href="/tooling/formatter">Read the Formatter guide</a></p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/formatter-config.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Code analysis</p>
+<h2>Tyrus Lint</h2>
+<p><code>tyrus lint</code> reports style, correctness, safety, performance, and architecture issues. Set each rule's severity in the project's <code>tyrus-lint.json</code>.</p>
+<p><a href="/tooling/linter">Read the Lint guide</a></p>
+</div>
+<div>
+
+<!-- @include: ./.fragments/home/lint-config.md -->
+
 </div>
 </section>
 

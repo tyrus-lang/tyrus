@@ -196,11 +196,31 @@ features:
 </div>
 </section>
 
-<section class="tyrus-home-section">
-<p class="tyrus-home-eyebrow">Calidad del código</p>
-<div class="tyrus-home-glow-grid tyrus-home-tooling-grid">
-<a class="tyrus-home-card" href="/es/tooling/formatter"><strong>Tyrus Formatter</strong><span>Formatea archivos `.tyr` de manera consistente con `tyrus fmt` y ajusta el resultado mediante la configuración del proyecto.</span><span>Lee la guía del Formatter</span></a>
-<a class="tyrus-home-card" href="/es/tooling/linter"><strong>Tyrus Lint</strong><span>Detecta problemas de estilo, corrección, seguridad, rendimiento y arquitectura, con correcciones automáticas seguras para reglas compatibles.</span><span>Lee la guía de Lint</span></a>
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Formato del código</p>
+<h2>Tyrus Formatter</h2>
+<p><code>tyrus fmt</code> formatea archivos `.tyr` de forma consistente y aplica las opciones de <code>tyrus-fmt.json</code> del proyecto.</p>
+<p><a href="/es/tooling/formatter">Lee la guía del Formatter</a></p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/formatter-config.md -->
+
+</div>
+</section>
+
+<section class="tyrus-home-section tyrus-home-split">
+<div>
+<p class="tyrus-home-eyebrow">Análisis de código</p>
+<h2>Tyrus Lint</h2>
+<p><code>tyrus lint</code> informa problemas de estilo, corrección, seguridad, rendimiento y arquitectura. Configura la severidad de cada regla en <code>tyrus-lint.json</code> del proyecto.</p>
+<p><a href="/es/tooling/linter">Lee la guía de Lint</a></p>
+</div>
+<div>
+
+<!-- @include: ../.fragments/home/lint-config.md -->
+
 </div>
 </section>
 

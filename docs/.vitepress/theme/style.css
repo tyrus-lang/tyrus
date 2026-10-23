@@ -479,10 +479,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   gap: 16px;
 }
 
-.tyrus-home-tooling-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .tyrus-home-glow-grid a {
   text-decoration: none !important;
 }

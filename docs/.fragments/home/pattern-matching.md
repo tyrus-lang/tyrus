@@ -1,20 +1,16 @@
 ```tyrus
-type Shape =
-    | { kind: "circle"; radius: f64 }
-    | { kind: "square"; size: f64 }
-    | { kind: "rect"; width: f64; height: f64 };
+const main = () => {
+    const getLetterGrade = (score: u8): string => {
+        match (score) {
+            90..=100 => "A";
+            80..=89 => "B";
+            70..=79 => "C";
+            60..=69 => "D";
+            0..=59 => "F";
+            _ => "Invalid Score";
+        }
+    };
 
-const area = (shape: Shape): f64 => {
-    match (shape) {
-        ({ kind: "circle", radius }) => {
-            return 3.14159 * radius * radius;
-        }
-        ({ kind: "square", size }) => {
-            return size * size;
-        }
-        ({ kind: "rect", width, height }) => {
-            return width * height;
-        }
-    }
+    print(getLetterGrade(95)); // A
 };
 ```
