@@ -36,7 +36,10 @@ export async function share(code: string): Promise<string> {
     const result = await response.json();
     // The server builds the canonical link (it knows the deployment's origin);
     // the `?id=` form is only a fallback for a response without one.
-    return result.url ?? `${window.location.origin}/?id=${result.shortId}`;
+    return new URL(
+        result.url ?? `/?id=${result.shortId}`,
+        window.location.origin,
+    ).toString();
 }
 
 export async function load(shortId: string): Promise<string> {
