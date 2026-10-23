@@ -1,5 +1,5 @@
 ```shell
-tyrus new hello-tyrus
-cd hello-tyrus
-tyrus run
+tyrus new
 ```
+
+Enter the project name when prompted, then follow the prompts to create the project.

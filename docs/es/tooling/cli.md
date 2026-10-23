@@ -11,16 +11,16 @@ La CLI Tyrus compila, ejecuta, formatea, analiza y crea scaffolds de proyectos T
 
 <!-- @include: ../../.fragments/tooling/cli-create-project.md -->
 
-Usa `--target` cuando ya sabes la forma del proyecto.
+Ejecuta `tyrus new` sin argumentos. La CLI pregunta el nombre del proyecto y después el target.
 
 <!-- @include: ../../.fragments/tooling/cli-target-flags.md -->
 
-`tyrus new` pregunta el nombre del proyecto y el target cuando no se proporcionan. Para el target API, también pregunta si se debe configurar ninguna base de datos, SQLite, PostgreSQL, MySQL o MongoDB. Pasa `--database none|sqlite|postgresql|mysql|mongodb` para elegir sin el prompt. Al elegir SQLite, escribe las opciones recomendadas en `database.sqlite` y crea el directorio `data/`. Los backends servidor usan `DATABASE_URL` en `connectionEnv`; el scaffold existente de `.env` y `.env.example` incluye esa variable.
+Para el target API, la CLI pregunta si se debe configurar ninguna base de datos, SQLite, PostgreSQL, MySQL o MongoDB. Al elegir SQLite, escribe las opciones recomendadas en `database.sqlite` y crea el directorio `data/`. Los backends servidor usan `DATABASE_URL` en `connectionEnv`; el scaffold existente de `.env` y `.env.example` incluye esa variable.
 
 `tyrus new` también escribe `__tests__/` con una prueba que pasa, así que `tyrus test` informa un resultado desde la primera ejecución.
 
 ::: tip Proyectos API
-`tyrus new --target api` crea estructura orientada a API y defaults de lint para capas route, controller, service y repository. En una terminal interactiva también pregunta qué SGBD configurar; `none` deja la configuración de base de datos fuera de `tyrus.json`.
+Al elegir el target API en las preguntas de `tyrus new`, la CLI crea una estructura orientada a API y defaults de lint para las capas route, controller, service y repository. La CLI también pregunta qué SGBD configurar; elegir ninguna base de datos deja esa configuración fuera de `tyrus.json`.
 :::
 
 ## Comandos comunes
@@ -31,7 +31,7 @@ Usa `--target` cuando ya sabes la forma del proyecto.
 
 | Comando | Finalidad |
 |---------|-----------|
-| `tyrus new [name] [--target script\|cli\|api] [--database none\|sqlite\|postgresql\|mysql\|mongodb]` | Crea un nuevo proyecto, de forma interactiva cuando falta información. |
+| `tyrus new` | Crea un proyecto mediante preguntas sobre el nombre y el target. |
 | `tyrus --init` | Agrega claves default ausentes en `tyrus.json` preservando valores existentes. |
 | `tyrus --default` | Restablece `tyrus.json` con los valores predeterminados generados para el proyecto y elimina scripts y ajustes personalizados. |
 | `tyrus info` | Imprime metadatos del proyecto. |

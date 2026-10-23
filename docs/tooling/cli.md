@@ -11,16 +11,16 @@ The Tyrus CLI builds, runs, formats, analyzes, and scaffolds Tyrus projects.
 
 <!-- @include: ../.fragments/tooling/cli-create-project.md -->
 
-Use `--target` when you already know the project shape.
+Run `tyrus new` without arguments. The CLI asks for the project name and then the project target.
 
 <!-- @include: ../.fragments/tooling/cli-target-flags.md -->
 
-`tyrus new` asks for the project name and target when they are omitted. For an API target, it also asks whether to configure no database, SQLite, PostgreSQL, MySQL or MongoDB. Pass `--database none|sqlite|postgresql|mysql|mongodb` to choose without the prompt. Choosing SQLite writes the recommended `database.sqlite` settings and creates the `data/` directory. Server backends use `DATABASE_URL` as `connectionEnv`; the existing `.env` and `.env.example` scaffolding includes that variable.
+For an API target, the CLI asks whether to configure no database, SQLite, PostgreSQL, MySQL or MongoDB. Choosing SQLite writes the recommended `database.sqlite` settings and creates the `data/` directory. Server backends use `DATABASE_URL` as `connectionEnv`; the existing `.env` and `.env.example` scaffolding includes that variable.
 
 `tyrus new` also writes `__tests__/` with one passing test, so `tyrus test` reports a result from the first run.
 
 ::: tip API projects
-`tyrus new --target api` creates API-oriented structure and lint defaults for route, controller, service, and repository layers. In an interactive terminal it also asks which database backend to configure; `none` leaves database setup out of `tyrus.json`.
+Choosing the API target in the `tyrus new` prompts creates API-oriented structure and lint defaults for route, controller, service, and repository layers. The CLI also asks which database backend to configure; choosing no database leaves database setup out of `tyrus.json`.
 :::
 
 ## Common Commands
@@ -31,7 +31,7 @@ Use `--target` when you already know the project shape.
 
 | Command | Purpose |
 |---------|---------|
-| `tyrus new [name] [--target script\|cli\|api] [--database none\|sqlite\|postgresql\|mysql\|mongodb]` | Creates a new project, interactively when required information is missing. |
+| `tyrus new` | Creates a project through prompts for its name and target. |
 | `tyrus --init` | Adds missing default keys to `tyrus.json` while keeping existing values. |
 | `tyrus --default` | Resets `tyrus.json` to generated project defaults, removing custom scripts and settings. |
 | `tyrus info` | Prints project metadata. |

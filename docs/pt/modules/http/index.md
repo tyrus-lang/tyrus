@@ -5,7 +5,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 
 # tyrus:http
 
-`tyrus:http` é a superfície HTTP nativa para servidor e rotas. Ele foi pensado para projetos API gerados com `tyrus new --target api` e services explícitos que precisam de helpers tipados de request e response.
+`tyrus:http` é a superfície HTTP nativa para servidor e rotas. Ele foi pensado para projetos API gerados ao escolher o target API nas perguntas de `tyrus new` e para services explícitos que precisam de helpers tipados de request e response.
 
 ## Imports
 

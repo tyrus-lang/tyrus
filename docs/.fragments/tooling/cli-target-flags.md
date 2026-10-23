@@ -1,5 +1,1 @@
-```shell
-tyrus new service --target api
-tyrus new tool --target cli
-tyrus new script --target script
-```
+The CLI asks which project target to create after you enter the project name.

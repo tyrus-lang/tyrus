@@ -86,7 +86,7 @@ tyrus no usa el literal `null` en código normal. Expresa ausencia con `T?`, cam
 
 ## Arquitectura de API
 
-Los proyectos creados con `tyrus new --target api` reciben defaults de lint orientados a API. Los módulos de ruta declaran rutas, los controllers traducen fronteras HTTP, los services contienen comportamiento de negocio y los repositories concentran acceso directo a la base de datos.
+Los proyectos creados al elegir el target API en las preguntas de `tyrus new` reciben defaults de lint orientados a API. Los módulos de ruta declaran rutas, los controllers traducen fronteras HTTP, los services contienen comportamiento de negocio y los repositories concentran acceso directo a la base de datos.
 
 <!-- @include: ../../.fragments/tooling/api-architecture.md -->
 
