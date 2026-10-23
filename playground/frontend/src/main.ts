@@ -57,7 +57,8 @@ function init(): void {
             initResizeHandle();
 
             const params = new URLSearchParams(window.location.search);
-            const shortId = params.get('id');
+            const shortId = window.location.pathname.match(/^\/s\/([a-zA-Z0-9_-]{6,12})\/?$/)?.[1]
+                ?? params.get('id');
 
             if (shortId) {
                 loadSharedCode(shortId);
