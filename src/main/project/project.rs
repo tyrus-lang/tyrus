@@ -281,7 +281,7 @@ pub(super) fn resolve_target(target_arg: Option<&str>) -> Target {
         return Target::Script;
     }
     let choice = inquire::Select::new("Target?", vec!["script", "cli", "api"])
-        .with_starting_cursor(1)
+        .with_starting_cursor(0)
         .with_help_message(
             "script: a plain program · cli: interactive prompts · api: an HTTP server",
         )
