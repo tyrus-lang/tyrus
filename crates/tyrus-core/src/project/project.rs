@@ -364,7 +364,8 @@ pub fn project_config_json(project_name: &str, target: Option<&str>) -> String {
             "  }},\n",
             "  \"scripts\": {{\n",
             "    \"fmt\": \"tyrus fmt\",\n",
-            "    \"lint\": \"tyrus lint\"\n",
+            "    \"lint\": \"tyrus lint\",\n",
+            "    \"test\": \"tyrus test\"\n",
             "  }},\n",
             "  \"security\": {{\n",
             "    \"envFile\": \".env\",\n",
@@ -459,6 +460,10 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
         .and_then(|scripts| scripts.get("lint"))
         .and_then(|value| value.as_str())
         .unwrap_or("tyrus lint");
+    let test = scripts
+        .and_then(|scripts| scripts.get("test"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("tyrus test");
     let env_file = security
         .and_then(|security| security.get("envFile"))
         .and_then(|value| value.as_str())
@@ -490,9 +495,10 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
     let mut rendered_scripts = vec![
         ("fmt".to_string(), json_string(fmt)),
         ("lint".to_string(), json_string(lint)),
+        ("test".to_string(), json_string(test)),
     ];
     for (name, script) in scripts.into_iter().flat_map(|scripts| scripts.iter()) {
-        if !matches!(name.as_str(), "fmt" | "lint") {
+        if !matches!(name.as_str(), "fmt" | "lint" | "test") {
             rendered_scripts.push((name.clone(), compact_json(script)));
         }
     }
@@ -780,6 +786,7 @@ mod tests {
         assert_eq!(value["project"]["authors"], serde_json::json!([]));
         assert_eq!(value["scripts"]["example"], "tyrus run example.tyr");
         assert_eq!(value["scripts"]["lint"], "tyrus lint");
+        assert_eq!(value["scripts"]["test"], "tyrus test");
         assert_eq!(value["security"]["envFile"], ".env");
         assert_eq!(value["security"]["envSealed"], true);
         assert_eq!(value["imports"]["#"], "./src");
@@ -800,6 +807,7 @@ mod tests {
         assert!(!config.contains("\"build\""));
         assert!(!config.contains("\"dependencies\""));
         assert!(config.contains("\"lint\": \"tyrus lint\""));
+        assert!(config.contains("\"test\": \"tyrus test\""));
         assert!(config.contains("\"imports\": {\n    \"#\": \"./src\"\n  }"));
         assert!(config.contains("\"target\": \"cli\""));
     }

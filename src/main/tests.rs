@@ -271,6 +271,7 @@ fn init_creates_project_config_with_defaults() {
     assert_eq!(value["security"]["envFile"], ".env");
     assert_eq!(value["security"]["envSealed"], false);
     assert_eq!(value["imports"]["#"], "./src");
+    assert_eq!(value["scripts"]["test"], "tyrus test");
     assert!(value.get("dependencies").is_none());
     fs::remove_dir_all(&root).unwrap();
 }
@@ -356,6 +357,7 @@ fn default_resets_custom_project_scripts() {
         serde_json::from_str(&fs::read_to_string(root.join("tyrus.json")).unwrap()).unwrap();
     assert_eq!(config["scripts"]["fmt"], "tyrus fmt");
     assert_eq!(config["scripts"]["lint"], "tyrus lint");
+    assert_eq!(config["scripts"]["test"], "tyrus test");
     assert!(config["scripts"].get("example").is_none());
     fs::remove_dir_all(&root).unwrap();
 }

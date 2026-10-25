@@ -62,7 +62,7 @@ Pass a source path to `tyrus run` to execute a separate file without changing `s
 
 Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 
-Declare project scripts as string values under `scripts` in `tyrus.json`. Run one by name with `tyrus run <name>`, such as `tyrus run example`; arguments for the configured command follow `--`. `tyrus --init` preserves custom script entries while adding missing defaults, and `tyrus --default` replaces the manifest with generated project defaults.
+Generated projects include `fmt`, `lint`, and `test` entries under `scripts` in `tyrus.json`. Declare additional project scripts as string values and run one by name with `tyrus run <name>`, such as `tyrus run example`; arguments for the configured command follow `--`. `tyrus --init` preserves custom script entries while adding missing defaults, and `tyrus --default` replaces the manifest with generated project defaults.
 
 `tyrus watch` observes `src/` (and `tests/` with `--test`) and waits `--debounce` milliseconds, 300 by default, so a save that touches several files starts one cycle. A failed build prints its diagnostics and keeps watching. With `--run`, the program from the previous cycle is stopped before the next build, so a server releases its port. `target/` and `.git` are always ignored; list further paths in a `.tyrusignore` file at the project root, one per line, where `src/generated` ignores that directory and a bare name such as `fixtures` ignores any directory with that name. Status lines go to stderr, so the output of the program or command stays on stdout.
 

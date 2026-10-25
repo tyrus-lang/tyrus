@@ -408,11 +408,18 @@ pub(super) fn write_test_scaffold(root: &Path, target: Target) {
     let body = match target {
         Target::Script => concat!(
             "import { describe, it, expect } from \"tyrus:test\";\n",
-            "import { greeting } from \"#/greeting\";\n",
             "\n",
-            "describe(\"greeting\", () => {\n",
-            "    it(\"greets by name\", () => {\n",
-            "        expect(greeting(\"tyrus\")).toBe(\"hello, tyrus!\");\n",
+            "const total = (prices: i32[]): i32 => {\n",
+            "    let sum: i32 = 0;\n",
+            "    for (const price of prices) {\n",
+            "        sum += price;\n",
+            "    }\n",
+            "    return sum;\n",
+            "};\n",
+            "\n",
+            "describe(\"total\", () => {\n",
+            "    it(\"adds the prices\", () => {\n",
+            "        expect(total([10, 20, 12])).toBe(42);\n",
             "    });\n",
             "});\n",
         ),
@@ -435,7 +442,7 @@ pub(super) fn write_test_scaffold(root: &Path, target: Target) {
         ),
     };
     let name = match target {
-        Target::Script => "__tests__/greeting.test.tyr",
+        Target::Script => "__tests__/example.test.tyr",
         Target::Cli | Target::Api => "__tests__/example.test.tyr",
     };
     fs::write(root.join(name), format!("{header}{body}")).unwrap();
@@ -445,31 +452,8 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
     match target {
         Target::Script => {
             fs::write(
-                root.join("src/greeting.tyr"),
-                concat!(
-                    "// A module of its own, so `__tests__/greeting.test.tyr` has\n",
-                    "// something to import and check.\n",
-                    "\n",
-                    "export const greeting = (name: string): string => {\n",
-                    "    return `hello, ${name}!`;\n",
-                    "};\n",
-                ),
-            )
-            .unwrap();
-            fs::write(
                 root.join("src/main.tyr"),
-                concat!(
-                    "// Welcome to tyrus!\n",
-                    "// TypeScript syntax, Rust semantics.\n",
-                    "\n",
-                    "import { greeting } from \"#/greeting\";\n",
-                    "\n",
-                    "const main = (): void => {\n",
-                    "    const environment: string = process.env.TYRUS_ENV;\n",
-                    "    console.log(greeting(\"tyrus\"));\n",
-                    "    console.log(environment);\n",
-                    "};\n",
-                ),
+                "const main = () => {\n    print(\"Hello World!\");\n};\n",
             )
             .unwrap();
         }

@@ -8,7 +8,8 @@
   },
   "scripts": {
     "fmt": "tyrus fmt",
-    "lint": "tyrus lint"
+    "lint": "tyrus lint",
+    "test": "tyrus test"
   },
   "security": {
     "envFile": ".env",

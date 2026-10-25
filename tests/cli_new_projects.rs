@@ -73,6 +73,10 @@ fn build_generated_project(target: &str) -> (Workspace, PathBuf) {
     let created_stdout = String::from_utf8_lossy(&created.stdout);
     assert!(created_stdout.contains("    tyrus run\n"));
     assert!(!created_stdout.contains("    tyrus test\n"));
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.root.join(&name).join("tyrus.json")).unwrap())
+            .unwrap();
+    assert_eq!(config["scripts"]["test"], "tyrus test");
     let project = workspace.root.join(&name);
     let built = workspace.tyrus(&project, &["build"]);
     assert_success(&built, "tyrus build");
@@ -92,7 +96,7 @@ fn the_script_project_builds_and_runs_as_generated() {
     assert_success(&run, "tyrus run");
     assert_eq!(
         String::from_utf8(run.stdout.clone()).unwrap(),
-        "hello, tyrus!\ndevelopment\n"
+        "Hello World!\n"
     );
     let run_stderr = String::from_utf8_lossy(&run.stderr);
     assert!(run_stderr.contains("Compiling "), "{run_stderr}");
@@ -101,10 +105,7 @@ fn the_script_project_builds_and_runs_as_generated() {
     let binary = project.join("target/debug").join("generated-script");
     let output = Command::new(binary).current_dir(&project).output().unwrap();
     assert_success(&output, "running the generated script");
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "hello, tyrus!\ndevelopment\n"
-    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "Hello World!\n");
 }
 
 #[test]

@@ -883,12 +883,13 @@ fn a_new_project_ships_a_passing_test() {
     assert!(created.status.success(), "{}", describe_failure(&created));
 
     let root = parent.join("scaffolded");
-    assert!(root.join("__tests__/greeting.test.tyr").exists());
+    assert!(root.join("__tests__/example.test.tyr").exists());
+    assert!(!root.join("src/greeting.tyr").exists());
 
     let tested = tyrus_test(&root, &[]);
     assert!(tested.status.success(), "{}", describe_failure(&tested));
     let text = report(&tested);
-    assert!(text.contains("✓ greets by name"), "{text}");
+    assert!(text.contains("✓ adds the prices"), "{text}");
     assert!(text.ends_with("1 passed, 0 failed"), "{text}");
 
     let ran = Command::new(env!("CARGO_BIN_EXE_tyrus"))
@@ -897,8 +898,9 @@ fn a_new_project_ships_a_passing_test() {
         .output()
         .unwrap();
     assert!(ran.status.success(), "{}", describe_failure(&ran));
-    assert!(
-        String::from_utf8_lossy(&ran.stdout).contains("hello, tyrus!"),
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "Hello World!\n",
         "{}",
         describe_failure(&ran)
     );

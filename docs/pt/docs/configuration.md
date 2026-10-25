@@ -21,7 +21,7 @@ Este é o projeto `script` padrão. O template `cli` adiciona `src/prompts/setup
 
 `project` descreve metadados do pacote. `build.optimize` seleciona o modo padrão de otimização. `development.https` faz um servidor iniciado sem `tls` servir HTTPS em `localhost` enquanto o programa roda com `TYRUS_ENV=development`, e não faz nada em qualquer outro ambiente; veja [createRouter](../modules/http/create-router.md). `runtime.workerThreads` limita quantas threads de trabalho o runtime assíncrono pode usar e, quando omitido, assume o número de CPUs lógicas. `security.envFile` habilita análise tipada de ambiente. `security.envSealed` troca o carregamento de ambiente em runtime por um artefato sealed criptografado.
 
-`scripts` mapeia nomes de scripts do projeto para comandos de shell. Adicione um script personalizado como valor string e execute-o pelo nome com `tyrus run <name>`. Por exemplo, esta entrada faz `tyrus run example` executar `tyrus run example.tyr` no diretório do projeto:
+`scripts` mapeia nomes de scripts do projeto para comandos de shell. Manifestos gerados incluem as entradas `fmt`, `lint` e `test`. Adicione um script personalizado como valor string e execute-o pelo nome com `tyrus run <name>`. Por exemplo, esta entrada faz `tyrus run example` executar `tyrus run example.tyr` no diretório do projeto:
 
 ```json
 {
