@@ -552,13 +552,44 @@ impl Backend {
                     import_throws.insert(import.name.clone(), effects);
                 }
             } else {
+                let default_export_local = target_program.and_then(|program| {
+                    program.exports.iter().find_map(|export| match export {
+                        tyrus_core::ast::ExportDecl::Named {
+                            exported, local, ..
+                        } if exported == tyrus_core::ast::DEFAULT_EXPORT => Some(local.as_str()),
+                        _ => None,
+                    })
+                });
+                let has_named_export = target_program.is_some_and(|program| {
+                    program
+                        .exports
+                        .iter()
+                        .any(|export| export.exported_name().is_some_and(|name| name == imported))
+                });
+                let is_default_only_import =
+                    default_export_local == Some(imported) && !has_named_export;
+                let (message, help) = if is_default_only_import {
+                    (
+                        format!(
+                            "module `{source}` exports `{imported}` as default, not as a named export"
+                        ),
+                        vec![format!(
+                            "remove the braces and import the default export: `import {imported} from \"{source}\";`"
+                        )],
+                    )
+                } else {
+                    (
+                        format!("module `{source}` does not export `{imported}`"),
+                        Vec::new(),
+                    )
+                };
                 analysis.diagnostics.push(AnalysisDiagnostic {
                     code: "E0432".to_string(),
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
-                    message: format!("module `{source}` does not export `{imported}`"),
+                    message,
                     related: Vec::new(),
-                    help: Vec::new(),
+                    help,
                 });
             }
         }

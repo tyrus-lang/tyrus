@@ -112,9 +112,36 @@ pub(super) fn auto_import_edit_with_default(
         if source.contains(&declaration) {
             return None;
         }
+        let imports = scan_imports(source);
+        let first_internal = imports
+            .iter()
+            .filter(|import| !import.source.starts_with("tyrus:"))
+            .map(|import| import.range.start)
+            .min();
+        if let Some(start) = first_internal {
+            return Some(TextEdit {
+                range: Range::new(
+                    byte_offset_to_position(source, start),
+                    byte_offset_to_position(source, start),
+                ),
+                new_text: format!("{declaration};\n"),
+            });
+        }
+        if let Some(mut end) = imports.iter().map(|import| import.range.end).max() {
+            while end < source.len() && source.as_bytes()[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            return Some(TextEdit {
+                range: Range::new(
+                    byte_offset_to_position(source, end),
+                    byte_offset_to_position(source, end),
+                ),
+                new_text: format!("\n\n{declaration};\n\n"),
+            });
+        }
         return Some(TextEdit {
             range: Range::new(Position::new(0, 0), Position::new(0, 0)),
-            new_text: format!("{declaration};\n"),
+            new_text: format!("{declaration};\n\n"),
         });
     }
     let imports = scan_imports(source);
