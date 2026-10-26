@@ -98,6 +98,25 @@ pub(super) fn import_source_for_export(
 }
 
 pub(super) fn auto_import_edit(source: &str, module: &str, name: &str) -> Option<TextEdit> {
+    auto_import_edit_with_default(source, module, name, false)
+}
+
+pub(super) fn auto_import_edit_with_default(
+    source: &str,
+    module: &str,
+    name: &str,
+    is_default: bool,
+) -> Option<TextEdit> {
+    if is_default {
+        let declaration = format!("import {name} from \"{module}\"");
+        if source.contains(&declaration) {
+            return None;
+        }
+        return Some(TextEdit {
+            range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+            new_text: format!("{declaration};\n"),
+        });
+    }
     let imports = scan_imports(source);
     if imports.iter().any(|import| {
         import.source == module && import.specifiers.iter().any(|(_, local)| local == name)

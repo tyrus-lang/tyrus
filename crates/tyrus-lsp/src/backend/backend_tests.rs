@@ -70,6 +70,8 @@ fn export_prefix_filter_preserves_order_and_omits_nonmatches() {
         .into_iter()
         .map(|name| IndexedExport {
             name: name.to_string(),
+            is_default: false,
+            module_source: None,
             ty: "string".to_string(),
             parameters: Vec::new(),
             kind: SymbolKind::Variable,
@@ -96,6 +98,8 @@ fn indexed_export_prefix_filter_matches_linear_results_in_original_order() {
         .into_iter()
         .map(|name| IndexedExport {
             name: name.to_string(),
+            is_default: false,
+            module_source: None,
             ty: "string".to_string(),
             parameters: Vec::new(),
             kind: SymbolKind::Variable,
@@ -642,6 +646,8 @@ fn workspace_analysis_cache_respects_count_and_weight_limits() {
 fn protected_workspace_exports_stay_within_their_declaring_folder() {
     let export = IndexedExport {
         name: "internalValue".to_string(),
+        is_default: false,
+        module_source: None,
         ty: "number".to_string(),
         parameters: Vec::new(),
         kind: tyrus_core::analysis::SymbolKind::Variable,

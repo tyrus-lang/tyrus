@@ -4,6 +4,22 @@ use crate::backend::InitializationOptions;
 #[path = "archive_fixes/archive_fixes.rs"]
 mod archive_fixes;
 
+impl Backend {
+    async fn add_alias_import_sources(&self, uri: &Url, exports: &mut [IndexedExport]) {
+        let Some(root) = self.project_root_for(uri).await else {
+            return;
+        };
+        let Ok(import_map) = self.import_map_for_root(&root).await else {
+            return;
+        };
+        for export in exports {
+            if let Ok(path) = export.uri.to_file_path() {
+                export.module_source = import_map.source_for_path(&root, &path);
+            }
+        }
+    }
+}
+
 async fn quick_fixes_for_diagnostics_on_worker(
     semaphore: Arc<tokio::sync::Semaphore>,
     uri: &Url,
@@ -1754,13 +1770,14 @@ impl LanguageServer for Backend {
         let imported = imported_names(&source);
         let auto_import_items_started = std::time::Instant::now();
         let auto_import_prefix_text = auto_import_prefix;
-        let exports = self
+        let mut exports = self
             .exported_symbols(
                 current_path.as_deref(),
                 auto_import_prefix_text,
                 work_done_token,
             )
             .await;
+        self.add_alias_import_sources(&uri, &mut exports).await;
         trace_lsp_count("completion_auto_import_candidates", exports.len());
         for export in exports {
             if declared.contains(export.name.as_str()) || export.uri == uri {
@@ -1770,28 +1787,19 @@ impl LanguageServer for Backend {
             let import_edit = if already_imported {
                 None
             } else {
-                let module = if let (Some(current), Ok(export_path)) =
-                    (current_path.as_deref(), export.uri.to_file_path())
-                {
-                    let alias_source = self.project_root_for(&uri).await.and_then(|root| {
-                        let root_for_map = root.clone();
-                        Some((root, root_for_map))
-                    });
-                    if let Some((root, root_for_map)) = alias_source {
-                        let import_map = self.import_map_for_root(&root_for_map).await.ok();
-                        import_map
-                            .and_then(|map| map.source_for_path(&root, &export_path))
-                            .or_else(|| import_source_for_export(Some(current), &export.uri))
-                    } else {
-                        import_source_for_export(Some(current), &export.uri)
-                    }
-                } else {
-                    import_source_for_export(current_path.as_deref(), &export.uri)
-                };
+                let module = export
+                    .module_source
+                    .clone()
+                    .or_else(|| import_source_for_export(current_path.as_deref(), &export.uri));
                 let Some(module) = module else {
                     continue;
                 };
-                match auto_import_edit(&source, &module, &export.name) {
+                match crate::imports::auto_import_edit_with_default(
+                    &source,
+                    &module,
+                    &export.name,
+                    export.is_default,
+                ) {
                     Some(edit) => Some((edit, module)),
                     None => continue,
                 }
@@ -2009,13 +2017,14 @@ impl LanguageServer for Backend {
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(Some(Vec::new()));
         };
-        let exports = if quick_fixes_need_workspace_exports(&diagnostics) {
+        let mut exports = if quick_fixes_need_workspace_exports(&diagnostics) {
             let _trace = trace_lsp_span("quick_fix_workspace_exports");
             self.exported_symbols(Some(&current_path), None, work_done_token.clone())
                 .await
         } else {
             Vec::new()
         };
+        self.add_alias_import_sources(&uri, &mut exports).await;
         let lint_diagnostics = if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
@@ -2099,13 +2108,14 @@ impl LanguageServer for Backend {
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(None);
         };
-        let exports = if quick_fixes_need_workspace_exports(&diagnostics) {
+        let mut exports = if quick_fixes_need_workspace_exports(&diagnostics) {
             let _trace = trace_lsp_span("quick_fix_workspace_exports");
             self.exported_symbols(Some(&current_path), None, work_done_token)
                 .await
         } else {
             Vec::new()
         };
+        self.add_alias_import_sources(&uri, &mut exports).await;
         let lint_fixes = if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
@@ -2645,7 +2655,7 @@ fn quick_fixes_for_diagnostics_with_analysis(
                 .and_then(|value| value.strip_suffix("` in this scope"))
             && let Some(module) = tyrus_core::module_loader::native_interface_module(name)
         {
-            push_import_code_action(&mut actions, uri, source, diagnostic, name, module);
+            push_import_code_action(&mut actions, uri, source, diagnostic, name, module, false);
         }
         if let Some(name) = diagnostic
             .message
@@ -2653,10 +2663,22 @@ fn quick_fixes_for_diagnostics_with_analysis(
             .and_then(|value| value.strip_suffix('`'))
         {
             for export in exports.iter().filter(|export| export.name == name) {
-                let Some(module) = import_source_for_export(Some(current_path), &export.uri) else {
+                let Some(module) = export
+                    .module_source
+                    .clone()
+                    .or_else(|| import_source_for_export(Some(current_path), &export.uri))
+                else {
                     continue;
                 };
-                push_import_code_action(&mut actions, uri, source, diagnostic, name, &module);
+                push_import_code_action(
+                    &mut actions,
+                    uri,
+                    source,
+                    diagnostic,
+                    name,
+                    &module,
+                    export.is_default,
+                );
             }
             continue;
         }
@@ -3396,8 +3418,11 @@ fn push_import_code_action(
     diagnostic: &Diagnostic,
     name: &str,
     module: &str,
+    is_default: bool,
 ) {
-    let Some(edit) = auto_import_edit(source, module, name) else {
+    let Some(edit) =
+        crate::imports::auto_import_edit_with_default(source, module, name, is_default)
+    else {
         return;
     };
     actions.push(CodeActionOrCommand::CodeAction(CodeAction {

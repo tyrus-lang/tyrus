@@ -260,6 +260,8 @@ impl Drop for CancellationOnDrop {
 #[derive(Debug, Clone)]
 struct IndexedExport {
     name: String,
+    is_default: bool,
+    module_source: Option<String>,
     ty: String,
     parameters: Vec<String>,
     kind: SymbolKind,

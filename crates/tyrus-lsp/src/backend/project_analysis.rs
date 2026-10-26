@@ -863,6 +863,14 @@ impl Backend {
                                 exports.push(IndexedExport {
                                     is_protected: protected_names.contains(&symbol.name),
                                     name: symbol.name.clone(),
+                                    is_default: analysis.program.as_ref().is_some_and(|program| {
+                                        program.exports.iter().any(|export| matches!(
+                                            export,
+                                            tyrus_core::ast::ExportDecl::Named { exported, local, .. }
+                                                if exported == tyrus_core::ast::DEFAULT_EXPORT && local == &symbol.name
+                                        ))
+                                    }),
+                                    module_source: None,
                                     ty: symbol.ty.clone(),
                                     parameters: symbol
                                         .parameters

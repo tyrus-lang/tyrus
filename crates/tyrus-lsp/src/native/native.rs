@@ -2732,6 +2732,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         };
         IndexedExport {
             name: name.to_string(),
+            is_default: false,
+            module_source: None,
             ty: native_import_detail(module, name)
                 .expect("native export must have signature details")
                 .to_string(),

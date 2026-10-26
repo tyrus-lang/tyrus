@@ -110,13 +110,16 @@ impl ImportMap {
                     .with_extension("")
                     .to_string_lossy()
                     .replace('\\', "/");
-                Some(if suffix.is_empty() {
+                let specificity = destination.components().count();
+                let source = if suffix.is_empty() {
                     alias.clone()
                 } else {
                     format!("{alias}/{suffix}")
-                })
+                };
+                Some((specificity, source))
             })
-            .max_by_key(|source| source.len())
+            .max_by_key(|(specificity, _)| *specificity)
+            .map(|(_, source)| source)
     }
 }
 
