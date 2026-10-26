@@ -456,18 +456,31 @@ impl Backend {
                     .unwrap_or_default()
                 };
             let target_program = target_analysis.program.as_ref();
-            let resolved_export_name = if imported == tyrus_core::ast::DEFAULT_EXPORT {
-                target_program.and_then(|program| {
-                    program.exports.iter().find_map(|export| match export {
+            let resolved_export_name = target_program.and_then(|program| {
+                if imported == tyrus_core::ast::DEFAULT_EXPORT {
+                    return program.exports.iter().find_map(|export| match export {
                         tyrus_core::ast::ExportDecl::Named {
                             exported, local, ..
                         } if exported == tyrus_core::ast::DEFAULT_EXPORT => Some(local.as_str()),
+                        tyrus_core::ast::ExportDecl::Re {
+                            exported, imported, ..
+                        } if exported == tyrus_core::ast::DEFAULT_EXPORT => Some(imported.as_str()),
                         _ => None,
-                    })
+                    });
+                }
+                program.exports.iter().find_map(|export| match export {
+                    tyrus_core::ast::ExportDecl::Named {
+                        exported, local, ..
+                    } if exported == imported => Some(local.as_str()),
+                    tyrus_core::ast::ExportDecl::Re {
+                        exported,
+                        imported: original,
+                        ..
+                    } if exported == imported => Some(original.as_str()),
+                    tyrus_core::ast::ExportDecl::All { .. } => Some(imported),
+                    _ => None,
                 })
-            } else {
-                Some(imported)
-            };
+            });
             if let Some(target) = resolved_export_name.and_then(|name| {
                 target_analysis
                     .symbols
