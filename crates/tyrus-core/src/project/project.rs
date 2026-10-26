@@ -96,6 +96,28 @@ impl ImportMap {
         };
         resolve_project_path(root, &destination, source).map(Some)
     }
+
+    pub fn source_for_path(&self, root: &Path, target: &Path) -> Option<String> {
+        let target = target.strip_prefix(root).ok()?;
+        self.aliases
+            .iter()
+            .filter_map(|(alias, destination)| {
+                let destination = root.join(destination);
+                let suffix = target
+                    .strip_prefix(destination.strip_prefix(root).ok()?)
+                    .ok()?;
+                let suffix = suffix
+                    .with_extension("")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                Some(if suffix.is_empty() {
+                    alias.clone()
+                } else {
+                    format!("{alias}/{suffix}")
+                })
+            })
+            .max_by_key(|source| source.len())
+    }
 }
 
 pub fn find_project_root(file: &Path) -> Option<PathBuf> {

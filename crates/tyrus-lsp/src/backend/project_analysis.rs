@@ -456,11 +456,24 @@ impl Backend {
                     .unwrap_or_default()
                 };
             let target_program = target_analysis.program.as_ref();
-            if let Some(target) = target_analysis
-                .symbols
-                .iter()
-                .find(|symbol| symbol.exported && symbol.name == imported)
-            {
+            let resolved_export_name = if imported == tyrus_core::ast::DEFAULT_EXPORT {
+                target_program.and_then(|program| {
+                    program.exports.iter().find_map(|export| match export {
+                        tyrus_core::ast::ExportDecl::Named {
+                            exported, local, ..
+                        } if exported == tyrus_core::ast::DEFAULT_EXPORT => Some(local.as_str()),
+                        _ => None,
+                    })
+                })
+            } else {
+                Some(imported)
+            };
+            if let Some(target) = resolved_export_name.and_then(|name| {
+                target_analysis
+                    .symbols
+                    .iter()
+                    .find(|symbol| symbol.exported && symbol.name == name)
+            }) {
                 if target.kind == SymbolKind::Interface {
                     if let Some(Type::Object(fields)) = &target.semantic_type {
                         import_interfaces.insert(import.name.clone(), fields.clone());

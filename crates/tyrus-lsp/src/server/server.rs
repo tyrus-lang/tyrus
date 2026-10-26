@@ -1770,8 +1770,25 @@ impl LanguageServer for Backend {
             let import_edit = if already_imported {
                 None
             } else {
-                let Some(module) = import_source_for_export(current_path.as_deref(), &export.uri)
-                else {
+                let module = if let (Some(current), Ok(export_path)) =
+                    (current_path.as_deref(), export.uri.to_file_path())
+                {
+                    let alias_source = self.project_root_for(&uri).await.and_then(|root| {
+                        let root_for_map = root.clone();
+                        Some((root, root_for_map))
+                    });
+                    if let Some((root, root_for_map)) = alias_source {
+                        let import_map = self.import_map_for_root(&root_for_map).await.ok();
+                        import_map
+                            .and_then(|map| map.source_for_path(&root, &export_path))
+                            .or_else(|| import_source_for_export(Some(current), &export.uri))
+                    } else {
+                        import_source_for_export(Some(current), &export.uri)
+                    }
+                } else {
+                    import_source_for_export(current_path.as_deref(), &export.uri)
+                };
+                let Some(module) = module else {
                     continue;
                 };
                 match auto_import_edit(&source, &module, &export.name) {
