@@ -3,7 +3,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
     server: {
         port: 3000,
-        // Mirrors the nginx reverse proxy in production (playground/deploy/nginx.conf).
+        // Mirrors the production reverse proxy for the API.
         proxy: {
             '/api': {
                 target: 'http://127.0.0.1:3001',

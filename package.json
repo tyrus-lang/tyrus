@@ -11,8 +11,8 @@
     "docs:build:versions": "node scripts/build-docs.mjs",
     "docs:preview": "vitepress preview docs",
     "docs:check": "node docs/scripts/sync-check.js",
-    "playground:setup": "bash playground/deploy/setup.sh",
-    "playground:dev": "bash playground/deploy/dev.sh"
+    "playground:setup": "bash playground/scripts/setup.sh",
+    "playground:dev": "bash playground/scripts/dev.sh"
   },
   "repository": {
     "type": "git",

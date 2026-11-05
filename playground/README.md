@@ -33,10 +33,9 @@ playground/
 │   │   └── routes.test.ts  # Integration tests
 │   ├── package.json
 │   └── tsconfig.json
-├── deploy/
-│   ├── nginx.conf          # Nginx configuration
-│   ├── deploy.sh           # Production deployment script
-│   └── dev.sh              # Local development script
+├── scripts/
+│   ├── dev.sh              # Local development script
+│   └── setup.sh            # Local setup script
 └── README.md
 ```
 
@@ -69,7 +68,7 @@ The setup script installs Node.js dependencies and creates `backend/.env` from t
 
 Compilation runs inside [nsjail](https://github.com/google/nsjail). Without it the backend logs a warning and falls back to plain `ulimit`, which is enough for local development and not enough for a public deployment.
 
-Run [`deploy/check-server.sh`](deploy/check-server.sh) on the target machine first. It answers whether the server can host the playground at all, and each thing it reports as missing comes with the command that fixes it. The last check is the one that matters: it starts a real jail and confirms it contains.
+For a public deployment, the host needs to support unprivileged user namespaces and cgroup v2, with nsjail configured to enforce process, memory, filesystem, and network limits. Verify the jail by compiling through it and checking that it runs as an unprivileged user and cannot write outside its temporary project directory.
 
 ### Kernel requirements
 
@@ -98,16 +97,15 @@ sudo install -m 0755 /tmp/nsjail/nsjail /usr/bin/nsjail
 
 The `--recursive` matters: nsjail builds against the `kafel` submodule and the build fails without it. Release tarballs do not include submodules, so the clone is the simpler route.
 
-Confirm the result before moving on:
+Confirm the result:
 
 ```bash
 nsjail --help | head -1
-./deploy/check-server.sh
 ```
 
 ### Cgroup delegation
 
-The jail's memory and pid limits live in a cgroup, and creating one under `/sys/fs/cgroup` requires privilege the backend does not have. systemd hands the service its own subtree instead, which is what `Delegate=yes` in [`deploy/tyrus-playground.service`](deploy/tyrus-playground.service) does, and the reason the backend runs as a systemd unit rather than under a process manager.
+The jail's memory and pid limits live in a cgroup, and creating one under `/sys/fs/cgroup` requires privilege the backend does not have. A systemd service can delegate its own cgroup subtree to the backend process.
 
 `NSJAIL_CGROUP_MOUNT` points at that subtree. For a service named `tyrus-playground` it is:
 
@@ -115,7 +113,7 @@ The jail's memory and pid limits live in a cgroup, and creating one under `/sys/
 /sys/fs/cgroup/system.slice/tyrus-playground.service
 ```
 
-which the unit already sets. `deploy.sh` installs the unit, so there is nothing to configure by hand, but if you rename the service, the path has to follow.
+The path depends on the systemd service name and must be configured for the host.
 
 Without delegation nsjail refuses to start:
 
@@ -123,7 +121,7 @@ Without delegation nsjail refuses to start:
 Couldn't initialize cgroup 2 user namespace
 ```
 
-and the backend then refuses to serve, so a mistake here stops the deploy rather than quietly disabling isolation.
+and the backend then refuses to serve, so a mistake here prevents production startup rather than quietly disabling isolation.
 
 **Checking it on the server.** The subtree must be writable by the service user and offer the three controllers the jail uses:
 
@@ -142,7 +140,7 @@ This is deliberate. The fallback to `ulimit`-only isolation is silent by design:
 
 Outside production the same check runs and only warns, so local development works without nsjail installed.
 
-Because startup fails without a working jail, a successful `GET /api/health` in production is itself proof the sandbox is active, which is what `deploy.sh` verifies after restarting the service.
+Because startup fails without a working jail, a successful `GET /api/health` in production is proof that the sandbox is active.
 
 ### What the jail is verified to do
 
@@ -245,40 +243,11 @@ npm run lint    # oxlint
 npm run build   # vite build, produces dist/
 ```
 
-## Deployment
-
-```bash
-DEPLOY_HOST=playground.tyruslang.org DEPLOY_USER=deploy ./deploy/deploy.sh
-```
-
-Requires `rsync` and SSH access to the target server, and `sudo` there for the two files that live outside the application directory.
-
-The script builds and tests both packages, ships them, then installs:
-
-- `deploy/tyrus-playground.service` → `/etc/systemd/system/`, the unit that runs the backend and grants it the cgroup delegation nsjail needs
-- `deploy/headers.conf` → `/etc/nginx/snippets/`, included by every `location` in `nginx.conf`
-
-Both are installed *before* anything restarts, because a missing file stops the service or nginx from starting at all.
-
-It finishes by checking `/api/health` and the presence of a `Content-Security-Policy` on the document, and fails the deploy if either is wrong. Since the backend refuses to start without a working sandbox, a healthy API is also proof the jail is active.
-
-### First deploy on a new server
-
-Run [`deploy/check-server.sh`](deploy/check-server.sh) on the server; it reports each of these and how to fix it.
-
-- **nsjail** at `/usr/bin/nsjail`, and a kernel that allows unprivileged user namespaces, see [Sandbox (production)](#sandbox-production)
-- **`/var/www/playground/backend/.env`** with the secrets; it is never shipped, so create it by hand from [`backend/.env.example`](backend/.env.example)
-- **Node** at `/usr/bin/node`, or the `ExecStart` path in the unit adjusted to match `command -v node`
-- **`limit_req_zone`** in the `http {}` block of `/etc/nginx/nginx.conf`, see the note at the end of [`deploy/nginx.conf`](deploy/nginx.conf)
-- a **`deploy` user** owning `/var/www/playground`, matching `User=` in the unit
-
-After that, `deploy.sh` is idempotent: it reinstalls the unit and snippet each time, so a change to either ships with the next deploy.
-
 ### Installer download counts
 
-The installer sources live in `../docs/public/install.sh` and `../docs/public/install.ps1`; VitePress publishes them as `/install.sh` and `/install.ps1`. To count requests in MongoDB, include [`deploy/tyruslang-downloads.nginx.conf`](deploy/tyruslang-downloads.nginx.conf) in the HTTPS server block for `tyruslang.org`. The locations proxy the scripts to the Playground API, which increments `installer_downloads` and returns the file. The Playground deploy copies the same sources beside the backend. The counter stores only one aggregate per installer, with no IP address, user agent, or per-request record.
+The installer sources live in `../docs/public/install.sh` and `../docs/public/install.ps1`; VitePress publishes them as `/install.sh` and `/install.ps1`. A reverse proxy can forward requests for these paths to the Playground API, which increments `installer_downloads` and returns the file. The counter stores one aggregate per installer, with no IP address, user agent, or per-request record.
 
-The main `tyruslang.org` host must support an Nginx proxy include for these two paths. Its site deployment is not configured in this repository, so apply the locations to that host separately. If the domain is served by a static host, configure its server-side proxy equivalent; serving the files directly from static storage bypasses the counter.
+The main `tyruslang.org` host must proxy these two paths to the Playground API. If the domain is served by a static host, configure its server-side proxy equivalent; serving the files directly from static storage bypasses the counter.
 
 To test against the deployed service, download an installer with a GET and read the aggregate using the server's `PLAYGROUND_ADMIN_TOKEN`:
 
