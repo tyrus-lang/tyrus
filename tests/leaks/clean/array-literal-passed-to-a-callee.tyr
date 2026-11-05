@@ -3,7 +3,7 @@
 // This case exists to guard a double free, not to track its own leak. Claiming
 // the buffer of a literal whose elements are not allocations looks obviously
 // right (the buffer *is* an allocation and nobody frees it) and doing so
-// aborted every example in `../hello-tyrus`, because `Promise.all` frees that
+// aborted every example in the integration suite, because `Promise.all` frees that
 // buffer itself. Fifteen category cases all reported zero errors; none of them
 // passed a literal to anything. So: a buffer that escapes into a callee
 // belongs to the callee, and any future rule claiming array literals more

@@ -317,9 +317,9 @@ const main = (): void => {
 }
 
 #[test]
-fn hello_tyrus_simd_example_runs_and_prints_expected_integer_values() {
+fn simd_example_fixture_runs_and_prints_expected_integer_values() {
     let example_path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../hello-tyrus/src/simd/examples.tyr");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/simd/examples.tyr");
     let mut source = fs::read_to_string(example_path).unwrap();
     source.push_str("\nconst main = (): void => { runSimdArrayAddExamples(); };\n");
     let project = SimdProject::new(&source);

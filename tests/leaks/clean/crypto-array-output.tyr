@@ -1,4 +1,4 @@
-// Found running the full `hello-tyrus` aggregator under valgrind: every
+// Found running the complete examples aggregator under valgrind: every
 // `tyrus:crypto` call returning a fresh `u8[]` (`hmac.*`,
 // `digest.*`, `rand.randomBytes`, `cipher.aes.encrypt`,
 // `cipher.aes.decryptBytes`, a `DigestStream`'s own `.digest()`) already had

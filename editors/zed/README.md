@@ -24,5 +24,5 @@ Place the cursor on a local or imported symbol and run **Go to Definition** from
 1. From the repo root run `./scripts/tyrus` (compiler + `tyrus` on `PATH`) and `./scripts/editors` (regenerates the grammar and highlights).
 2. Set `commit` under `[grammars.tyr]` in `extension.toml` to the current repo SHA (`git rev-parse HEAD`).
 3. In Zed run `zed: install dev extension` and pick `editors/zed` (Zed builds the WASM extension and the tree-sitter grammar).
-4. Open a real example, e.g. `../hello-tyrus/src/bitwise/examples.tyr`. Check: tree-sitter highlighting (keywords, types, strings, functions); the LSP provides hover, completion, diagnostics, rename, and references.
+4. Open `src/main.tyr` in a project created with `tyrus new`. Check tree-sitter highlighting for keywords, types, strings, and functions, and verify that the LSP provides hover, completion, diagnostics, rename, and references.
 5. After editing the grammar or extension, run `zed: reload extensions`.

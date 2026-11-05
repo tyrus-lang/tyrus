@@ -2,7 +2,7 @@
 // touched.
 //
 // `identity<T>`, `wrap<T>`, `chooseFirst<T>`, and `firstItem<T>` (the exact
-// four in `../hello-tyrus/src/generics/examples.tyr`) each get their own
+// four in the full examples corpus) each get their own
 // per-instantiation codegen (`identity.__tyrus_generic.string`,
 // `wrap.__tyrus_generic.Tag`, ...), a separate system from both the
 // synchronous return-ownership machinery and the async drop-glue this

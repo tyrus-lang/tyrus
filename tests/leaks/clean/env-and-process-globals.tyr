@@ -1,4 +1,4 @@
-// Found running the full `hello-tyrus` aggregator under valgrind: `process.
+// Found running the complete examples aggregator under valgrind: `process.
 // argv` (`emit_process_argv`) builds a fresh `string[]` via
 // `tyrus_process_argv` and returned it unclaimed, no
 // `record_owned_native_result` anywhere, leaking every call. Closed by

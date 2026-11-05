@@ -4,12 +4,11 @@
 # changed nothing. See `../tyrus-roadmaps/refactor.md`, phase 0.
 #
 # What is captured, and why each one is needed:
-#   freeze       a frozen copy of ../hello-tyrus, so other branches cannot move it
+#   freeze       a frozen copy of the in-repository regression corpus
 #   ir           unoptimized LLVM IR for a fixed corpus, normalized
 #   diagnostics  code, message, range and help for programs that must fail
 #   fmt          the formatter's output, plus its idempotence
-#   run          stdout and exit status of the frozen hello-tyrus, and the IR of
-#                the whole project, which the harness cannot produce on its own
+#   run          stdout, exit status, and project IR of the local SIMD example
 #   tests        the test list, to catch a test lost while splitting files
 #   stack        the smallest stack that compiles the corpus
 #   timings      incremental build time and artifact sizes
@@ -37,7 +36,7 @@ cd "${project_dir}"
 
 baseline_dir="${TYRUS_REFACTOR_BASELINE:-${HOME}/.tyrus-refactor-baseline}"
 out_dir="${baseline_dir}"
-frozen_dir="${baseline_dir}/hello-tyrus"
+frozen_dir="${baseline_dir}/corpus"
 skip_freeze=0
 only=()
 
@@ -76,30 +75,29 @@ harness_stack="${TYRUS_REFACTOR_STACK:-268435456}"
 mkdir -p "${out_dir}"
 
 # ---------------------------------------------------------------- freeze ----
-# The shared `../hello-tyrus` is edited by every branch, so capturing against
-# the live copy would move the baseline under the refactor's feet.
-if wants freeze && [[ ${skip_freeze} -eq 0 ]]; then
-    step "freezing hello-tyrus into ${frozen_dir}"
-    source_project="${project_dir}/../hello-tyrus"
-    [[ -d "${source_project}" ]] || { echo "missing ${source_project}" >&2; exit 1; }
-    mkdir -p "${frozen_dir}"
-    rsync -a --delete \
-        --exclude 'target/' --exclude 'graphify-out/' --exclude 'node_modules/' \
-        --exclude '.git/' \
-        "${source_project}/" "${frozen_dir}/"
-    python3 "${project_dir}/scripts/refactor/frozen-fixes.py" "${frozen_dir}"
+# Freeze repository-owned examples so later changes cannot move the baseline
+# under the refactor's feet.
+if [[ ${skip_freeze} -eq 0 ]] && { wants freeze || wants ir || wants fmt || wants run || wants stack; }; then
+    step "freezing repository examples into ${frozen_dir}"
+    rm -rf "${frozen_dir}"
+    mkdir -p "${frozen_dir}/src/leaks"
+    cp -a "${project_dir}/tests/leaks/clean/." "${frozen_dir}/src/leaks/"
+    cp "${project_dir}/tests/fixtures/simd/examples.tyr" "${frozen_dir}/src/main.tyr"
+    printf '\nconst main = (): void => { runSimdArrayAddExamples(); };\n' >> "${frozen_dir}/src/main.tyr"
+    cat > "${frozen_dir}/tyrus.json" <<'EOF'
+{"project":{"name":"refactor-corpus","version":"0.1.0","authors":[],"description":"Compiler refactor regression corpus"},"dependencies":{}}
+EOF
     echo "checking the frozen copy compiles"
     if ! (cd "${frozen_dir}" && "${tyrus_bin}" check); then
-        echo "the frozen copy does not compile; add the fix to scripts/refactor/frozen-fixes.py" >&2
+        echo "the frozen corpus does not compile; update its in-repository fixtures" >&2
         exit 1
     fi
 fi
 
 # -------------------------------------------------------------------- ir ----
-# The corpus is the frozen hello-tyrus: its `main.tyr` pulls in every module at
-# once, and each example that imports only `tyrus:*` modules is also compiled on
-# its own, which keeps a difference easy to place instead of hiding it inside
-# one enormous snapshot.
+# The corpus combines the SIMD example project with isolated ownership fixtures.
+# Each self-contained source is compiled on its own, which keeps differences
+# easy to place instead of hiding them inside one enormous snapshot.
 if wants ir; then
     step "IR snapshot"
     entries_file="${baseline_dir}/ir-entries.txt"
@@ -204,23 +202,23 @@ fi
 
 # ------------------------------------------------------------------- run ----
 if wants run; then
-    step "end to end output of the frozen hello-tyrus"
+    step "end to end output of the frozen SIMD example project"
     dest="${out_dir}/run"
     mkdir -p "${dest}"
     set +e
-    (cd "${frozen_dir}" && "${tyrus_bin}" run) > "${dest}/hello-tyrus.stdout" 2> "${dest}/hello-tyrus.stderr"
-    echo $? > "${dest}/hello-tyrus.status"
+    (cd "${frozen_dir}" && "${tyrus_bin}" run) > "${dest}/refactor-corpus.stdout" 2> "${dest}/refactor-corpus.stderr"
+    echo $? > "${dest}/refactor-corpus.status"
     set -e
-    echo "exit status $(cat "${dest}/hello-tyrus.status"), $(wc -l < "${dest}/hello-tyrus.stdout") lines of stdout"
+    echo "exit status $(cat "${dest}/refactor-corpus.status"), $(wc -l < "${dest}/refactor-corpus.stdout") lines of stdout"
     # The whole project's IR, which the harness cannot produce: compiling
     # `main.tyr` on its own fails with E3140, because the harness passes no env
     # schema while `tyrus.json` declares one. `tyrus run` has just written it.
-    project_ir="${frozen_dir}/target/hello-tyrus.ll"
+    project_ir="${frozen_dir}/target/refactor-corpus.ll"
     if [[ -f "${project_ir}" ]]; then
         mkdir -p "${out_dir}/ir-project"
-        cp "${project_ir}" "${out_dir}/ir-project/hello-tyrus.ll"
+        cp "${project_ir}" "${out_dir}/ir-project/refactor-corpus.ll"
         python3 "${normalize}" --in-place "${out_dir}/ir-project" > /dev/null
-        echo "captured the whole project IR ($(wc -l < "${out_dir}/ir-project/hello-tyrus.ll") lines)"
+        echo "captured the whole project IR ($(wc -l < "${out_dir}/ir-project/refactor-corpus.ll") lines)"
     fi
 fi
 

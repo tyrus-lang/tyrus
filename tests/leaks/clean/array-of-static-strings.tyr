@@ -4,7 +4,7 @@
 // expresses exactly that release.
 //
 // Two earlier attempts at claiming it each aborted every example in
-// `../hello-tyrus` with a double free, both blamed on the buffer escaping into
+// the examples suite with a double free, both blamed on the buffer escaping into
 // a native callee that frees it, `Promise.all([...])` was named specifically.
 // Re-examined while returning to this case: `Promise.all`'s own runtime
 // (`combinator` in `tyrus-runtime`) never frees the caller's input buffer at

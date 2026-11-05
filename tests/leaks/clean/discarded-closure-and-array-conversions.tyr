@@ -1,5 +1,5 @@
 // Three independent, always-reproducing leaks found running the full
-// `hello-tyrus` aggregator under valgrind, unrelated to each other beyond all
+// examples aggregator under valgrind, unrelated to each other beyond all
 // three being missing registrations for a value nothing else claims.
 //
 // `buildGreeter("TitenQ");` as a bare statement, a call returning a fresh

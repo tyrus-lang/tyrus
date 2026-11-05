@@ -48,7 +48,7 @@ Settings → **Plugins** → **Marketplace** → search **LSP4IJ** → Install.
 
 ### Step 4, Verify
 
-Open a `.tyr` file from the companion `hello-tyrus` project (for example, `../hello-tyrus/src/main.tyr` when starting from the Tyrus repository root). Check:
+Open `src/main.tyr` from a project created with `tyrus new`. Check:
 
 - **Syntax highlighting**, keywords, types, strings, and comments are colored.
 - **Diagnostics**, type errors, borrow errors, and unknown identifiers appear as you type.

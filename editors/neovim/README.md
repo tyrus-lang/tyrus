@@ -77,5 +77,5 @@ Use `gd` on an imported name to jump to its local module declaration. Use `<lead
 
 1. Build the compiler and language server, and put `tyrus` on your `PATH`: run `./scripts/tyrus` from the repo root.
 2. Regenerate the editor artifacts (only needed after changing the lexicon/grammar): `./scripts/editors`.
-3. Add `editors/neovim` to the runtime path and register the server (snippets above), then open a real example, e.g. `nvim ../hello-tyrus/src/bitwise/examples.tyr`.
+3. Add `editors/neovim` to the runtime path and register the server (snippets above), then open `src/main.tyr` from a project created with `tyrus new`.
 4. Check: keywords/types/strings are colored (from `syntax/tyrus.vim`); `K` shows hover types; `<C-x><C-o>` or your completion shows symbols; errors underline; `:lua vim.lsp.buf.rename()` renames across files; `:lua vim.lsp.buf.references()` lists uses.

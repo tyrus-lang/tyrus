@@ -478,7 +478,7 @@ impl<'ctx> Codegen<'ctx> {
         // A literal of *static strings* also allocates a buffer nobody frees,
         // no element is an allocation, but the buffer holding them is one, same
         // as the `Copy` case above. Two earlier attempts at claiming it each
-        // aborted every example in `../hello-tyrus` with a double free, both
+        // aborted every example in the integration suite with a double free, both
         // blamed on the buffer escaping into a native callee that frees it
         // (`Promise.all([...])` by name). Re-examined later: `Promise.all`'s
         // own runtime never frees the caller's buffer at all, it borrows it

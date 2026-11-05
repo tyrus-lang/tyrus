@@ -1,5 +1,5 @@
 ```shell
-tyrus new hello-tyrus
-cd hello-tyrus
+tyrus new my-tyrus-app
+cd my-tyrus-app
 tyrus run
 ```

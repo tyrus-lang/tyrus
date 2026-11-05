@@ -10,7 +10,7 @@
 #
 # Usage:
 #   scripts/refactor-compare               # ir, diagnostics, fmt and tests
-#   scripts/refactor-compare --with-run    # also rebuild and rerun hello-tyrus
+#   scripts/refactor-compare --with-run    # also rebuild and rerun the local example project
 #   scripts/refactor-compare --only ir     # one capture only (repeatable)
 
 set -euo pipefail
@@ -130,10 +130,10 @@ for item in "${steps[@]}"; do
             report "run"
             baseline_run="${current_dir}/baseline-run.stdout"
             current_run="${current_dir}/current-run.stdout"
-            normalize_run_output < "${baseline_dir}/run/hello-tyrus.stdout" > "${baseline_run}"
-            normalize_run_output < "${current_dir}/run/hello-tyrus.stdout" > "${current_run}"
+            normalize_run_output < "${baseline_dir}/run/refactor-corpus.stdout" > "${baseline_run}"
+            normalize_run_output < "${current_dir}/run/refactor-corpus.stdout" > "${current_run}"
             if diff "${baseline_run}" "${current_run}" > /dev/null \
-                && [[ "$(cat "${baseline_dir}/run/hello-tyrus.status")" == "$(cat "${current_dir}/run/hello-tyrus.status")" ]]; then
+                && [[ "$(cat "${baseline_dir}/run/refactor-corpus.status")" == "$(cat "${current_dir}/run/refactor-corpus.status")" ]]; then
                 echo "identical stdout and exit status"
             else
                 differences=1
