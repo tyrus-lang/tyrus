@@ -16,7 +16,7 @@
     "license": "MIT",
     "description": "tyrus grammar for tree-sitter (Zed, Neovim, ...).",
     "links": {
-      "repository": "https://github.com/tree-sitter/tree-sitter-tyrus"
+      "repository": "https://github.com/tyrus-lang/tyrus"
     }
   },
   "bindings": {

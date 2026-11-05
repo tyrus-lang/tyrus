@@ -16,16 +16,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/titenq/tyrus.git"
+    "url": "git+https://github.com/tyrus-lang/tyrus.git"
   },
   "keywords": [],
   "author": "TitenQ <titenq@gmail.com> (https://github.com/titenq)",
   "license": "MIT",
   "type": "module",
   "bugs": {
-    "url": "https://github.com/titenq/tyrus/issues"
+    "url": "https://github.com/tyrus-lang/tyrus/issues"
   },
-  "homepage": "https://github.com/titenq/tyrus#readme",
+  "homepage": "https://github.com/tyrus-lang/tyrus#readme",
   "devDependencies": {
     "@types/node": "^26.1.1",
     "vitepress": "^2.0.0-alpha.18",

@@ -8,7 +8,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/titenq/tyrus.git",
+    "url": "https://github.com/tyrus-lang/tyrus.git",
     "directory": "editors/vscode"
   },
   "engines": {

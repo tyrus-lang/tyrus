@@ -135,7 +135,7 @@ describe("installer download accounting", () => {
 
       const powershellDownload = await app.inject({ method: "GET", url: "/api/downloads/install.ps1" });
       expect(powershellDownload.statusCode).toBe(200);
-      expect(powershellDownload.body).toContain("$repository = 'titenq/tyrus'");
+      expect(powershellDownload.body).toContain("$repository = 'tyrus-lang/tyrus'");
 
       const unauthorized = await app.inject({ method: "GET", url: "/api/downloads/stats" });
       expect(unauthorized.statusCode).toBe(401);

@@ -10,7 +10,7 @@
 
 [Unit]
 Description=Tyrus Playground backend
-Documentation=https://github.com/tyruslang/tyrus/blob/main/playground/README.md
+Documentation=https://github.com/tyrus-lang/tyrus/blob/main/playground/README.md
 After=network-online.target mongod.service
 Wants=network-online.target
 

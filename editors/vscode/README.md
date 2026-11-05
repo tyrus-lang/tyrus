@@ -1,6 +1,6 @@
 # Tyrus Language Support
 
-<p align="center"><img src="https://titenq.com.br/tyrus-logo.png" alt="tyrus logo" width="160"></p>
+<p align="center"><img src="./images/tyrus-logo.png" alt="tyrus logo" width="160"></p>
 
 Language Server integration, syntax highlighting, diagnostics, navigation, and IntelliSense for **tyrus**.
 
