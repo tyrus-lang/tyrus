@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Compare the compiler as it is now with the refactor baseline. Run at the end
-# of every item; see `../tyrus-roadmaps/refactor.md`.
+# of every item in the maintainers' refactor plan.
 #
 # Any difference is a failure. Through phases 1 to 4 the refactor is pure
 # movement, so there is nothing a difference can legitimately be. From phase 5

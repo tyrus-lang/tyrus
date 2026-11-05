@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The size portrait the refactor plan tracks between phases.
+"""The size portrait tracked between compiler refactor phases.
 
-Reports lines per crate, the largest files, every function above the plan's
-thresholds, and the comment counts. Run it and paste the output into the
-"Retrato" section of `../tyrus-roadmaps/refactor.md` at the end of each phase.
+Reports lines per crate, the largest files, every function above the refactor
+thresholds, and the comment counts. Save the output with the corresponding
+phase notes so later measurements can be compared.
 
 Function length is measured by matching braces outside strings and comments.
 It is close enough to rank functions and to watch the count move, and a handful

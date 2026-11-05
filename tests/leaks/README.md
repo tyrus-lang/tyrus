@@ -188,7 +188,7 @@ The WASM string calling-convention defect that once blocked the playground is cl
 
 `async` functions whose payload is an owned aggregate (a struct with a nested owned `string[]` field, not just a plain string), through a direct `await`, relayed through an intermediate `async` function, held across a second `await` point, gathered via `Promise.all`, and discarded without binding. All clean: valgrind reported `definitely lost: 0 bytes` and `indirectly lost: 0 bytes`, only the expected one-time Tokio runtime overhead ("possibly lost" / "still reachable", constant regardless of iteration count). Not added as a `clean/` case, since nothing here was ever broken to guard against, recorded so this shape is not mistaken for untested.
 
-One related, non-leak limitation found along the way: `Promise.all` does not support a struct payload yet (`error[codegen]: 'Promise.all' payload 'Tag' is not supported by native code generation`), a missing feature, not a leak, so it stayed out of `Promise.all([makeUpperAsync(), ...])` above instead of blocking this battery on it. Tracked in `../tyrus-roadmaps/async-await.md` (Fase 12) so it is not lost.
+One related, non-leak limitation found along the way: `Promise.all` does not support a struct payload yet (`error[codegen]: 'Promise.all' payload 'Tag' is not supported by native code generation`), a missing feature, not a leak, so it stayed out of `Promise.all([makeUpperAsync(), ...])` above instead of blocking this battery on it.
 
 ## The rule ownership follows today
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Capture the behaviour of the compiler, so a structural refactor can prove it
-# changed nothing. See `../tyrus-roadmaps/refactor.md`, phase 0.
+# changed nothing. Use this alongside the maintainers' refactor plan.
 #
 # What is captured, and why each one is needed:
 #   freeze       a frozen copy of the in-repository regression corpus

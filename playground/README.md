@@ -54,6 +54,8 @@ This starts:
 - Frontend at `http://localhost:3000`
 - Backend at `http://localhost:3001`
 
+The setup script installs Node.js dependencies and creates `backend/.env` from the example. The backend also requires a local MongoDB server; start MongoDB before using the Playground API or running backend tests.
+
 ## Frontend
 
 - Monaco Editor tokenized by the same generated TextMate grammar as the VS Code extension (`public/grammars/tyrus.tmLanguage.json`, via `vscode-textmate` + `vscode-oniguruma`), colored with copies of VS Code's own Dark+/Light+ themes (`public/themes/`), so the Playground matches VS Code's colors exactly instead of a hand-picked palette
@@ -229,6 +231,8 @@ PLAYGROUND_ORIGIN=https://playground.tyruslang.org
 
 ## Testing
 
+Start MongoDB first. The integration tests use `MONGO_URI` when set, or `mongodb://localhost:27017` by default, and create and drop the `tyrus_playground_test` database.
+
 ```bash
 cd backend
 npm test
@@ -296,6 +300,3 @@ The stats endpoint is admin-token protected. HEAD requests and failed requests d
 7. Shared snippets are compressed with gzip and stored in MongoDB.
 8. Short URLs (`/s/{shortId}`) load snippets from the backend.
 
-## Implementation Status
-
-See `../tyrus-roadmaps/playground.md` for the full implementation plan and checklist.

@@ -1,6 +1,6 @@
 {
   "name": "tyrus",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "**TypeScript syntax. Rust semantics.**",
   "private": true,
   "main": "index.js",
@@ -19,7 +19,7 @@
     "url": "git+https://github.com/tyrus-lang/tyrus.git"
   },
   "keywords": [],
-  "author": "TitenQ <titenq@gmail.com> (https://github.com/titenq)",
+  "author": "Tyrus contributors",
   "license": "MIT",
   "type": "module",
   "bugs": {
