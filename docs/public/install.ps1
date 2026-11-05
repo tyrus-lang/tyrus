@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$repository = 'titenq/tyrus'
+$repository = 'tyrus-lang/tyrus'
 
 if (-not [Environment]::Is64BitOperatingSystem) {
     throw 'Tyrus currently provides a Windows x86_64 release.'

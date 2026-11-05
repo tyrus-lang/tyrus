@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPOSITORY="titenq/tyrus"
+REPOSITORY="tyrus-lang/tyrus"
 
 fail() {
     printf 'error: %s\n' "$1" >&2
