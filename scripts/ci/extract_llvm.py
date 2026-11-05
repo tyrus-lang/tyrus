@@ -15,6 +15,7 @@ LLVM_TOOLS = {
     "llvm-config-23",
     "llvm-nm",
     "llvm-nm-23",
+    "lld",
     "llc",
     "llc-23",
     "wasm-ld",
