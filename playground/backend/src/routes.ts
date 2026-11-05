@@ -102,6 +102,13 @@ const FORBIDDEN_MODULES = [
 // is a backstop against runaway growth rather than a tight bound. nsjail's
 // --memory is what actually constrains memory in production.
 const DEGRADED_MEMORY_LIMIT_BYTES = 768 * 1024 * 1024;
+// nsjail clears inherited variables; forward only compiler paths, never the backend's secrets.
+const TYRUS_SANDBOX_ENVIRONMENT = [
+  "TYRUS_WASM_RUNTIME_LIB",
+  "TYRUS_LLC",
+  "TYRUS_WASM_LD",
+  "LD_LIBRARY_PATH",
+] as const;
 
 let nsjailAvailable: boolean | null = null;
 
@@ -208,6 +215,7 @@ export function buildSandboxCommand(options: {
   tmpDir: string;
   tyrusBin: string;
   nsjailBin: string;
+  environment?: Partial<Record<(typeof TYRUS_SANDBOX_ENVIRONMENT)[number], string>>;
   /// cgroup v2 subtree the jail may create groups under. Required wherever the
   /// backend does not run as root: creating a cgroup under `/sys/fs/cgroup`
   /// needs privilege, while systemd delegates a writable subtree per service
@@ -280,6 +288,9 @@ export function buildSandboxCommand(options: {
     // "failed to open ...: File too large", reported as an LLVM crash, not as
     // a limit. 16 MB clears any module the 8 KB source cap can produce.
     "--rlimit_fsize 16",
+    ...Object.entries(options.environment ?? {})
+      .filter((entry): entry is [string, string] => Boolean(entry[1]))
+      .map(([name, value]) => `--env ${shellQuote(`${name}=${value}`)}`),
     // Bind the project at the same path inside the jail, and work there. A
     // different mount point needs a directory to exist under a read-only root,
     // which fails.
@@ -294,6 +305,10 @@ export function buildSandboxCommand(options: {
   // fail outright: "setrlimit(RLIMIT_AS, 4294967296): Operation not
   // permitted", and the jail never starts. Every limit here is nsjail's.
   return `exec ${nsjail}`;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<Buffer> {
@@ -329,6 +344,11 @@ async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<B
           tyrusBin: getTyrusBin(),
           nsjailBin: getNsjailBin(),
           cgroupMount: process.env.NSJAIL_CGROUP_MOUNT,
+          environment: Object.fromEntries(
+            TYRUS_SANDBOX_ENVIRONMENT.flatMap((name) =>
+              process.env[name] ? [[name, process.env[name]!]] : []
+            )
+          ),
         });
 
         execFile(
