@@ -214,9 +214,8 @@ export function buildSandboxCommand(options) {
         // and wasm-ld, then failed to resolve, and enumerating every transitive
         // dependency of an external toolchain is a maintenance trap.
         "--chroot /",
-        // ProtectKernelTunables=yes masks paths under /proc in the systemd unit,
-        // which prevents nsjail from mounting a fresh procfs inside its mount
-        // namespace. The compiler and startup containment probe do not need it.
+        // ProtectKernelTunables=yes creates /proc overmounts in the systemd unit,
+        // which prevents nsjail from mounting a fresh procfs in its mount namespace.
         "--disable_proc",
         "--user 65534",
         "--group 65534",
