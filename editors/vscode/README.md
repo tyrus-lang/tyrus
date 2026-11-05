@@ -45,12 +45,12 @@ For `.tyr` files, the extension automatically provides these defaults without wr
 
 ```json
 "[tyrus]": {
-  "editor.defaultFormatter": "tyrus.tyrus-language-support",
+  "editor.defaultFormatter": "tyrus-lang.tyrus",
   "editor.formatOnSave": true
 }
 ```
 
-User and workspace settings still take precedence. Open VS Code Settings with `Ctrl+,` and search for `tyrus`, or use `@ext:tyrus.tyr-language-support` to show only this extension's settings.
+User and workspace settings still take precedence. Open VS Code Settings with `Ctrl+,` and search for `tyrus`, or use `@ext:tyrus-lang.tyrus` to show only this extension's settings.
 
 - `tyrus.server.path`: path to the `tyrus` executable used to start `tyrus lsp`. Defaults to `tyrus`.
 - `tyrus.format.enable`: enables the `.tyr` document formatter. Defaults to `true`.

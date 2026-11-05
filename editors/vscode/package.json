@@ -1,9 +1,9 @@
 {
-  "name": "tyrus-language-support",
-  "displayName": "Tyrus Language Support",
+  "name": "tyrus",
+  "displayName": "Tyrus",
   "description": "Language Server integration, syntax highlighting, diagnostics, navigation, and IntelliSense for Tyrus.",
-  "version": "0.2.0",
-  "publisher": "tyrus",
+  "version": "0.1.0",
+  "publisher": "tyrus-lang",
   "icon": "images/tyrus-logo.png",
   "license": "MIT",
   "repository": {
@@ -137,7 +137,7 @@
     },
     "configurationDefaults": {
       "[tyrus]": {
-        "editor.defaultFormatter": "tyrus.tyrus-language-support",
+        "editor.defaultFormatter": "tyrus-lang.tyrus",
         "editor.formatOnSave": true
       }
     },
