@@ -14,7 +14,7 @@ if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)
     throw 'GitHub returned an invalid Tyrus release tag.'
 }
 
-$archive = "tyrus-$tag-windows-x86_64.tar.gz"
+$archive = "tyrus-$tag-windows-x86_64.zip"
 $releaseUrl = "https://github.com/$repository/releases/download/$tag"
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 $installRoot = Join-Path $env:LOCALAPPDATA 'Tyrus'
@@ -38,8 +38,7 @@ try {
 
     $destination = Join-Path $installRoot "tyrus-$tag-windows-x86_64"
     if (Test-Path $destination) { Remove-Item -Recurse -Force $destination }
-    & tar.exe -xzf $archivePath -C $installRoot
-    if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Tyrus release package.' }
+    Expand-Archive -Path $archivePath -DestinationPath $installRoot -Force
 
     $binPath = Join-Path $destination 'bin'
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
