@@ -312,6 +312,57 @@ const increment = (): i32 => {
 }
 
 #[test]
+fn prefer_const_recognizes_mutations_inside_loop_and_match_blocks() {
+    let source = r#"
+const main = (): void => {
+    let attempts: i32 = 0;
+    loop {
+        attempts++;
+        break;
+    }
+
+    let compound: i32 = 0;
+    match (true) {
+        true => { compound += 1; }
+        false => {}
+    }
+
+    let reassigned: i32 = 0;
+    match (true) {
+        true => { reassigned = reassigned + 1; }
+        false => {}
+    }
+    print(attempts + compound + reassigned);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "increments and assignments inside loop and match blocks must count as mutations: {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn prefer_const_still_reports_a_let_binding_that_is_never_modified() {
+    let source = r#"
+const main = (): void => {
+    let unchanged: i32 = 1;
+    print(unchanged);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let prefer_const = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "prefer-const")
+        .collect::<Vec<_>>();
+    assert_eq!(prefer_const.len(), 1, "{diagnostics:#?}");
+    assert!(
+        prefer_const[0].message.contains("`unchanged`"),
+        "the diagnostic must identify the unchanged binding: {prefer_const:#?}"
+    );
+}
+
+#[test]
 fn cached_analysis_tokens_preserve_lint_results_without_relexing() {
     let source = "let value: i32 = 1;\nconsole.log(value);\n";
     let analysis = tyrus_core::analysis::analyze(source);

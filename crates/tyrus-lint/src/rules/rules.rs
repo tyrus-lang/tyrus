@@ -1769,6 +1769,9 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
         } => {
             walk_expr_assignments(expr, names);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr_assignments(guard, names);
+                }
                 walk_block_assignments(&arm.body, names);
             }
             if let Some(default) = default {
@@ -1875,7 +1878,9 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
         } => {
             names.insert(name.clone());
         }
-        ExprKind::ArrowFn { body, .. } => walk_block_assignments(body, names),
+        ExprKind::ArrowFn { body, .. } | ExprKind::Loop { body } => {
+            walk_block_assignments(body, names);
+        }
         ExprKind::If {
             cond,
             then_block,
