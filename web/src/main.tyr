@@ -1,0 +1,13 @@
+import { mount, VNode } from "tyrus:web";
+
+import { Counter } from "./counter.tyr";
+
+export const App = (): VNode => {
+    return (
+        <main class="app-container">
+            <Counter initialCount={0} title="Tyrus Signal Demo" />
+        </main>
+    );
+};
+
+mount("#app", <App />);

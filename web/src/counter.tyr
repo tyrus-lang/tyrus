@@ -1,0 +1,23 @@
+import { signal, VNode } from "tyrus:web";
+
+interface CounterProps {
+    initialCount?: i32;
+    title?: string;
+}
+
+export const Counter = (props: CounterProps): VNode => {
+    const [count, setCount] = signal<i32>(props.initialCount ?? 0);
+
+    return (
+        <div class="counter-card">
+            <h1>{props.title ?? "Tyrus Counter"}</h1>
+            <p class="count-display">Current value: {count}</p>
+            <div class="button-group">
+                <button onClick={() => count++}>count++</button>
+                <button onClick={() => setCount(count + 1)}>setCount(count + 1)</button>
+                <button onClick={() => setCount(count++)}>setCount(count++)</button>
+                <button onClick={() => setCount(0)}>Reset</button>
+            </div>
+        </div>
+    );
+};

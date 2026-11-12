@@ -830,6 +830,7 @@ fn build_native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:os" => Some(crate::os::os_builtins()),
         "tyrus:simd" => Some(crate::simd::simd_builtins()),
         "tyrus:temporal" => Some(crate::temporal::temporal_builtins()),
+        "tyrus:web" => Some(crate::web::web_builtins()),
         _ => None,
     }
 }

@@ -487,6 +487,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:task",
     "tyrus:temporal",
     "tyrus:utils",
+    "tyrus:web",
 ];
 
 fn task_handle_type_export(name: &str) -> (String, ExportInfo) {

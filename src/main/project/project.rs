@@ -156,6 +156,7 @@ pub(super) enum Target {
     Script,
     Cli,
     Api,
+    Web,
 }
 
 #[derive(Clone, Copy)]
@@ -214,6 +215,7 @@ impl Target {
             Target::Script => "script",
             Target::Cli => "cli",
             Target::Api => "api",
+            Target::Web => "web",
         }
     }
 
@@ -222,6 +224,7 @@ impl Target {
             "script" => Some(Target::Script),
             "cli" => Some(Target::Cli),
             "api" => Some(Target::Api),
+            "web" => Some(Target::Web),
             _ => None,
         }
     }
@@ -377,7 +380,7 @@ pub(super) fn cmd_new(
         root.join("tyrus-lint.json"),
         match target {
             Target::Api => api_lint_config_json(),
-            Target::Script | Target::Cli => tyrus_lint::config::default_config_json(),
+            Target::Script | Target::Cli | Target::Web => tyrus_lint::config::default_config_json(),
         },
     )
     .unwrap();
@@ -423,7 +426,7 @@ pub(super) fn write_test_scaffold(root: &Path, target: Target) {
             "    });\n",
             "});\n",
         ),
-        Target::Cli | Target::Api => concat!(
+        Target::Cli | Target::Api | Target::Web => concat!(
             "import { describe, it, expect } from \"tyrus:test\";\n",
             "\n",
             "const total = (prices: i32[]): i32 => {\n",
@@ -443,7 +446,7 @@ pub(super) fn write_test_scaffold(root: &Path, target: Target) {
     };
     let name = match target {
         Target::Script => "__tests__/example.test.tyr",
-        Target::Cli | Target::Api => "__tests__/example.test.tyr",
+        Target::Cli | Target::Api | Target::Web => "__tests__/example.test.tyr",
     };
     fs::write(root.join(name), format!("{header}{body}")).unwrap();
 }
@@ -652,6 +655,65 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
                     "    id: string;\n",
                     "    name: string;\n",
                     "}\n",
+                ),
+            )
+            .unwrap();
+        }
+        Target::Web => {
+            fs::write(
+                root.join("src/main.tyr"),
+                concat!(
+                    "import { mount, VNode } from \"tyrus:web\";\n",
+                    "\n",
+                    "import { Counter } from \"./counter\";\n",
+                    "\n",
+                    "export const App = (): VNode => {\n",
+                    "    return (\n",
+                    "        <main class=\"app-container\">\n",
+                    "            <Counter />\n",
+                    "        </main>\n",
+                    "    );\n",
+                    "};\n",
+                    "\n",
+                    "mount(\"#app\", <App />);\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/counter.tyr"),
+                concat!(
+                    "import { signal, VNode } from \"tyrus:web\";\n",
+                    "\n",
+                    "export const Counter = (): VNode => {\n",
+                    "    const [count, setCount] = signal<i32>(0);\n",
+                    "\n",
+                    "    return (\n",
+                    "        <div>\n",
+                    "            <h1>Counter</h1>\n",
+                    "            <p>Current value: {count}</p>\n",
+                    "            <button onClick={() => count++}>Increment</button>\n",
+                    "            <button onClick={() => setCount(0)}>Reset</button>\n",
+                    "        </div>\n",
+                    "    );\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("index.html"),
+                concat!(
+                    "<!DOCTYPE html>\n",
+                    "<html lang=\"en\">\n",
+                    "<head>\n",
+                    "    <meta charset=\"UTF-8\">\n",
+                    "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
+                    "    <title>Tyrus Web App</title>\n",
+                    "</head>\n",
+                    "<body>\n",
+                    "    <div id=\"app\"></div>\n",
+                    "    <script type=\"module\" src=\"./target/web/app.js\"></script>\n",
+                    "</body>\n",
+                    "</html>\n",
                 ),
             )
             .unwrap();

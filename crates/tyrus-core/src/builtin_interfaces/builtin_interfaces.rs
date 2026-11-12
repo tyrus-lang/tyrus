@@ -242,6 +242,7 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "ProcessError" => Some(process_error_fields()),
         "StreamError" => Some(stream_error_fields()),
         "TemporalError" => Some(temporal_error_fields()),
+        "WebError" => Some(crate::web::web_error_fields()),
         _ => None,
     }
 }
@@ -1607,6 +1608,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         interfaces.insert(name, fields);
     }
     interfaces.insert("TyrusTestAssertion".to_string(), Vec::new());
+    interfaces.insert("VNode".to_string(), crate::web::vnode_fields());
+    interfaces.insert("WebError".to_string(), crate::web::web_error_fields());
     interfaces
 }
 

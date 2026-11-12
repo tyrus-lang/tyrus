@@ -1,0 +1,20 @@
+{
+  "project": {
+    "name": "tyrus-web-app",
+    "version": "0.1.0",
+    "target": "web",
+    "authors": [],
+    "description": "Tyrus Web Application with Signals"
+  },
+  "scripts": {
+    "build": "tyrus build",
+    "dev": "tyrus dev"
+  },
+  "security": {
+    "envFile": ".env",
+    "envSealed": false
+  },
+  "imports": {
+    "#": "./src"
+  }
+}

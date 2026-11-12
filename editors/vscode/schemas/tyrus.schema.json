@@ -31,7 +31,7 @@
         },
         "target": {
           "type": "string",
-          "enum": ["script", "cli", "api"],
+          "enum": ["script", "cli", "api", "web"],
           "description": "The project template scaffolded by `tyrus new`. This is informational and reserved for target-aware tooling."
         }
       }
