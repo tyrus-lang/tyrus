@@ -1141,6 +1141,15 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.figlet, link: withLocale('/modules/utils/figlet') }
           ]
         },
+        {
+          text: 'tyrus:web',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/web/') },
+            { text: 'VNode', link: withLocale('/modules/web/vnode') },
+            { text: 'Types', link: withLocale('/modules/web/types') }
+          ]
+        },
       ]
     },
     {

@@ -3763,3 +3763,20 @@ fn await_binds_before_the_try_operator() {
         "{chain:?}"
     );
 }
+
+#[test]
+fn parses_jsx_elements_attributes_and_fragments() {
+    let value = initializer_of(
+        r#"const a = <main class="app-container"><Counter initialCount={0} /><p>Current value: {count}</p></main>;"#,
+    );
+    let ExprKind::JsxElement(elem) = value.kind() else {
+        panic!("expected JsxElement, got {value:?}");
+    };
+    assert_eq!(elem.tag, "main");
+    assert_eq!(elem.attributes.len(), 1);
+    assert_eq!(elem.attributes[0].name, "class");
+    assert_eq!(elem.children.len(), 2);
+
+    let fragment = initializer_of(r#"const a = <><div>Hello</div></>;"#);
+    assert!(matches!(fragment.kind(), ExprKind::JsxFragment(_)));
+}

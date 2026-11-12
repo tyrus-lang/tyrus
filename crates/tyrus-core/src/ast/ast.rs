@@ -474,6 +474,8 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::Null
         | ExprKind::None
         | ExprKind::Ident(_)
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => false,
     }
 }
@@ -993,6 +995,42 @@ pub enum ExprKind {
         end: Box<Expr>,
         inclusive: bool,
     },
+
+    JsxElement(Box<JsxElement>),
+    JsxFragment(Box<JsxFragment>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsxElement {
+    pub tag: String,
+    pub attributes: Vec<JsxAttribute>,
+    pub children: Vec<JsxChild>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsxFragment {
+    pub children: Vec<JsxChild>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsxAttribute {
+    pub name: String,
+    pub value: Option<JsxAttributeValue>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JsxAttributeValue {
+    Str(String),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JsxChild {
+    Element(Box<JsxElement>),
+    Fragment(Box<JsxFragment>),
+    Text(String),
+    Expr(Expr),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1860,6 +1898,46 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut crate::collections::HashSet
         | ExprKind::None
         | ExprKind::Topic => {}
         ExprKind::Spread(inner) => collect_expr_identifiers(inner, names),
+        ExprKind::JsxElement(elem) => {
+            if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                names.insert(elem.tag.clone());
+            }
+            for attr in &elem.attributes {
+                if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
+                    collect_expr_identifiers(expr, names);
+                }
+            }
+            for child in &elem.children {
+                match child {
+                    JsxChild::Element(child_elem) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                        collect_expr_identifiers(&child_expr, names);
+                    }
+                    JsxChild::Fragment(child_frag) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                        collect_expr_identifiers(&child_expr, names);
+                    }
+                    JsxChild::Expr(expr) => collect_expr_identifiers(expr, names),
+                    JsxChild::Text(_) => {}
+                }
+            }
+        }
+        ExprKind::JsxFragment(frag) => {
+            for child in &frag.children {
+                match child {
+                    JsxChild::Element(child_elem) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                        collect_expr_identifiers(&child_expr, names);
+                    }
+                    JsxChild::Fragment(child_frag) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                        collect_expr_identifiers(&child_expr, names);
+                    }
+                    JsxChild::Expr(expr) => collect_expr_identifiers(expr, names),
+                    JsxChild::Text(_) => {}
+                }
+            }
+        }
     }
 }
 

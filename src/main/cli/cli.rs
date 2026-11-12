@@ -6,7 +6,7 @@ fn usage() -> ! {
         r#"tyrus, TypeScript syntax, Rust semantics
 
 Usage:
-  tyrus new [name] [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]
+  tyrus new [name] [--target script|cli|api|web] [--database none|sqlite|postgresql|mysql|mongodb]
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus --default           Reset tyrus.json to project defaults (removes custom values)

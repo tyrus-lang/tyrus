@@ -549,6 +549,12 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(start, used);
             collect_expr_names(end, used);
         }
+        ExprKind::JsxElement(elem) => {
+            collect_jsx_element_names(elem, used);
+        }
+        ExprKind::JsxFragment(frag) => {
+            collect_jsx_fragment_names(frag, used);
+        }
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -559,6 +565,36 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::Null
         | ExprKind::None
         | ExprKind::Topic => {}
+    }
+}
+
+fn collect_jsx_element_names(elem: &tyrus_core::ast::JsxElement, used: &mut BTreeSet<String>) {
+    if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+        used.insert(elem.tag.clone());
+    }
+    for attr in &elem.attributes {
+        if let Some(tyrus_core::ast::JsxAttributeValue::Expr(val)) = &attr.value {
+            collect_expr_names(val, used);
+        }
+    }
+    for child in &elem.children {
+        match child {
+            tyrus_core::ast::JsxChild::Element(e) => collect_jsx_element_names(e, used),
+            tyrus_core::ast::JsxChild::Fragment(f) => collect_jsx_fragment_names(f, used),
+            tyrus_core::ast::JsxChild::Expr(e) => collect_expr_names(e, used),
+            tyrus_core::ast::JsxChild::Text(_) => {}
+        }
+    }
+}
+
+fn collect_jsx_fragment_names(frag: &tyrus_core::ast::JsxFragment, used: &mut BTreeSet<String>) {
+    for child in &frag.children {
+        match child {
+            tyrus_core::ast::JsxChild::Element(e) => collect_jsx_element_names(e, used),
+            tyrus_core::ast::JsxChild::Fragment(f) => collect_jsx_fragment_names(f, used),
+            tyrus_core::ast::JsxChild::Expr(e) => collect_expr_names(e, used),
+            tyrus_core::ast::JsxChild::Text(_) => {}
+        }
     }
 }
 

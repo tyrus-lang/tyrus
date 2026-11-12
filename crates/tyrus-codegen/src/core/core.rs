@@ -5,7 +5,10 @@
 
 use super::*;
 use crate::statements::ErrorSubtypeStorage;
-use tyrus_core::ast::{Expr, ExprKind, OnFailHandler, Stmt, StmtKind};
+use tyrus_core::ast::{
+    Expr, ExprKind, JsxAttributeValue, JsxChild, JsxElement, JsxFragment, OnFailHandler, Stmt,
+    StmtKind,
+};
 use tyrus_core::async_shapes::{
     async_expression_children, async_prefix_requires_storage, collect_await_expressions,
     collect_prefixes_before_await, expression_contains_await_span, first_await_expression,
@@ -6200,6 +6203,12 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         }
         ExprKind::If { cond, .. } => assign_async_expression_ids(cond, outer_index, next),
         ExprKind::Loop { .. } => {}
+        ExprKind::JsxElement(elem) => {
+            assign_async_ids_jsx_element(elem, outer_index, next);
+        }
+        ExprKind::JsxFragment(frag) => {
+            assign_async_ids_jsx_fragment(frag, outer_index, next);
+        }
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
@@ -6214,6 +6223,33 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         | ExprKind::Topic
         | ExprKind::Borrow { .. }
         | ExprKind::Is { .. } => {}
+    }
+}
+
+fn assign_async_ids_jsx_element(elem: &mut JsxElement, outer_index: usize, next: &mut usize) {
+    for attr in &mut elem.attributes {
+        if let Some(JsxAttributeValue::Expr(val)) = &mut attr.value {
+            assign_async_expression_ids(val, outer_index, next);
+        }
+    }
+    for child in &mut elem.children {
+        match child {
+            JsxChild::Element(e) => assign_async_ids_jsx_element(e, outer_index, next),
+            JsxChild::Fragment(f) => assign_async_ids_jsx_fragment(f, outer_index, next),
+            JsxChild::Expr(val) => assign_async_expression_ids(val, outer_index, next),
+            JsxChild::Text(_) => {}
+        }
+    }
+}
+
+fn assign_async_ids_jsx_fragment(frag: &mut JsxFragment, outer_index: usize, next: &mut usize) {
+    for child in &mut frag.children {
+        match child {
+            JsxChild::Element(e) => assign_async_ids_jsx_element(e, outer_index, next),
+            JsxChild::Fragment(f) => assign_async_ids_jsx_fragment(f, outer_index, next),
+            JsxChild::Expr(val) => assign_async_expression_ids(val, outer_index, next),
+            JsxChild::Text(_) => {}
+        }
     }
 }
 

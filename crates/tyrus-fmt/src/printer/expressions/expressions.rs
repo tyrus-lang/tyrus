@@ -386,7 +386,68 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
+            ExprKind::JsxElement(elem) => self.print_jsx_element(elem),
+            ExprKind::JsxFragment(frag) => self.print_jsx_fragment(frag),
         }
+    }
+
+    pub(super) fn print_jsx_element(&mut self, elem: &JsxElement) {
+        self.push("<");
+        self.push(&elem.tag);
+        for attr in &elem.attributes {
+            self.push(" ");
+            self.push(&attr.name);
+            match &attr.value {
+                Some(JsxAttributeValue::Str(s)) => {
+                    self.push("=\"");
+                    self.push(s);
+                    self.push("\"");
+                }
+                Some(JsxAttributeValue::Expr(e)) => {
+                    self.push("={");
+                    self.print_expr(e);
+                    self.push("}");
+                }
+                None => {}
+            }
+        }
+        if elem.children.is_empty() {
+            self.push(" />");
+            return;
+        }
+        self.push(">");
+        for child in &elem.children {
+            match child {
+                JsxChild::Element(e) => self.print_jsx_element(e),
+                JsxChild::Fragment(f) => self.print_jsx_fragment(f),
+                JsxChild::Expr(e) => {
+                    self.push("{");
+                    self.print_expr(e);
+                    self.push("}");
+                }
+                JsxChild::Text(t) => self.push(t),
+            }
+        }
+        self.push("</");
+        self.push(&elem.tag);
+        self.push(">");
+    }
+
+    pub(super) fn print_jsx_fragment(&mut self, frag: &JsxFragment) {
+        self.push("<>");
+        for child in &frag.children {
+            match child {
+                JsxChild::Element(e) => self.print_jsx_element(e),
+                JsxChild::Fragment(f) => self.print_jsx_fragment(f),
+                JsxChild::Expr(e) => {
+                    self.push("{");
+                    self.print_expr(e);
+                    self.push("}");
+                }
+                JsxChild::Text(t) => self.push(t),
+            }
+        }
+        self.push("</>");
     }
 
     pub(super) fn print_char_literal_after_space(&mut self, ty: &Type, value: &Expr) -> bool {

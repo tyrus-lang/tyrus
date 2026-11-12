@@ -15,6 +15,14 @@ debug_native_libs_manifest="${project_dir}/target/debug/tyrus-native-libs.json"
 
 cd "${project_dir}"
 
+if [ -z "${LLVM_SYS_231_PREFIX:-}" ] && [ -f "${project_dir}/.cargo/config.toml" ]; then
+    prefix="$(grep -E '^[[:space:]]*LLVM_SYS_231_PREFIX[[:space:]]*=' "${project_dir}/.cargo/config.toml" | sed -E 's/.*=[[:space:]]*"([^"]+)".*/\1/' || true)"
+    if [ -n "${prefix}" ] && [ -d "${prefix}" ]; then
+        export LLVM_SYS_231_PREFIX="${prefix}"
+        export PATH="${prefix}/bin:${PATH}"
+    fi
+fi
+
 echo "==> Building the runtime staticlib for tests"
 # `cargo test` builds the runtime as an rlib and may leave the canonical
 # staticlib untouched. Integration tests compile generated programs against

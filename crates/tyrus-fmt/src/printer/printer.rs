@@ -1687,7 +1687,11 @@ fn expr_inline_len(expr: &Expr) -> usize {
             end,
             inclusive,
         } => expr_inline_len(start) + expr_inline_len(end) + if *inclusive { 3 } else { 2 },
-        ExprKind::ArrowFn { .. } | ExprKind::If { .. } | ExprKind::Loop { .. } => 30,
+        ExprKind::ArrowFn { .. }
+        | ExprKind::If { .. }
+        | ExprKind::Loop { .. }
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_) => 30,
     }
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::statements::ThrownValue;
-use tyrus_core::ast::ExprKind;
+use tyrus_core::ast::{ExprKind, JsxAttributeValue, JsxElement, JsxFragment};
 use tyrus_core::span::Span;
 use tyrus_decimal::Decimal;
 
@@ -2090,7 +2090,59 @@ impl<'ctx> Codegen<'ctx> {
                     },
                 ..
             } => self.emit_range_literal(start, end, *inclusive),
+
+            Expr {
+                kind: ExprKind::JsxElement(elem),
+                ..
+            } => self.emit_jsx_element(elem),
+
+            Expr {
+                kind: ExprKind::JsxFragment(frag),
+                ..
+            } => self.emit_jsx_fragment(frag),
         }
+    }
+
+    pub(super) fn emit_jsx_element(
+        &mut self,
+        elem: &JsxElement,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+            let mut props_fields = Vec::new();
+            for attr in &elem.attributes {
+                let value_expr = match &attr.value {
+                    Some(JsxAttributeValue::Str(s)) => {
+                        ExprKind::StrLit(s.clone()).spanned(attr.span)
+                    }
+                    Some(JsxAttributeValue::Expr(e)) => e.clone(),
+                    None => ExprKind::BoolLit(true).spanned(attr.span),
+                };
+                props_fields.push((attr.name.clone(), value_expr));
+            }
+            let args = if props_fields.is_empty() {
+                Vec::new()
+            } else {
+                vec![ExprKind::ObjectLit(props_fields).spanned(Span::DUMMY)]
+            };
+            let call = ExprKind::FnCall {
+                callee: elem.tag.clone(),
+                type_args: Vec::new(),
+                args,
+            }
+            .spanned(Span::DUMMY);
+            return self.emit_expr(&call);
+        }
+
+        let tag_expr = ExprKind::StrLit(elem.tag.clone()).spanned(Span::DUMMY);
+        self.emit_object_literal("VNode", &[("tag".to_string(), tag_expr)])
+    }
+
+    pub(super) fn emit_jsx_fragment(
+        &mut self,
+        _frag: &JsxFragment,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let tag_expr = ExprKind::StrLit("".to_string()).spanned(Span::DUMMY);
+        self.emit_object_literal("VNode", &[("tag".to_string(), tag_expr)])
     }
 
     fn emit_in(&mut self, key: &Expr, object: &Expr) -> Result<BasicValueEnum<'ctx>, String> {

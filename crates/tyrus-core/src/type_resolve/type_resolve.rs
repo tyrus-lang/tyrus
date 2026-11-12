@@ -196,6 +196,9 @@ impl GenericDefs {
     }
 
     fn arity(&self, name: &str) -> Option<usize> {
+        if name == "Signal" {
+            return Some(1);
+        }
         self.interfaces
             .get(name)
             .map(|def| def.type_params.len())
@@ -590,6 +593,9 @@ impl GenericDefs {
             }
             "Treap" if args.len() == 1 => {
                 return Type::Treap(Box::new(args.into_iter().next().unwrap()));
+            }
+            "Signal" if args.len() == 1 => {
+                return args.into_iter().next().unwrap();
             }
             "Map" if args.len() == 2 => {
                 let mut args = args.into_iter();
@@ -2252,6 +2258,25 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         | ExprKind::Topic
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. } => {}
+        ExprKind::JsxElement(elem) => {
+            for attr in &mut elem.attributes {
+                if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &mut attr.value {
+                    normalize_expr(expr, defs, diags);
+                }
+            }
+            for child in &mut elem.children {
+                if let crate::ast::JsxChild::Expr(expr) = child {
+                    normalize_expr(expr, defs, diags);
+                }
+            }
+        }
+        ExprKind::JsxFragment(frag) => {
+            for child in &mut frag.children {
+                if let crate::ast::JsxChild::Expr(expr) = child {
+                    normalize_expr(expr, defs, diags);
+                }
+            }
+        }
     }
 }
 

@@ -591,11 +591,311 @@ impl Parser {
                 Ok(ExprKind::Loop { body }.spanned(self.finish_span(__start)))
             }
 
+            Some(Token::Lt) => {
+                if matches!(self.peek2(), Some(Token::Gt)) {
+                    return self.parse_jsx_fragment();
+                }
+                let mark = self.mark();
+                match self.parse_jsx_element() {
+                    Ok(elem) => Ok(elem),
+                    Err(jsx_err) => {
+                        self.reset(mark.clone());
+                        if self.arrow_signature_at(self.pos) {
+                            if let Ok((type_params, params, ret_type, throws, body)) =
+                                self.parse_arrow_fn_parts()
+                            {
+                                return Ok(ExprKind::ArrowFn {
+                                    is_async: false,
+                                    type_params,
+                                    params,
+                                    ret_type,
+                                    throws,
+                                    body,
+                                }
+                                .spanned(self.finish_span(__start)));
+                            }
+                        }
+                        self.reset(mark);
+                        Err(jsx_err)
+                    }
+                }
+            }
+
             other => {
                 let message = format!("Expected an expression, found {}", found(&other));
                 Err(self.fail(message))
             }
         }
+    }
+
+    pub(super) fn parse_jsx_element(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
+        self.expect(&Token::Lt)?;
+
+        let tag = match self.peek() {
+            Some(Token::Ident(name)) => {
+                let name = name.clone();
+                self.advance();
+                name
+            }
+            Some(token) if keyword_as_name(token).is_some() => {
+                let name = keyword_as_name(token).unwrap().to_string();
+                self.advance();
+                name
+            }
+            other => return Err(format!("Expected JSX tag name, found {}", found(&other))),
+        };
+
+        let mut attributes = Vec::new();
+        while !matches!(self.peek(), Some(Token::Gt | Token::Slash) | None) {
+            let attr_start = self.start_span();
+            let mut attr_name = match self.peek() {
+                Some(Token::Ident(name)) => {
+                    let name = name.clone();
+                    self.advance();
+                    name
+                }
+                Some(token) if keyword_as_name(token).is_some() => {
+                    let name = keyword_as_name(token).unwrap().to_string();
+                    self.advance();
+                    name
+                }
+                other => return Err(format!("Expected attribute name, found {}", found(&other))),
+            };
+
+            while matches!(self.peek(), Some(Token::Minus)) {
+                self.advance();
+                if let Some(Token::Ident(part)) = self.peek() {
+                    attr_name.push('-');
+                    attr_name.push_str(part);
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+
+            let value = if matches!(self.peek(), Some(Token::Eq)) {
+                self.advance();
+                if let Some(Token::StringLit(s)) = self.peek() {
+                    let s = s.clone();
+                    self.advance();
+                    Some(JsxAttributeValue::Str(s))
+                } else if matches!(self.peek(), Some(Token::LBrace)) {
+                    self.advance();
+                    let expr = self.parse_expr()?;
+                    self.expect(&Token::RBrace)?;
+                    Some(JsxAttributeValue::Expr(expr))
+                } else {
+                    return Err(
+                        "Expected string literal or `{expr}` for JSX attribute value".to_string(),
+                    );
+                }
+            } else {
+                None
+            };
+
+            attributes.push(JsxAttribute {
+                name: attr_name,
+                value,
+                span: self.finish_span(attr_start),
+            });
+        }
+
+        if matches!(self.peek(), Some(Token::Slash)) {
+            self.advance();
+            self.expect(&Token::Gt)?;
+            return Ok(ExprKind::JsxElement(Box::new(JsxElement {
+                tag,
+                attributes,
+                children: Vec::new(),
+            }))
+            .spanned(self.finish_span(__start)));
+        }
+
+        self.expect(&Token::Gt)?;
+
+        let mut children = Vec::new();
+        loop {
+            if matches!(self.peek(), Some(Token::Lt)) && matches!(self.peek2(), Some(Token::Slash))
+            {
+                self.advance();
+                self.advance();
+                let closing_tag = match self.peek() {
+                    Some(Token::Ident(name)) => {
+                        let name = name.clone();
+                        self.advance();
+                        name
+                    }
+                    Some(token) if keyword_as_name(token).is_some() => {
+                        let name = keyword_as_name(token).unwrap().to_string();
+                        self.advance();
+                        name
+                    }
+                    other => {
+                        return Err(format!(
+                            "Expected closing tag name, found {}",
+                            found(&other)
+                        ));
+                    }
+                };
+                if closing_tag != tag {
+                    return Err(format!(
+                        "Expected closing tag `</{tag}>`, found `</{closing_tag}>`"
+                    ));
+                }
+                self.expect(&Token::Gt)?;
+                break;
+            }
+
+            if matches!(self.peek(), Some(Token::Lt)) {
+                if matches!(self.peek2(), Some(Token::Gt)) {
+                    let fragment = self.parse_jsx_fragment()?;
+                    if let ExprKind::JsxFragment(frag) = fragment.kind {
+                        children.push(JsxChild::Fragment(frag));
+                    }
+                } else {
+                    let child_elem = self.parse_jsx_element()?;
+                    if let ExprKind::JsxElement(elem) = child_elem.kind {
+                        children.push(JsxChild::Element(elem));
+                    }
+                }
+                continue;
+            }
+
+            if matches!(self.peek(), Some(Token::LBrace)) {
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RBrace)?;
+                children.push(JsxChild::Expr(expr));
+                continue;
+            }
+
+            if self.peek().is_none() {
+                return Err(format!("Unclosed JSX tag `<{tag}>` at end of file"));
+            }
+
+            let mut text_parts = Vec::new();
+            while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
+                let token = self.advance().unwrap();
+                let text = match token {
+                    Token::Ident(s) => s.clone(),
+                    Token::StringLit(s) => s.clone(),
+                    Token::IntLit(n) => n.to_string(),
+                    Token::Colon => ":".to_string(),
+                    Token::Comma => ",".to_string(),
+                    Token::Dot => ".".to_string(),
+                    Token::Bang => "!".to_string(),
+                    Token::Question => "?".to_string(),
+                    Token::Plus => "+".to_string(),
+                    Token::PlusPlus => "++".to_string(),
+                    Token::Minus => "-".to_string(),
+                    Token::MinusMinus => "--".to_string(),
+                    Token::Star => "*".to_string(),
+                    Token::Percent => "%".to_string(),
+                    Token::Slash => "/".to_string(),
+                    Token::Eq => "=".to_string(),
+                    Token::Semicolon => ";".to_string(),
+                    token if keyword_as_name(token).is_some() => {
+                        keyword_as_name(token).unwrap().to_string()
+                    }
+                    _ => format!("{token:?}"),
+                };
+                text_parts.push(text);
+            }
+            if !text_parts.is_empty() {
+                children.push(JsxChild::Text(text_parts.join(" ")));
+            }
+        }
+
+        Ok(ExprKind::JsxElement(Box::new(JsxElement {
+            tag,
+            attributes,
+            children,
+        }))
+        .spanned(self.finish_span(__start)))
+    }
+
+    pub(super) fn parse_jsx_fragment(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
+        self.expect(&Token::Lt)?;
+        self.expect(&Token::Gt)?;
+
+        let mut children = Vec::new();
+        loop {
+            if matches!(self.peek(), Some(Token::Lt)) && matches!(self.peek2(), Some(Token::Slash))
+            {
+                let mark = self.mark();
+                self.advance();
+                self.advance();
+                if matches!(self.peek(), Some(Token::Gt)) {
+                    self.advance();
+                    break;
+                }
+                self.reset(mark);
+            }
+
+            if matches!(self.peek(), Some(Token::Lt)) {
+                if matches!(self.peek2(), Some(Token::Gt)) {
+                    let fragment = self.parse_jsx_fragment()?;
+                    if let ExprKind::JsxFragment(frag) = fragment.kind {
+                        children.push(JsxChild::Fragment(frag));
+                    }
+                } else {
+                    let child_elem = self.parse_jsx_element()?;
+                    if let ExprKind::JsxElement(elem) = child_elem.kind {
+                        children.push(JsxChild::Element(elem));
+                    }
+                }
+                continue;
+            }
+
+            if matches!(self.peek(), Some(Token::LBrace)) {
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RBrace)?;
+                children.push(JsxChild::Expr(expr));
+                continue;
+            }
+
+            if self.peek().is_none() {
+                return Err("Unclosed JSX fragment `<>` at end of file".to_string());
+            }
+
+            let mut text_parts = Vec::new();
+            while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
+                let token = self.advance().unwrap();
+                let text = match token {
+                    Token::Ident(s) => s.clone(),
+                    Token::StringLit(s) => s.clone(),
+                    Token::IntLit(n) => n.to_string(),
+                    Token::Colon => ":".to_string(),
+                    Token::Comma => ",".to_string(),
+                    Token::Dot => ".".to_string(),
+                    Token::Bang => "!".to_string(),
+                    Token::Question => "?".to_string(),
+                    Token::Plus => "+".to_string(),
+                    Token::PlusPlus => "++".to_string(),
+                    Token::Minus => "-".to_string(),
+                    Token::MinusMinus => "--".to_string(),
+                    Token::Star => "*".to_string(),
+                    Token::Percent => "%".to_string(),
+                    Token::Slash => "/".to_string(),
+                    Token::Eq => "=".to_string(),
+                    Token::Semicolon => ";".to_string(),
+                    token if keyword_as_name(token).is_some() => {
+                        keyword_as_name(token).unwrap().to_string()
+                    }
+                    _ => format!("{token:?}"),
+                };
+                text_parts.push(text);
+            }
+            if !text_parts.is_empty() {
+                children.push(JsxChild::Text(text_parts.join(" ")));
+            }
+        }
+
+        Ok(ExprKind::JsxFragment(Box::new(JsxFragment { children }))
+            .spanned(self.finish_span(__start)))
     }
 
     pub(super) fn parse_template_literal(&self, source: &str) -> Result<Expr, String> {

@@ -31,6 +31,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:temporal`](./temporal/) | Native instants, calendar values, durations, and IANA time zones. |
 | [`tyrus:test`](./test/) | Test suites, assertions, hooks, and modifiers run by `tyrus test`. |
 | [`tyrus:utils`](./utils/) | Native text helpers such as ANSI styling and FIGlet banners. |
+| [`tyrus:web`](./web/) | Reactive frontend web application primitives, signals, and DOM mounting. |
 
 ## Import Style
 

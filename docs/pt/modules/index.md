@@ -31,6 +31,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendário, durações e fusos horários IANA. |
 | [`tyrus:test`](./test/) | Suítes de teste, asserções, hooks e modificadores executados por `tyrus test`. |
 | [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI e banners FIGlet. |
+| [`tyrus:web`](./web/) | Primitivas reativas para aplicações web frontend, signals e montagem no DOM. |
 
 ## Estilo de import
 

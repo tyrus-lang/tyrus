@@ -916,6 +916,8 @@ pub(super) fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => None,
     }
 }
@@ -1006,6 +1008,8 @@ pub(super) fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr>
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => None,
     }
 }
@@ -3997,6 +4001,8 @@ pub(super) fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::None
         | ExprKind::Topic
         | ExprKind::Ident(_)
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => {}
     }
 }

@@ -3638,3 +3638,49 @@ fn accepts_an_array_of_objects_with_a_unit_enum_field_across_an_await() {
         "#,
     );
 }
+
+#[test]
+fn accepts_jsx_element_and_fragment_with_vnode() {
+    let source = r##"
+        import { mount, VNode } from "tyrus:web";
+
+        const Card = (): VNode => {
+            return (
+                <main class="app-container">
+                    <h1>Demo</h1>
+                    <p>Text</p>
+                </main>
+            );
+        };
+
+        mount("#app", <Card />);
+    "##;
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    for name in ["mount", "VNode"] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:web", name)
+            .expect("web export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:web", name) {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "unexpected diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}

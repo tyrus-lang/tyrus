@@ -2135,6 +2135,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::DotDot | Token::DotDotEq));
                 self.expression(hi);
             }
+            ExprKind::JsxElement(_) | ExprKind::JsxFragment(_) => {}
         }
         let range = start..self.last_end();
         self.record(AstNodeKind::Expression, range.clone());
@@ -2292,6 +2293,8 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::None
             | ExprKind::Ident(_)
             | ExprKind::Topic
+            | ExprKind::JsxElement(_)
+            | ExprKind::JsxFragment(_)
             | ExprKind::Borrow { .. } => {}
         }
         self.record(AstNodeKind::Expression, range.clone());
@@ -4022,6 +4025,8 @@ fn collect_expr(
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => {}
     }
 }

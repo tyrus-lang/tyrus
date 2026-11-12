@@ -369,6 +369,47 @@ pub(super) fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             validate_codegen_expr(start)?;
             validate_codegen_expr(end)?;
         }
+        ExprKind::JsxElement(element) => {
+            for attr in &element.attributes {
+                if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
+                    validate_codegen_expr(expr)?;
+                }
+            }
+            for child in &element.children {
+                match child {
+                    JsxChild::Element(elem) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxElement(elem.clone()));
+                        validate_codegen_expr(&child_expr)?;
+                    }
+                    JsxChild::Fragment(frag) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxFragment(frag.clone()));
+                        validate_codegen_expr(&child_expr)?;
+                    }
+                    JsxChild::Expr(expr) => {
+                        validate_codegen_expr(expr)?;
+                    }
+                    JsxChild::Text(_) => {}
+                }
+            }
+        }
+        ExprKind::JsxFragment(fragment) => {
+            for child in &fragment.children {
+                match child {
+                    JsxChild::Element(elem) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxElement(elem.clone()));
+                        validate_codegen_expr(&child_expr)?;
+                    }
+                    JsxChild::Fragment(frag) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxFragment(frag.clone()));
+                        validate_codegen_expr(&child_expr)?;
+                    }
+                    JsxChild::Expr(expr) => {
+                        validate_codegen_expr(expr)?;
+                    }
+                    JsxChild::Text(_) => {}
+                }
+            }
+        }
         ExprKind::Ident(_)
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)

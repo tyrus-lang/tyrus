@@ -217,8 +217,10 @@ fn target_parses_known_values_and_round_trips() {
     assert!(matches!(Target::parse("script"), Some(Target::Script)));
     assert!(matches!(Target::parse("cli"), Some(Target::Cli)));
     assert!(matches!(Target::parse("api"), Some(Target::Api)));
-    assert!(Target::parse("web").is_none());
+    assert!(matches!(Target::parse("web"), Some(Target::Web)));
+    assert!(Target::parse("unknown").is_none());
     assert_eq!(Target::Cli.as_str(), "cli");
+    assert_eq!(Target::Web.as_str(), "web");
 }
 
 #[test]

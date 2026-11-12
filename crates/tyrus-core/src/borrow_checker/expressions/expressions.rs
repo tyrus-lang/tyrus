@@ -581,6 +581,48 @@ impl BorrowChecker {
                 self.check_expr_read(end);
             }
 
+            ExprKind::JsxElement(elem) => {
+                for attr in &elem.attributes {
+                    if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &attr.value {
+                        self.check_expr_read(expr);
+                    }
+                }
+                for child in &elem.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.check_expr_read(&child_expr);
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.check_expr_read(&child_expr);
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.check_expr_read(expr),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
+            ExprKind::JsxFragment(frag) => {
+                for child in &frag.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.check_expr_read(&child_expr);
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.check_expr_read(&child_expr);
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.check_expr_read(expr),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
+
             ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }
             | ExprKind::IntLit(_)

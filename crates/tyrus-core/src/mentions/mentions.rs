@@ -349,5 +349,45 @@ pub(crate) fn mention_expr(expr: &Expr, visit: &mut dyn FnMut(&str)) {
         | ExprKind::Null
         | ExprKind::None
         | ExprKind::Topic => {}
+        ExprKind::JsxElement(elem) => {
+            if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                visit(&elem.tag);
+            }
+            for attr in &elem.attributes {
+                if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &attr.value {
+                    mention_expr(expr, visit);
+                }
+            }
+            for child in &elem.children {
+                match child {
+                    crate::ast::JsxChild::Element(child_elem) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                        mention_expr(&child_expr, visit);
+                    }
+                    crate::ast::JsxChild::Fragment(child_frag) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                        mention_expr(&child_expr, visit);
+                    }
+                    crate::ast::JsxChild::Expr(expr) => mention_expr(expr, visit),
+                    crate::ast::JsxChild::Text(_) => {}
+                }
+            }
+        }
+        ExprKind::JsxFragment(frag) => {
+            for child in &frag.children {
+                match child {
+                    crate::ast::JsxChild::Element(child_elem) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                        mention_expr(&child_expr, visit);
+                    }
+                    crate::ast::JsxChild::Fragment(child_frag) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                        mention_expr(&child_expr, visit);
+                    }
+                    crate::ast::JsxChild::Expr(expr) => mention_expr(expr, visit),
+                    crate::ast::JsxChild::Text(_) => {}
+                }
+            }
+        }
     }
 }

@@ -1,8 +1,9 @@
 use crate::ast::ExprKind;
 use crate::ast::{
     AssignOp, BehaviorInterfaceInfo, BinOp, EnumPayload, Expr, Field, FloatLiteral, FormatSpec,
-    Item, MatchPattern, OnFail, OnFailHandler, Param, ParamPattern, Program, ResolvedEnum, Stmt,
-    TemplatePart, Type, ValidatorDecorator, contains_outer_topic, desugar_pipeline, resolve_enum,
+    Item, JsxAttributeValue, JsxChild, MatchPattern, OnFail, OnFailHandler, Param, ParamPattern,
+    Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator, contains_outer_topic,
+    desugar_pipeline, resolve_enum,
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::async_types::{

@@ -131,10 +131,7 @@ fn effect_type() -> Type {
 /// Signature: `mount(selector: string, root: VNode) -> void`
 fn mount_type() -> Type {
     Type::Function {
-        params: vec![
-            Type::Str,
-            Type::Named("VNode".to_string()),
-        ],
+        params: vec![Type::Str, Type::Named("VNode".to_string())],
         ret: Box::new(Type::Void),
     }
 }
@@ -275,6 +272,19 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 interface_fields: Some(vnode_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Signal".to_string(),
+            ExportInfo {
+                target: "Signal".to_string(),
+                ty: Type::Generic("T".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(Type::Generic("T".to_string())),
                 enum_info: None,
                 throws: Vec::new(),
                 db_model: None,

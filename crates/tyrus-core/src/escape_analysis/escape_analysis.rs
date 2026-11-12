@@ -568,6 +568,47 @@ impl Walker<'_> {
                 self.expr(start);
                 self.expr(end);
             }
+            ExprKind::JsxElement(elem) => {
+                for attr in &elem.attributes {
+                    if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &attr.value {
+                        self.expr(expr);
+                    }
+                }
+                for child in &elem.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.expr(&child_expr);
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.expr(&child_expr);
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.expr(expr),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
+            ExprKind::JsxFragment(frag) => {
+                for child in &frag.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.expr(&child_expr);
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.expr(&child_expr);
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.expr(expr),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
         }
     }
 
@@ -835,6 +876,8 @@ pub(crate) fn child_expressions(expr: &Expr) -> Vec<&Expr> {
         | ExprKind::Topic
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. }
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::ArrowFn { .. }
         | ExprKind::If { .. } => {}
     }

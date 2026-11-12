@@ -662,6 +662,53 @@ impl TypeChecker {
                     _ => unreachable!("numeric_result only ever returns Known, Unknown or Error"),
                 }
             }
+            ExprKind::JsxElement(element) => {
+                for attr in &element.attributes {
+                    if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
+                        self.check_expr(expr);
+                    }
+                }
+                for child in &element.children {
+                    match child {
+                        JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.check_expr(&child_expr);
+                        }
+                        JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.check_expr(&child_expr);
+                        }
+                        JsxChild::Expr(expr) => {
+                            self.check_expr(expr);
+                        }
+                        JsxChild::Text(_) => {}
+                    }
+                }
+                ValueType::Known(Type::Named("VNode".to_string()))
+            }
+            ExprKind::JsxFragment(fragment) => {
+                for child in &fragment.children {
+                    match child {
+                        JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.check_expr(&child_expr);
+                        }
+                        JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.check_expr(&child_expr);
+                        }
+                        JsxChild::Expr(expr) => {
+                            self.check_expr(expr);
+                        }
+                        JsxChild::Text(_) => {}
+                    }
+                }
+                ValueType::Known(Type::Named("VNode".to_string()))
+            }
         }
     }
 

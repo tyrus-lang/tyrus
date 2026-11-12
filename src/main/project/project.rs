@@ -257,7 +257,7 @@ pub(super) fn resolve_project_name(name_arg: Option<&str>) -> String {
     }
     if !std::io::stdin().is_terminal() {
         eprintln!(
-            "error: missing project name\nUsage: tyrus new <name> [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]"
+            "error: missing project name\nUsage: tyrus new <name> [--target script|cli|api|web] [--database none|sqlite|postgresql|mysql|mongodb]"
         );
         process::exit(1);
     }
@@ -276,17 +276,17 @@ pub(super) fn resolve_project_name(name_arg: Option<&str>) -> String {
 pub(super) fn resolve_target(target_arg: Option<&str>) -> Target {
     if let Some(target) = target_arg {
         return Target::parse(target).unwrap_or_else(|| {
-            eprintln!("error: unknown target `{target}` (expected script, cli or api)");
+            eprintln!("error: unknown target `{target}` (expected script, cli, api or web)");
             process::exit(1);
         });
     }
     if !std::io::stdin().is_terminal() {
         return Target::Script;
     }
-    let choice = inquire::Select::new("Target?", vec!["script", "cli", "api"])
+    let choice = inquire::Select::new("Target?", vec!["script", "cli", "api", "web"])
         .with_starting_cursor(0)
         .with_help_message(
-            "script: a plain program · cli: interactive prompts · api: an HTTP server",
+            "script: a plain program · cli: interactive prompts · api: an HTTP server · web: a frontend web application",
         )
         .prompt()
         .unwrap_or_else(|_| {

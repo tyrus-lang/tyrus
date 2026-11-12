@@ -492,6 +492,50 @@ impl Analyzer {
             | ExprKind::Null
             | ExprKind::None
             | ExprKind::Topic => {}
+            ExprKind::JsxElement(elem) => {
+                if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    self.read_name(&elem.tag, assigned, out);
+                }
+                for attr in &elem.attributes {
+                    if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &attr.value {
+                        self.reads(expr, assigned, out);
+                    }
+                }
+                for child in &elem.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.reads(&child_expr, assigned, out);
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.reads(&child_expr, assigned, out);
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.reads(expr, assigned, out),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
+            ExprKind::JsxFragment(frag) => {
+                for child in &frag.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.reads(&child_expr, assigned, out);
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.reads(&child_expr, assigned, out);
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.reads(expr, assigned, out),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
         }
     }
 }
