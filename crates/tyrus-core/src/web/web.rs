@@ -178,6 +178,71 @@ fn create_fragment_type() -> Type {
     }
 }
 
+/// A generic component function type: `(props: unknown) -> VNode`.
+fn component_type() -> Type {
+    Type::Function {
+        params: vec![Type::Unknown],
+        ret: Box::new(Type::Named("VNode".to_string())),
+    }
+}
+
+/// An optional or parameterless component function type: `() -> VNode`.
+fn optional_component_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Named("VNode".to_string())),
+    }
+}
+
+/// The `navigate` function type: `(to: string) -> void`.
+fn navigate_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `useParams` function type: `() -> unknown`.
+fn use_params_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Unknown),
+    }
+}
+
+/// The `useLocation` function type: `() -> unknown`.
+fn use_location_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Unknown),
+    }
+}
+
+/// Fields for the `RouteProps` interface: `{ path: string, component?: unknown }`.
+pub fn route_props_fields() -> Vec<Field> {
+    vec![
+        web_field("path", Type::Str),
+        web_optional_field("component", Type::Unknown),
+    ]
+}
+
+/// Fields for the `LinkProps` interface: `{ to: string, class?: string }`.
+pub fn link_props_fields() -> Vec<Field> {
+    vec![
+        web_field("to", Type::Str),
+        web_optional_field("class", Type::Str),
+    ]
+}
+
+/// Fields for the `NavLinkProps` interface: `{ to: string, class?: string, activeClass?: string }`.
+pub fn nav_link_props_fields() -> Vec<Field> {
+    vec![
+        web_field("to", Type::Str),
+        web_optional_field("class", Type::Str),
+        web_optional_field("activeClass", Type::Str),
+    ]
+}
+
 /// Export table for the `tyrus:web` module.
 ///
 /// Public API:
@@ -331,6 +396,163 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 target: CREATE_FRAGMENT_TARGET.to_string(),
                 ty: create_fragment_type(),
                 interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        // SPA Declarative Router exports
+        (
+            "Router".to_string(),
+            ExportInfo {
+                target: "Router".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Routes".to_string(),
+            ExportInfo {
+                target: "Routes".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Route".to_string(),
+            ExportInfo {
+                target: "Route".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Link".to_string(),
+            ExportInfo {
+                target: "Link".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "NavLink".to_string(),
+            ExportInfo {
+                target: "NavLink".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Outlet".to_string(),
+            ExportInfo {
+                target: "Outlet".to_string(),
+                ty: optional_component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "navigate".to_string(),
+            ExportInfo {
+                target: "navigate".to_string(),
+                ty: navigate_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "useParams".to_string(),
+            ExportInfo {
+                target: "useParams".to_string(),
+                ty: use_params_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "useLocation".to_string(),
+            ExportInfo {
+                target: "useLocation".to_string(),
+                ty: use_location_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "RouteProps".to_string(),
+            ExportInfo {
+                target: "RouteProps".to_string(),
+                ty: Type::Named("RouteProps".to_string()),
+                interface_fields: Some(route_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "LinkProps".to_string(),
+            ExportInfo {
+                target: "LinkProps".to_string(),
+                ty: Type::Named("LinkProps".to_string()),
+                interface_fields: Some(link_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "NavLinkProps".to_string(),
+            ExportInfo {
+                target: "NavLinkProps".to_string(),
+                ty: Type::Named("NavLinkProps".to_string()),
+                interface_fields: Some(nav_link_props_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

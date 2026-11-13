@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tyrus_core::ast::*;
 
-const WEB_RUNTIME_PREAMBLE: &str = r#"// --- Tyrus Web Reactive Runtime ---
+const WEB_RUNTIME_PREAMBLE: &str = r##"// --- Tyrus Web Reactive Runtime ---
 let currentEffect = null;
 
 export function signal(initial) {
@@ -152,6 +152,9 @@ export function render(vnode) {
 }
 
 export function mount(selector, vnode) {
+    if (typeof document === "undefined") {
+        return;
+    }
     const container = typeof selector === "string" ? document.querySelector(selector) : selector;
     if (!container) {
         console.error(`Tyrus Web: container '${selector}' not found`);
@@ -161,6 +164,228 @@ export function mount(selector, vnode) {
     container.appendChild(render(vnode));
 }
 
+// --- Tyrus Web Router Primitives ---
+function __tyrus_get_current_path() {
+    if (typeof window === "undefined") return "/";
+    const hash = window.location.hash;
+    if (hash && hash.startsWith("#/")) {
+        return hash.slice(1);
+    }
+    let p = window.location.pathname || "/";
+    if (p.endsWith("/index.html")) {
+        p = p.slice(0, -"/index.html".length) || "/";
+    }
+    return p;
+}
+
+const [__tyrus_router_path, __tyrus_router_set_path] = signal(__tyrus_get_current_path());
+const [__tyrus_router_params, __tyrus_router_set_params] = signal({});
+
+let __tyrus_router_listening = false;
+function __tyrus_ensure_router() {
+    if (__tyrus_router_listening || typeof window === "undefined") return;
+    __tyrus_router_listening = true;
+    const update = () => {
+        __tyrus_router_set_path(__tyrus_get_current_path());
+    };
+    window.addEventListener("popstate", update);
+    window.addEventListener("hashchange", update);
+}
+
+export function navigate(to) {
+    if (typeof window === "undefined") return;
+    const isHashMode = window.location.hash.startsWith("#/") || window.location.protocol === "file:";
+    if (isHashMode) {
+        window.location.hash = "#" + to;
+    } else {
+        if (window.location.pathname !== to) {
+            window.history.pushState({}, "", to);
+        }
+    }
+    __tyrus_router_set_path(to);
+}
+
+export function useParams() {
+    return __tyrus_router_params;
+}
+
+export function useLocation() {
+    return {
+        pathname: __tyrus_router_path,
+        search: () => (typeof window !== "undefined" ? window.location.search : ""),
+        hash: () => (typeof window !== "undefined" ? window.location.hash : ""),
+    };
+}
+
+function __tyrus_match_path(pattern, pathname) {
+    if (pattern === "*") return {};
+    const normPattern = pattern === "/" ? "/" : pattern.replace(/\/+$/, "");
+    const normPath = pathname === "/" ? "/" : pathname.replace(/\/+$/, "");
+    if (normPattern === normPath) return {};
+
+    const pSegs = normPattern.split("/").filter(Boolean);
+    const aSegs = normPath.split("/").filter(Boolean);
+
+    if (pSegs.length !== aSegs.length) {
+        if (pSegs.length > 0 && pSegs[pSegs.length - 1] === "*") {
+            if (aSegs.length >= pSegs.length - 1) {
+                return {};
+            }
+        }
+        return null;
+    }
+
+    const params = {};
+    for (let i = 0; i < pSegs.length; i++) {
+        const p = pSegs[i];
+        const a = aSegs[i];
+        if (p.startsWith(":")) {
+            params[p.slice(1)] = decodeURIComponent(a);
+        } else if (p === "*") {
+            return params;
+        } else if (p !== a) {
+            return null;
+        }
+    }
+    return params;
+}
+
+export function Router(props, children) {
+    __tyrus_ensure_router();
+    return h("div", { class: "tyrus-router" }, ...(children || []));
+}
+
+export function Route(props, children) {
+    return {
+        tag: Route,
+        props: props || {},
+        children: children || [],
+        __isVNode: true,
+        __isRoute: true,
+        path: props ? props.path : "",
+        component: props ? props.component : null,
+    };
+}
+
+export function Routes(props, children) {
+    __tyrus_ensure_router();
+    const rawRoutes = (children || []).flat(Infinity).filter(c => c && (c.__isRoute || (c.props && c.props.path !== undefined)));
+    const routes = rawRoutes.map(r => ({
+        path: r.path || (r.props ? r.props.path : "") || "",
+        component: r.component || (r.props ? r.props.component : null),
+        children: r.children || [],
+    }));
+
+    return () => {
+        const current = __tyrus_router_path();
+        let matchedRoute = null;
+        let matchedParams = {};
+        let wildcardRoute = null;
+
+        for (const r of routes) {
+            if (r.path === "*") {
+                wildcardRoute = r;
+                continue;
+            }
+            const params = __tyrus_match_path(r.path, current);
+            if (params !== null) {
+                matchedRoute = r;
+                matchedParams = params;
+                break;
+            }
+        }
+
+        const active = matchedRoute || wildcardRoute;
+        if (!active) {
+            return h("div", { class: "tyrus-route-404" }, "Page Not Found");
+        }
+
+        __tyrus_router_set_params(matchedParams);
+
+        if (typeof active.component === "function") {
+            return h(active.component, { params: matchedParams });
+        }
+        if (active.children && active.children.length > 0) {
+            return h("div", { class: "tyrus-route-outlet" }, ...active.children);
+        }
+        return h("div", null);
+    };
+}
+
+export function Link(props, children) {
+    const to = (props && props.to) || "#";
+    const onClick = props && props.onClick;
+    const className = (props && props.class) || (props && props.className) || "";
+    const dataTyr = props && props["data-tyr"];
+    const isHashMode = typeof window !== "undefined" && (window.location.hash.startsWith("#/") || window.location.protocol === "file:");
+    const href = isHashMode ? ("#" + to) : to;
+
+    const linkProps = {
+        href,
+        class: className,
+        onClick: (e) => {
+            if (e && typeof e.preventDefault === "function") {
+                e.preventDefault();
+            }
+            if (typeof onClick === "function") {
+                onClick(e);
+            }
+            if (to && to !== "#") {
+                navigate(to);
+            }
+        },
+    };
+    if (dataTyr) {
+        linkProps["data-tyr"] = dataTyr;
+    }
+
+    return h("a", linkProps, ...(children || []));
+}
+
+export function NavLink(props, children) {
+    const to = (props && props.to) || "/";
+    const onClick = props && props.onClick;
+    const baseClass = (props && props.class) || (props && props.className) || "";
+    const activeClass = (props && props.activeClass) || "active";
+    const dataTyr = props && props["data-tyr"];
+    const isHashMode = typeof window !== "undefined" && (window.location.hash.startsWith("#/") || window.location.protocol === "file:");
+    const href = isHashMode ? ("#" + to) : to;
+
+    const reactiveClass = () => {
+        const current = __tyrus_router_path();
+        const normCurrent = current === "/" ? "/" : current.replace(/\/+$/, "");
+        const normTo = to === "/" ? "/" : to.replace(/\/+$/, "");
+        const isActive = normTo === "/" ? normCurrent === "/" : (normCurrent === normTo || normCurrent.startsWith(normTo + "/"));
+        const base = typeof baseClass === "function" ? baseClass() : baseClass;
+        return isActive ? (base ? `${base} ${activeClass}` : activeClass) : base;
+    };
+
+    const linkProps = {
+        href,
+        class: reactiveClass,
+        onClick: (e) => {
+            if (e && typeof e.preventDefault === "function") {
+                e.preventDefault();
+            }
+            if (typeof onClick === "function") {
+                onClick(e);
+            }
+            if (to && to !== "#") {
+                navigate(to);
+            }
+        },
+    };
+    if (dataTyr) {
+        linkProps["data-tyr"] = dataTyr;
+    }
+
+    return h("a", linkProps, ...(children || []));
+}
+
+export function Outlet(props, children) {
+    return h("div", { class: "tyrus-outlet" }, ...(children || []));
+}
+
 export const __tyrus_web_signal_new = signal;
 export const __tyrus_web_signal_get = (s) => (typeof s === "function" ? s() : s);
 export const __tyrus_web_signal_set = (s, v) => (typeof s.set === "function" ? s.set(v) : (typeof s === "function" ? s(v) : v));
@@ -168,7 +393,10 @@ export const __tyrus_web_mount = mount;
 export const __tyrus_web_effect = effect;
 export const __tyrus_web_computed = computed;
 export const __tyrus_web_raw_html = rawHtml;
-"#;
+export const __tyrus_web_navigate = navigate;
+export const __tyrus_web_use_params = useParams;
+export const __tyrus_web_use_location = useLocation;
+"##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
     let src_dir = project_dir.join("src");
@@ -856,10 +1084,8 @@ if (typeof document !== 'undefined') {{
         };
 
         let mut props_strs = Vec::new();
-        if is_native_html {
-            if let Some(comp) = &self.current_component {
-                props_strs.push(format!("\"data-tyr\": \"{comp}\""));
-            }
+        if let Some(comp) = &self.current_component {
+            props_strs.push(format!("\"data-tyr\": \"{comp}\""));
         }
         for attr in &elem.attributes {
             let is_event = attr.name.starts_with("on");

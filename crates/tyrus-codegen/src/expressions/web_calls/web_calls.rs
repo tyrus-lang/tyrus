@@ -135,6 +135,40 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(vnode));
         }
 
+        let is_router_component = matches!(
+            callee,
+            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet"
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet"
+        );
+        if is_router_component {
+            let orig = tyrus_core::module_loader::original_global_name(callee);
+            let tag_name = if !orig.is_empty() { orig } else { callee };
+            let tag_expr = ExprKind::StrLit(tag_name.to_string()).spanned(Span::DUMMY);
+            let vnode = self.emit_object_literal("VNode", &[("tag".to_string(), tag_expr)])?;
+            return Ok(Some(vnode));
+        }
+
+        let is_navigate = callee == "navigate"
+            || tyrus_core::module_loader::original_global_name(callee) == "navigate";
+        if is_navigate {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_router_hook = matches!(callee, "useParams" | "useLocation")
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "useParams" | "useLocation"
+            );
+        if is_router_hook {
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(ptr_ty.const_null().into()));
+        }
+
         Ok(None)
     }
 }
