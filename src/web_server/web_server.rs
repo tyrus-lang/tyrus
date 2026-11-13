@@ -95,23 +95,33 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     };
 
     let parts: Vec<&str> = request_line.split_whitespace().collect();
-    if parts.len() < 2 || parts[0] != "GET" {
+    if parts.len() < 2 || (parts[0] != "GET" && parts[0] != "HEAD") {
         send_response(
             &mut stream,
             405,
             "Method Not Allowed",
             "text/plain",
             b"Method Not Allowed",
+            true,
         );
         return;
     }
+
+    let is_head = parts[0] == "HEAD";
 
     let raw_path = parts[1];
     let path_without_query = raw_path.split('?').next().unwrap_or("/");
     let decoded_path = percent_decode(path_without_query);
 
     if decoded_path.contains("..") {
-        send_response(&mut stream, 403, "Forbidden", "text/plain", b"Forbidden");
+        send_response(
+            &mut stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"Forbidden",
+            true,
+        );
         return;
     }
 
@@ -125,7 +135,7 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     if target_file.is_file() {
         if let Ok(content) = fs::read(&target_file) {
             let mime = guess_mime_type(&target_file);
-            send_response(&mut stream, 200, "OK", mime, &content);
+            send_response(&mut stream, 200, "OK", mime, &content, !is_head);
             return;
         }
     }
@@ -143,6 +153,7 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
                         "OK",
                         "application/javascript; charset=utf-8",
                         &content,
+                        !is_head,
                     );
                     return;
                 }
@@ -154,7 +165,14 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
         let index = target_file.join("index.html");
         if index.is_file() {
             if let Ok(content) = fs::read(&index) {
-                send_response(&mut stream, 200, "OK", "text/html; charset=utf-8", &content);
+                send_response(
+                    &mut stream,
+                    200,
+                    "OK",
+                    "text/html; charset=utf-8",
+                    &content,
+                    !is_head,
+                );
                 return;
             }
         }
@@ -163,7 +181,14 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     if !sanitized.contains('.') {
         let index = root.join("index.html");
         if let Ok(content) = fs::read(&index) {
-            send_response(&mut stream, 200, "OK", "text/html; charset=utf-8", &content);
+            send_response(
+                &mut stream,
+                200,
+                "OK",
+                "text/html; charset=utf-8",
+                &content,
+                !is_head,
+            );
             return;
         }
     }
@@ -174,6 +199,7 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
         "Not Found",
         "text/plain; charset=utf-8",
         b"404 Not Found",
+        !is_head,
     );
 }
 
@@ -183,6 +209,7 @@ fn send_response(
     status_text: &str,
     content_type: &str,
     body: &[u8],
+    send_body: bool,
 ) {
     let header = format!(
         "HTTP/1.1 {status_code} {status_text}\r\n\
@@ -195,7 +222,9 @@ fn send_response(
         body.len()
     );
     let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body);
+    if send_body {
+        let _ = stream.write_all(body);
+    }
     let _ = stream.flush();
 }
 

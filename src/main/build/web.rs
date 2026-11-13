@@ -71,11 +71,29 @@ export function render(vnode) {
         return document.createTextNode("");
     }
     if (typeof vnode === "function") {
-        const textNode = document.createTextNode("");
+        let currentDom = null;
         effect(() => {
-            textNode.nodeValue = String(vnode() ?? "");
+            const next = vnode();
+            if (next && next.__isVNode) {
+                const nextDom = render(next);
+                if (currentDom && currentDom.parentNode) {
+                    currentDom.parentNode.replaceChild(nextDom, currentDom);
+                }
+                currentDom = nextDom;
+            } else {
+                const textVal = String(next ?? "");
+                if (currentDom && currentDom.nodeType === 3) {
+                    currentDom.nodeValue = textVal;
+                } else {
+                    const textNode = document.createTextNode(textVal);
+                    if (currentDom && currentDom.parentNode) {
+                        currentDom.parentNode.replaceChild(textNode, currentDom);
+                    }
+                    currentDom = textNode;
+                }
+            }
         });
-        return textNode;
+        return currentDom || document.createTextNode("");
     }
     if (typeof vnode !== "object" || !vnode.__isVNode) {
         return document.createTextNode(String(vnode));
@@ -259,6 +277,18 @@ impl WebEmitter {
                 ..
             } => {
                 let kw = if *mutable { "let" } else { "const" };
+                let is_computed_call = match value {
+                    Some(v) => match &v.kind {
+                        ExprKind::FnCall { callee, .. } => {
+                            callee == "computed" || callee == "__tyrus_web_computed"
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                if is_computed_call {
+                    self.signals.insert(name.clone());
+                }
                 let val_str = match value {
                     Some(v) => self.emit_expr_to_string(v),
                     None => "undefined".to_string(),
@@ -813,11 +843,12 @@ impl WebEmitter {
                     );
                 }
                 JsxChild::Expr(expr) => {
-                    if let ExprKind::Ident(name) = &expr.kind {
-                        if self.signals.contains(name) {
-                            children_args.push(format!("() => {name}()"));
-                            continue;
-                        }
+                    if self.expr_reads_any_signal(expr)
+                        && !matches!(expr.kind, ExprKind::ArrowFn { .. })
+                    {
+                        let inner = self.emit_expr_to_string(expr);
+                        children_args.push(format!("() => ({inner})"));
+                        continue;
                     }
                     children_args.push(self.emit_expr_to_string(expr));
                 }
@@ -853,10 +884,42 @@ impl WebEmitter {
                     );
                 }
                 JsxChild::Expr(expr) => {
+                    if self.expr_reads_any_signal(expr)
+                        && !matches!(expr.kind, ExprKind::ArrowFn { .. })
+                    {
+                        let inner = self.emit_expr_to_string(expr);
+                        children_args.push(format!("() => ({inner})"));
+                        continue;
+                    }
                     children_args.push(self.emit_expr_to_string(expr));
                 }
             }
         }
         format!("h(\"\", null, {})", children_args.join(", "))
+    }
+
+    fn expr_reads_any_signal(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Ident(name) => self.signals.contains(name),
+            ExprKind::BinOp { left, right, .. } => {
+                self.expr_reads_any_signal(left) || self.expr_reads_any_signal(right)
+            }
+            ExprKind::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.expr_reads_any_signal(cond)
+                    || self.expr_reads_any_signal(then_expr)
+                    || self.expr_reads_any_signal(else_expr)
+            }
+            ExprKind::FnCall { args, .. } => args.iter().any(|a| self.expr_reads_any_signal(a)),
+            ExprKind::CallValue { callee, args, .. } => {
+                self.expr_reads_any_signal(callee)
+                    || args.iter().any(|a| self.expr_reads_any_signal(a))
+            }
+            ExprKind::Not(inner) | ExprKind::Neg(inner) => self.expr_reads_any_signal(inner),
+            _ => false,
+        }
     }
 }

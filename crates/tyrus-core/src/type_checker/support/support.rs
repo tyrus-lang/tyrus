@@ -2879,6 +2879,24 @@ pub(super) fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Typ
     }
 }
 
+pub(super) fn contains_unresolved_generic(ty: &Type) -> bool {
+    match ty {
+        Type::Generic(_) => true,
+        Type::Array(inner) | Type::Ref(inner) | Type::MutRef(inner) | Type::Optional(inner) => {
+            contains_unresolved_generic(inner)
+        }
+        Type::Tuple(elements) => elements.iter().any(contains_unresolved_generic),
+        Type::Result { success, error } => {
+            contains_unresolved_generic(success) || contains_unresolved_generic(error)
+        }
+        Type::Function { params, ret } => {
+            params.iter().any(contains_unresolved_generic) || contains_unresolved_generic(ret)
+        }
+        Type::Apply { args, .. } => args.iter().any(contains_unresolved_generic),
+        _ => false,
+    }
+}
+
 pub(super) fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
     let first = values.first()?;
     let inferred = match first {

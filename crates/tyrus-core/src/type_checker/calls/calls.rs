@@ -144,12 +144,22 @@ impl TypeChecker {
                 );
                 return ValueType::Error;
             }
+            let mut substitutions = HashMap::default();
+            for (parameter, explicit) in type_params.iter().zip(type_args) {
+                substitutions.insert(parameter.name.clone(), explicit.clone());
+            }
             let actuals = args
                 .iter()
                 .enumerate()
                 .map(|(index, arg)| {
+                    let expected_param = params
+                        .get(index)
+                        .map(|p| substitute_generics(p, &substitutions));
                     if matches!(arg.kind(), ExprKind::ArrowFn { .. }) {
-                        self.check_expr_with_expected(arg, params.get(index))
+                        let expected = expected_param
+                            .as_ref()
+                            .filter(|ty| !contains_unresolved_generic(ty));
+                        self.check_expr_with_expected(arg, expected)
                     } else {
                         self.check_expr(arg)
                     }
@@ -164,10 +174,6 @@ impl TypeChecker {
                         | crate::simd::DIV_TARGET
                 )
             );
-            let mut substitutions = HashMap::default();
-            for (parameter, explicit) in type_params.iter().zip(type_args) {
-                substitutions.insert(parameter.name.clone(), explicit.clone());
-            }
             for (expected, actual) in params.iter().zip(&actuals) {
                 infer_generic_types(expected, actual, &mut substitutions);
             }

@@ -103,6 +103,26 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
 
+        let is_computed = callee == "computed"
+            || callee == tyrus_core::web::COMPUTED_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "computed";
+        if is_computed {
+            if let Some(arg) = args.first() {
+                if let ExprKind::ArrowFn { body, .. } = &arg.kind {
+                    if let Some(last_stmt) = body.last() {
+                        match &last_stmt.kind {
+                            StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+                                let val = self.emit_expr(e)?;
+                                return Ok(Some(val));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            return Ok(Some(self.context.i32_type().const_zero().into()));
+        }
+
         let is_raw_html = callee == "rawHtml"
             || callee == tyrus_core::web::RAW_HTML_TARGET
             || tyrus_core::module_loader::original_global_name(callee) == "rawHtml";

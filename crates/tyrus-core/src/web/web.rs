@@ -81,10 +81,7 @@ fn signal_type() -> Type {
         }],
         params: vec![Type::Generic("T".to_string())],
         ret: Box::new(Type::Tuple(vec![
-            Type::Apply {
-                name: "Signal".to_string(),
-                args: vec![Type::Generic("T".to_string())],
-            },
+            Type::Generic("T".to_string()),
             Type::Function {
                 params: vec![Type::Generic("T".to_string())],
                 ret: Box::new(Type::Void),
@@ -95,7 +92,7 @@ fn signal_type() -> Type {
 
 /// The `computed` function type.
 ///
-/// Signature: `computed<T>(fn: () -> T) -> Signal<T>`
+/// Signature: `computed<T>(fn: () -> T) -> T`
 fn computed_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
@@ -106,10 +103,7 @@ fn computed_type() -> Type {
             params: Vec::new(),
             ret: Box::new(Type::Generic("T".to_string())),
         }],
-        ret: Box::new(Type::Apply {
-            name: "Signal".to_string(),
-            args: vec![Type::Generic("T".to_string())],
-        }),
+        ret: Box::new(Type::Generic("T".to_string())),
     }
 }
 
