@@ -357,7 +357,7 @@ pub(super) fn cmd_build(
         let web_dir = target_dir.join("web");
         let _ = fs::create_dir_all(&web_dir);
         let app_js = web_dir.join("app.js");
-        let js = web::emit_web_bundle(&program);
+        let (js, css) = web::emit_web_bundle(&program, dir);
         if let Err(e) = fs::write(&app_js, &js) {
             eprintln!("warning: could not write `{}`: {e}", app_js.display());
         } else {
@@ -367,6 +367,17 @@ pub(super) fn cmd_build(
         let debug_app_js = artifact_dir.join("app.js");
         if let Err(e) = fs::write(&debug_app_js, &js) {
             eprintln!("warning: could not write `{}`: {e}", debug_app_js.display());
+        }
+
+        if !css.is_empty() {
+            let app_css = web_dir.join("app.css");
+            if let Err(e) = fs::write(&app_css, &css) {
+                eprintln!("warning: could not write `{}`: {e}", app_css.display());
+            } else {
+                eprintln!("  Generated → {}", app_css.display());
+            }
+            let debug_app_css = artifact_dir.join("app.css");
+            let _ = fs::write(&debug_app_css, &css);
         }
     }
 

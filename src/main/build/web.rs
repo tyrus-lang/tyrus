@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use tyrus_core::ast::*;
 
 const WEB_RUNTIME_PREAMBLE: &str = r#"// --- Tyrus Web Reactive Runtime ---
@@ -169,10 +170,18 @@ export const __tyrus_web_computed = computed;
 export const __tyrus_web_raw_html = rawHtml;
 "#;
 
-pub fn emit_web_bundle(program: &Program) -> String {
-    let mut emitter = WebEmitter::new();
+pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
+    let src_dir = project_dir.join("src");
+    let component_styles = discover_component_styles(&src_dir);
+    let all_scoped_css = component_styles
+        .values()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut emitter = WebEmitter::new(component_styles, all_scoped_css.clone());
     emitter.emit_program(program);
-    emitter.output
+    (emitter.output, all_scoped_css)
 }
 
 struct WebEmitter {
@@ -180,15 +189,33 @@ struct WebEmitter {
     signals: HashSet<String>,
     signal_setters: Vec<(String, String)>,
     exported_names: HashSet<String>,
+    component_styles: HashMap<String, String>,
+    all_scoped_css: String,
+    current_component: Option<String>,
 }
 
 impl WebEmitter {
-    fn new() -> Self {
+    fn new(component_styles: HashMap<String, String>, all_scoped_css: String) -> Self {
         Self {
             output: String::new(),
             signals: HashSet::new(),
             signal_setters: Vec::new(),
             exported_names: HashSet::new(),
+            component_styles,
+            all_scoped_css,
+            current_component: None,
+        }
+    }
+
+    fn clone_context(&self) -> Self {
+        Self {
+            output: String::new(),
+            signals: self.signals.clone(),
+            signal_setters: self.signal_setters.clone(),
+            exported_names: self.exported_names.clone(),
+            component_styles: self.component_styles.clone(),
+            all_scoped_css: self.all_scoped_css.clone(),
+            current_component: self.current_component.clone(),
         }
     }
 
@@ -243,6 +270,16 @@ impl WebEmitter {
                     self.output
                         .push_str(&format!("{prefix}const {name} = ({params_str}) => {{\n"));
 
+                    let prev_comp = self.current_component.clone();
+                    let matched_comp = self
+                        .component_styles
+                        .keys()
+                        .find(|k| name == *k || name.ends_with(&format!("_{k}")))
+                        .cloned();
+                    if matched_comp.is_some() {
+                        self.current_component = matched_comp;
+                    }
+
                     let outer_signals = self.signals.clone();
                     let outer_setters = self.signal_setters.clone();
 
@@ -252,6 +289,7 @@ impl WebEmitter {
 
                     self.signals = outer_signals;
                     self.signal_setters = outer_setters;
+                    self.current_component = prev_comp;
 
                     self.output.push_str("};\n\n");
                 }
@@ -260,6 +298,24 @@ impl WebEmitter {
                     self.emit_stmt(stmt, "");
                 }
             }
+        }
+
+        if !self.all_scoped_css.is_empty() {
+            let escaped_css =
+                serde_json::to_string(&self.all_scoped_css).unwrap_or_else(|_| "\"\"".to_string());
+            self.output.push_str(&format!(
+                r#"
+if (typeof document !== 'undefined') {{
+  const existingStyle = document.querySelector('style[data-tyrus-scoped]');
+  if (!existingStyle) {{
+    const styleEl = document.createElement('style');
+    styleEl.setAttribute('data-tyrus-scoped', '');
+    styleEl.textContent = {escaped_css};
+    document.head.appendChild(styleEl);
+  }}
+}}
+"#
+            ));
         }
 
         if has_main {
@@ -727,9 +783,7 @@ impl WebEmitter {
 
                 let mut body_str = String::new();
                 for s in body {
-                    let mut sub = WebEmitter::new();
-                    sub.signals = self.signals.clone();
-                    sub.signal_setters = self.signal_setters.clone();
+                    let mut sub = self.clone_context();
                     sub.emit_stmt(s, "  ");
                     body_str.push_str(&sub.output);
                 }
@@ -791,16 +845,22 @@ impl WebEmitter {
     }
 
     fn emit_jsx_element(&mut self, elem: &JsxElement) -> String {
-        let tag = if elem.tag.starts_with(|c: char| c.is_ascii_uppercase())
-            || elem.tag.contains(|c: char| c.is_ascii_uppercase())
-            || elem.tag.starts_with("__tyrus_module_")
-        {
+        let is_native_html = !elem.tag.starts_with(|c: char| c.is_ascii_uppercase())
+            && !elem.tag.contains(|c: char| c.is_ascii_uppercase())
+            && !elem.tag.starts_with("__tyrus_module_");
+
+        let tag = if !is_native_html {
             elem.tag.clone()
         } else {
             format!("\"{}\"", elem.tag)
         };
 
         let mut props_strs = Vec::new();
+        if is_native_html {
+            if let Some(comp) = &self.current_component {
+                props_strs.push(format!("\"data-tyr\": \"{comp}\""));
+            }
+        }
         for attr in &elem.attributes {
             let key = match attr.name.as_str() {
                 "class" => "\"class\"".to_string(),
@@ -922,4 +982,181 @@ impl WebEmitter {
             _ => false,
         }
     }
+}
+
+fn discover_component_styles(src_dir: &Path) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    if src_dir.is_dir() {
+        collect_css_recursive(src_dir, &mut map);
+    }
+    map
+}
+
+fn collect_css_recursive(dir: &Path, map: &mut HashMap<String, String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_css_recursive(&path, map);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("css") {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if stem == "style" || stem == "app" || stem.is_empty() {
+                continue;
+            }
+            let tyr_sibling = path.with_extension("tyr");
+            if tyr_sibling.is_file() {
+                if let Ok(raw_css) = std::fs::read_to_string(&path) {
+                    let scoped = scope_component_css(&raw_css, stem);
+                    map.insert(stem.to_string(), scoped);
+                }
+            }
+        }
+    }
+}
+
+fn scope_component_css(raw_css: &str, component_name: &str) -> String {
+    let mut result = String::new();
+    let mut chars = raw_css.chars().peekable();
+    let prefix = format!("[data-tyr=\"{component_name}\"]");
+
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            result.push(chars.next().unwrap());
+            continue;
+        }
+
+        if c == '/' {
+            chars.next();
+            if chars.peek() == Some(&'*') {
+                chars.next();
+                result.push_str("/*");
+                while let Some(ch) = chars.next() {
+                    result.push(ch);
+                    if ch == '*' && chars.peek() == Some(&'/') {
+                        result.push(chars.next().unwrap());
+                        break;
+                    }
+                }
+                continue;
+            } else {
+                result.push('/');
+                continue;
+            }
+        }
+
+        if c == '@' {
+            let mut at_line = String::new();
+            while let Some(&ch) = chars.peek() {
+                if ch == '{' {
+                    break;
+                }
+                at_line.push(chars.next().unwrap());
+            }
+            let trimmed_at = at_line.trim();
+            if trimmed_at.starts_with("@keyframes") || trimmed_at.starts_with("@-webkit-keyframes")
+            {
+                result.push_str(&at_line);
+                if chars.peek() == Some(&'{') {
+                    result.push(chars.next().unwrap());
+                    let mut depth = 1;
+                    while let Some(ch) = chars.next() {
+                        result.push(ch);
+                        if ch == '{' {
+                            depth += 1;
+                        } else if ch == '}' {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                continue;
+            } else if trimmed_at.starts_with("@media") || trimmed_at.starts_with("@supports") {
+                result.push_str(&at_line);
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                    result.push_str(" {\n");
+                    let mut inner_css = String::new();
+                    let mut depth = 1;
+                    while let Some(ch) = chars.next() {
+                        if ch == '{' {
+                            depth += 1;
+                            inner_css.push(ch);
+                        } else if ch == '}' {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            } else {
+                                inner_css.push(ch);
+                            }
+                        } else {
+                            inner_css.push(ch);
+                        }
+                    }
+                    result.push_str(&scope_component_css(&inner_css, component_name));
+                    result.push_str("\n}\n");
+                }
+                continue;
+            } else {
+                result.push_str(&at_line);
+                continue;
+            }
+        }
+
+        let mut selector = String::new();
+        while let Some(&ch) = chars.peek() {
+            if ch == '{' {
+                break;
+            }
+            selector.push(chars.next().unwrap());
+        }
+
+        let trimmed_sel = selector.trim();
+        if trimmed_sel.is_empty() {
+            if chars.peek() == Some(&'{') {
+                result.push(chars.next().unwrap());
+            }
+            continue;
+        }
+
+        let scoped_selectors: Vec<String> = trimmed_sel
+            .split(',')
+            .map(|s| {
+                let s = s.trim();
+                if s.is_empty() {
+                    return String::new();
+                }
+                if s.starts_with(':') {
+                    format!("{prefix}{s}")
+                } else {
+                    format!("{prefix} {s}, {prefix}{s}")
+                }
+            })
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        result.push_str(&scoped_selectors.join(", "));
+        result.push(' ');
+
+        if chars.peek() == Some(&'{') {
+            result.push(chars.next().unwrap());
+            let mut depth = 1;
+            while let Some(ch) = chars.next() {
+                result.push(ch);
+                if ch == '{' {
+                    depth += 1;
+                } else if ch == '}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    result
 }
