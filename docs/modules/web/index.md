@@ -72,8 +72,9 @@ Tyrus Web automatically scopes component stylesheets without configuration:
 Tyrus automates WebAssembly module development in web projects:
 
 - **Automated Directory Discovery**: Any `.tyr` file placed under `src/wasm/` (such as `src/wasm/math.tyr`) is automatically detected by `tyrus build`.
+- **Clean Output Separation**: Native `.wasm` binaries are compiled directly into `public/wasm/<module>.wasm`, keeping source files in `src/wasm/` clean and free of compiled binary artifacts.
 - **Native WASM Compilation**: Compiles the source using the Tyrus WebAssembly LLVM backend directly to `.wasm` binaries without requiring external C toolchains or manual link scripts.
-- **`loadWasm(url)` Helper**: Built-in runtime utility that fetches, instantiates, sets up safety panic hooks, and returns clean typed exports.
+- **`loadWasm(url)` Helper**: Built-in runtime utility that fetches, instantiates, sets up safety panic hooks, and returns clean typed exports. You can call it with a simple module name (`loadWasm("math")`) or an explicit path (`loadWasm("./public/wasm/math.wasm")`).
 
 ## Production Distribution (`dist/`)
 
@@ -81,7 +82,7 @@ Running `tyrus build` generates a self-contained production distribution in `dis
 
 - **Clean HTML Entry**: `dist/index.html` references clean relative bundles (`./app.css` and `./app.js`) without any reference to `target/`.
 - **Unified CSS**: Combines global stylesheets (`style.css`) and component-scoped styles (`[data-tyr="..."]`) into `dist/app.css`.
-- **Static Assets**: Copies all files from `public/` directly into `dist/`.
+- **Structured Static Assets**: Copies the entire `public/` directory into `dist/public/`, keeping assets organized (`dist/public/wasm/<module>.wasm`, `dist/public/favicon.png`, `dist/public/tyrus-logo.png`) without cluttering the distribution root.
 
 ## Types
 

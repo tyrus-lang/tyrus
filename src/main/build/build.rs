@@ -403,7 +403,6 @@ fn emit_web_artifacts(
 
     let public_dir = dir.join("public");
     if public_dir.is_dir() {
-        let _ = copy_dir_all(&public_dir, &dist_dir);
         let dist_public = dist_dir.join("public");
         let _ = copy_dir_all(&public_dir, &dist_public);
     }
@@ -532,16 +531,14 @@ fn compile_wasm_folder(
             let _ = fs::create_dir_all(&dist_public_wasm);
             let _ = fs::copy(&wasm_public_path, dist_public_wasm.join(&wasm_file_name));
 
-            let dist_wasm = dist_dir.join("wasm");
-            let _ = fs::create_dir_all(&dist_wasm);
-            let _ = fs::copy(&wasm_public_path, dist_wasm.join(&wasm_file_name));
-
             let _ = fs::copy(&wasm_public_path, web_dir.join(&wasm_file_name));
 
-            // Clean up any legacy .wasm sitting directly in src/wasm or public/
+            // Clean up any legacy files in src/wasm, dist/wasm or root public/
             let _ = fs::remove_file(wasm_src_dir.join(&wasm_file_name));
             let _ = fs::remove_file(project_dir.join("public").join(&wasm_file_name));
             let _ = fs::remove_file(dist_dir.join(&wasm_file_name));
+            let _ = fs::remove_file(dist_dir.join("wasm").join(&wasm_file_name));
+            let _ = fs::remove_dir(dist_dir.join("wasm"));
 
             eprintln!(
                 "  Compiled WASM → {} (exports: {})",

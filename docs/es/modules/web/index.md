@@ -72,8 +72,9 @@ Tyrus Web aplica ámbito automático a las hojas de estilo de los componentes si
 Tyrus automatiza el desarrollo con WebAssembly en proyectos web:
 
 - **Detección Automática de Directorio**: cualquier archivo `.tyr` dentro de `src/wasm/` (como `src/wasm/math.tyr`) es detectado automáticamente por `tyrus build`.
+- **Separación Limpia de Salida**: binarios nativos `.wasm` se compilan directamente en `public/wasm/<modulo>.wasm`, manteniendo `src/wasm/` con código fuente puro.
 - **Compilación Nativa a WASM**: compila el código fuente usando el backend LLVM nativo de WebAssembly de Tyrus directamente a binarios `.wasm`, sin scripts manuales ni dependencias externas.
-- **Helper `loadWasm(url)`**: función de runtime integrada que realiza la descarga, instanciación, manejo de panic y expone las funciones exportadas limpias y tipadas.
+- **Helper `loadWasm(url)`**: función de runtime integrada que realiza la descarga, instanciación, manejo de panic y expone las funciones exportadas limpias y tipadas. Acepta el nombre simple del módulo (`loadWasm("math")`) o una ruta explícita (`loadWasm("./public/wasm/math.wasm")`).
 
 ## Distribución para Producción (`dist/`)
 
@@ -81,7 +82,7 @@ Ejecutar `tyrus build` genera una carpeta de distribución autocontenida en `dis
 
 - **HTML Limpio**: `dist/index.html` referencia paquetes relativos limpios (`./app.css` y `./app.js`) sin ninguna mención a carpetas internas de `target/`.
 - **CSS Consolidado**: unifica hojas de estilo globales (`style.css`) y estilos de componentes (`[data-tyr="..."]`) en `dist/app.css`.
-- **Archivos Estáticos**: copia todos los archivos de la carpeta `public/` directamente a `dist/`.
+- **Archivos Estáticos Estructurados**: copia íntegramente la carpeta `public/` en `dist/public/`, manteniendo los activos organizados (`dist/public/wasm/<modulo>.wasm`, `dist/public/favicon.png`, `dist/public/tyrus-logo.png`) sin contaminar la raíz de `dist/`.
 
 ## Tipos
 
