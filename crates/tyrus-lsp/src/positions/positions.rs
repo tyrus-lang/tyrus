@@ -417,12 +417,53 @@ pub(super) fn reserved_keyword_ranges(source: &str) -> Vec<std::ops::Range<usize
     };
     let mut ranges = Vec::new();
     let mut previous: Option<&Token> = None;
-    for (token, range) in &tokens {
-        if let Token::Ident(name) = token {
-            let is_member = matches!(previous, Some(Token::Dot | Token::OptChain));
-            if !is_member && tyrus_core::keywords::is_reserved_future(name) {
-                ranges.push(range.clone());
+    let mut in_jsx_tag = false;
+    let mut jsx_brace_depth = 0usize;
+
+    for i in 0..tokens.len() {
+        let (token, range) = &tokens[i];
+        let next_token = tokens.get(i + 1).map(|(t, _)| t);
+
+        match token {
+            Token::Lt => {
+                if let Some(Token::Ident(_)) = next_token {
+                    in_jsx_tag = true;
+                    jsx_brace_depth = 0;
+                }
             }
+            Token::Gt => {
+                if in_jsx_tag && jsx_brace_depth == 0 {
+                    in_jsx_tag = false;
+                }
+            }
+            Token::Slash => {
+                if in_jsx_tag && jsx_brace_depth == 0 && matches!(next_token, Some(Token::Gt)) {
+                    in_jsx_tag = false;
+                }
+            }
+            Token::LBrace => {
+                if in_jsx_tag {
+                    jsx_brace_depth += 1;
+                }
+            }
+            Token::RBrace => {
+                if in_jsx_tag && jsx_brace_depth > 0 {
+                    jsx_brace_depth -= 1;
+                }
+            }
+            Token::Ident(name) => {
+                let is_member = matches!(previous, Some(Token::Dot | Token::OptChain));
+                let is_jsx_attr = in_jsx_tag && jsx_brace_depth == 0;
+                let is_property = matches!(next_token, Some(Token::Colon));
+                if !is_member
+                    && !is_jsx_attr
+                    && !is_property
+                    && tyrus_core::keywords::is_reserved_future(name)
+                {
+                    ranges.push(range.clone());
+                }
+            }
+            _ => {}
         }
         previous = Some(token);
     }

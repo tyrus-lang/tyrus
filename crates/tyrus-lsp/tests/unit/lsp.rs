@@ -3019,6 +3019,12 @@ fn reserved_keyword_ranges_skips_member_access() {
 }
 
 #[test]
+fn reserved_keyword_ranges_skips_jsx_attributes() {
+    let source = r#"<header class="navbar"><div class="nav-brand"></div></header>"#;
+    assert!(crate::positions::reserved_keyword_ranges(source).is_empty());
+}
+
+#[test]
 fn comptime_keyword_ranges_marks_expressions_functions_and_arrow_declarations() {
     let source = "comptime function build(): i32 { return 42; }\ncomptime const arrow = (): i32 => 42;\nconst result = comptime(build());\n";
     let ranges = crate::positions::comptime_keyword_ranges(source);
