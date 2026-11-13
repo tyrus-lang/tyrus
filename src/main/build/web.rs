@@ -38,11 +38,23 @@ export function computed(fn) {
 }
 
 export function effect(fn) {
+    let cleanup = null;
     const run = () => {
+        if (typeof cleanup === "function") {
+            try {
+                cleanup();
+            } catch (e) {
+                console.error(e);
+            }
+            cleanup = null;
+        }
         const prev = currentEffect;
         currentEffect = run;
         try {
-            fn();
+            const res = fn();
+            if (typeof res === "function") {
+                cleanup = res;
+            }
         } finally {
             currentEffect = prev;
         }
@@ -71,6 +83,13 @@ export function render(vnode) {
     if (vnode === null || vnode === undefined || vnode === false) {
         return document.createTextNode("");
     }
+    if (Array.isArray(vnode)) {
+        const frag = document.createDocumentFragment();
+        for (const item of vnode) {
+            frag.appendChild(render(item));
+        }
+        return frag;
+    }
     if (typeof vnode === "function") {
         let currentDom = null;
         effect(() => {
@@ -81,6 +100,16 @@ export function render(vnode) {
                     currentDom.parentNode.replaceChild(nextDom, currentDom);
                 }
                 currentDom = nextDom;
+            } else if (Array.isArray(next)) {
+                const container = document.createElement("span");
+                container.className = "tyrus-list-slot";
+                for (const item of next) {
+                    container.appendChild(render(item));
+                }
+                if (currentDom && currentDom.parentNode) {
+                    currentDom.parentNode.replaceChild(container, currentDom);
+                }
+                currentDom = container;
             } else {
                 const textVal = String(next ?? "");
                 if (currentDom && currentDom.nodeType === 3) {
@@ -263,7 +292,7 @@ export function Route(props, children) {
         __isVNode: true,
         __isRoute: true,
         path: props ? props.path : "",
-        component: props ? props.component : null,
+        component: props ? (props.component || props.element) : null,
     };
 }
 
@@ -272,7 +301,7 @@ export function Routes(props, children) {
     const rawRoutes = (children || []).flat(Infinity).filter(c => c && (c.__isRoute || (c.props && c.props.path !== undefined)));
     const routes = rawRoutes.map(r => ({
         path: r.path || (r.props ? r.props.path : "") || "",
-        component: r.component || (r.props ? r.props.component : null),
+        component: r.component || (r.props ? (r.props.component || r.props.element) : null),
         children: r.children || [],
     }));
 
@@ -304,6 +333,8 @@ export function Routes(props, children) {
 
         if (typeof active.component === "function") {
             return h(active.component, { params: matchedParams });
+        } else if (active.component && active.component.__isVNode) {
+            return active.component;
         }
         if (active.children && active.children.length > 0) {
             return h("div", { class: "tyrus-route-outlet" }, ...active.children);

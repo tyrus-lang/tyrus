@@ -443,3 +443,35 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn web_module_exports_signals_and_router_primitives() {
+    for name in [
+        "signal",
+        "computed",
+        "effect",
+        "mount",
+        "rawHtml",
+        "VNode",
+        "Signal",
+        "WebError",
+        "Router",
+        "Routes",
+        "Route",
+        "Link",
+        "NavLink",
+        "Outlet",
+        "navigate",
+        "useParams",
+        "useLocation",
+        "RouteProps",
+        "LinkProps",
+        "NavLinkProps",
+        "loadWasm",
+    ] {
+        assert!(
+            crate::module_loader::native_export_analysis_info("tyrus:web", name).is_some(),
+            "expected `{name}` to be exported by tyrus:web"
+        );
+    }
+}

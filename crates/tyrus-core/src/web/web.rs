@@ -226,11 +226,13 @@ fn load_wasm_type() -> Type {
     }
 }
 
-/// Fields for the `RouteProps` interface: `{ path: string, component?: unknown }`.
+/// Fields for the `RouteProps` interface: `{ path: string, component?: unknown, element?: unknown, params?: unknown }`.
 pub fn route_props_fields() -> Vec<Field> {
     vec![
         web_field("path", Type::Str),
         web_optional_field("component", Type::Unknown),
+        web_optional_field("element", Type::Unknown),
+        web_optional_field("params", Type::Unknown),
     ]
 }
 
