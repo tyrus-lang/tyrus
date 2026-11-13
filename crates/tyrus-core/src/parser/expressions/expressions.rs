@@ -777,57 +777,10 @@ impl Parser {
             let mut text_parts = Vec::new();
             while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
                 let token = self.advance().unwrap();
-                let text = match token {
-                    Token::Ident(s) => s.clone(),
-                    Token::StringLit(s) => s.clone(),
-                    Token::IntLit(n) => n.to_string(),
-                    Token::LParen => "(".to_string(),
-                    Token::RParen => ")".to_string(),
-                    Token::LBracket => "[".to_string(),
-                    Token::RBracket => "]".to_string(),
-                    Token::Colon => ":".to_string(),
-                    Token::Comma => ",".to_string(),
-                    Token::Dot => ".".to_string(),
-                    Token::Bang => "!".to_string(),
-                    Token::Question => "?".to_string(),
-                    Token::Plus => "+".to_string(),
-                    Token::PlusPlus => "++".to_string(),
-                    Token::Minus => "-".to_string(),
-                    Token::MinusMinus => "--".to_string(),
-                    Token::Star => "*".to_string(),
-                    Token::Percent => "%".to_string(),
-                    Token::Slash => "/".to_string(),
-                    Token::Eq => "=".to_string(),
-                    Token::Semicolon => ";".to_string(),
-                    Token::Ampersand => "&".to_string(),
-                    Token::Pipe => "|".to_string(),
-                    Token::Caret => "^".to_string(),
-                    Token::Tilde => "~".to_string(),
-                    Token::AtSign => "@".to_string(),
-                    token if keyword_as_name(token).is_some() => {
-                        keyword_as_name(token).unwrap().to_string()
-                    }
-                    _ => format!("{token:?}"),
-                };
-                text_parts.push(text);
+                text_parts.push(jsx_token_to_text(&token));
             }
             if !text_parts.is_empty() {
-                let mut text = String::new();
-                for part in text_parts {
-                    if !text.is_empty()
-                        && !matches!(
-                            part.as_str(),
-                            "(" | ")" | "[" | "]" | "." | "," | ":" | ";" | "!" | "?" | "++" | "--"
-                        )
-                        && !text.ends_with('(')
-                        && !text.ends_with('[')
-                        && !text.ends_with('.')
-                    {
-                        text.push(' ');
-                    }
-                    text.push_str(&part);
-                }
-                children.push(JsxChild::Text(text));
+                children.push(JsxChild::Text(build_jsx_text(&text_parts)));
             }
         }
 
@@ -888,57 +841,10 @@ impl Parser {
             let mut text_parts = Vec::new();
             while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
                 let token = self.advance().unwrap();
-                let text = match token {
-                    Token::Ident(s) => s.clone(),
-                    Token::StringLit(s) => s.clone(),
-                    Token::IntLit(n) => n.to_string(),
-                    Token::LParen => "(".to_string(),
-                    Token::RParen => ")".to_string(),
-                    Token::LBracket => "[".to_string(),
-                    Token::RBracket => "]".to_string(),
-                    Token::Colon => ":".to_string(),
-                    Token::Comma => ",".to_string(),
-                    Token::Dot => ".".to_string(),
-                    Token::Bang => "!".to_string(),
-                    Token::Question => "?".to_string(),
-                    Token::Plus => "+".to_string(),
-                    Token::PlusPlus => "++".to_string(),
-                    Token::Minus => "-".to_string(),
-                    Token::MinusMinus => "--".to_string(),
-                    Token::Star => "*".to_string(),
-                    Token::Percent => "%".to_string(),
-                    Token::Slash => "/".to_string(),
-                    Token::Eq => "=".to_string(),
-                    Token::Semicolon => ";".to_string(),
-                    Token::Ampersand => "&".to_string(),
-                    Token::Pipe => "|".to_string(),
-                    Token::Caret => "^".to_string(),
-                    Token::Tilde => "~".to_string(),
-                    Token::AtSign => "@".to_string(),
-                    token if keyword_as_name(token).is_some() => {
-                        keyword_as_name(token).unwrap().to_string()
-                    }
-                    _ => format!("{token:?}"),
-                };
-                text_parts.push(text);
+                text_parts.push(jsx_token_to_text(&token));
             }
             if !text_parts.is_empty() {
-                let mut text = String::new();
-                for part in text_parts {
-                    if !text.is_empty()
-                        && !matches!(
-                            part.as_str(),
-                            "(" | ")" | "[" | "]" | "." | "," | ":" | ";" | "!" | "?" | "++" | "--"
-                        )
-                        && !text.ends_with('(')
-                        && !text.ends_with('[')
-                        && !text.ends_with('.')
-                    {
-                        text.push(' ');
-                    }
-                    text.push_str(&part);
-                }
-                children.push(JsxChild::Text(text));
+                children.push(JsxChild::Text(build_jsx_text(&text_parts)));
             }
         }
 
@@ -1243,4 +1149,88 @@ impl Parser {
             other => Err(format!("Expected literal, found {}", found(&other))),
         }
     }
+}
+
+fn jsx_token_to_text(token: &Token) -> String {
+    match token {
+        Token::Ident(s) => s.clone(),
+        Token::StringLit(s) => s.clone(),
+        Token::IntLit(n) => n.to_string(),
+        Token::FloatLit(f) => f.text().to_string(),
+        Token::DecimalLit(d) => d.text().to_string(),
+        Token::LParen => "(".to_string(),
+        Token::RParen => ")".to_string(),
+        Token::LBracket => "[".to_string(),
+        Token::RBracket => "]".to_string(),
+        Token::Colon => ":".to_string(),
+        Token::Comma => ",".to_string(),
+        Token::Dot => ".".to_string(),
+        Token::DotDot => "..".to_string(),
+        Token::DotDotEq => "..=".to_string(),
+        Token::Ellipsis => "...".to_string(),
+        Token::OptChain => "?.".to_string(),
+        Token::NullCoalesce => "??".to_string(),
+        Token::Bang => "!".to_string(),
+        Token::Question => "?".to_string(),
+        Token::Plus => "+".to_string(),
+        Token::PlusPlus => "++".to_string(),
+        Token::Minus => "-".to_string(),
+        Token::MinusMinus => "--".to_string(),
+        Token::Star => "*".to_string(),
+        Token::Percent => "%".to_string(),
+        Token::Slash => "/".to_string(),
+        Token::Eq => "=".to_string(),
+        Token::EqEqEq => "===".to_string(),
+        Token::NotEqEq => "!==".to_string(),
+        Token::Arrow => "=>".to_string(),
+        Token::Semicolon => ";".to_string(),
+        Token::Ampersand => "&".to_string(),
+        Token::Pipe => "|".to_string(),
+        Token::Caret => "^".to_string(),
+        Token::Tilde => "~".to_string(),
+        Token::AtSign => "@".to_string(),
+        Token::Lt => "<".to_string(),
+        Token::Gt => ">".to_string(),
+        Token::Lte => "<=".to_string(),
+        Token::Gte => ">=".to_string(),
+        Token::And => "&&".to_string(),
+        Token::Or => "||".to_string(),
+        Token::Shl => "<<".to_string(),
+        Token::Shr => ">>".to_string(),
+        Token::UShr => ">>>".to_string(),
+        Token::Power => "**".to_string(),
+        token if keyword_as_name(token).is_some() => keyword_as_name(token).unwrap().to_string(),
+        _ => format!("{token:?}"),
+    }
+}
+
+fn build_jsx_text(parts: &[String]) -> String {
+    let mut text = String::new();
+    for part in parts {
+        if !text.is_empty()
+            && !matches!(
+                part.as_str(),
+                "(" | ")"
+                    | "["
+                    | "]"
+                    | "."
+                    | ".."
+                    | "..."
+                    | ","
+                    | ":"
+                    | ";"
+                    | "!"
+                    | "?"
+                    | "++"
+                    | "--"
+            )
+            && !text.ends_with('(')
+            && !text.ends_with('[')
+            && !text.ends_with('.')
+        {
+            text.push(' ');
+        }
+        text.push_str(part);
+    }
+    text
 }

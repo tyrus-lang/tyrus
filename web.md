@@ -196,3 +196,26 @@ Erros recuperáveis em runtime (falhas de hidratação, container DOM não encon
 6. **Fase 6: Runtime WASM e Ponte com o DOM**: Implementar o despachante de eventos e as funções FFI de criação e atualização cirúrgica de nós no `crates/tyrus-runtime-wasm`.
 7. **Fase 7: Mecanismo de Hidratação Isomórfica**: Implementar `hydrateRoot` no cliente WASM com casamento de atributos de hidratação (`data-hid`).
 8. **Fase 8: Suporte em Ferramental (LSP, Tree-Sitter, VS Code, Formatter)**: Estender a gramática tree-sitter e o cliente LSP para realce de tags HTML em arquivos `.tyr`, além de regras no `tyrus-fmt` e `tyrus-lint`.
+
+## 8. Próximos Passos de Frontend SPA e Framework Web
+
+Com as primitivas reativas centrais (`signal`, `computed`, `effect`), templates JSX, Co-located Scoped CSS e passagem de props reativas já funcionais, os próximos passos para o framework web são:
+
+### 8.1. Router SPA Declarativo Nativo
+- **Componentes de Roteamento**: `<Router>`, `<Routes>`, `<Route path="..." element={Component} />` e `<Link to="...">`.
+- **Sincronização com o Navegador**: Integração transparente com a History API (`history.pushState`, `popstate`), permitindo navegação sem recarregar a página e suporte total a avançar/voltar e deep linking.
+- **Rotas Dinâmicas**: Suporte a parâmetros de rota (ex: `/usuarios/:id`) injetados via props ou hook reativo `useParams()`, além de rota curinga (`*`) para páginas 404.
+- **Navegação Programática**: Helper imperativo `navigate("/rota")`.
+
+### 8.2. Ciclo de Vida e Cleanup (`onMount` e `onCleanup`)
+- **`onMount`**: Execução garantida uma única vez após o nó ser montado no DOM real. Ideal para inicializar timers, requisições de dados (`fetch`), Canvas/WebGL e instâncias WebAssembly.
+- **`onCleanup`**: Registro de callbacks de desmontagem para limpeza de `setInterval`, ouvintes globais em `window` e cancelamento de tarefas quando o componente sai da tela.
+
+### 8.3. Two-Way Data Binding em Formulários
+- **Vinculação Direta com Signals**: Ergonomia simplificada em inputs nativos (`<input bind:value={nome} />` ou açúcar sintático para `value={nome} onInput={setNome}`), com suporte a `input[type=text]`, `input[type=checkbox]`, `select` e `textarea`.
+
+### 8.4. Carregamento e Tipagem de WebAssembly (`loadWasm`)
+- **Helper Integrado**: Função utilitária no cliente web para carregar e instanciar módulos `.wasm` da pasta `public/` com facilidade e tipagem estática nos retornos das exportações.
+
+### 8.5. Otimização e Minificação em Modo Release
+- Minificação do JavaScript gerado (`app.js`) e do CSS escopado (`app.css`) quando o comando `tyrus build --release` for executado, removendo espaços e reduzindo o peso do bundle para produção.

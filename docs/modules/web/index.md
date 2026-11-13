@@ -32,6 +32,20 @@ Tyrus integrates HTML and JSX syntax directly into the compiler. Function compon
 - **Fragments**: `<>...</>` groups siblings without adding an extra wrapper DOM element.
 - **Interpolation**: `{expr}` embeds values safely with automatic text escaping.
 
+## Co-located Scoped CSS
+
+Tyrus Web automatically scopes component stylesheets without configuration:
+
+- **Sibling Convention**: Placing a `.css` file next to a `.tyr` component with the same name (for example `src/components/Header.css` next to `src/components/Header.tyr`) automatically pairs them.
+- **Zero Imports**: You do not need to `@import` component stylesheets in `style.css` or write `import "./Header.css"` in your component.
+- **Collision Prevention**: The compiler tags native HTML elements with `data-tyr="<Component>"` and transforms CSS selectors (for example `.nav-item` becomes `[data-tyr="Header"] .nav-item, [data-tyr="Header"].nav-item`), ensuring rules never leak across components.
+- **Bundled Output**: During `tyrus build`, component styles are compiled into `target/web/app.css` and injected dynamically into the document `<head>` on startup.
+
+## Reactive Props and Dynamic Attributes
+
+- **Component Props as Reactive Getters**: When passing dynamic expressions or signals to child components (`<Header currentRoute={route} />`), the compiler emits them as reactive getters (`get currentRoute() { return route(); }`).
+- **Fine-Grained DOM Bindings**: Dynamic expressions in native element attributes (such as `class={props.currentRoute === "signal" ? "active" : ""}`) are wrapped in reactive accessor functions, allowing targeted DOM updates without re-rendering the surrounding tree.
+
 ## Types
 
 | Type | Description |

@@ -32,6 +32,20 @@ Tyrus integra la sintaxis HTML y JSX directamente en el compilador. Los componen
 - **Fragmentos**: `<>...</>` agrupa elementos hermanos sin añadir un elemento DOM adicional de envoltura.
 - **Interpolación**: `{expr}` inserta valores de forma segura con escape automático de texto.
 
+## Scoped CSS Co-located
+
+Tyrus Web aplica ámbito automático a las hojas de estilo de los componentes sin necesidad de configuración:
+
+- **Convención de Archivos Hermanos**: ubicar un archivo `.css` junto a un componente `.tyr` con el mismo nombre (por ejemplo, `src/components/Header.css` junto a `src/components/Header.tyr`) los vincula automáticamente.
+- **Cero Imports**: no es necesario escribir `@import` en `style.css` ni importar manualmente el `.css` dentro del `.tyr`.
+- **Prevención de Colisiones**: el compilador añade el atributo `data-tyr="<Componente>"` en los elementos HTML nativos y transforma los selectores (por ejemplo, `.nav-item` se convierte en `[data-tyr="Header"] .nav-item, [data-tyr="Header"].nav-item`), asegurando que las reglas no interfieran entre componentes.
+- **Salida Compilada**: durante `tyrus build`, los estilos de los componentes se compilan en `target/web/app.css` y se inyectan dinámicamente en el `<head>` del documento.
+
+## Props Reactivas y Atributos Dinámicos
+
+- **Props como Getters Reactivos**: al pasar expresiones dinámicas o signals a componentes hijos (`<Header currentRoute={route} />`), el compilador las emite como getters reactivos (`get currentRoute() { return route(); }`).
+- **Vinculaciones Granulares en el DOM**: las expresiones dinámicas en atributos nativos (como `class={props.currentRoute === "signal" ? "active" : ""}`) se envuelven en accesores reactivos, permitiendo actualizaciones puntuales sin volver a renderizar todo el árbol.
+
 ## Tipos
 
 | Tipo | Descripción |
