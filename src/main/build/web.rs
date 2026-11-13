@@ -407,9 +407,21 @@ pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String
         .collect::<Vec<_>>()
         .join("\n");
 
-    let mut emitter = WebEmitter::new(component_styles, all_scoped_css.clone());
+    let global_css = std::fs::read_to_string(project_dir.join("style.css"))
+        .or_else(|_| std::fs::read_to_string(src_dir.join("style.css")))
+        .unwrap_or_default();
+
+    let combined_css = if global_css.trim().is_empty() {
+        all_scoped_css.clone()
+    } else if all_scoped_css.trim().is_empty() {
+        global_css
+    } else {
+        format!("{global_css}\n\n{all_scoped_css}")
+    };
+
+    let mut emitter = WebEmitter::new(component_styles, all_scoped_css);
     emitter.emit_program(program);
-    (emitter.output, all_scoped_css)
+    (emitter.output, combined_css)
 }
 
 struct WebEmitter {
