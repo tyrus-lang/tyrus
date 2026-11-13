@@ -397,7 +397,13 @@ export async function loadWasm(url, customImports = {}) {
         },
         ...customImports,
     };
-    const response = await fetch(url);
+    let resolvedUrl = url;
+    if (typeof resolvedUrl === "string" && !resolvedUrl.startsWith("http://") && !resolvedUrl.startsWith("https://") && !resolvedUrl.startsWith("/")) {
+        if (!resolvedUrl.startsWith("./") && !resolvedUrl.startsWith("../")) {
+            resolvedUrl = "./public/wasm/" + (resolvedUrl.endsWith(".wasm") ? resolvedUrl : resolvedUrl + ".wasm");
+        }
+    }
+    const response = await fetch(resolvedUrl);
     const bytes = await response.arrayBuffer();
     const { instance } = await WebAssembly.instantiate(bytes, defaultImports);
 

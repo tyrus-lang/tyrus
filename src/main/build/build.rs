@@ -481,7 +481,9 @@ fn compile_wasm_folder(
         let ll_path = web_dir.join(format!("{stem}.ll"));
         let obj_path = web_dir.join(format!("{stem}.o"));
         let wasm_file_name = format!("{stem}.wasm");
-        let wasm_local_path = wasm_src_dir.join(&wasm_file_name);
+        let public_wasm_dir = project_dir.join("public").join("wasm");
+        let _ = fs::create_dir_all(&public_wasm_dir);
+        let wasm_public_path = public_wasm_dir.join(&wasm_file_name);
 
         let ll_stem = web_dir.join(stem);
         if let Err(e) = codegen::compile_with_runtime_options(
@@ -523,22 +525,27 @@ fn compile_wasm_folder(
         for exp in &exports {
             ld_cmd.arg(format!("--export={exp}"));
         }
-        ld_cmd.args(["-o", &wasm_local_path.to_string_lossy().to_string()]);
+        ld_cmd.args(["-o", &wasm_public_path.to_string_lossy().to_string()]);
         let ld_ok = ld_cmd.status().map(|s| s.success()).unwrap_or(false);
         if ld_ok {
-            let _ = fs::copy(&wasm_local_path, dist_dir.join(&wasm_file_name));
-            let _ = fs::copy(&wasm_local_path, web_dir.join(&wasm_file_name));
-            let public_dir = project_dir.join("public");
-            if public_dir.is_dir() {
-                let _ = fs::copy(&wasm_local_path, public_dir.join(&wasm_file_name));
-                let _ = fs::copy(
-                    &wasm_local_path,
-                    dist_dir.join("public").join(&wasm_file_name),
-                );
-            }
+            let dist_public_wasm = dist_dir.join("public").join("wasm");
+            let _ = fs::create_dir_all(&dist_public_wasm);
+            let _ = fs::copy(&wasm_public_path, dist_public_wasm.join(&wasm_file_name));
+
+            let dist_wasm = dist_dir.join("wasm");
+            let _ = fs::create_dir_all(&dist_wasm);
+            let _ = fs::copy(&wasm_public_path, dist_wasm.join(&wasm_file_name));
+
+            let _ = fs::copy(&wasm_public_path, web_dir.join(&wasm_file_name));
+
+            // Clean up any legacy .wasm sitting directly in src/wasm or public/
+            let _ = fs::remove_file(wasm_src_dir.join(&wasm_file_name));
+            let _ = fs::remove_file(project_dir.join("public").join(&wasm_file_name));
+            let _ = fs::remove_file(dist_dir.join(&wasm_file_name));
+
             eprintln!(
                 "  Compiled WASM → {} (exports: {})",
-                wasm_local_path.display(),
+                wasm_public_path.display(),
                 exports.join(", ")
             );
         } else {
