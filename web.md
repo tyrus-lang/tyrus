@@ -201,11 +201,18 @@ Erros recuperáveis em runtime (falhas de hidratação, container DOM não encon
 
 Com as primitivas reativas centrais (`signal`, `computed`, `effect`), templates JSX, Co-located Scoped CSS e passagem de props reativas já funcionais, os próximos passos para o framework web são:
 
-### 8.1. Router SPA Declarativo Nativo
-- **Componentes de Roteamento**: `<Router>`, `<Routes>`, `<Route path="..." element={Component} />` e `<Link to="...">`.
-- **Sincronização com o Navegador**: Integração transparente com a History API (`history.pushState`, `popstate`), permitindo navegação sem recarregar a página e suporte total a avançar/voltar e deep linking.
-- **Rotas Dinâmicas**: Suporte a parâmetros de rota (ex: `/usuarios/:id`) injetados via props ou hook reativo `useParams()`, além de rota curinga (`*`) para páginas 404.
-- **Navegação Programática**: Helper imperativo `navigate("/rota")`.
+### 8.1. Router SPA Declarativo Nativo (Inspirado em Solid Router e TanStack)
+- **Roteamento Baseado em Signals**: Em vez de reconciliação de Virtual DOM pesado, o roteador é gerido por um signal de rota ativa (`currentPath()`). Componentes fixos (como Header e Sidebar) nunca são remontados ou destruídos ao trocar de página; apenas os links ativos e o conteúdo interno reagem de forma cirúrgica.
+- **Componentes Declarativos**:
+  - `<Router>`: Provedor do contexto de navegação que escuta eventos `popstate` do navegador.
+  - `<Routes>`: Selecionador reativo que renderiza a rota ativa.
+  - `<Route path="/caminho" component={MinhaPagina} />`: Mapeamento declarativo de caminho para componente.
+  - `<Outlet />`: Ponto de inserção para páginas filhas dentro de um layout persistente (rotas aninhadas).
+  - `<Link to="/caminho">`: Renderiza uma tag `<a>` padrão para SEO e acessibilidade, interceptando cliques para navegação via `history.pushState` sem recarregar a página.
+  - `<NavLink to="/caminho">`: Versão de `<Link>` que detecta automaticamente se a rota atual coincide com `to` e aplica a classe `active` dinamicamente.
+  - `navigate(path: string)`: Função de navegação imperativa/programática.
+  - `useParams()` ou `props.params`: Acesso tipado a parâmetros dinâmicos de URL (ex: `/usuario/:id`).
+  - Rota curinga `<Route path="*" component={NotFoundPage} />`: Tratamento transparente de páginas 404.
 
 ### 8.2. Ciclo de Vida e Cleanup (`onMount` e `onCleanup`)
 - **`onMount`**: Execução garantida uma única vez após o nó ser montado no DOM real. Ideal para inicializar timers, requisições de dados (`fetch`), Canvas/WebGL e instâncias WebAssembly.
@@ -214,8 +221,10 @@ Com as primitivas reativas centrais (`signal`, `computed`, `effect`), templates 
 ### 8.3. Two-Way Data Binding em Formulários
 - **Vinculação Direta com Signals**: Ergonomia simplificada em inputs nativos (`<input bind:value={nome} />` ou açúcar sintático para `value={nome} onInput={setNome}`), com suporte a `input[type=text]`, `input[type=checkbox]`, `select` e `textarea`.
 
-### 8.4. Carregamento e Tipagem de WebAssembly (`loadWasm`)
-- **Helper Integrado**: Função utilitária no cliente web para carregar e instanciar módulos `.wasm` da pasta `public/` com facilidade e tipagem estática nos retornos das exportações.
+### 8.4. Automação de WebAssembly via Pasta `src/wasm/` e Helper `loadWasm`
+- **Convenção de Pasta `src/wasm/`**: Arquivos `.tyr` colocados dentro de `src/wasm/` (por exemplo, `src/wasm/math.tyr`) são detectados automaticamente pelo `tyrus dev` e `tyrus build`.
+- **Compilação Automática para WASM**: O compilador compila esses arquivos usando o alvo WebAssembly nativo do Tyrus e gera os binários correspondentes (ex: `math.tyr` gera `math.wasm`) na pasta de distribuição/assets, sem requerer scripts manuais ou ferramentas externas como Clang.
+- **Helper `loadWasm` no Runtime Web**: Função utilitária no cliente web para carregar e instanciar esses módulos com facilidade e tipagem estática nos retornos das exportações.
 
 ### 8.5. Otimização e Minificação em Modo Release
 - Minificação do JavaScript gerado (`app.js`) e do CSS escopado (`app.css`) quando o comando `tyrus build --release` for executado, removendo espaços e reduzindo o peso do bundle para produção.
