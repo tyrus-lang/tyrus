@@ -1223,10 +1223,12 @@ fn build_jsx_text(parts: &[String]) -> String {
                     | "?"
                     | "++"
                     | "--"
+                    | "-"
             )
             && !text.ends_with('(')
             && !text.ends_with('[')
             && !text.ends_with('.')
+            && !text.ends_with('-')
         {
             text.push(' ');
         }

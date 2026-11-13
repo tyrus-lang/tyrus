@@ -416,16 +416,48 @@ impl Printer {
             return;
         }
         self.push(">");
-        for child in &elem.children {
-            match child {
-                JsxChild::Element(e) => self.print_jsx_element(e),
-                JsxChild::Fragment(f) => self.print_jsx_fragment(f),
-                JsxChild::Expr(e) => {
-                    self.push("{");
-                    self.print_expr(e);
-                    self.push("}");
+        let multiline = jsx_element_is_multiline(elem);
+        if multiline {
+            self.indent += 1;
+            for child in &elem.children {
+                match child {
+                    JsxChild::Element(e) => {
+                        self.newline();
+                        self.print_jsx_element(e);
+                    }
+                    JsxChild::Fragment(f) => {
+                        self.newline();
+                        self.print_jsx_fragment(f);
+                    }
+                    JsxChild::Expr(e) => {
+                        self.newline();
+                        self.push("{");
+                        self.print_expr(e);
+                        self.push("}");
+                    }
+                    JsxChild::Text(t) => {
+                        let trimmed = t.trim();
+                        if !trimmed.is_empty() {
+                            self.newline();
+                            self.push(trimmed);
+                        }
+                    }
                 }
-                JsxChild::Text(t) => self.push(t),
+            }
+            self.indent -= 1;
+            self.newline();
+        } else {
+            for child in &elem.children {
+                match child {
+                    JsxChild::Element(e) => self.print_jsx_element(e),
+                    JsxChild::Fragment(f) => self.print_jsx_fragment(f),
+                    JsxChild::Expr(e) => {
+                        self.push("{");
+                        self.print_expr(e);
+                        self.push("}");
+                    }
+                    JsxChild::Text(t) => self.push(t),
+                }
             }
         }
         self.push("</");
@@ -435,16 +467,48 @@ impl Printer {
 
     pub(super) fn print_jsx_fragment(&mut self, frag: &JsxFragment) {
         self.push("<>");
-        for child in &frag.children {
-            match child {
-                JsxChild::Element(e) => self.print_jsx_element(e),
-                JsxChild::Fragment(f) => self.print_jsx_fragment(f),
-                JsxChild::Expr(e) => {
-                    self.push("{");
-                    self.print_expr(e);
-                    self.push("}");
+        let multiline = jsx_fragment_is_multiline(frag);
+        if multiline {
+            self.indent += 1;
+            for child in &frag.children {
+                match child {
+                    JsxChild::Element(e) => {
+                        self.newline();
+                        self.print_jsx_element(e);
+                    }
+                    JsxChild::Fragment(f) => {
+                        self.newline();
+                        self.print_jsx_fragment(f);
+                    }
+                    JsxChild::Expr(e) => {
+                        self.newline();
+                        self.push("{");
+                        self.print_expr(e);
+                        self.push("}");
+                    }
+                    JsxChild::Text(t) => {
+                        let trimmed = t.trim();
+                        if !trimmed.is_empty() {
+                            self.newline();
+                            self.push(trimmed);
+                        }
+                    }
                 }
-                JsxChild::Text(t) => self.push(t),
+            }
+            self.indent -= 1;
+            self.newline();
+        } else {
+            for child in &frag.children {
+                match child {
+                    JsxChild::Element(e) => self.print_jsx_element(e),
+                    JsxChild::Fragment(f) => self.print_jsx_fragment(f),
+                    JsxChild::Expr(e) => {
+                        self.push("{");
+                        self.print_expr(e);
+                        self.push("}");
+                    }
+                    JsxChild::Text(t) => self.push(t),
+                }
             }
         }
         self.push("</>");

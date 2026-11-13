@@ -14,6 +14,7 @@
     { "include": "#type-declaration" },
     { "include": "#type-operators" },
     { "include": "#extends-clause" },
+    { "include": "#jsx" },
     { "include": "#keywords" },
     { "include": "#generic-parameters" },
     { "include": "#db-query-call" },
@@ -26,6 +27,69 @@
     { "include": "#operators" }
   ],
   "repository": {
+    "jsx": {
+      "patterns": [
+        { "include": "#jsx-fragment" },
+        { "include": "#jsx-tag-closing" },
+        { "include": "#jsx-tag-opening" }
+      ]
+    },
+    "jsx-fragment": {
+      "name": "meta.tag.tyr",
+      "match": "(<)(>)|(</)(>)",
+      "captures": {
+        "1": { "name": "punctuation.definition.tag.begin.tyr" },
+        "2": { "name": "punctuation.definition.tag.end.tyr" },
+        "3": { "name": "punctuation.definition.tag.begin.tyr" },
+        "4": { "name": "punctuation.definition.tag.end.tyr" }
+      }
+    },
+    "jsx-tag-closing": {
+      "name": "meta.tag.tyr",
+      "match": "(</)([a-zA-Z][a-zA-Z0-9_.-]*)\\s*(>)",
+      "captures": {
+        "1": { "name": "punctuation.definition.tag.begin.tyr" },
+        "2": { "name": "entity.name.tag.tyr" },
+        "3": { "name": "punctuation.definition.tag.end.tyr" }
+      }
+    },
+    "jsx-tag-opening": {
+      "name": "meta.tag.tyr",
+      "begin": "(?<!\\+\\+|--)(?<=[({\\[,?:=><!*&|;]|return|await|^)\\s*(<)([a-zA-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.tyr" },
+        "2": { "name": "entity.name.tag.tyr" }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.end.tyr" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        {
+          "name": "meta.embedded.expression.tyr",
+          "begin": "\\{",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.tyr" } },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.tyr" } },
+          "patterns": [
+            { "include": "$self" }
+          ]
+        },
+        {
+          "match": "([a-zA-Z_][a-zA-Z0-9_-]*)\\s*(=)",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.tyr" },
+            "2": { "name": "keyword.operator.assignment.tyr" }
+          }
+        },
+        {
+          "name": "entity.other.attribute-name.tyr",
+          "match": "\\b[a-zA-Z_][a-zA-Z0-9_-]*\\b"
+        }
+      ]
+    },
     "imports": {
       "patterns": [
         {

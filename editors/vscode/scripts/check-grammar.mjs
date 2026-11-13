@@ -130,6 +130,43 @@ const cases = [
       ["d", "storage.type"],
     ],
   },
+  {
+    line: '<div class="app-root">',
+    want: [
+      ["<", "punctuation.definition.tag.begin"],
+      ["div", "entity.name.tag"],
+      ["class", "entity.other.attribute-name"],
+      [">", "punctuation.definition.tag.end"],
+    ],
+    reject: [
+      ["class", "keyword.other.reserved"],
+      ["<", "keyword.operator"],
+      [">", "keyword.operator"],
+    ],
+  },
+  {
+    line: '<Route path="/" component={Home} />',
+    want: [
+      ["<", "punctuation.definition.tag.begin"],
+      ["Route", "entity.name.tag"],
+      ["path", "entity.other.attribute-name"],
+      ["component", "entity.other.attribute-name"],
+      ["/>", "punctuation.definition.tag.end"],
+    ],
+    reject: [
+      ["Route", "entity.name.type"],
+      ["<", "keyword.operator"],
+      ["/>", "keyword.operator"],
+    ],
+  },
+  {
+    line: "</div>",
+    want: [
+      ["</", "punctuation.definition.tag.begin"],
+      ["div", "entity.name.tag"],
+      [">", "punctuation.definition.tag.end"],
+    ],
+  },
 ];
 
 registry.loadGrammar("source.tyr").then((grammar) => {

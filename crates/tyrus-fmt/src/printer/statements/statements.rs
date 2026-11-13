@@ -164,22 +164,32 @@ impl Printer {
             StmtKind::Return(expr) => {
                 self.push("return");
                 if let Some(e) = expr {
-                    let extra = 1 + expr_inline_len(e) + 1;
-                    let is_call = matches!(
-                        e.kind(),
-                        ExprKind::FnCall { .. }
-                            | ExprKind::MethodCall { .. }
-                            | ExprKind::OptionalMethodCall { .. }
-                            | ExprKind::CallValue { .. }
-                    );
-                    if !is_call && self.will_exceed_width(extra) {
+                    if expr_is_multiline_jsx(e) {
+                        self.push(" (");
                         self.indent += 1;
                         self.newline();
                         self.print_expr(e);
                         self.indent -= 1;
+                        self.newline();
+                        self.push(")");
                     } else {
-                        self.push(" ");
-                        self.print_expr(e);
+                        let extra = 1 + expr_inline_len(e) + 1;
+                        let is_call = matches!(
+                            e.kind(),
+                            ExprKind::FnCall { .. }
+                                | ExprKind::MethodCall { .. }
+                                | ExprKind::OptionalMethodCall { .. }
+                                | ExprKind::CallValue { .. }
+                        );
+                        if !is_call && self.will_exceed_width(extra) {
+                            self.indent += 1;
+                            self.newline();
+                            self.print_expr(e);
+                            self.indent -= 1;
+                        } else {
+                            self.push(" ");
+                            self.print_expr(e);
+                        }
                     }
                 }
                 self.push(";");
