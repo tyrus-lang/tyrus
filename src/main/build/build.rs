@@ -354,35 +354,92 @@ pub(super) fn cmd_build(
     }
 
     if config.project.target.as_deref() == Some("web") {
-        let web_dir = target_dir.join("web");
-        let _ = fs::create_dir_all(&web_dir);
-        let app_js = web_dir.join("app.js");
-        let (js, css) = web::emit_web_bundle(&program, dir);
-        if let Err(e) = fs::write(&app_js, &js) {
-            eprintln!("warning: could not write `{}`: {e}", app_js.display());
-        } else {
-            eprintln!("  Generated → {}", app_js.display());
-        }
-
-        let debug_app_js = artifact_dir.join("app.js");
-        if let Err(e) = fs::write(&debug_app_js, &js) {
-            eprintln!("warning: could not write `{}`: {e}", debug_app_js.display());
-        }
-
-        if !css.is_empty() {
-            let app_css = web_dir.join("app.css");
-            if let Err(e) = fs::write(&app_css, &css) {
-                eprintln!("warning: could not write `{}`: {e}", app_css.display());
-            } else {
-                eprintln!("  Generated → {}", app_css.display());
-            }
-            let debug_app_css = artifact_dir.join("app.css");
-            let _ = fs::write(&debug_app_css, &css);
-        }
+        emit_web_artifacts(&target_dir, &artifact_dir, dir, &program);
     }
 
     eprintln!("  Finished → {}", binary_path.display());
     binary_path
+}
+
+fn emit_web_artifacts(
+    target_dir: &Path,
+    artifact_dir: &Path,
+    dir: &Path,
+    program: &tyrus_core::ast::Program,
+) {
+    let (js, css) = web::emit_web_bundle(program, dir);
+
+    let web_dir = target_dir.join("web");
+    let _ = fs::create_dir_all(&web_dir);
+    let app_js = web_dir.join("app.js");
+    let _ = fs::write(&app_js, &js);
+    let debug_app_js = artifact_dir.join("app.js");
+    let _ = fs::write(&debug_app_js, &js);
+
+    if !css.is_empty() {
+        let app_css = web_dir.join("app.css");
+        let _ = fs::write(&app_css, &css);
+        let debug_app_css = artifact_dir.join("app.css");
+        let _ = fs::write(&debug_app_css, &css);
+    }
+
+    let dist_dir = dir.join("dist");
+    let _ = fs::create_dir_all(&dist_dir);
+    let dist_app_js = dist_dir.join("app.js");
+    if let Err(e) = fs::write(&dist_app_js, &js) {
+        eprintln!("warning: could not write `{}`: {e}", dist_app_js.display());
+    } else {
+        eprintln!("  Generated → {}", dist_app_js.display());
+    }
+
+    if !css.is_empty() {
+        let dist_app_css = dist_dir.join("app.css");
+        if let Err(e) = fs::write(&dist_app_css, &css) {
+            eprintln!("warning: could not write `{}`: {e}", dist_app_css.display());
+        } else {
+            eprintln!("  Generated → {}", dist_app_css.display());
+        }
+    }
+
+    let public_dir = dir.join("public");
+    if public_dir.is_dir() {
+        let _ = copy_dir_all(&public_dir, &dist_dir);
+        let dist_public = dist_dir.join("public");
+        let _ = copy_dir_all(&public_dir, &dist_public);
+    }
+
+    let source_html_path = dir.join("index.html");
+    if source_html_path.is_file() {
+        if let Ok(content) = fs::read_to_string(&source_html_path) {
+            let rewritten = content
+                .replace("./target/web/app.js", "./app.js")
+                .replace("target/web/app.js", "./app.js")
+                .replace("./target/web/app.css", "./app.css")
+                .replace("target/web/app.css", "./app.css");
+            let dist_index = dist_dir.join("index.html");
+            if let Err(e) = fs::write(&dist_index, rewritten) {
+                eprintln!("warning: could not write `{}`: {e}", dist_index.display());
+            } else {
+                eprintln!("  Generated → {}", dist_index.display());
+            }
+        }
+    }
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn parse_run_args(
