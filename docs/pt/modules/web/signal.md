@@ -1,0 +1,47 @@
+---
+title: signal
+description: Crie estado reativo granular no tyrus:web.
+---
+
+# signal
+
+`signal` cria um contêiner de estado reativo granular inicializado com um determinado valor.
+
+<SignatureBlock label="Assinatura">signal&lt;T&gt;(initial: T): [Signal&lt;T&gt;, (value: T) =&gt; void]</SignatureBlock>
+
+A função retorna uma tupla contendo:
+1. Uma função getter `Signal<T>`: ao ser chamada, lê o valor atual e registra o chamador (como um `effect` ou binding JSX) como assinante ativo.
+2. Uma função setter `(value: T) => void`: ao ser chamada, atualiza o valor interno e notifica automaticamente todos os assinantes para reavaliação.
+
+## Uso
+
+Desestruture a tupla retornada com `const` ou `let`:
+
+```tyrus
+import { signal } from "tyrus:web";
+
+export const Counter = () => {
+    let [count, setCount] = signal<i32>(0);
+
+    return (
+        <div class="counter">
+            <p>Current count: {count}</p>
+            <button onClick={() => setCount(count() + 1)}>Increment</button>
+        </div>
+    );
+};
+```
+
+## Reatividade Fina
+
+Quando um getter de sinal aparece em interpolações JSX (`{count}`) ou atributos dinâmicos (`class={count() > 0 ? "positive" : ""}`), o compilador Tyrus transforma a expressão em uma assinatura cirúrgica no DOM.
+
+Diferente de motores que usam diff completo de Virtual DOM e re-renderizam árvores inteiras de componentes, os signals disparam atualizações exclusivamente no nó de texto ou atributo do DOM que leu o valor.
+
+## Atualização Funcional do Setter
+
+O setter também aceita uma função transformadora que recebe o valor anterior e retorna o próximo valor:
+
+```tyrus
+setCount((prev: i32) => prev + 1);
+```

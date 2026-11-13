@@ -5,21 +5,49 @@ description: Tipos e representações de erro exportados por tyrus:web.
 
 # Tipos de tyrus:web
 
-::: tip Tipos precisam ser importados por nome
-Como em todos os módulos nativos do Tyrus, interfaces exportadas por `tyrus:web` devem ser importadas explicitamente por nome ao serem utilizadas em anotações de tipo.
+::: tip Tipos devem ser importados por nome
+Como em todos os módulos nativos do Tyrus, interfaces exportadas por `tyrus:web` devem ser importadas explicitamente por nome ao serem referenciadas em anotações de tipo.
 :::
 
 ## VNode
 
-`VNode` representa um elemento virtual do DOM, fragmento ou valor de retorno de componente. Consulte a documentação dedicada do [`VNode`](./vnode.md) para detalhes sobre seu ciclo de vida e integração com templates.
+`VNode` representa um elemento, fragmento ou retorno de componente de virtual DOM. Consulte a documentação dedicada de [`VNode`](./vnode.md) para detalhes sobre seu ciclo de vida.
 
-## WebError
+## RouteProps
 
-`WebError` representa um erro de runtime ocorrido durante a montagem no DOM, disparo de signals ou execução da aplicação web.
+Propriedades passadas para [`Route`](./route.md) e recebidas pelos componentes de página:
 
 | Campo | Tipo | Descrição |
 |-------|------|-----------|
-| `code` | `string` | Identificador estável de erro (como `ERR_WEB_MOUNT_TARGET_NOT_FOUND`). |
-| `message` | `string` | Explicação descritiva legível do erro. |
+| `path` | `string` | O padrão de URL a ser correspondido. |
+| `component` | `unknown?` | Função componente opcional a ser renderizada. |
+| `element` | `unknown?` | Elemento JSX opcional a ser renderizado. |
+| `params` | `unknown?` | Parâmetros dinâmicos extraídos da URL. |
 
-<!-- @include: ../../../.fragments/modules/web/types/error.md -->
+## LinkProps
+
+Propriedades aceitas por [`Link`](./link.md):
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `to` | `string` | Caminho de destino da rota. |
+| `class` | `string?` | Nome opcional de classe CSS. |
+
+## NavLinkProps
+
+Propriedades aceitas por [`NavLink`](./link.md):
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `to` | `string` | Caminho de destino da rota. |
+| `class` | `string?` | Nome de classe CSS base. |
+| `activeClass` | `string?` | Classe CSS aplicada quando ativo (padrão: `"active"`). |
+
+## WebError
+
+`WebError` representa um erro em tempo de execução ocorrido durante montagem no DOM, despacho de sinais ou execução da aplicação web.
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `code` | `string` | Identificador estável do erro (ex: `ERR_WEB_MOUNT_TARGET_NOT_FOUND`). |
+| `message` | `string` | Descrição legível da falha. |

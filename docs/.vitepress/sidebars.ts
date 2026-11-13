@@ -197,7 +197,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     avlTree: 'AvlTree',
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
-    treap: 'Treap'
+    treap: 'Treap',
+    scopedCss: 'Scoped CSS'
   },
   pt: {
     docs: 'Docs',
@@ -393,7 +394,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     avlTree: 'AvlTree',
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
-    treap: 'Treap'
+    treap: 'Treap',
+    scopedCss: 'CSS com Escopo'
   },
   es: {
     docs: 'Docs',
@@ -589,7 +591,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     avlTree: 'AvlTree',
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
-    treap: 'Treap'
+    treap: 'Treap',
+    scopedCss: 'CSS con Ámbito'
   }
 }
 
@@ -1146,8 +1149,21 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/web/') },
+            { text: 'signal', link: withLocale('/modules/web/signal') },
+            { text: 'computed', link: withLocale('/modules/web/computed') },
+            { text: 'effect', link: withLocale('/modules/web/effect') },
+            { text: 'mount', link: withLocale('/modules/web/mount') },
+            { text: 'rawHtml', link: withLocale('/modules/web/raw-html') },
             { text: 'VNode', link: withLocale('/modules/web/vnode') },
-            { text: 'Types', link: withLocale('/modules/web/types') }
+            { text: t.scopedCss, link: withLocale('/modules/web/scoped-css') },
+            { text: 'Router / Routes', link: withLocale('/modules/web/router') },
+            { text: 'Route', link: withLocale('/modules/web/route') },
+            { text: 'Link / NavLink', link: withLocale('/modules/web/link') },
+            { text: 'Outlet', link: withLocale('/modules/web/outlet') },
+            { text: 'navigate', link: withLocale('/modules/web/navigate') },
+            { text: 'useParams / useLocation', link: withLocale('/modules/web/router-hooks') },
+            { text: 'WebAssembly', link: withLocale('/modules/web/wasm') },
+            { text: t.types, link: withLocale('/modules/web/types') }
           ]
         },
       ]
