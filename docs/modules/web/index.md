@@ -25,8 +25,9 @@ When targeting the web (`"target": "web"` in `tyrus.json`), the compiler lowers 
 
 ## Virtual DOM and Templates
 
-Tyrus integrates HTML and JSX syntax directly into the compiler. Function components return [`VNode`](./vnode.md), which represents an element, text, or fragment in the virtual DOM:
+Tyrus integrates HTML and JSX syntax directly into the compiler. Function components that return JSX or HTML elements have their return type automatically inferred as [`VNode`](./vnode.md). You do not need to import `VNode` or write an explicit `: VNode` return annotation on your components:
 
+- **Automatic Type Inference**: The compiler infers `VNode` for any function returning JSX elements or fragments, keeping component signatures clean and uncluttered.
 - **Tags**: Lowercase names (`<div>`, `<main>`, `<button>`) create standard HTML elements. PascalCase names (`<Counter />`, `<App />`) call component functions.
 - **Attributes**: String literals (`class="card"`) and dynamic expressions (`id={props.id}`) bind attributes and event handlers.
 - **Fragments**: `<>...</>` groups siblings without adding an extra wrapper DOM element.

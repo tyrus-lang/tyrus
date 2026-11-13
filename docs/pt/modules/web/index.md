@@ -25,8 +25,9 @@ Ao compilar com o alvo web (`"target": "web"` no `tyrus.json`), o compilador red
 
 ## Virtual DOM e Templates
 
-O Tyrus integra a sintaxe HTML e JSX diretamente no compilador. Componentes de função retornam [`VNode`](./vnode.md), que representa um elemento, texto ou fragmento no Virtual DOM:
+O Tyrus integra a sintaxe HTML e JSX diretamente no compilador. Componentes de função que retornam elementos JSX ou HTML têm seu tipo de retorno inferido automaticamente como [`VNode`](./vnode.md). Não é necessário importar `VNode` nem declarar a anotação `: VNode` na assinatura dos componentes:
 
+- **Inferência Automática de Tipo**: o compilador infere `VNode` para qualquer função que retorne elementos JSX ou fragmentos, mantendo as assinaturas dos componentes enxutas e idiomáticas.
 - **Tags**: Nomes em minúsculas (`<div>`, `<main>`, `<button>`) criam elementos HTML padrão. Nomes em PascalCase (`<Counter />`, `<App />`) chamam funções de componentes.
 - **Atributos**: Literais de texto (`class="card"`) e expressões dinâmicas (`id={props.id}`) vinculam atributos e manipuladores de eventos.
 - **Fragmentos**: `<>...</>` agrupa elementos irmãos sem introduzir um elemento DOM adicional como invólucro.

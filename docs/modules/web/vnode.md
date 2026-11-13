@@ -26,12 +26,10 @@ Because `VNode` is opaque, application code does not read or mutate its fields d
 
 ### JSX Elements and Components
 
-Every JSX element produces a `VNode`:
+Every JSX element produces a `VNode`. Because the compiler automatically infers `VNode` for functions returning JSX elements or fragments, importing `VNode` or annotating `: VNode` explicitly is optional:
 
 ```tyrus
-import { VNode } from "tyrus:web";
-
-export const Card = (): VNode => {
+export const Card = () => {
     return (
         <article class="card">
             <h2>Title</h2>
@@ -46,9 +44,7 @@ export const Card = (): VNode => {
 When grouping sibling elements without inserting an extra wrapper tag, use fragment syntax `<>...</>`. Fragments also evaluate to `VNode`:
 
 ```tyrus
-import { VNode } from "tyrus:web";
-
-export const ListItems = (): VNode => {
+export const ListItems = () => {
     return (
         <>
             <li>First item</li>

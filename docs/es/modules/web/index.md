@@ -25,8 +25,9 @@ Al compilar con el objetivo web (`"target": "web"` en `tyrus.json`), el compilad
 
 ## Virtual DOM y Plantillas
 
-Tyrus integra la sintaxis HTML y JSX directamente en el compilador. Los componentes de función devuelven [`VNode`](./vnode.md), que representa un elemento, texto o fragmento en el Virtual DOM:
+Tyrus integra la sintaxis HTML y JSX directamente en el compilador. Los componentes de función que devuelven elementos JSX o HTML tienen su tipo de retorno inferido automáticamente como [`VNode`](./vnode.md). No es necesario importar `VNode` ni declarar la anotación `: VNode` en la firma de los componentes:
 
+- **Inferencia Automática de Tipo**: el compilador infiere `VNode` para cualquier función que devuelva elementos JSX o fragmentos, manteniendo las firmas de los componentes limpias e idiomáticas.
 - **Etiquetas**: Nombres en minúsculas (`<div>`, `<main>`, `<button>`) crean elementos HTML estándar. Nombres en PascalCase (`<Counter />`, `<App />`) invocan funciones de componentes.
 - **Atributos**: Literales de texto (`class="card"`) y expresiones dinámicas (`id={props.id}`) vinculan atributos y manejadores de eventos.
 - **Fragmentos**: `<>...</>` agrupa elementos hermanos sin añadir un elemento DOM adicional de envoltura.

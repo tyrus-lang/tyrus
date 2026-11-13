@@ -1,7 +1,7 @@
 ```tyrus
-import { mount, VNode } from "tyrus:web";
+import { mount } from "tyrus:web";
 
-const Header = (): VNode => {
+const Header = () => {
     return (
         <header class="app-header">
             <h1>Tyrus Web</h1>

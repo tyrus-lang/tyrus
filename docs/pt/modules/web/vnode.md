@@ -26,12 +26,10 @@ Por ser opaco, o código da aplicação não lê nem modifica esses campos diret
 
 ### Elementos JSX e Componentes
 
-Cada elemento JSX produz um `VNode`:
+Cada elemento JSX produz um `VNode`. Como o compilador infere `VNode` automaticamente para funções que retornam JSX ou fragmentos, importar `VNode` ou anotar `: VNode` explicitamente é opcional:
 
 ```tyrus
-import { VNode } from "tyrus:web";
-
-export const Card = (): VNode => {
+export const Card = () => {
     return (
         <article class="card">
             <h2>Title</h2>
@@ -46,9 +44,7 @@ export const Card = (): VNode => {
 Para agrupar elementos irmãos sem criar uma tag envoltória extra no DOM, use a sintaxe de fragmento `<>...</>`. Fragmentos também avaliam para `VNode`:
 
 ```tyrus
-import { VNode } from "tyrus:web";
-
-export const ListItems = (): VNode => {
+export const ListItems = () => {
     return (
         <>
             <li>First item</li>
