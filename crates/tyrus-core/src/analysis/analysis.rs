@@ -1320,6 +1320,7 @@ fn analyze_parsed_program(
             .map(|(name, fields)| (name.clone(), fields.clone())),
     );
     checker.set_interface_fields(interface_fields);
+    checker.set_resolved_bindings(&check_result.resolved_bindings);
     for message in checker.check_program(&projected_program) {
         push_checker_diagnostic(
             &mut diagnostics,

@@ -318,6 +318,7 @@ pub struct TypeChecker {
     narrowed_paths: Vec<HashSet<String>>,
     declaration_depths: Vec<HashMap<String, usize>>,
     import_targets: HashMap<String, String>,
+    import_spans: HashMap<String, Span>,
     source_text: Option<String>,
     db_schema: Option<crate::db::DbSchemaSnapshot>,
     db_schema_error: Option<String>,
@@ -4516,7 +4517,11 @@ impl TypeChecker {
         let mut unused = unused;
         unused.sort();
         for name in unused {
-            self.warning("W0001", format!("unused import `{name}`"), Some(&name));
+            if let Some(&span) = self.import_spans.get(&name) {
+                self.warning_at("W0001", format!("unused import `{name}`"), span);
+            } else {
+                self.warning("W0001", format!("unused import `{name}`"), Some(&name));
+            }
         }
     }
 

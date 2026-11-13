@@ -447,7 +447,15 @@ impl BorrowChecker {
             } => {
                 self.check_expr_read(value);
                 for binding in bindings {
-                    self.declare(&binding.name, *mutable, binding.ty.clone());
+                    let ty = if matches!(binding.ty, Type::Infer) {
+                        self.resolved_bindings
+                            .get(&binding.name)
+                            .cloned()
+                            .unwrap_or_else(|| binding.ty.clone())
+                    } else {
+                        binding.ty.clone()
+                    };
+                    self.declare(&binding.name, *mutable, ty);
                 }
             }
             StmtKind::ObjectDestructure {
@@ -457,7 +465,15 @@ impl BorrowChecker {
             } => {
                 self.check_expr_read(value);
                 for binding in bindings {
-                    self.declare(&binding.name, *mutable, binding.ty.clone());
+                    let ty = if matches!(binding.ty, Type::Infer) {
+                        self.resolved_bindings
+                            .get(&binding.name)
+                            .cloned()
+                            .unwrap_or_else(|| binding.ty.clone())
+                    } else {
+                        binding.ty.clone()
+                    };
+                    self.declare(&binding.name, *mutable, ty);
                 }
             }
             StmtKind::Expr(expr) => {

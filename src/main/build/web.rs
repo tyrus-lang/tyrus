@@ -1,0 +1,862 @@
+use std::collections::HashSet;
+use tyrus_core::ast::*;
+
+const WEB_RUNTIME_PREAMBLE: &str = r#"// --- Tyrus Web Reactive Runtime ---
+let currentEffect = null;
+
+export function signal(initial) {
+    let value = initial;
+    const subscribers = new Set();
+    const read = () => {
+        if (currentEffect) {
+            subscribers.add(currentEffect);
+        }
+        return value;
+    };
+    const write = (next) => {
+        const nextVal = typeof next === "function" ? next(value) : next;
+        if (nextVal !== value) {
+            value = nextVal;
+            const toRun = Array.from(subscribers);
+            for (const sub of toRun) {
+                sub();
+            }
+        }
+        return value;
+    };
+    read.set = write;
+    return [read, write];
+}
+
+export function computed(fn) {
+    const [val, setVal] = signal(undefined);
+    effect(() => {
+        setVal(fn());
+    });
+    return val;
+}
+
+export function effect(fn) {
+    const run = () => {
+        const prev = currentEffect;
+        currentEffect = run;
+        try {
+            fn();
+        } finally {
+            currentEffect = prev;
+        }
+    };
+    run();
+}
+
+export function h(tag, props, ...children) {
+    const flatChildren = children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false);
+    return {
+        tag,
+        props: props || {},
+        children: flatChildren,
+        __isVNode: true,
+    };
+}
+
+export function rawHtml(html) {
+    return {
+        __rawHtml: html,
+        __isVNode: true,
+    };
+}
+
+export function render(vnode) {
+    if (vnode === null || vnode === undefined || vnode === false) {
+        return document.createTextNode("");
+    }
+    if (typeof vnode === "function") {
+        const textNode = document.createTextNode("");
+        effect(() => {
+            textNode.nodeValue = String(vnode() ?? "");
+        });
+        return textNode;
+    }
+    if (typeof vnode !== "object" || !vnode.__isVNode) {
+        return document.createTextNode(String(vnode));
+    }
+    if (vnode.__rawHtml !== undefined) {
+        const span = document.createElement("span");
+        span.innerHTML = vnode.__rawHtml;
+        return span;
+    }
+    if (typeof vnode.tag === "function") {
+        const prev = currentEffect;
+        currentEffect = null;
+        try {
+            const nextVNode = vnode.tag(vnode.props, vnode.children);
+            return render(nextVNode);
+        } finally {
+            currentEffect = prev;
+        }
+    }
+    const dom = document.createElement(vnode.tag || "div");
+    for (const [key, value] of Object.entries(vnode.props)) {
+        if (key.startsWith("on") && typeof value === "function") {
+            const eventName = key.slice(2).toLowerCase();
+            dom.addEventListener(eventName, value);
+        } else if (typeof value === "function") {
+            effect(() => {
+                const val = value();
+                if (key === "class" || key === "className") {
+                    dom.className = val ?? "";
+                } else if (key === "style" && typeof val === "object") {
+                    Object.assign(dom.style, val);
+                } else if (typeof val === "boolean") {
+                    if (val) dom.setAttribute(key, "");
+                    else dom.removeAttribute(key);
+                } else if (val !== null && val !== undefined) {
+                    dom.setAttribute(key, String(val));
+                } else {
+                    dom.removeAttribute(key);
+                }
+            });
+        } else if (key === "class" || key === "className") {
+            dom.className = value;
+        } else if (key === "style" && typeof value === "object") {
+            Object.assign(dom.style, value);
+        } else if (typeof value === "boolean") {
+            if (value) dom.setAttribute(key, "");
+        } else if (value !== null && value !== undefined) {
+            dom.setAttribute(key, String(value));
+        }
+    }
+    for (const child of vnode.children) {
+        dom.appendChild(render(child));
+    }
+    return dom;
+}
+
+export function mount(selector, vnode) {
+    const container = typeof selector === "string" ? document.querySelector(selector) : selector;
+    if (!container) {
+        console.error(`Tyrus Web: container '${selector}' not found`);
+        return;
+    }
+    container.innerHTML = "";
+    container.appendChild(render(vnode));
+}
+
+export const __tyrus_web_signal_new = signal;
+export const __tyrus_web_signal_get = (s) => (typeof s === "function" ? s() : s);
+export const __tyrus_web_signal_set = (s, v) => (typeof s.set === "function" ? s.set(v) : (typeof s === "function" ? s(v) : v));
+export const __tyrus_web_mount = mount;
+export const __tyrus_web_effect = effect;
+export const __tyrus_web_computed = computed;
+export const __tyrus_web_raw_html = rawHtml;
+"#;
+
+pub fn emit_web_bundle(program: &Program) -> String {
+    let mut emitter = WebEmitter::new();
+    emitter.emit_program(program);
+    emitter.output
+}
+
+struct WebEmitter {
+    output: String,
+    signals: HashSet<String>,
+    signal_setters: Vec<(String, String)>,
+    exported_names: HashSet<String>,
+}
+
+impl WebEmitter {
+    fn new() -> Self {
+        Self {
+            output: String::new(),
+            signals: HashSet::new(),
+            signal_setters: Vec::new(),
+            exported_names: HashSet::new(),
+        }
+    }
+
+    fn emit_program(&mut self, program: &Program) {
+        self.output.push_str(WEB_RUNTIME_PREAMBLE);
+        self.output.push('\n');
+
+        for export_decl in &program.exports {
+            if let Some(name) = export_decl.exported_name() {
+                self.exported_names.insert(name.to_string());
+            }
+        }
+
+        let mut has_main = false;
+
+        for item in &program.items {
+            match item {
+                Item::InterfaceDecl { .. }
+                | Item::BehaviorInterfaceDecl { .. }
+                | Item::TypeAlias { .. } => {}
+
+                Item::EnumDecl { name, members, .. } => {
+                    self.output
+                        .push_str(&format!("export const {name} = Object.freeze({{\n"));
+                    for (i, m) in members.iter().enumerate() {
+                        let val = match &m.value {
+                            Some(expr) => self.emit_expr_to_string(expr),
+                            None => i.to_string(),
+                        };
+                        self.output.push_str(&format!("  {}: {val},\n", m.name));
+                    }
+                    self.output.push_str("});\n\n");
+                }
+
+                Item::FnDecl {
+                    name, params, body, ..
+                } => {
+                    if name == "main" {
+                        has_main = true;
+                    }
+                    let is_exported = self.exported_names.contains(name) || name == "main";
+                    let prefix = if is_exported { "export " } else { "" };
+                    let param_names: Vec<String> = params
+                        .iter()
+                        .map(|p| match &p.pattern {
+                            ParamPattern::Name(b) => b.clone(),
+                            ParamPattern::Array(names) => format!("[{}]", names.join(", ")),
+                            ParamPattern::Object(names) => format!("{{ {} }}", names.join(", ")),
+                        })
+                        .collect();
+                    let params_str = param_names.join(", ");
+                    self.output
+                        .push_str(&format!("{prefix}const {name} = ({params_str}) => {{\n"));
+
+                    let outer_signals = self.signals.clone();
+                    let outer_setters = self.signal_setters.clone();
+
+                    for stmt in body {
+                        self.emit_stmt(stmt, "  ");
+                    }
+
+                    self.signals = outer_signals;
+                    self.signal_setters = outer_setters;
+
+                    self.output.push_str("};\n\n");
+                }
+
+                Item::Stmt(stmt) => {
+                    self.emit_stmt(stmt, "");
+                }
+            }
+        }
+
+        if has_main {
+            self.output
+                .push_str("\nif (typeof main === 'function') {\n  main();\n}\n");
+        }
+    }
+
+    fn emit_stmt(&mut self, stmt: &Stmt, indent: &str) {
+        match &stmt.kind {
+            StmtKind::VarDecl {
+                mutable,
+                name,
+                value,
+                ..
+            } => {
+                let kw = if *mutable { "let" } else { "const" };
+                let val_str = match value {
+                    Some(v) => self.emit_expr_to_string(v),
+                    None => "undefined".to_string(),
+                };
+                self.output
+                    .push_str(&format!("{indent}{kw} {name} = {val_str};\n"));
+            }
+
+            StmtKind::ArrayDestructure {
+                mutable,
+                bindings,
+                value,
+            } => {
+                let kw = if *mutable { "let" } else { "const" };
+                let is_signal_call = match &value.kind {
+                    ExprKind::FnCall { callee, .. } => {
+                        callee == "signal" || callee == "__tyrus_web_signal_new"
+                    }
+                    _ => false,
+                };
+
+                let names: Vec<String> = bindings
+                    .iter()
+                    .map(|b| {
+                        if b.discarded {
+                            "_".to_string()
+                        } else {
+                            b.name.clone()
+                        }
+                    })
+                    .collect();
+
+                if is_signal_call && names.len() == 2 {
+                    let sig_name = names[0].clone();
+                    let setter_name = names[1].clone();
+                    self.signals.insert(sig_name.clone());
+                    self.signal_setters.push((sig_name, setter_name));
+                }
+
+                let names_str = names.join(", ");
+                let val_str = self.emit_expr_to_string(value);
+                self.output
+                    .push_str(&format!("{indent}{kw} [{names_str}] = {val_str};\n"));
+            }
+
+            StmtKind::ObjectDestructure {
+                mutable,
+                bindings,
+                value,
+            } => {
+                let kw = if *mutable { "let" } else { "const" };
+                let names: Vec<String> = bindings
+                    .iter()
+                    .map(|b| {
+                        if b.discarded {
+                            "_".to_string()
+                        } else {
+                            b.name.clone()
+                        }
+                    })
+                    .collect();
+                let names_str = names.join(", ");
+                let val_str = self.emit_expr_to_string(value);
+                self.output
+                    .push_str(&format!("{indent}{kw} {{ {names_str} }} = {val_str};\n"));
+            }
+
+            StmtKind::Assign { name, op, value } => {
+                let maybe_setter = self
+                    .signal_setters
+                    .iter()
+                    .find(|(s, _)| s == name)
+                    .map(|(_, s)| s.clone());
+                if let Some(setter) = maybe_setter {
+                    let val_str = self.emit_expr_to_string(value);
+                    let setter_call = match op {
+                        AssignOp::Assign => format!("{setter}({val_str})"),
+                        AssignOp::AddAssign => format!("{setter}({name}() + {val_str})"),
+                        AssignOp::SubAssign => format!("{setter}({name}() - {val_str})"),
+                        AssignOp::MulAssign => format!("{setter}({name}() * {val_str})"),
+                        AssignOp::DivAssign => format!("{setter}({name}() / {val_str})"),
+                        _ => format!("{setter}({val_str})"),
+                    };
+                    self.output.push_str(&format!("{indent}{setter_call};\n"));
+                } else {
+                    let op_str = match op {
+                        AssignOp::Assign => "=",
+                        AssignOp::AddAssign => "+=",
+                        AssignOp::SubAssign => "-=",
+                        AssignOp::MulAssign => "*=",
+                        AssignOp::DivAssign => "/=",
+                        AssignOp::ModAssign => "%=",
+                        AssignOp::PowAssign => "**=",
+                        AssignOp::AndAssign => "&&=",
+                        AssignOp::OrAssign => "||=",
+                        AssignOp::NullCoalesceAssign => "??=",
+                        AssignOp::BitAndAssign => "&=",
+                        AssignOp::BitOrAssign => "|=",
+                        AssignOp::BitXorAssign => "^=",
+                        AssignOp::ShlAssign => "<<=",
+                        AssignOp::ShrAssign => ">>=",
+                        AssignOp::UShrAssign => ">>>=",
+                    };
+                    let val_str = self.emit_expr_to_string(value);
+                    self.output
+                        .push_str(&format!("{indent}{name} {op_str} {val_str};\n"));
+                }
+            }
+
+            StmtKind::FieldAssign {
+                object,
+                field,
+                op,
+                value,
+            } => {
+                let obj_str = self.emit_expr_to_string(object);
+                let val_str = self.emit_expr_to_string(value);
+                let op_str = match op {
+                    AssignOp::Assign => "=",
+                    AssignOp::AddAssign => "+=",
+                    AssignOp::SubAssign => "-=",
+                    AssignOp::MulAssign => "*=",
+                    AssignOp::DivAssign => "/=",
+                    _ => "=",
+                };
+                self.output
+                    .push_str(&format!("{indent}{obj_str}.{field} {op_str} {val_str};\n"));
+            }
+
+            StmtKind::Return(expr) => match expr {
+                Some(e) => {
+                    let val_str = self.emit_expr_to_string(e);
+                    self.output
+                        .push_str(&format!("{indent}return {val_str};\n"));
+                }
+                None => {
+                    self.output.push_str(&format!("{indent}return;\n"));
+                }
+            },
+
+            StmtKind::Expr(expr) => {
+                let expr_str = self.emit_expr_to_string(expr);
+                self.output.push_str(&format!("{indent}{expr_str};\n"));
+            }
+
+            StmtKind::While { cond, body } => {
+                let cond_str = self.emit_expr_to_string(cond);
+                self.output
+                    .push_str(&format!("{indent}while ({cond_str}) {{\n"));
+                let nested_indent = format!("{indent}  ");
+                for s in body {
+                    self.emit_stmt(s, &nested_indent);
+                }
+                self.output.push_str(&format!("{indent}}}\n"));
+            }
+
+            StmtKind::ForOf {
+                mutable,
+                name,
+                iterable,
+                body,
+            } => {
+                let kw = if *mutable { "let" } else { "const" };
+                let iter_str = self.emit_expr_to_string(iterable);
+                self.output
+                    .push_str(&format!("{indent}for ({kw} {name} of {iter_str}) {{\n"));
+                let nested_indent = format!("{indent}  ");
+                for s in body {
+                    self.emit_stmt(s, &nested_indent);
+                }
+                self.output.push_str(&format!("{indent}}}\n"));
+            }
+
+            _ => {}
+        }
+    }
+
+    fn emit_expr_to_string(&mut self, expr: &Expr) -> String {
+        match &expr.kind {
+            ExprKind::StrLit(s) => serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\"")),
+            ExprKind::IntLit(n) => n.to_string(),
+            ExprKind::UIntLit(n) => n.to_string(),
+            ExprKind::FloatLit(f) => f.text().to_string(),
+            ExprKind::DecimalLit(d) => d.text().to_string(),
+            ExprKind::BoolLit(b) => if *b { "true" } else { "false" }.to_string(),
+            ExprKind::Null | ExprKind::None => "null".to_string(),
+
+            ExprKind::Ident(name) => {
+                if self.signals.contains(name) {
+                    format!("{name}()")
+                } else {
+                    name.clone()
+                }
+            }
+
+            ExprKind::PostfixIncr(inner) => {
+                if let ExprKind::Ident(name) = &inner.kind {
+                    if let Some(setter) = self
+                        .signal_setters
+                        .iter()
+                        .find(|(s, _)| s == name)
+                        .map(|(_, s)| s.clone())
+                    {
+                        return format!("{setter}({name}() + 1)");
+                    }
+                }
+                let inner_str = self.emit_expr_to_string(inner);
+                format!("{inner_str}++")
+            }
+
+            ExprKind::PostfixDecr(inner) => {
+                if let ExprKind::Ident(name) = &inner.kind {
+                    if let Some(setter) = self
+                        .signal_setters
+                        .iter()
+                        .find(|(s, _)| s == name)
+                        .map(|(_, s)| s.clone())
+                    {
+                        return format!("{setter}({name}() - 1)");
+                    }
+                }
+                let inner_str = self.emit_expr_to_string(inner);
+                format!("{inner_str}--")
+            }
+
+            ExprKind::PrefixIncr(inner) => {
+                if let ExprKind::Ident(name) = &inner.kind {
+                    if let Some(setter) = self
+                        .signal_setters
+                        .iter()
+                        .find(|(s, _)| s == name)
+                        .map(|(_, s)| s.clone())
+                    {
+                        return format!("{setter}({name}() + 1)");
+                    }
+                }
+                let inner_str = self.emit_expr_to_string(inner);
+                format!("++{inner_str}")
+            }
+
+            ExprKind::PrefixDecr(inner) => {
+                if let ExprKind::Ident(name) = &inner.kind {
+                    if let Some(setter) = self
+                        .signal_setters
+                        .iter()
+                        .find(|(s, _)| s == name)
+                        .map(|(_, s)| s.clone())
+                    {
+                        return format!("{setter}({name}() - 1)");
+                    }
+                }
+                let inner_str = self.emit_expr_to_string(inner);
+                format!("--{inner_str}")
+            }
+
+            ExprKind::BinOp { op, left, right } => {
+                let left_str = self.emit_expr_to_string(left);
+                let right_str = self.emit_expr_to_string(right);
+                let op_str = match op {
+                    BinOp::Add => "+",
+                    BinOp::Sub => "-",
+                    BinOp::Mul => "*",
+                    BinOp::Div => "/",
+                    BinOp::Mod => "%",
+                    BinOp::Pow => "**",
+                    BinOp::Eq => "===",
+                    BinOp::Neq => "!==",
+                    BinOp::Lt => "<",
+                    BinOp::Lte => "<=",
+                    BinOp::Gt => ">",
+                    BinOp::Gte => ">=",
+                    BinOp::And => "&&",
+                    BinOp::Or => "||",
+                    BinOp::NullCoalesce => "??",
+                    BinOp::BitAnd => "&",
+                    BinOp::BitOr => "|",
+                    BinOp::BitXor => "^",
+                    BinOp::Shl => "<<",
+                    BinOp::Shr => ">>",
+                    BinOp::UShr => ">>>",
+                };
+                format!("({left_str} {op_str} {right_str})")
+            }
+
+            ExprKind::Not(inner) => {
+                let inner_str = self.emit_expr_to_string(inner);
+                format!("!({inner_str})")
+            }
+
+            ExprKind::Neg(inner) => {
+                let inner_str = self.emit_expr_to_string(inner);
+                format!("-({inner_str})")
+            }
+
+            ExprKind::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                let cond_str = self.emit_expr_to_string(cond);
+                let then_str = self.emit_expr_to_string(then_expr);
+                let else_str = self.emit_expr_to_string(else_expr);
+                format!("({cond_str} ? {then_str} : {else_str})")
+            }
+
+            ExprKind::FieldAccess { object, field } => {
+                let obj_str = self.emit_expr_to_string(object);
+                format!("{obj_str}.{field}")
+            }
+
+            ExprKind::OptionalFieldAccess { object, field } => {
+                let obj_str = self.emit_expr_to_string(object);
+                format!("{obj_str}?.{field}")
+            }
+
+            ExprKind::IndexAccess { object, index } => {
+                let obj_str = self.emit_expr_to_string(object);
+                let idx_str = self.emit_expr_to_string(index);
+                format!("{obj_str}[{idx_str}]")
+            }
+
+            ExprKind::FnCall { callee, args, .. } => {
+                let args_str: Vec<String> = args
+                    .iter()
+                    .map(|a| {
+                        if let ExprKind::PostfixIncr(inner) | ExprKind::PrefixIncr(inner) = &a.kind
+                        {
+                            if let ExprKind::Ident(name) = &inner.kind {
+                                if self
+                                    .signal_setters
+                                    .iter()
+                                    .any(|(s, setter)| s == name && setter == callee)
+                                {
+                                    return format!("{name}() + 1");
+                                }
+                            }
+                        }
+                        if let ExprKind::PostfixDecr(inner) | ExprKind::PrefixDecr(inner) = &a.kind
+                        {
+                            if let ExprKind::Ident(name) = &inner.kind {
+                                if self
+                                    .signal_setters
+                                    .iter()
+                                    .any(|(s, setter)| s == name && setter == callee)
+                                {
+                                    return format!("{name}() - 1");
+                                }
+                            }
+                        }
+                        self.emit_expr_to_string(a)
+                    })
+                    .collect();
+                format!("{callee}({})", args_str.join(", "))
+            }
+
+            ExprKind::CallValue { callee, args, .. } => {
+                let callee_str = self.emit_expr_to_string(callee);
+                let args_str: Vec<String> = args
+                    .iter()
+                    .map(|a| {
+                        if let ExprKind::PostfixIncr(inner) | ExprKind::PrefixIncr(inner) = &a.kind
+                        {
+                            if let ExprKind::Ident(name) = &inner.kind {
+                                if self
+                                    .signal_setters
+                                    .iter()
+                                    .any(|(s, setter)| s == name && setter == &callee_str)
+                                {
+                                    return format!("{name}() + 1");
+                                }
+                            }
+                        }
+                        if let ExprKind::PostfixDecr(inner) | ExprKind::PrefixDecr(inner) = &a.kind
+                        {
+                            if let ExprKind::Ident(name) = &inner.kind {
+                                if self
+                                    .signal_setters
+                                    .iter()
+                                    .any(|(s, setter)| s == name && setter == &callee_str)
+                                {
+                                    return format!("{name}() - 1");
+                                }
+                            }
+                        }
+                        self.emit_expr_to_string(a)
+                    })
+                    .collect();
+                format!("{callee_str}({})", args_str.join(", "))
+            }
+
+            ExprKind::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
+                let obj_str = self.emit_expr_to_string(object);
+                let args_str: Vec<String> =
+                    args.iter().map(|a| self.emit_expr_to_string(a)).collect();
+                format!("{obj_str}.{method}({})", args_str.join(", "))
+            }
+
+            ExprKind::OptionalMethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
+                let obj_str = self.emit_expr_to_string(object);
+                let args_str: Vec<String> =
+                    args.iter().map(|a| self.emit_expr_to_string(a)).collect();
+                format!("{obj_str}?.{method}({})", args_str.join(", "))
+            }
+
+            ExprKind::ArrowFn { params, body, .. } => {
+                let param_names: Vec<String> = params
+                    .iter()
+                    .map(|p| match &p.pattern {
+                        ParamPattern::Name(b) => b.clone(),
+                        ParamPattern::Array(names) => format!("[{}]", names.join(", ")),
+                        ParamPattern::Object(names) => format!("{{ {} }}", names.join(", ")),
+                    })
+                    .collect();
+                let params_str = param_names.join(", ");
+
+                if body.len() == 1 {
+                    if let StmtKind::Expr(e) = &body[0].kind {
+                        let e_str = self.emit_expr_to_string(e);
+                        return format!("({params_str}) => {e_str}");
+                    }
+                    if let StmtKind::Return(Some(e)) = &body[0].kind {
+                        let e_str = self.emit_expr_to_string(e);
+                        return format!("({params_str}) => {e_str}");
+                    }
+                }
+
+                let mut body_str = String::new();
+                for s in body {
+                    let mut sub = WebEmitter::new();
+                    sub.signals = self.signals.clone();
+                    sub.signal_setters = self.signal_setters.clone();
+                    sub.emit_stmt(s, "  ");
+                    body_str.push_str(&sub.output);
+                }
+                format!("({params_str}) => {{\n{body_str}}}")
+            }
+
+            ExprKind::ObjectLit(fields) => {
+                let field_strs: Vec<String> = fields
+                    .iter()
+                    .map(|(k, v)| {
+                        let v_str = self.emit_expr_to_string(v);
+                        format!("{k}: {v_str}")
+                    })
+                    .collect();
+                format!("{{ {} }}", field_strs.join(", "))
+            }
+
+            ExprKind::ArrayLit(elements) => {
+                let elem_strs: Vec<String> = elements
+                    .iter()
+                    .map(|e| self.emit_expr_to_string(e))
+                    .collect();
+                format!("[{}]", elem_strs.join(", "))
+            }
+
+            ExprKind::JsxElement(elem) => self.emit_jsx_element(elem),
+            ExprKind::JsxFragment(frag) => self.emit_jsx_fragment(frag),
+
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                let cond_str = self.emit_expr_to_string(cond);
+                let then_val = then_block
+                    .last()
+                    .and_then(|s| match &s.kind {
+                        StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+                            Some(self.emit_expr_to_string(e))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "null".to_string());
+                let else_val = else_block
+                    .as_ref()
+                    .and_then(|b| b.last())
+                    .and_then(|s| match &s.kind {
+                        StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+                            Some(self.emit_expr_to_string(e))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "null".to_string());
+                format!("({cond_str} ? {then_val} : {else_val})")
+            }
+
+            _ => "null".to_string(),
+        }
+    }
+
+    fn emit_jsx_element(&mut self, elem: &JsxElement) -> String {
+        let tag = if elem.tag.starts_with(|c: char| c.is_ascii_uppercase())
+            || elem.tag.contains(|c: char| c.is_ascii_uppercase())
+            || elem.tag.starts_with("__tyrus_module_")
+        {
+            elem.tag.clone()
+        } else {
+            format!("\"{}\"", elem.tag)
+        };
+
+        let mut props_strs = Vec::new();
+        for attr in &elem.attributes {
+            let key = match attr.name.as_str() {
+                "class" => "\"class\"".to_string(),
+                other => other.to_string(),
+            };
+            let val = match &attr.value {
+                Some(JsxAttributeValue::Str(s)) => {
+                    serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
+                }
+                Some(JsxAttributeValue::Expr(e)) => self.emit_expr_to_string(e),
+                None => "true".to_string(),
+            };
+            props_strs.push(format!("{key}: {val}"));
+        }
+
+        let props_arg = if props_strs.is_empty() {
+            "null".to_string()
+        } else {
+            format!("{{ {} }}", props_strs.join(", "))
+        };
+
+        let mut children_args = Vec::new();
+        for child in &elem.children {
+            match child {
+                JsxChild::Element(child_elem) => {
+                    children_args.push(self.emit_jsx_element(child_elem));
+                }
+                JsxChild::Fragment(child_frag) => {
+                    children_args.push(self.emit_jsx_fragment(child_frag));
+                }
+                JsxChild::Text(text) => {
+                    let formatted = if text.ends_with(':') {
+                        format!("{text} ")
+                    } else {
+                        text.clone()
+                    };
+                    children_args.push(
+                        serde_json::to_string(&formatted)
+                            .unwrap_or_else(|_| format!("\"{formatted}\"")),
+                    );
+                }
+                JsxChild::Expr(expr) => {
+                    if let ExprKind::Ident(name) = &expr.kind {
+                        if self.signals.contains(name) {
+                            children_args.push(format!("() => {name}()"));
+                            continue;
+                        }
+                    }
+                    children_args.push(self.emit_expr_to_string(expr));
+                }
+            }
+        }
+
+        if children_args.is_empty() {
+            format!("h({tag}, {props_arg})")
+        } else {
+            format!("h({tag}, {props_arg}, {})", children_args.join(", "))
+        }
+    }
+
+    fn emit_jsx_fragment(&mut self, frag: &JsxFragment) -> String {
+        let mut children_args = Vec::new();
+        for child in &frag.children {
+            match child {
+                JsxChild::Element(child_elem) => {
+                    children_args.push(self.emit_jsx_element(child_elem));
+                }
+                JsxChild::Fragment(child_frag) => {
+                    children_args.push(self.emit_jsx_fragment(child_frag));
+                }
+                JsxChild::Text(text) => {
+                    let formatted = if text.ends_with(':') {
+                        format!("{text} ")
+                    } else {
+                        text.clone()
+                    };
+                    children_args.push(
+                        serde_json::to_string(&formatted)
+                            .unwrap_or_else(|_| format!("\"{formatted}\"")),
+                    );
+                }
+                JsxChild::Expr(expr) => {
+                    children_args.push(self.emit_expr_to_string(expr));
+                }
+            }
+        }
+        format!("h(\"\", null, {})", children_args.join(", "))
+    }
+}

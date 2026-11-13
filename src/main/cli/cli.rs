@@ -213,6 +213,17 @@ pub(super) fn run() {
                 false,
                 compile::PgoMode::Off,
             );
+            let project_target = project::load_project(&dir)
+                .ok()
+                .and_then(|config| config.project.target);
+            if project_target.as_deref() == Some("web") {
+                eprintln!(
+                    "[Serving]  http://localhost:{} (Press Ctrl+C to stop...)",
+                    web_server::DEFAULT_PORT
+                );
+                web_server::serve_blocking(&dir, web_server::DEFAULT_PORT);
+                return;
+            }
             cmd_run(&binary, &forwarded);
         }
         Some("fmt") => {

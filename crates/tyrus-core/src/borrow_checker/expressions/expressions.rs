@@ -582,6 +582,10 @@ impl BorrowChecker {
             }
 
             ExprKind::JsxElement(elem) => {
+                if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    let ident_expr = Expr::synthetic(ExprKind::Ident(elem.tag.clone()));
+                    self.check_expr_read(&ident_expr);
+                }
                 for attr in &elem.attributes {
                     if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &attr.value {
                         self.check_expr_read(expr);

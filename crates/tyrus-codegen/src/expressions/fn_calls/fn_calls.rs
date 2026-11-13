@@ -67,6 +67,9 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(result) = self.emit_fs_fn_call(callee, args)? {
             return Ok(result);
         }
+        if let Some(result) = self.emit_web_fn_call(callee, type_args, args)? {
+            return Ok(result);
+        }
         if let Some(result) = self.emit_cli_prompt(callee, args) {
             return result;
         }

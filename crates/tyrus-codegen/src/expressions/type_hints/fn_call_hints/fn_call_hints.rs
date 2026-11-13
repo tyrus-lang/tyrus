@@ -11,6 +11,46 @@ impl Codegen<'_> {
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| {
+                    let is_signal = callee == "signal"
+                        || callee == tyrus_core::web::SIGNAL_NEW_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "signal";
+                    if is_signal {
+                        let elem_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                            .unwrap_or(Type::I32);
+                        Some(Type::Tuple(vec![
+                            elem_ty.clone(),
+                            Type::Function {
+                                params: vec![elem_ty],
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_mount = callee == "mount"
+                        || callee == tyrus_core::web::MOUNT_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "mount"
+                        || callee == "effect"
+                        || callee == tyrus_core::web::EFFECT_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "effect";
+                    if is_mount { Some(Type::Void) } else { None }
+                })
+                .or_else(|| {
+                    let is_raw_html = callee == "rawHtml"
+                        || callee == tyrus_core::web::RAW_HTML_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "rawHtml";
+                    if is_raw_html {
+                        Some(Type::Named("VNode".to_string()))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
                     (callee == tyrus_core::memory::ZEROIZE_TARGET
                         || callee == "zeroize"
                         || tyrus_core::module_loader::original_global_name(callee) == "zeroize")

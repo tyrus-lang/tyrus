@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process;
 use tyrus_core::{env as tyrus_env, module_loader, project};
 
+#[path = "web.rs"]
+mod web;
+
 pub(super) fn parse_pgo_mode(args: &[String], release: bool) -> compile::PgoMode {
     match pgo_mode_from(args, release) {
         Ok(mode) => mode,
@@ -347,6 +350,23 @@ pub(super) fn cmd_build(
             let _ = fs::remove_file(&obj_path);
 
             return wasm_path;
+        }
+    }
+
+    if config.project.target.as_deref() == Some("web") {
+        let web_dir = target_dir.join("web");
+        let _ = fs::create_dir_all(&web_dir);
+        let app_js = web_dir.join("app.js");
+        let js = web::emit_web_bundle(&program);
+        if let Err(e) = fs::write(&app_js, &js) {
+            eprintln!("warning: could not write `{}`: {e}", app_js.display());
+        } else {
+            eprintln!("  Generated → {}", app_js.display());
+        }
+
+        let debug_app_js = artifact_dir.join("app.js");
+        if let Err(e) = fs::write(&debug_app_js, &js) {
+            eprintln!("warning: could not write `{}`: {e}", debug_app_js.display());
         }
     }
 

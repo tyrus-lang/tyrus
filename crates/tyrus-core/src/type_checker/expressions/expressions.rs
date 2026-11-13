@@ -663,6 +663,9 @@ impl TypeChecker {
                 }
             }
             ExprKind::JsxElement(element) => {
+                if element.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    self.mark_used(&element.tag);
+                }
                 for attr in &element.attributes {
                     if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
                         self.check_expr(expr);

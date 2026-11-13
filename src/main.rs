@@ -23,6 +23,8 @@ mod repl_transform;
 mod sealed_env;
 #[path = "watch/watch.rs"]
 mod watch;
+#[path = "web_server/web_server.rs"]
+pub(crate) mod web_server;
 
 fn cmd_explain(argument: Option<&str>) {
     let Some(code) = argument else {

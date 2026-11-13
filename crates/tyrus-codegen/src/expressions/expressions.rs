@@ -187,6 +187,8 @@ mod temporal_calls;
 mod temporal_plain_calls;
 #[path = "type_hints/type_hints.rs"]
 mod type_hints;
+#[path = "web_calls/web_calls.rs"]
+mod web_calls;
 
 impl<'ctx> Codegen<'ctx> {
     // The async splitter rewrites an awaited expression to an `await#N` local.

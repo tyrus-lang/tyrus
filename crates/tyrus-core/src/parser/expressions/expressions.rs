@@ -781,6 +781,10 @@ impl Parser {
                     Token::Ident(s) => s.clone(),
                     Token::StringLit(s) => s.clone(),
                     Token::IntLit(n) => n.to_string(),
+                    Token::LParen => "(".to_string(),
+                    Token::RParen => ")".to_string(),
+                    Token::LBracket => "[".to_string(),
+                    Token::RBracket => "]".to_string(),
                     Token::Colon => ":".to_string(),
                     Token::Comma => ",".to_string(),
                     Token::Dot => ".".to_string(),
@@ -795,6 +799,11 @@ impl Parser {
                     Token::Slash => "/".to_string(),
                     Token::Eq => "=".to_string(),
                     Token::Semicolon => ";".to_string(),
+                    Token::Ampersand => "&".to_string(),
+                    Token::Pipe => "|".to_string(),
+                    Token::Caret => "^".to_string(),
+                    Token::Tilde => "~".to_string(),
+                    Token::AtSign => "@".to_string(),
                     token if keyword_as_name(token).is_some() => {
                         keyword_as_name(token).unwrap().to_string()
                     }
@@ -803,7 +812,22 @@ impl Parser {
                 text_parts.push(text);
             }
             if !text_parts.is_empty() {
-                children.push(JsxChild::Text(text_parts.join(" ")));
+                let mut text = String::new();
+                for part in text_parts {
+                    if !text.is_empty()
+                        && !matches!(
+                            part.as_str(),
+                            "(" | ")" | "[" | "]" | "." | "," | ":" | ";" | "!" | "?" | "++" | "--"
+                        )
+                        && !text.ends_with('(')
+                        && !text.ends_with('[')
+                        && !text.ends_with('.')
+                    {
+                        text.push(' ');
+                    }
+                    text.push_str(&part);
+                }
+                children.push(JsxChild::Text(text));
             }
         }
 
@@ -868,6 +892,10 @@ impl Parser {
                     Token::Ident(s) => s.clone(),
                     Token::StringLit(s) => s.clone(),
                     Token::IntLit(n) => n.to_string(),
+                    Token::LParen => "(".to_string(),
+                    Token::RParen => ")".to_string(),
+                    Token::LBracket => "[".to_string(),
+                    Token::RBracket => "]".to_string(),
                     Token::Colon => ":".to_string(),
                     Token::Comma => ",".to_string(),
                     Token::Dot => ".".to_string(),
@@ -882,6 +910,11 @@ impl Parser {
                     Token::Slash => "/".to_string(),
                     Token::Eq => "=".to_string(),
                     Token::Semicolon => ";".to_string(),
+                    Token::Ampersand => "&".to_string(),
+                    Token::Pipe => "|".to_string(),
+                    Token::Caret => "^".to_string(),
+                    Token::Tilde => "~".to_string(),
+                    Token::AtSign => "@".to_string(),
                     token if keyword_as_name(token).is_some() => {
                         keyword_as_name(token).unwrap().to_string()
                     }
@@ -890,7 +923,22 @@ impl Parser {
                 text_parts.push(text);
             }
             if !text_parts.is_empty() {
-                children.push(JsxChild::Text(text_parts.join(" ")));
+                let mut text = String::new();
+                for part in text_parts {
+                    if !text.is_empty()
+                        && !matches!(
+                            part.as_str(),
+                            "(" | ")" | "[" | "]" | "." | "," | ":" | ";" | "!" | "?" | "++" | "--"
+                        )
+                        && !text.ends_with('(')
+                        && !text.ends_with('[')
+                        && !text.ends_with('.')
+                    {
+                        text.push(' ');
+                    }
+                    text.push_str(&part);
+                }
+                children.push(JsxChild::Text(text));
             }
         }
 

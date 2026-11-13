@@ -40,15 +40,15 @@ error[E3108]: HTTP route `handler` must use `(request, reply)` and send response
 ```
 ```text
 warning[W0001]: unused import `HttpReply`
-  at 7:1
-      const main = (): void => {
-      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  at 1:24
+      import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+                             ^^^^^^^^^
 ```
 ```text
 warning[W0001]: unused import `HttpStatus`
-  at 7:1
-      const main = (): void => {
-      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  at 1:47
+      import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+                                                    ^^^^^^^^^^
 ```
 
 ## E3011: the offending call comes before a handled one

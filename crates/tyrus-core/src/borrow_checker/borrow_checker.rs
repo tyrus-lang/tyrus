@@ -42,6 +42,7 @@ pub struct BorrowChecker {
     pub(crate) async_depth: usize,
     pub(crate) in_non_escaping_callback: bool,
     pub(crate) interface_fields: HashMap<String, Vec<Field>>,
+    pub(crate) resolved_bindings: HashMap<String, Type>,
     pub(crate) current_liveness: Option<HashMap<crate::span::Span, HashSet<String>>>,
 }
 impl Default for BorrowChecker {
@@ -66,7 +67,15 @@ impl BorrowChecker {
             async_depth: 0,
             in_non_escaping_callback: false,
             interface_fields: HashMap::default(),
+            resolved_bindings: HashMap::default(),
             current_liveness: None,
+        }
+    }
+
+    pub fn set_resolved_bindings(&mut self, bindings: &[crate::type_checker::ResolvedBinding]) {
+        for binding in bindings {
+            self.resolved_bindings
+                .insert(binding.name.clone(), binding.ty.clone());
         }
     }
 

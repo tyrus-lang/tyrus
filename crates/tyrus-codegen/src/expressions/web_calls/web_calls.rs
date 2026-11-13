@@ -1,0 +1,120 @@
+use super::*;
+
+impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_web_fn_call(
+        &mut self,
+        callee: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let is_signal = callee == "signal"
+            || callee == tyrus_core::web::SIGNAL_NEW_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "signal";
+        if is_signal {
+            let elem_ty = type_args
+                .first()
+                .cloned()
+                .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                .unwrap_or(Type::I32);
+            let initial_val = if let Some(arg) = args.first() {
+                self.emit_expr_as(arg, &elem_ty)?
+            } else {
+                self.llvm_type(&elem_ty).const_zero()
+            };
+
+            let setter_fn_name = "__tyrus_web_noop_setter";
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            let fn_val = match self.module.get_function(setter_fn_name) {
+                Some(f) => f,
+                None => {
+                    let fn_type = self
+                        .context
+                        .void_type()
+                        .fn_type(&[ptr_ty.into(), self.llvm_type(&elem_ty).into()], false);
+                    let f = self.module.add_function(setter_fn_name, fn_type, None);
+                    let entry = self.context.append_basic_block(f, "entry");
+                    let current_bb = self.builder.get_insert_block();
+                    self.builder.position_at_end(entry);
+                    self.builder.build_return(None).unwrap();
+                    if let Some(bb) = current_bb {
+                        self.builder.position_at_end(bb);
+                    }
+                    f
+                }
+            };
+            let closure_struct_ty = self
+                .context
+                .struct_type(&[ptr_ty.into(), ptr_ty.into()], false);
+            let mut closure = closure_struct_ty.get_undef();
+            closure = self
+                .builder
+                .build_insert_value(
+                    closure,
+                    fn_val.as_global_value().as_pointer_value(),
+                    0,
+                    "fn_ptr",
+                )
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            closure = self
+                .builder
+                .build_insert_value(closure, ptr_ty.const_null(), 1, "env_ptr")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+
+            let tuple_ty = Type::Tuple(vec![
+                elem_ty.clone(),
+                Type::Function {
+                    params: vec![elem_ty],
+                    ret: Box::new(Type::Void),
+                },
+            ]);
+            let mut tuple = self.llvm_type(&tuple_ty).into_struct_type().get_undef();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, initial_val, 0, "signal_val")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, closure, 1, "signal_setter")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            return Ok(Some(tuple.into()));
+        }
+
+        let is_mount = callee == "mount"
+            || callee == tyrus_core::web::MOUNT_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "mount";
+        if is_mount {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_effect = callee == "effect"
+            || callee == tyrus_core::web::EFFECT_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "effect";
+        if is_effect {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_raw_html = callee == "rawHtml"
+            || callee == tyrus_core::web::RAW_HTML_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "rawHtml";
+        if is_raw_html {
+            let html_arg = args
+                .first()
+                .cloned()
+                .unwrap_or_else(|| ExprKind::StrLit(String::new()).spanned(Span::DUMMY));
+            let vnode = self.emit_object_literal("VNode", &[("tag".to_string(), html_arg)])?;
+            return Ok(Some(vnode));
+        }
+
+        Ok(None)
+    }
+}

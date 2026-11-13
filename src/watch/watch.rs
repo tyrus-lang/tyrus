@@ -185,6 +185,16 @@ fn project_name(root: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+fn project_target(root: &Path) -> Option<String> {
+    let manifest = std::fs::read_to_string(root.join("tyrus.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+    value
+        .get("project")?
+        .get("target")?
+        .as_str()
+        .map(str::to_string)
+}
+
 fn build_profile(root: &Path) -> &'static str {
     let manifest = std::fs::read_to_string(root.join("tyrus.json")).ok();
     let optimized = manifest
@@ -313,7 +323,13 @@ fn cycle(
                 eprintln!("[Build]    failed ({})", seconds(started));
             } else {
                 eprintln!("[Build]    OK ({})", seconds(started));
-                if options.action == WatchAction::Run {
+                if project_target(root).as_deref() == Some("web") {
+                    crate::web_server::ensure_dev_server(root, crate::web_server::DEFAULT_PORT);
+                    eprintln!(
+                        "[Serving]  http://localhost:{}",
+                        crate::web_server::DEFAULT_PORT
+                    );
+                } else if options.action == WatchAction::Run {
                     match project_name(root) {
                         Some(name) => {
                             let executable = crate::platform::executable_path(
