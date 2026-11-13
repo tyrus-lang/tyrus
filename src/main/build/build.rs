@@ -424,6 +424,130 @@ fn emit_web_artifacts(
             }
         }
     }
+
+    let wasm_src_dir = dir.join("src/wasm");
+    if wasm_src_dir.is_dir() {
+        compile_wasm_folder(&wasm_src_dir, target_dir, dir, &dist_dir);
+    }
+}
+
+fn compile_wasm_folder(
+    wasm_src_dir: &Path,
+    target_dir: &Path,
+    project_dir: &Path,
+    dist_dir: &Path,
+) {
+    let Ok(entries) = fs::read_dir(wasm_src_dir) else {
+        return;
+    };
+
+    let web_dir = target_dir.join("web");
+    let _ = fs::create_dir_all(&web_dir);
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("tyr") {
+            continue;
+        }
+        let stem = match path.file_stem().and_then(|s| s.to_str()) {
+            Some(s) => s,
+            None => continue,
+        };
+        let wasm_program = match tyrus_core::module_loader::load_program(&path, None) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!(
+                    "warning: could not load wasm source `{}`: {e}",
+                    path.display()
+                );
+                continue;
+            }
+        };
+
+        let mut exports = Vec::new();
+        for item in &wasm_program.items {
+            if let tyrus_core::ast::Item::FnDecl { name, .. } = item {
+                exports.push(name.clone());
+            }
+        }
+        for export_decl in &wasm_program.exports {
+            if let Some(name) = export_decl.exported_name() {
+                if !exports.contains(&name.to_string()) {
+                    exports.push(name.to_string());
+                }
+            }
+        }
+
+        let ll_path = web_dir.join(format!("{stem}.ll"));
+        let obj_path = web_dir.join(format!("{stem}.o"));
+        let wasm_file_name = format!("{stem}.wasm");
+        let wasm_local_path = wasm_src_dir.join(&wasm_file_name);
+
+        let ll_stem = web_dir.join(stem);
+        if let Err(e) = codegen::compile_with_runtime_options(
+            &wasm_program,
+            stem,
+            &ll_stem.to_string_lossy(),
+            true,
+            None,
+            None,
+            codegen::CompileTarget::Wasm,
+            Some(1),
+            false,
+            None,
+        ) {
+            eprintln!(
+                "warning: could not compile `{}` to WASM IR: {e}",
+                path.display()
+            );
+            continue;
+        }
+
+        let llc = find_llc();
+        let mut llc_cmd = process::Command::new(&llc);
+        llc_cmd.args(["--mtriple=wasm32-unknown-unknown", "--filetype=obj", "-O3"]);
+        llc_cmd.arg(&ll_path);
+        llc_cmd.args(["-o", &obj_path.to_string_lossy().to_string()]);
+        let llc_ok = llc_cmd.status().map(|s| s.success()).unwrap_or(false);
+        if !llc_ok {
+            eprintln!("warning: llc failed for `{}`", path.display());
+            continue;
+        }
+
+        let wasm_ld = find_wasm_ld();
+        let mut ld_cmd = process::Command::new(&wasm_ld);
+        ld_cmd.arg(&obj_path);
+        ld_cmd.arg("--no-entry");
+        ld_cmd.arg("--strip-all");
+        ld_cmd.arg("--allow-undefined");
+        for exp in &exports {
+            ld_cmd.arg(format!("--export={exp}"));
+        }
+        ld_cmd.args(["-o", &wasm_local_path.to_string_lossy().to_string()]);
+        let ld_ok = ld_cmd.status().map(|s| s.success()).unwrap_or(false);
+        if ld_ok {
+            let _ = fs::copy(&wasm_local_path, dist_dir.join(&wasm_file_name));
+            let _ = fs::copy(&wasm_local_path, web_dir.join(&wasm_file_name));
+            let public_dir = project_dir.join("public");
+            if public_dir.is_dir() {
+                let _ = fs::copy(&wasm_local_path, public_dir.join(&wasm_file_name));
+                let _ = fs::copy(
+                    &wasm_local_path,
+                    dist_dir.join("public").join(&wasm_file_name),
+                );
+            }
+            eprintln!(
+                "  Compiled WASM → {} (exports: {})",
+                wasm_local_path.display(),
+                exports.join(", ")
+            );
+        } else {
+            eprintln!("warning: wasm-ld failed for `{}`", path.display());
+        }
+
+        let _ = fs::remove_file(&obj_path);
+        let _ = fs::remove_file(&ll_path);
+    }
 }
 
 fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {

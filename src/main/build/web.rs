@@ -386,6 +386,32 @@ export function Outlet(props, children) {
     return h("div", { class: "tyrus-outlet" }, ...(children || []));
 }
 
+export async function loadWasm(url, customImports = {}) {
+    const defaultImports = {
+        env: {
+            tyrus_panic: (msg, line, col) => {
+                console.error("Tyrus WebAssembly panic at line", line, "col", col);
+                throw new Error("Tyrus WebAssembly panic");
+            },
+            ...(customImports.env || {}),
+        },
+        ...customImports,
+    };
+    const response = await fetch(url);
+    const bytes = await response.arrayBuffer();
+    const { instance } = await WebAssembly.instantiate(bytes, defaultImports);
+
+    const raw = instance.exports;
+    const clean = { ...raw };
+    for (const key of Object.keys(raw)) {
+        const match = key.match(/^__tyrus_module_\d+_(.+)$/);
+        if (match) {
+            clean[match[1]] = raw[key];
+        }
+    }
+    return clean;
+}
+
 export const __tyrus_web_signal_new = signal;
 export const __tyrus_web_signal_get = (s) => (typeof s === "function" ? s() : s);
 export const __tyrus_web_signal_set = (s, v) => (typeof s.set === "function" ? s.set(v) : (typeof s === "function" ? s(v) : v));
@@ -396,6 +422,7 @@ export const __tyrus_web_raw_html = rawHtml;
 export const __tyrus_web_navigate = navigate;
 export const __tyrus_web_use_params = useParams;
 export const __tyrus_web_use_location = useLocation;
+export const __tyrus_web_load_wasm = loadWasm;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

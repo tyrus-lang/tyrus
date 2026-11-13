@@ -11,9 +11,9 @@ Al compilar con el objetivo web (`"target": "web"` en `tyrus.json`), el compilad
 
 ## Imports
 
-<SignatureBlock label="Imports">import { VNode, WebError, computed, effect, mount, rawHtml, signal } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Imports">import { Link, NavLink, Outlet, Route, Router, Routes, VNode, WebError, computed, effect, loadWasm, mount, navigate, rawHtml, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
 
-## Funciones
+## Funciones y Componentes
 
 | Elemento | Firma | Propósito |
 |----------|-------|-----------|
@@ -22,6 +22,16 @@ Al compilar con el objetivo web (`"target": "web"` en `tyrus.json`), el compilad
 | `computed` | `<T>(fn: () => T) => Signal<T>` | Crea un valor reactivo derivado que se actualiza automáticamente cuando cambian sus dependencias. |
 | `effect` | `(fn: () => void) => void` | Ejecuta una función con efectos secundarios que rastrea signals y se vuelve a ejecutar cuando cambian. |
 | `rawHtml` | `(html: string) => VNode` | Produce un VNode a partir de HTML sin procesar y sin escape automático. |
+| `Router` | `(props: any, ...children: VNode[]) => VNode` | Contenedor principal del enrutador que escucha eventos de navegación del navegador. |
+| `Routes` | `(props: any, ...children: VNode[]) => VNode` | Selector reactivo de rutas que actualiza quirúrgicamente las vistas activas. |
+| `Route` | `(props: RouteProps) => VNode` | Declara un patrón de ruta URL y su componente asociado. |
+| `Link` | `(props: LinkProps, ...children: VNode[]) => VNode` | Renderiza un enlace `<a>` con navegación SPA sin recargar la página. |
+| `NavLink` | `(props: NavLinkProps, ...children: VNode[]) => VNode` | Enlace reactivo que aplica automáticamente la clase `active` cuando coincide con la URL. |
+| `Outlet` | `() => VNode` | Marcador de posición para renderizar contenido de rutas hijas en diseños persistentes. |
+| `navigate` | `(to: string) => void` | Dispara navegación programática en el cliente. |
+| `useParams` | `() => any` | Retorna un signal reactivo con los parámetros extraídos de la ruta (como `:id`). |
+| `useLocation` | `() => any` | Retorna signals reactivos para pathname, search query y hash. |
+| `loadWasm` | `<T = any>(url: string) => Promise<T>` | Carga e instancia módulos WebAssembly retornando exportaciones limpias y tipadas. |
 
 ## Virtual DOM y Plantillas
 
@@ -47,12 +57,41 @@ Tyrus Web aplica ámbito automático a las hojas de estilo de los componentes si
 - **Props como Getters Reactivos**: al pasar expresiones dinámicas o signals a componentes hijos (`<Header currentRoute={route} />`), el compilador las emite como getters reactivos (`get currentRoute() { return route(); }`).
 - **Vinculaciones Granulares en el DOM**: las expresiones dinámicas en atributos nativos (como `class={props.currentRoute === "signal" ? "active" : ""}`) se envuelven en accesores reactivos, permitiendo actualizaciones puntuales sin volver a renderizar todo el árbol.
 
+## Router SPA Declarativo
+
+`tyrus:web` incluye un enrutador del lado del cliente basado en signals inspirado en arquitecturas reactivas modernas:
+
+- **Enrutamiento Basado en Signals**: el estado del enrutador se gestiona mediante un signal reactivo `currentPath`. Componentes de diseño persistente como `<Header>` no se vuelven a montar durante las transiciones de página; solo el contenido activo se actualiza quirúrgicamente.
+- **`<Router>` y `<Routes>`**: envuelve tu árbol en `<Router>` y declara las ramas dentro de `<Routes>`.
+- **`<Route path="..." component={...} />`**: asigna rutas exactas (`/signal`), comodines (`*`) o rutas parametrizadas (`/user/:id`).
+- **`<NavLink to="...">` frente a `<Link to="...">`**: `<Link>` intercepta clics para navegación SPA sin recargar la página. `<NavLink>` además escucha el signal de ruta y activa automáticamente la clase CSS `active`.
+- **`navigate(path)` y `useParams()`**: utilidades para navegación imperativa y lectura tipada de parámetros de ruta.
+
+## Módulos WebAssembly (`src/wasm/`)
+
+Tyrus automatiza el desarrollo con WebAssembly en proyectos web:
+
+- **Detección Automática de Directorio**: cualquier archivo `.tyr` dentro de `src/wasm/` (como `src/wasm/math.tyr`) es detectado automáticamente por `tyrus build`.
+- **Compilación Nativa a WASM**: compila el código fuente usando el backend LLVM nativo de WebAssembly de Tyrus directamente a binarios `.wasm`, sin scripts manuales ni dependencias externas.
+- **Helper `loadWasm(url)`**: función de runtime integrada que realiza la descarga, instanciación, manejo de panic y expone las funciones exportadas limpias y tipadas.
+
+## Distribución para Producción (`dist/`)
+
+Ejecutar `tyrus build` genera una carpeta de distribución autocontenida en `dist/`:
+
+- **HTML Limpio**: `dist/index.html` referencia paquetes relativos limpios (`./app.css` y `./app.js`) sin ninguna mención a carpetas internas de `target/`.
+- **CSS Consolidado**: unifica hojas de estilo globales (`style.css`) y estilos de componentes (`[data-tyr="..."]`) en `dist/app.css`.
+- **Archivos Estáticos**: copia todos los archivos de la carpeta `public/` directamente a `dist/`.
+
 ## Tipos
 
 | Tipo | Descripción |
 |------|-------------|
 | [`VNode`](./vnode.md) | Nodo opaco del Virtual DOM generado por elementos JSX y helpers web. |
 | [`WebError`](./types.md#weberror) | Error estructurado devuelto o lanzado en operaciones del runtime web. |
+| `RouteProps` | Propiedades de declaración de ruta: `{ path: string, component?: unknown }`. |
+| `LinkProps` | Propiedades de enlaces de cliente: `{ to: string, class?: string }`. |
+| `NavLinkProps` | Propiedades de enlaces reactivos: `{ to: string, class?: string, activeClass?: string }`. |
 
 ## Ejemplo
 

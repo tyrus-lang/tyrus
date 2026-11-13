@@ -169,6 +169,16 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(ptr_ty.const_null().into()));
         }
 
+        let is_load_wasm = callee == "loadWasm"
+            || tyrus_core::module_loader::original_global_name(callee) == "loadWasm";
+        if is_load_wasm {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(ptr_ty.const_null().into()));
+        }
+
         Ok(None)
     }
 }

@@ -218,6 +218,14 @@ fn use_location_type() -> Type {
     }
 }
 
+/// The `loadWasm` function type: `(url: string) -> Promise<unknown>`.
+fn load_wasm_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Named("Promise".to_string())),
+    }
+}
+
 /// Fields for the `RouteProps` interface: `{ path: string, component?: unknown }`.
 pub fn route_props_fields() -> Vec<Field> {
     vec![
@@ -553,6 +561,19 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 target: "NavLinkProps".to_string(),
                 ty: Type::Named("NavLinkProps".to_string()),
                 interface_fields: Some(nav_link_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "loadWasm".to_string(),
+            ExportInfo {
+                target: "loadWasm".to_string(),
+                ty: load_wasm_type(),
+                interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
