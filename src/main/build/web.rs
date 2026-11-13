@@ -862,18 +862,30 @@ if (typeof document !== 'undefined') {{
             }
         }
         for attr in &elem.attributes {
+            let is_event = attr.name.starts_with("on");
             let key = match attr.name.as_str() {
                 "class" => "\"class\"".to_string(),
                 other => other.to_string(),
             };
-            let val = match &attr.value {
+            match &attr.value {
                 Some(JsxAttributeValue::Str(s)) => {
-                    serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
+                    let s_val = serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""));
+                    props_strs.push(format!("{key}: {s_val}"));
                 }
-                Some(JsxAttributeValue::Expr(e)) => self.emit_expr_to_string(e),
-                None => "true".to_string(),
-            };
-            props_strs.push(format!("{key}: {val}"));
+                Some(JsxAttributeValue::Expr(e)) => {
+                    let e_str = self.emit_expr_to_string(e);
+                    if is_event || matches!(e.kind, ExprKind::ArrowFn { .. }) {
+                        props_strs.push(format!("{key}: {e_str}"));
+                    } else if is_native_html {
+                        props_strs.push(format!("{key}: () => ({e_str})"));
+                    } else {
+                        props_strs.push(format!("get {key}() {{ return {e_str}; }}"));
+                    }
+                }
+                None => {
+                    props_strs.push(format!("{key}: true"));
+                }
+            }
         }
 
         let props_arg = if props_strs.is_empty() {
