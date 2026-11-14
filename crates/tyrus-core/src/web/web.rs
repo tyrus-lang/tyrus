@@ -22,6 +22,11 @@ pub const CLEAR_INTERVAL_TARGET: &str = "__tyrus_web_clear_interval";
 pub const SET_TIMEOUT_TARGET: &str = "__tyrus_web_set_timeout";
 pub const CLEAR_TIMEOUT_TARGET: &str = "__tyrus_web_clear_timeout";
 pub const SET_TITLE_TARGET: &str = "__tyrus_web_set_title";
+pub const BATCH_TARGET: &str = "__tyrus_web_batch";
+pub const GET_STORAGE_ITEM_TARGET: &str = "__tyrus_web_get_storage_item";
+pub const SET_STORAGE_ITEM_TARGET: &str = "__tyrus_web_set_storage_item";
+pub const REMOVE_STORAGE_ITEM_TARGET: &str = "__tyrus_web_remove_storage_item";
+pub const CLEAR_STORAGE_TARGET: &str = "__tyrus_web_clear_storage";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -408,6 +413,61 @@ pub fn nav_link_props_fields() -> Vec<Field> {
         web_optional_field("class", Type::Str),
         web_optional_field("activeClass", Type::Str),
     ]
+}
+
+/// Fields for the `ShowProps` interface: `{ when: boolean, fallback?: unknown }`.
+pub fn show_props_fields() -> Vec<Field> {
+    vec![
+        web_field("when", Type::Bool),
+        web_optional_field("fallback", Type::Unknown),
+    ]
+}
+
+/// The `batch` function type: `<T>(fn: () -> T) -> T`.
+fn batch_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Generic("T".to_string())),
+        }],
+        ret: Box::new(Type::Generic("T".to_string())),
+    }
+}
+
+/// The `getStorageItem` function type: `(key: string) -> string?`.
+fn get_storage_item_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Optional(Box::new(Type::Str))),
+    }
+}
+
+/// The `setStorageItem` function type: `(key: string, value: string) -> void`.
+fn set_storage_item_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `removeStorageItem` function type: `(key: string) -> void`.
+fn remove_storage_item_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `clearStorage` function type: `() -> void`.
+fn clear_storage_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Void),
+    }
 }
 
 /// Export table for the `tyrus:web` module.
@@ -875,6 +935,97 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: SET_TITLE_TARGET.to_string(),
                 ty: set_title_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "batch".to_string(),
+            ExportInfo {
+                target: BATCH_TARGET.to_string(),
+                ty: batch_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Show".to_string(),
+            ExportInfo {
+                target: "Show".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "ShowProps".to_string(),
+            ExportInfo {
+                target: "ShowProps".to_string(),
+                ty: Type::Named("ShowProps".to_string()),
+                interface_fields: Some(show_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getStorageItem".to_string(),
+            ExportInfo {
+                target: GET_STORAGE_ITEM_TARGET.to_string(),
+                ty: get_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setStorageItem".to_string(),
+            ExportInfo {
+                target: SET_STORAGE_ITEM_TARGET.to_string(),
+                ty: set_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "removeStorageItem".to_string(),
+            ExportInfo {
+                target: REMOVE_STORAGE_ITEM_TARGET.to_string(),
+                ty: remove_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearStorage".to_string(),
+            ExportInfo {
+                target: CLEAR_STORAGE_TARGET.to_string(),
+                ty: clear_storage_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

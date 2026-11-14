@@ -479,6 +479,13 @@ fn web_module_exports_signals_and_router_primitives() {
         "setTimeout",
         "clearTimeout",
         "setTitle",
+        "batch",
+        "Show",
+        "ShowProps",
+        "getStorageItem",
+        "setStorageItem",
+        "removeStorageItem",
+        "clearStorage",
     ] {
         assert!(
             crate::module_loader::native_export_analysis_info("tyrus:web", name).is_some(),

@@ -87,6 +87,15 @@ Synthetic keyboard event passed to `onKeyDown`, `onKeyUp`, and `onKeyPress`:
 | `preventDefault` | `(() => void)?` | Cancels default browser action when provided. |
 | `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
 
+## ShowProps
+
+Properties accepted by the conditional rendering component `<Show>`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `when` | `boolean` | Boolean condition controlling whether children are rendered. |
+| `fallback` | `unknown?` | Optional node or component rendered when `when` evaluates to false. |
+
 ## WebError
 
 `WebError` represents a runtime error that occurred during DOM mounting, signal dispatch, or web application execution.

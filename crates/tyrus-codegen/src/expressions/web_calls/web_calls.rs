@@ -137,10 +137,10 @@ impl<'ctx> Codegen<'ctx> {
 
         let is_router_component = matches!(
             callee,
-            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet"
+            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet" | "Show"
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
-            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet"
+            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet" | "Show"
         );
         if is_router_component {
             let orig = tyrus_core::module_loader::original_global_name(callee);
@@ -222,6 +222,47 @@ impl<'ctx> Codegen<'ctx> {
                 let _ = self.emit_expr(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_batch = callee == "batch"
+            || callee == tyrus_core::web::BATCH_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "batch";
+        if is_batch {
+            if let Some(arg) = args.first() {
+                if let ExprKind::ArrowFn { body, .. } = &arg.kind {
+                    if let Some(last_stmt) = body.last() {
+                        match &last_stmt.kind {
+                            StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+                                let val = self.emit_expr(e)?;
+                                return Ok(Some(val));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_storage = matches!(
+            callee,
+            "getStorageItem" | "setStorageItem" | "removeStorageItem" | "clearStorage"
+        ) || matches!(
+            callee,
+            tyrus_core::web::GET_STORAGE_ITEM_TARGET
+                | tyrus_core::web::SET_STORAGE_ITEM_TARGET
+                | tyrus_core::web::REMOVE_STORAGE_ITEM_TARGET
+                | tyrus_core::web::CLEAR_STORAGE_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "getStorageItem" | "setStorageItem" | "removeStorageItem" | "clearStorage"
+        );
+        if is_storage {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(ptr_ty.const_null().into()));
         }
 
         Ok(None)

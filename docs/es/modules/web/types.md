@@ -87,6 +87,15 @@ Evento sintético de teclado entregado a los manejadores `onKeyDown`, `onKeyUp` 
 | `preventDefault` | `(() => void)?` | Cancela la acción predeterminada del navegador cuando se invoca. |
 | `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
 
+## ShowProps
+
+Propiedades aceptadas por el componente de renderizado condicional `<Show>`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `when` | `boolean` | Condición booleana que controla si se renderizan los hijos. |
+| `fallback` | `unknown?` | Nodo o componente opcional renderizado cuando `when` resulta falso. |
+
 ## WebError
 
 `WebError` representa un error en tiempo de ejecución ocurrido durante el montaje en el DOM, el despacho de señales o la ejecución de la aplicación web.

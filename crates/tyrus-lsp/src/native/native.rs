@@ -1415,6 +1415,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "setInterval" | "setTimeout") => Some("(fn: () => void, ms: i32) => i32"),
         ("tyrus:web", "clearInterval" | "clearTimeout") => Some("(id: i32) => void"),
         ("tyrus:web", "setTitle") => Some("(title: string) => void"),
+        ("tyrus:web", "batch") => Some("<T>(fn: () => T) => T"),
+        ("tyrus:web", "Show") => Some("(props: ShowProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "ShowProps") => Some("interface ShowProps"),
+        ("tyrus:web", "getStorageItem") => Some("(key: string) => string?"),
+        ("tyrus:web", "setStorageItem") => Some("(key: string, value: string) => void"),
+        ("tyrus:web", "removeStorageItem") => Some("(key: string) => void"),
+        ("tyrus:web", "clearStorage") => Some("() => void"),
         _ => None,
     }
 }
@@ -1666,20 +1673,22 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "EditDistanceInfo",
         ) => &[][..],
         ("tyrus:web", "signal") => &["initial"][..],
-        ("tyrus:web", "computed" | "effect" | "onMount" | "onCleanup") => &["fn"][..],
+        ("tyrus:web", "computed" | "effect" | "onMount" | "onCleanup" | "batch") => &["fn"][..],
         ("tyrus:web", "mount") => &["selector", "root"][..],
         ("tyrus:web", "rawHtml") => &["html"][..],
         ("tyrus:web", "navigate") => &["path"][..],
         ("tyrus:web", "loadWasm") => &["name", "imports"][..],
-        ("tyrus:web", "Route" | "Link" | "NavLink") => &["props"][..],
+        ("tyrus:web", "Route" | "Link" | "NavLink" | "Show") => &["props"][..],
         ("tyrus:web", "setInterval" | "setTimeout") => &["fn", "ms"][..],
         ("tyrus:web", "clearInterval" | "clearTimeout") => &["id"][..],
         ("tyrus:web", "setTitle") => &["title"][..],
+        ("tyrus:web", "getStorageItem" | "removeStorageItem") => &["key"][..],
+        ("tyrus:web", "setStorageItem") => &["key", "value"][..],
         (
             "tyrus:web",
             "Router" | "Routes" | "Outlet" | "useParams" | "useLocation" | "VNode" | "WebError"
             | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent" | "EventTarget"
-            | "MouseEvent" | "KeyboardEvent",
+            | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "clearStorage",
         ) => &[][..],
         _ => return None,
     };
@@ -2018,6 +2027,10 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:web", "setInterval") => Some(format!("const id = {local}(() => {{ console.log(\"tick\"); }}, 1000);")),
         ("tyrus:web", "clearInterval") => Some(format!("{local}(timerId);")),
         ("tyrus:web", "setTitle") => Some(format!("{local}(\"My Page | Tyrus Web\");")),
+        ("tyrus:web", "batch") => Some(format!("{local}(() => {{ setCount(1); setFlag(true); }});")),
+        ("tyrus:web", "Show") => Some(format!("<{local} when={{count > 0}} fallback={{<span>Empty</span>}}><span>Count: {{count}}</span></{local}>")),
+        ("tyrus:web", "getStorageItem") => Some(format!("const theme = {local}(\"theme\");")),
+        ("tyrus:web", "setStorageItem") => Some(format!("{local}(\"theme\", \"dark\");")),
         _ => None,
     }
 }
@@ -2729,6 +2742,13 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "setTimeout"),
         ("tyrus:web", "clearTimeout"),
         ("tyrus:web", "setTitle"),
+        ("tyrus:web", "batch"),
+        ("tyrus:web", "Show"),
+        ("tyrus:web", "ShowProps"),
+        ("tyrus:web", "getStorageItem"),
+        ("tyrus:web", "setStorageItem"),
+        ("tyrus:web", "removeStorageItem"),
+        ("tyrus:web", "clearStorage"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -2813,7 +2833,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             (
                 "tyrus:web",
                 "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
-                | "EventTarget" | "MouseEvent" | "KeyboardEvent",
+                | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",

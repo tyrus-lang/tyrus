@@ -4,6 +4,25 @@ use tyrus_core::ast::*;
 
 const WEB_RUNTIME_PREAMBLE: &str = r##"// --- Tyrus Web Reactive Runtime ---
 let currentEffect = null;
+let isBatching = false;
+const batchedSubscribers = new Set();
+
+export function batch(fn) {
+    if (isBatching) {
+        return fn();
+    }
+    isBatching = true;
+    try {
+        return fn();
+    } finally {
+        isBatching = false;
+        const toRun = Array.from(batchedSubscribers);
+        batchedSubscribers.clear();
+        for (const sub of toRun) {
+            sub();
+        }
+    }
+}
 
 export function signal(initial) {
     let value = initial;
@@ -18,9 +37,15 @@ export function signal(initial) {
         const nextVal = typeof next === "function" ? next(value) : next;
         if (nextVal !== value) {
             value = nextVal;
-            const toRun = Array.from(subscribers);
-            for (const sub of toRun) {
-                sub();
+            if (isBatching) {
+                for (const sub of subscribers) {
+                    batchedSubscribers.add(sub);
+                }
+            } else {
+                const toRun = Array.from(subscribers);
+                for (const sub of toRun) {
+                    sub();
+                }
             }
         }
         return value;
@@ -126,6 +151,48 @@ export function setTitle(title) {
     }
 }
 
+export function Show(props, children) {
+    return {
+        tag: Show,
+        props: props || {},
+        children: children || [],
+        __isVNode: true,
+        __isShow: true,
+    };
+}
+
+export function getStorageItem(key) {
+    try {
+        return typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+export function setStorageItem(key, value) {
+    try {
+        if (typeof window !== "undefined") {
+            window.localStorage.setItem(key, value);
+        }
+    } catch (e) {}
+}
+
+export function removeStorageItem(key) {
+    try {
+        if (typeof window !== "undefined") {
+            window.localStorage.removeItem(key);
+        }
+    } catch (e) {}
+}
+
+export function clearStorage() {
+    try {
+        if (typeof window !== "undefined") {
+            window.localStorage.clear();
+        }
+    } catch (e) {}
+}
+
 export function h(tag, props, ...children) {
     const flatChildren = children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false);
     return {
@@ -196,6 +263,18 @@ export function render(vnode) {
         const span = document.createElement("span");
         span.innerHTML = vnode.__rawHtml;
         return span;
+    }
+    if (vnode.tag === Show || vnode.__isShow) {
+        const whenProp = vnode.props ? vnode.props.when : null;
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const childrenList = vnode.children || [];
+        return render(() => {
+            const cond = typeof whenProp === "function" ? whenProp() : Boolean(whenProp);
+            if (cond) {
+                return childrenList.length === 1 ? childrenList[0] : childrenList;
+            }
+            return fallbackProp !== undefined ? fallbackProp : null;
+        });
     }
     if (typeof vnode.tag === "function") {
         const prev = currentEffect;
@@ -548,6 +627,11 @@ export const __tyrus_web_clear_interval = clearInterval;
 export const __tyrus_web_set_timeout = setTimeout;
 export const __tyrus_web_clear_timeout = clearTimeout;
 export const __tyrus_web_set_title = setTitle;
+export const __tyrus_web_batch = batch;
+export const __tyrus_web_get_storage_item = getStorageItem;
+export const __tyrus_web_set_storage_item = setStorageItem;
+export const __tyrus_web_remove_storage_item = removeStorageItem;
+export const __tyrus_web_clear_storage = clearStorage;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
