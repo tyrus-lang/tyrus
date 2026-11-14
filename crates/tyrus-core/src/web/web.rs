@@ -443,6 +443,23 @@ pub fn match_props_fields() -> Vec<Field> {
     vec![web_field("when", Type::Bool)]
 }
 
+/// Fields for the `Ref` interface: `{ current: unknown }`.
+pub fn ref_fields() -> Vec<Field> {
+    vec![web_field("current", Type::Unknown)]
+}
+
+/// The `useRef` function type: `<T>(initial: T) -> Ref`.
+fn use_ref_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Generic("T".to_string())],
+        ret: Box::new(Type::Named("Ref".to_string())),
+    }
+}
+
 /// The `fetchJson` function type: `<T>(url: string) -> Promise<T>`.
 fn fetch_json_type() -> Type {
     Type::GenericFunction {
@@ -1181,6 +1198,71 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 target: "MatchProps".to_string(),
                 ty: Type::Named("MatchProps".to_string()),
                 interface_fields: Some(match_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Ref".to_string(),
+            ExportInfo {
+                target: "Ref".to_string(),
+                ty: Type::Named("Ref".to_string()),
+                interface_fields: Some(ref_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "useRef".to_string(),
+            ExportInfo {
+                target: "useRef".to_string(),
+                ty: use_ref_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "useState".to_string(),
+            ExportInfo {
+                target: "useState".to_string(),
+                ty: signal_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "useEffect".to_string(),
+            ExportInfo {
+                target: "useEffect".to_string(),
+                ty: effect_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "useMemo".to_string(),
+            ExportInfo {
+                target: "useMemo".to_string(),
+                ty: computed_type(),
+                interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

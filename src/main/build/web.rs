@@ -62,6 +62,14 @@ export function computed(fn) {
     return val;
 }
 
+export function useRef(initial) {
+    return { current: initial !== undefined ? initial : null };
+}
+
+export const useState = signal;
+export const useEffect = effect;
+export const useMemo = computed;
+
 let currentCleanups = null;
 
 export function effect(fn) {
@@ -371,7 +379,13 @@ export function render(vnode) {
     }
     const dom = document.createElement(vnode.tag || "div");
     for (const [key, value] of Object.entries(vnode.props)) {
-        if (key.startsWith("on") && typeof value === "function") {
+        if (key === "ref") {
+            if (typeof value === "function") {
+                value(dom);
+            } else if (value && typeof value === "object") {
+                value.current = dom;
+            }
+        } else if (key.startsWith("on") && typeof value === "function") {
             const eventName = key.slice(2).toLowerCase();
             dom.addEventListener(eventName, value);
         } else if (typeof value === "function") {
@@ -911,7 +925,9 @@ if (typeof document !== 'undefined') {{
                 let is_computed_call = match value {
                     Some(v) => match &v.kind {
                         ExprKind::FnCall { callee, .. } => {
-                            callee == "computed" || callee == "__tyrus_web_computed"
+                            callee == "computed"
+                                || callee == "useMemo"
+                                || callee == "__tyrus_web_computed"
                         }
                         _ => false,
                     },
@@ -936,7 +952,9 @@ if (typeof document !== 'undefined') {{
                 let kw = if *mutable { "let" } else { "const" };
                 let is_signal_call = match &value.kind {
                     ExprKind::FnCall { callee, .. } => {
-                        callee == "signal" || callee == "__tyrus_web_signal_new"
+                        callee == "signal"
+                            || callee == "useState"
+                            || callee == "__tyrus_web_signal_new"
                     }
                     _ => false,
                 };
@@ -1564,7 +1582,8 @@ if (typeof document !== 'undefined') {{
                 }
                 Some(JsxAttributeValue::Expr(e)) => {
                     let e_str = self.emit_expr_to_string(e);
-                    if is_event || matches!(e.kind, ExprKind::ArrowFn { .. }) {
+                    if is_event || attr.name == "ref" || matches!(e.kind, ExprKind::ArrowFn { .. })
+                    {
                         props_strs.push(format!("{key}: {e_str}"));
                     } else if is_native_html {
                         props_strs.push(format!("{key}: () => ({e_str})"));

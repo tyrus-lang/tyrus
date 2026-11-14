@@ -8,8 +8,12 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         let is_signal = callee == "signal"
+            || callee == "useState"
             || callee == tyrus_core::web::SIGNAL_NEW_TARGET
-            || tyrus_core::module_loader::original_global_name(callee) == "signal";
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "signal" | "useState"
+            );
         if is_signal {
             let elem_ty = type_args
                 .first()
@@ -94,8 +98,12 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         let is_effect = callee == "effect"
+            || callee == "useEffect"
             || callee == tyrus_core::web::EFFECT_TARGET
-            || tyrus_core::module_loader::original_global_name(callee) == "effect";
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "effect" | "useEffect"
+            );
         if is_effect {
             for arg in args {
                 let _ = self.emit_expr(arg)?;
@@ -104,8 +112,12 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         let is_computed = callee == "computed"
+            || callee == "useMemo"
             || callee == tyrus_core::web::COMPUTED_TARGET
-            || tyrus_core::module_loader::original_global_name(callee) == "computed";
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "computed" | "useMemo"
+            );
         if is_computed {
             if let Some(arg) = args.first() {
                 if let ExprKind::ArrowFn { body, .. } = &arg.kind {
@@ -183,6 +195,16 @@ impl<'ctx> Codegen<'ctx> {
                 "useParams" | "useLocation"
             );
         if is_router_hook {
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(ptr_ty.const_null().into()));
+        }
+
+        let is_use_ref = callee == "useRef"
+            || tyrus_core::module_loader::original_global_name(callee) == "useRef";
+        if is_use_ref {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             return Ok(Some(ptr_ty.const_null().into()));
         }
