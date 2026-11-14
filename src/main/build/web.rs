@@ -834,6 +834,7 @@ function __tyrus_get_current_path() {
 
 const [__tyrus_router_path, __tyrus_router_set_path] = signal(__tyrus_get_current_path());
 const [__tyrus_router_params, __tyrus_router_set_params] = signal({});
+const [__tyrus_router_outlet, __tyrus_router_set_outlet] = signal(null);
 
 let __tyrus_router_listening = false;
 function __tyrus_ensure_router() {
@@ -924,25 +925,54 @@ export function Route(props, children) {
     };
 }
 
+function __tyrus_build_route_tree(rawList, parentPath = "") {
+    const list = (rawList || []).flat(Infinity).filter(c => c && (c.__isRoute || (c.props && c.props.path !== undefined)));
+    let result = [];
+    for (const r of list) {
+        let p = r.path || (r.props ? r.props.path : "") || "";
+        if (parentPath && !p.startsWith("/")) {
+            p = parentPath.replace(/\/+$/, "") + "/" + p;
+        }
+        const comp = r.component || (r.props ? (r.props.component || r.props.element) : null);
+        const childList = (r.children || []).flat(Infinity).filter(c => c && (c.__isRoute || (c.props && c.props.path !== undefined)));
+        const childRoutes = childList.length > 0 ? __tyrus_build_route_tree(childList, p) : [];
+        result.push({
+            path: p,
+            component: comp,
+            childRoutes,
+            rawChildren: r.children || [],
+        });
+    }
+    return result;
+}
+
 export function Routes(props, children) {
     __tyrus_ensure_router();
-    const rawRoutes = (children || []).flat(Infinity).filter(c => c && (c.__isRoute || (c.props && c.props.path !== undefined)));
-    const routes = rawRoutes.map(r => ({
-        path: r.path || (r.props ? r.props.path : "") || "",
-        component: r.component || (r.props ? (r.props.component || r.props.element) : null),
-        children: r.children || [],
-    }));
+    const routes = __tyrus_build_route_tree(children);
 
     return () => {
         const current = __tyrus_router_path();
         let matchedRoute = null;
         let matchedParams = {};
+        let matchedChild = null;
         let wildcardRoute = null;
 
         for (const r of routes) {
             if (r.path === "*") {
                 wildcardRoute = r;
                 continue;
+            }
+            if (r.childRoutes && r.childRoutes.length > 0) {
+                for (const cr of r.childRoutes) {
+                    const cparams = __tyrus_match_path(cr.path, current);
+                    if (cparams !== null) {
+                        matchedRoute = r;
+                        matchedParams = cparams;
+                        matchedChild = typeof cr.component === "function" ? h(cr.component, { params: cparams }) : (cr.component || null);
+                        break;
+                    }
+                }
+                if (matchedRoute) break;
             }
             const params = __tyrus_match_path(r.path, current);
             if (params !== null) {
@@ -954,18 +984,20 @@ export function Routes(props, children) {
 
         const active = matchedRoute || wildcardRoute;
         if (!active) {
+            __tyrus_router_set_outlet(null);
             return h("div", { class: "tyrus-route-404" }, "Page Not Found");
         }
 
         __tyrus_router_set_params(matchedParams);
+        __tyrus_router_set_outlet(matchedChild);
 
         if (typeof active.component === "function") {
             return h(active.component, { params: matchedParams });
         } else if (active.component && active.component.__isVNode) {
             return active.component;
         }
-        if (active.children && active.children.length > 0) {
-            return h("div", { class: "tyrus-route-outlet" }, ...active.children);
+        if (active.rawChildren && active.rawChildren.length > 0) {
+            return h("div", { class: "tyrus-route-outlet" }, ...active.rawChildren);
         }
         return h("div", null);
     };
@@ -1042,7 +1074,13 @@ export function NavLink(props, children) {
 }
 
 export function Outlet(props, children) {
-    return h("div", { class: "tyrus-outlet" }, ...(children || []));
+    return () => {
+        const nested = __tyrus_router_outlet();
+        if (nested) {
+            return nested;
+        }
+        return h("div", { class: "tyrus-outlet" }, ...(children || []));
+    };
 }
 
 export async function loadWasm(url, customImports = {}) {

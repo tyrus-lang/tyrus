@@ -95,7 +95,8 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     };
 
     let parts: Vec<&str> = request_line.split_whitespace().collect();
-    if parts.len() < 2 || (parts[0] != "GET" && parts[0] != "HEAD") {
+    let method = if !parts.is_empty() { parts[0] } else { "" };
+    if parts.len() < 2 || (method != "GET" && method != "HEAD" && method != "POST") {
         send_response(
             &mut stream,
             405,
@@ -107,7 +108,7 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
         return;
     }
 
-    let is_head = parts[0] == "HEAD";
+    let is_head = method == "HEAD";
 
     let raw_path = parts[1];
     let path_without_query = raw_path.split('?').next().unwrap_or("/");
@@ -131,6 +132,33 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     } else {
         root.join(sanitized)
     };
+
+    if method == "POST" {
+        if target_file.is_file() {
+            if let Ok(content) = fs::read(&target_file) {
+                let mime = guess_mime_type(&target_file);
+                send_response(&mut stream, 200, "OK", mime, &content, true);
+                return;
+            }
+        }
+        let public_fallback = root.join("public").join(sanitized);
+        if public_fallback.is_file() {
+            if let Ok(content) = fs::read(&public_fallback) {
+                let mime = guess_mime_type(&public_fallback);
+                send_response(&mut stream, 200, "OK", mime, &content, true);
+                return;
+            }
+        }
+        send_response(
+            &mut stream,
+            200,
+            "OK",
+            "application/json",
+            b"{\"ok\":true,\"status\":\"success\"}",
+            true,
+        );
+        return;
+    }
 
     if target_file.is_file() {
         if let Ok(content) = fs::read(&target_file) {
