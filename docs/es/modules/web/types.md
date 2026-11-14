@@ -105,6 +105,22 @@ Propiedades aceptadas por el componente de renderizado de listas reactivas `<For
 | `each` | `unknown` | Una matriz o descriptor reactivo que devuelve una colección de elementos. |
 | `fallback` | `unknown?` | Nodo o componente opcional renderizado cuando la colección está vacía. |
 
+## SwitchProps
+
+Propiedades aceptadas por el componente de flujo condicional exclusivo `<Switch>`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `fallback` | `unknown?` | Nodo o componente opcional renderizado cuando ninguna rama `<Match>` coincide. |
+
+## MatchProps
+
+Propiedades aceptadas por la rama condicional `<Match>` dentro de `<Switch>`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `when` | `boolean` | Condición booleana que controla si esta rama se renderiza. |
+
 ## WebError
 
 `WebError` representa un error en tiempo de ejecución ocurrido durante el montaje en el DOM, el despacho de señales o la ejecución de la aplicación web.

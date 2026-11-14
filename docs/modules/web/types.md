@@ -105,6 +105,22 @@ Properties accepted by the fine-grained list rendering component `<For>`:
 | `each` | `unknown` | An array or reactive accessor returning an array of items to iterate over. |
 | `fallback` | `unknown?` | Optional node or component rendered when the collection is empty. |
 
+## SwitchProps
+
+Properties accepted by the exclusive conditional container component `<Switch>`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `fallback` | `unknown?` | Optional node or component rendered when none of the child `<Match>` conditions match. |
+
+## MatchProps
+
+Properties accepted by the condition branch component `<Match>` inside `<Switch>`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `when` | `boolean` | Boolean condition controlling whether this branch renders. |
+
 ## WebError
 
 `WebError` represents a runtime error that occurred during DOM mounting, signal dispatch, or web application execution.

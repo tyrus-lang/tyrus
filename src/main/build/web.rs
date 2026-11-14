@@ -203,6 +203,26 @@ export function For(props, children) {
     };
 }
 
+export function Switch(props, children) {
+    return {
+        tag: Switch,
+        props: props || {},
+        children: children || [],
+        __isVNode: true,
+        __isSwitch: true,
+    };
+}
+
+export function Match(props, children) {
+    return {
+        tag: Match,
+        props: props || {},
+        children: children || [],
+        __isVNode: true,
+        __isMatch: true,
+    };
+}
+
 export async function fetchJson(url) {
     const res = await window.fetch(url);
     if (!res.ok) {
@@ -323,6 +343,22 @@ export function render(vnode) {
             return items.map((item, index) => renderItem(item, index));
         });
     }
+    if (vnode.tag === Switch || vnode.__isSwitch) {
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const childrenList = vnode.children || [];
+        return render(() => {
+            for (const child of childrenList) {
+                if (!child || (child.tag !== Match && !child.__isMatch)) continue;
+                const whenProp = child.props ? child.props.when : null;
+                const cond = typeof whenProp === "function" ? whenProp() : Boolean(whenProp);
+                if (cond) {
+                    const matchChildren = child.children || [];
+                    return matchChildren.length === 1 ? matchChildren[0] : matchChildren;
+                }
+            }
+            return fallbackProp !== undefined ? fallbackProp : null;
+        });
+    }
     if (typeof vnode.tag === "function") {
         const prev = currentEffect;
         currentEffect = null;
@@ -341,7 +377,11 @@ export function render(vnode) {
         } else if (typeof value === "function") {
             effect(() => {
                 const val = value();
-                if (key === "class" || key === "className") {
+                if (key === "classList" && typeof val === "object" && val !== null) {
+                    for (const [cls, enabled] of Object.entries(val)) {
+                        dom.classList.toggle(cls, Boolean(enabled));
+                    }
+                } else if (key === "class" || key === "className") {
                     dom.className = val ?? "";
                 } else if (key === "style" && typeof val === "object") {
                     Object.assign(dom.style, val);
@@ -363,6 +403,10 @@ export function render(vnode) {
                     dom.removeAttribute(key);
                 }
             });
+        } else if (key === "classList" && typeof value === "object" && value !== null) {
+            for (const [cls, enabled] of Object.entries(value)) {
+                dom.classList.toggle(cls, Boolean(enabled));
+            }
         } else if (key === "class" || key === "className") {
             dom.className = value;
         } else if (key === "style" && typeof value === "object") {

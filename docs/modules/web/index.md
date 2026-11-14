@@ -9,7 +9,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 
 ## Imports
 
-<SignatureBlock label="Imports">import { EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Imports">import { EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
 
 ## Exported Items
 
@@ -21,6 +21,8 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suppresses intermediate notifications and commits state changes at once. |
 | [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Declarative conditional rendering without unmounting the entire tree. |
 | [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Fine-grained list rendering with individual item mapping and fallback. |
+| [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Multi-branch conditional container rendering the first matching branch. |
+| [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Conditional branch evaluated sequentially inside `<Switch>`. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Schedules a lifecycle callback to execute once after DOM mounting. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registers a disposal handler for reactive scope cleanup. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Mounts a virtual DOM component tree into a browser DOM element. |

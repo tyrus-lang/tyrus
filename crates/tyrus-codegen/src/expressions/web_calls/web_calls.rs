@@ -137,10 +137,28 @@ impl<'ctx> Codegen<'ctx> {
 
         let is_router_component = matches!(
             callee,
-            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet" | "Show" | "For"
+            "Router"
+                | "Routes"
+                | "Route"
+                | "Link"
+                | "NavLink"
+                | "Outlet"
+                | "Show"
+                | "For"
+                | "Switch"
+                | "Match"
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
-            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet" | "Show" | "For"
+            "Router"
+                | "Routes"
+                | "Route"
+                | "Link"
+                | "NavLink"
+                | "Outlet"
+                | "Show"
+                | "For"
+                | "Switch"
+                | "Match"
         );
         if is_router_component {
             let orig = tyrus_core::module_loader::original_global_name(callee);

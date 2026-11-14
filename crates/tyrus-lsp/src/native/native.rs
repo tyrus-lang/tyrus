@@ -1424,6 +1424,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "clearStorage") => Some("() => void"),
         ("tyrus:web", "For") => Some("(props: ForProps, children?: unknown[]) => VNode"),
         ("tyrus:web", "ForProps") => Some("interface ForProps"),
+        ("tyrus:web", "Switch") => Some("(props?: SwitchProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "SwitchProps") => Some("interface SwitchProps"),
+        ("tyrus:web", "Match") => Some("(props: MatchProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "MatchProps") => Some("interface MatchProps"),
         ("tyrus:web", "fetchJson") => Some("<T>(url: string) => Promise<T>"),
         ("tyrus:web", "postJson") => Some("<T>(url: string, body: unknown) => Promise<T>"),
         _ => None,
@@ -1682,7 +1686,9 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:web", "rawHtml") => &["html"][..],
         ("tyrus:web", "navigate") => &["path"][..],
         ("tyrus:web", "loadWasm") => &["name", "imports"][..],
-        ("tyrus:web", "Route" | "Link" | "NavLink" | "Show" | "For") => &["props"][..],
+        ("tyrus:web", "Route" | "Link" | "NavLink" | "Show" | "For" | "Switch" | "Match") => {
+            &["props"][..]
+        }
         ("tyrus:web", "setInterval" | "setTimeout") => &["fn", "ms"][..],
         ("tyrus:web", "clearInterval" | "clearTimeout") => &["id"][..],
         ("tyrus:web", "setTitle") => &["title"][..],
@@ -1694,7 +1700,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "tyrus:web",
             "Router" | "Routes" | "Outlet" | "useParams" | "useLocation" | "VNode" | "WebError"
             | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent" | "EventTarget"
-            | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps" | "clearStorage",
+            | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps" | "SwitchProps"
+            | "MatchProps" | "clearStorage",
         ) => &[][..],
         _ => return None,
     };
@@ -2038,6 +2045,8 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:web", "getStorageItem") => Some(format!("const theme = {local}(\"theme\");")),
         ("tyrus:web", "setStorageItem") => Some(format!("{local}(\"theme\", \"dark\");")),
         ("tyrus:web", "For") => Some(format!("<{local} each={{items}} fallback={{<span>Empty</span>}}>{{\n    (item) => <div>{{item}}</div>\n}}</{local}>")),
+        ("tyrus:web", "Switch") => Some(format!("<{local} fallback={{<span>Default</span>}}><Match when={{count === 1}}><span>One</span></Match></{local}>")),
+        ("tyrus:web", "Match") => Some(format!("<{local} when={{count === 1}}><span>One</span></{local}>")),
         ("tyrus:web", "fetchJson") => Some(format!("const data = await {local}<Post[]>(\"https://api.example.com/posts\");")),
         ("tyrus:web", "postJson") => Some(format!("const res = await {local}<Response>(\"https://api.example.com/posts\", newPost);")),
         _ => None,
@@ -2760,6 +2769,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "clearStorage"),
         ("tyrus:web", "For"),
         ("tyrus:web", "ForProps"),
+        ("tyrus:web", "Switch"),
+        ("tyrus:web", "SwitchProps"),
+        ("tyrus:web", "Match"),
+        ("tyrus:web", "MatchProps"),
         ("tyrus:web", "fetchJson"),
         ("tyrus:web", "postJson"),
     ]
@@ -2846,7 +2859,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             (
                 "tyrus:web",
                 "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
-                | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps",
+                | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
+                | "SwitchProps" | "MatchProps",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",

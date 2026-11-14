@@ -433,6 +433,16 @@ pub fn for_props_fields() -> Vec<Field> {
     ]
 }
 
+/// Fields for the `SwitchProps` interface: `{ fallback?: unknown }`.
+pub fn switch_props_fields() -> Vec<Field> {
+    vec![web_optional_field("fallback", Type::Unknown)]
+}
+
+/// Fields for the `MatchProps` interface: `{ when: boolean }`.
+pub fn match_props_fields() -> Vec<Field> {
+    vec![web_field("when", Type::Bool)]
+}
+
 /// The `fetchJson` function type: `<T>(url: string) -> Promise<T>`.
 fn fetch_json_type() -> Type {
     Type::GenericFunction {
@@ -1119,6 +1129,58 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 target: POST_JSON_TARGET.to_string(),
                 ty: post_json_type(),
                 interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Switch".to_string(),
+            ExportInfo {
+                target: "Switch".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "SwitchProps".to_string(),
+            ExportInfo {
+                target: "SwitchProps".to_string(),
+                ty: Type::Named("SwitchProps".to_string()),
+                interface_fields: Some(switch_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Match".to_string(),
+            ExportInfo {
+                target: "Match".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "MatchProps".to_string(),
+            ExportInfo {
+                target: "MatchProps".to_string(),
+                ty: Type::Named("MatchProps".to_string()),
+                interface_fields: Some(match_props_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

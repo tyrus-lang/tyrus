@@ -488,6 +488,10 @@ fn web_module_exports_signals_and_router_primitives() {
         "clearStorage",
         "For",
         "ForProps",
+        "Switch",
+        "SwitchProps",
+        "Match",
+        "MatchProps",
         "fetchJson",
         "postJson",
     ] {
@@ -496,4 +500,27 @@ fn web_module_exports_signals_and_router_primitives() {
             "expected `{name}` to be exported by tyrus:web"
         );
     }
+}
+
+#[test]
+fn web_switch_and_match_props_interfaces() {
+    let switch_props =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "SwitchProps")
+            .expect("SwitchProps export");
+    let switch_fields = switch_props
+        .interface_fields
+        .expect("SwitchProps interface fields");
+    assert_eq!(switch_fields.len(), 1);
+    assert_eq!(switch_fields[0].name, "fallback");
+    assert!(switch_fields[0].optional);
+
+    let match_props = crate::module_loader::native_export_analysis_info("tyrus:web", "MatchProps")
+        .expect("MatchProps export");
+    let match_fields = match_props
+        .interface_fields
+        .expect("MatchProps interface fields");
+    assert_eq!(match_fields.len(), 1);
+    assert_eq!(match_fields[0].name, "when");
+    assert!(!match_fields[0].optional);
+    assert_eq!(match_fields[0].ty, Type::Bool);
 }
