@@ -242,6 +242,7 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "ProcessError" => Some(process_error_fields()),
         "StreamError" => Some(stream_error_fields()),
         "TemporalError" => Some(temporal_error_fields()),
+        "VNode" => Some(crate::web::vnode_fields()),
         "WebError" => Some(crate::web::web_error_fields()),
         "RouteProps" => Some(crate::web::route_props_fields()),
         "LinkProps" => Some(crate::web::link_props_fields()),
@@ -254,6 +255,8 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "ForProps" => Some(crate::web::for_props_fields()),
         "SwitchProps" => Some(crate::web::switch_props_fields()),
         "MatchProps" => Some(crate::web::match_props_fields()),
+        "ErrorBoundaryProps" => Some(crate::web::error_boundary_props_fields()),
+        "SuspenseProps" => Some(crate::web::suspense_props_fields()),
         _ => None,
     }
 }

@@ -32,6 +32,7 @@ Properties accepted by [`Link`](./link.md):
 |-------|------|-------------|
 | `to` | `string` | Target destination path. |
 | `class` | `string?` | Optional CSS class name. |
+| `onClick` | `unknown?` | Optional click event handler. |
 
 ## NavLinkProps
 
@@ -42,6 +43,7 @@ Properties accepted by [`NavLink`](./link.md):
 | `to` | `string` | Target destination path. |
 | `class` | `string?` | Base CSS class name. |
 | `activeClass` | `string?` | Class name applied when the route is active (defaults to `"active"`). |
+| `onClick` | `unknown?` | Optional click event handler. |
 
 ## EventTarget
 

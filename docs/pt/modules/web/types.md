@@ -32,6 +32,7 @@ Propriedades aceitas por [`Link`](./link.md):
 |-------|------|-----------|
 | `to` | `string` | Caminho de destino da rota. |
 | `class` | `string?` | Nome opcional de classe CSS. |
+| `onClick` | `unknown?` | Manipulador opcional de evento de clique. |
 
 ## NavLinkProps
 
@@ -42,6 +43,7 @@ Propriedades aceitas por [`NavLink`](./link.md):
 | `to` | `string` | Caminho de destino da rota. |
 | `class` | `string?` | Nome de classe CSS base. |
 | `activeClass` | `string?` | Classe CSS aplicada quando ativo (padrão: `"active"`). |
+| `onClick` | `unknown?` | Manipulador opcional de evento de clique. |
 
 ## EventTarget
 

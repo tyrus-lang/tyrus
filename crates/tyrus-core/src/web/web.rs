@@ -405,20 +405,22 @@ pub fn route_props_fields() -> Vec<Field> {
     ]
 }
 
-/// Fields for the `LinkProps` interface: `{ to: string, class?: string }`.
+/// Fields for the `LinkProps` interface: `{ to: string, class?: string, onClick?: unknown }`.
 pub fn link_props_fields() -> Vec<Field> {
     vec![
         web_field("to", Type::Str),
         web_optional_field("class", Type::Str),
+        web_optional_field("onClick", Type::Unknown),
     ]
 }
 
-/// Fields for the `NavLinkProps` interface: `{ to: string, class?: string, activeClass?: string }`.
+/// Fields for the `NavLinkProps` interface: `{ to: string, class?: string, activeClass?: string, onClick?: unknown }`.
 pub fn nav_link_props_fields() -> Vec<Field> {
     vec![
         web_field("to", Type::Str),
         web_optional_field("class", Type::Str),
         web_optional_field("activeClass", Type::Str),
+        web_optional_field("onClick", Type::Unknown),
     ]
 }
 
