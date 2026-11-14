@@ -503,6 +503,9 @@ fn web_module_exports_signals_and_router_primitives() {
         "transition",
         "startTransition",
         "renderToString",
+        "Portal",
+        "PortalProps",
+        "untrack",
         "fetchJson",
         "postJson",
     ] {
@@ -580,4 +583,43 @@ fn web_transition_and_render_to_string_exports() {
         render_str.ty,
         Type::Function { ret, .. } if *ret == Type::Str
     ));
+}
+
+#[test]
+fn web_portal_and_untrack_exports() {
+    let portal_props =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "PortalProps")
+            .expect("PortalProps export");
+    let portal_fields = portal_props
+        .interface_fields
+        .expect("PortalProps interface fields");
+    assert_eq!(portal_fields.len(), 1);
+    assert_eq!(portal_fields[0].name, "mount");
+    assert!(portal_fields[0].optional);
+
+    let untrack_info = crate::module_loader::native_export_analysis_info("tyrus:web", "untrack")
+        .expect("untrack export");
+    assert!(matches!(untrack_info.ty, Type::GenericFunction { .. }));
+}
+
+#[test]
+fn web_dynamic_and_create_root_exports() {
+    let dynamic_props =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "DynamicProps")
+            .expect("DynamicProps export");
+    let dynamic_fields = dynamic_props
+        .interface_fields
+        .expect("DynamicProps interface fields");
+    assert_eq!(dynamic_fields.len(), 1);
+    assert_eq!(dynamic_fields[0].name, "component");
+    assert!(!dynamic_fields[0].optional);
+
+    let dynamic_comp = crate::module_loader::native_export_analysis_info("tyrus:web", "Dynamic")
+        .expect("Dynamic export");
+    assert!(matches!(dynamic_comp.ty, Type::Function { .. }));
+
+    let create_root_info =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "createRoot")
+            .expect("createRoot export");
+    assert!(matches!(create_root_info.ty, Type::GenericFunction { .. }));
 }

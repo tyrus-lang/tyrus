@@ -1167,6 +1167,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'ErrorBoundary', link: withLocale('/modules/web/error-boundary') },
             { text: 'Suspense', link: withLocale('/modules/web/suspense') },
             { text: 'Transitions', link: withLocale('/modules/web/transitions') },
+            { text: 'Portal', link: withLocale('/modules/web/portal') },
+            { text: 'Dynamic', link: withLocale('/modules/web/dynamic') },
             { text: 'Server-Side Rendering (SSR)', link: withLocale('/modules/web/ssr') },
             { text: t.types, link: withLocale('/modules/web/types') }
           ]

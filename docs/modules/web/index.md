@@ -9,7 +9,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 
 ## Imports
 
-<SignatureBlock label="Imports">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Imports">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
 
 ## Exported Items
 
@@ -19,6 +19,8 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Creates a derived reactive value with automatic dependency tracking. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Runs a side-effect function that tracks signals and re-runs on changes. |
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suppresses intermediate notifications and commits state changes at once. |
+| [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Evaluates a function without registering dependencies in the calling reactive scope. |
+| [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Runs an isolated computation root with a manual disposal callback. |
 | [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Declarative conditional rendering without unmounting the entire tree. |
 | [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Fine-grained list rendering with individual item mapping and fallback. |
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Multi-branch conditional container rendering the first matching branch. |
@@ -29,6 +31,8 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordinates non-blocking UI transitions with scoped pending signals. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marks state updates inside callback as low-priority transitions. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renders a virtual DOM component tree to a static HTML string. |
+| [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Mounts child virtual DOM nodes into a target DOM container or document.body. |
+| [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renders a component or tag determined dynamically at runtime. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Schedules a lifecycle callback to execute once after DOM mounting. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registers a disposal handler for reactive scope cleanup. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Mounts a virtual DOM component tree into a browser DOM element. |

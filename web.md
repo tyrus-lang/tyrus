@@ -78,6 +78,43 @@ batch((): void => {
 });
 ```
 
+### 2.5. `untrack`
+
+Executa uma função lendo sinais sem registrar dependências no escopo reativo chamador, evitando re-execuções desnecessárias ou laços reativos circulares:
+
+```tyrus
+import { effect, signal, untrack } from "tyrus:web";
+
+let [count, setCount] = signal<i32>(0);
+let [logging, setLogging] = signal<boolean>(true);
+
+effect((): void => {
+    const isLoggingEnabled: boolean = untrack((): boolean => logging());
+    if (isLoggingEnabled) {
+        print("Contador: " + String(count()));
+    }
+});
+```
+
+### 2.6. `createRoot`
+
+Cria um escopo de computação reativa desacoplado do ciclo de vida de componentes pais, fornecendo uma função explícita de descarte (`dispose`) para liberar subscrições e efeitos colaterais manualmente quando necessário:
+
+```tyrus
+import { createRoot, effect, signal } from "tyrus:web";
+
+const dispose = createRoot((disposeRoot: () => void): (() => void) => {
+    let [count, setCount] = signal<i32>(0);
+    effect((): void => {
+        print("Valor isolado: " + String(count()));
+    });
+    return disposeRoot;
+});
+
+// Mais tarde, quando não for mais necessário:
+dispose();
+```
+
 ---
 
 ## 3. Componentes Declarativos de Controle de Fluxo
@@ -254,6 +291,63 @@ export const PageHeader = (): VNode => {
 };
 
 export const htmlOutput: string = renderToString(<PageHeader />);
+```
+
+### 3.8. Modais e Diálogos com `<Portal>`
+
+Renderiza nós filhos diretamente em um contêiner DOM externo (por padrão `document.body` ou um seletor CSS via `mount`), permitindo que modais, menus suspensos, tooltips e notificações escapem das restrições de overflow e z-index dos contêineres pais:
+
+```tyrus
+import { Portal, Show, signal, VNode } from "tyrus:web";
+
+export const ModalView = (): VNode => {
+    let [isOpen, setIsOpen] = signal<boolean>(false);
+
+    return (
+        <div>
+            <button onClick={() => setIsOpen(true)}>Abrir Modal</button>
+            <Show when={isOpen()}>
+                <Portal mount="body">
+                    <div class="modal-backdrop">
+                        <div class="modal-dialog">
+                            <h2>Titulo do Dialogo</h2>
+                            <p>Renderizado diretamente no document.body.</p>
+                            <button onClick={() => setIsOpen(false)}>Fechar</button>
+                        </div>
+                    </div>
+                </Portal>
+            </Show>
+        </div>
+    );
+};
+```
+
+### 3.9. Renderização Dinâmica com `<Dynamic>`
+
+Permite instanciar componentes ou tags HTML decididos dinamicamente em tempo de execução via sinais reativos ou propriedades, sem necessidade de condicionais verbosas repetitivas:
+
+```tyrus
+import { Dynamic, signal, VNode } from "tyrus:web";
+
+export const Overview = (): VNode => {
+    return <section>Conteudo da Visao Geral</section>;
+};
+
+export const Details = (): VNode => {
+    return <section>Metricas e Registros Detalhados</section>;
+};
+
+export const DynamicPanel = (): VNode => {
+    let [activeTab, setActiveTab] = signal<unknown>(Overview);
+
+    return (
+        <div>
+            <button onClick={() => setActiveTab(Overview)}>Visao Geral</button>
+            <button onClick={() => setActiveTab(Details)}>Detalhes</button>
+            <Dynamic component={activeTab} />
+        </div>
+    );
+};
 ```
 
 ---
@@ -460,6 +554,8 @@ export const WasmDemo = (): VNode => {
 | `computed` | Função genérica | Sinal derivado que recalcula ao mudar dependências. |
 | `effect` | Função | Efeito colateral reativo com rastreamento automático. |
 | `batch` | Função genérica | Agrupamento de mutações de sinais em um único ciclo. |
+| `untrack` | Função genérica | Avaliação de leitura sem subscrição no escopo reativo chamador. |
+| `createRoot` | Função genérica | Criação de escopo de computação reativa desacoplado com descarte manual. |
 | `Show` | Componente | Renderização condicional binária com fallback. |
 | `For` | Componente | Renderização de listas com fallback de lista vazia. |
 | `Switch` | Componente | Contêiner condicional exclusivo multirramo. |
@@ -470,6 +566,8 @@ export const WasmDemo = (): VNode => {
 | `transition` | Função | Coordenação de transições reativas de estado sem bloqueio da UI. |
 | `startTransition` | Função | Agendamento de atualizações em contexto de transição adiada. |
 | `renderToString` | Função | Renderização de componentes virtual DOM para strings HTML puras (SSR). |
+| `Portal` | Componente | Renderização de elementos filhos em contêiner DOM externo (ex: document.body). |
+| `Dynamic` | Componente | Renderização de componente ou elemento HTML decidido dinamicamente. |
 | `Router` | Componente | Contêiner raiz do roteador SPA. |
 | `Routes` | Componente | Comutador reativo de rotas ativas. |
 | `Route` | Componente | Declaração de caminho e componente associado. |
@@ -502,6 +600,8 @@ export const WasmDemo = (): VNode => {
 | `MatchProps` | Interface | Propriedades aceitas pelo componente `<Match>`. |
 | `ErrorBoundaryProps` | Interface | Propriedades aceitas pelo componente `<ErrorBoundary>`. |
 | `SuspenseProps` | Interface | Propriedades aceitas pelo componente `<Suspense>`. |
+| `PortalProps` | Interface | Propriedades aceitas pelo componente `<Portal>`. |
+| `DynamicProps` | Interface | Propriedades aceitas pelo componente `<Dynamic>`. |
 | `Resource` | Tipo genérico | Recurso reativo assíncrono com sinais de loading e error. |
 | `FormEvent` | Interface | Evento sintético de formulários do navegador. |
 | `MouseEvent` | Interface | Evento sintético de mouse (`clientX`, `clientY`). |

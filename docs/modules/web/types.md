@@ -152,3 +152,19 @@ Properties accepted by the asynchronous coordination container component [`<Susp
 
 `Resource<T>` represents an asynchronous reactive resource managed by `resource()`. It provides a reactive accessor to data alongside loading and error signals.
 
+## PortalProps
+
+Properties accepted by the overlay container component [`<Portal>`](./portal.md):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `mount` | `unknown?` | Optional target DOM element or CSS selector where children will be mounted (defaults to `document.body`). |
+
+## DynamicProps
+
+Properties accepted by the dynamic rendering component [`<Dynamic>`](./dynamic.md):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `component` | `unknown` | Component function, tag name string, or reactive signal determining the element to render. |
+

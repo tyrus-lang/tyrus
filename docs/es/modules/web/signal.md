@@ -45,3 +45,40 @@ El setter también acepta una función transformadora que recibe el valor anteri
 ```tyrus
 setCount((prev: i32) => prev + 1);
 ```
+
+## untrack
+
+La función de ayuda `untrack` ejecuta un callback sin registrar las lecturas de señales como dependencias reactivas:
+
+```tyrus
+import { effect, signal, untrack } from "tyrus:web";
+
+let [count, setCount] = signal<i32>(0);
+let [logging, setLogging] = signal<boolean>(true);
+
+effect((): void => {
+    const isLoggingEnabled: boolean = untrack((): boolean => logging());
+    if (isLoggingEnabled) {
+        print("Count: " + String(count()));
+    }
+});
+```
+
+## createRoot
+
+Crea una raiz de computo reactivo aislada que no es rastreada por ningun efecto padre y proporciona una funcion de descarte manual:
+
+```tyrus
+import { createRoot, effect, signal } from "tyrus:web";
+
+const dispose = createRoot((disposeRoot: () => void): (() => void) => {
+    let [count, setCount] = signal<i32>(0);
+    effect((): void => {
+        print("Root count: " + String(count()));
+    });
+    return disposeRoot;
+});
+
+// Dispose all reactive computations inside the root:
+dispose();
+```

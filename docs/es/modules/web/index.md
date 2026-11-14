@@ -9,7 +9,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 
 ## Importaciones
 
-<SignatureBlock label="Importaciones">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
 
 ## Elementos Exportados
 
@@ -19,6 +19,8 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Crea un valor reactivo derivado con seguimiento automático de dependencias. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Ejecuta un efecto secundario que reacciona a cambios en señales. |
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suprime notificaciones intermedias y aplica actualizaciones de señales en lote. |
+| [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Ejecuta una función leyendo señales sin registrar dependencias en el ámbito reactivo que la invoca. |
+| [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Crea una raiz de computo aislada con callback de descarte manual. |
 | [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Renderizado condicional declarativo sin desmontar todo el árbol. |
 | [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderizado de listas reactivas con mapeo elemento por elemento y fallback. |
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Contenedor condicional exclusivo que renderiza la primera rama coincidente. |
@@ -29,6 +31,8 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordina transiciones de interfaz sin bloqueo con señal de espera local. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marca actualizaciones de estado dentro del callback como transiciones pospuestas. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza un árbol de componentes virtual DOM a una cadena HTML estática. |
+| [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Monta nodos de virtual DOM en un contenedor DOM de destino o en el document.body. |
+| [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza un componente o etiqueta decidida dinamicamente en tiempo de ejecucion. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Programa una devolución de llamada de ciclo de vida tras el montaje en el DOM. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra un manejador de descarte para la limpieza del ámbito reactivo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Monta un árbol de componentes virtual DOM en un elemento del navegador. |

@@ -26,6 +26,39 @@ export function batch(fn) {
     }
 }
 
+export function untrack(fn) {
+    const prev = currentEffect;
+    currentEffect = null;
+    try {
+        return fn();
+    } finally {
+        currentEffect = prev;
+    }
+}
+
+export function createRoot(fn) {
+    const prevCleanups = currentCleanups;
+    const cleanups = [];
+    currentCleanups = cleanups;
+    const dispose = () => {
+        for (const cleanup of cleanups) {
+            if (typeof cleanup === "function") {
+                try {
+                    cleanup();
+                } catch (e) {
+                    console.error("Cleanup error:", e);
+                }
+            }
+        }
+        cleanups.length = 0;
+    };
+    try {
+        return fn(dispose);
+    } finally {
+        currentCleanups = prevCleanups;
+    }
+}
+
 export function signal(initial) {
     let value = initial;
     const subscribers = new Set();
@@ -458,6 +491,29 @@ export function renderToString(vnode) {
         const childrenList = vnode.children || [];
         return childrenList.length === 1 ? renderToString(childrenList[0]) : childrenList.map(renderToString).join("");
     }
+    if (vnode.tag === Portal || vnode.__isPortal) {
+        const childrenList = vnode.children || [];
+        return childrenList.length === 1 ? renderToString(childrenList[0]) : childrenList.map(renderToString).join("");
+    }
+    if (vnode.tag === Dynamic || vnode.__isDynamic) {
+        const compProp = vnode.props ? vnode.props.component : null;
+        const comp = typeof compProp === "function" && compProp.length === 0 && !compProp.prototype ? compProp() : compProp;
+        const restProps = Object.assign({}, vnode.props);
+        delete restProps.component;
+        const childrenList = vnode.children || [];
+        if (typeof comp === "function") {
+            return renderToString(comp(restProps, childrenList));
+        }
+        if (typeof comp === "string") {
+            return renderToString({
+                tag: comp,
+                props: restProps,
+                children: childrenList,
+                __isVNode: true,
+            });
+        }
+        return "";
+    }
     if (typeof vnode.tag === "function") {
         const nextVNode = vnode.tag(vnode.props, vnode.children);
         return renderToString(nextVNode);
@@ -697,6 +753,48 @@ export function render(vnode) {
             }
         });
         return wrapper;
+    }
+    if (vnode.tag === Portal || vnode.__isPortal) {
+        const mountTarget = vnode.props && vnode.props.mount;
+        const target = mountTarget
+            ? (typeof mountTarget === "string" ? document.querySelector(mountTarget) : mountTarget)
+            : (typeof document !== "undefined" ? document.body : null);
+        const container = document.createElement("div");
+        container.className = "tyrus-portal";
+        for (const child of vnode.children || []) {
+            container.appendChild(render(child));
+        }
+        if (target) {
+            target.appendChild(container);
+        }
+        const marker = document.createComment("tyrus-portal-marker");
+        onCleanup(() => {
+            if (container.parentNode) {
+                container.parentNode.removeChild(container);
+            }
+        });
+        return marker;
+    }
+    if (vnode.tag === Dynamic || vnode.__isDynamic) {
+        const compProp = vnode.props ? vnode.props.component : null;
+        const restProps = Object.assign({}, vnode.props);
+        delete restProps.component;
+        const childrenList = vnode.children || [];
+        return render(() => {
+            const comp = typeof compProp === "function" && compProp.length === 0 && !compProp.prototype ? compProp() : compProp;
+            if (typeof comp === "function") {
+                return comp(restProps, childrenList);
+            }
+            if (typeof comp === "string") {
+                return {
+                    tag: comp,
+                    props: restProps,
+                    children: childrenList,
+                    __isVNode: true,
+                };
+            }
+            return null;
+        });
     }
     if (typeof vnode.tag === "function") {
         const prev = currentEffect;
@@ -1083,6 +1181,28 @@ export function Outlet(props, children) {
     };
 }
 
+export function Portal(props, children) {
+    const flatChildren = (children || []).flat(Infinity).filter(c => c !== null && c !== undefined && c !== false);
+    return {
+        tag: Portal,
+        props: props || {},
+        children: flatChildren,
+        __isVNode: true,
+        __isPortal: true,
+    };
+}
+
+export function Dynamic(props, children) {
+    const flatChildren = (children || []).flat(Infinity).filter(c => c !== null && c !== undefined && c !== false);
+    return {
+        tag: Dynamic,
+        props: props || {},
+        children: flatChildren,
+        __isVNode: true,
+        __isDynamic: true,
+    };
+}
+
 export async function loadWasm(url, customImports = {}) {
     const defaultImports = {
         env: {
@@ -1149,6 +1269,12 @@ export const __tyrus_web_resource = resource;
 export const __tyrus_web_transition = transition;
 export const __tyrus_web_start_transition = startTransition;
 export const __tyrus_web_render_to_string = renderToString;
+export const __tyrus_web_untrack = untrack;
+export const __tyrus_web_Portal = Portal;
+export const __tyrus_web_portal = Portal;
+export const __tyrus_web_Dynamic = Dynamic;
+export const __tyrus_web_dynamic = Dynamic;
+export const __tyrus_web_create_root = createRoot;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

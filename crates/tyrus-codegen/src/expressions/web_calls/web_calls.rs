@@ -298,6 +298,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "Match"
                 | "ErrorBoundary"
                 | "Suspense"
+                | "Portal"
+                | "Dynamic"
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "Router"
@@ -312,6 +314,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "Match"
                 | "ErrorBoundary"
                 | "Suspense"
+                | "Portal"
+                | "Dynamic"
         );
         if is_router_component {
             let orig = tyrus_core::module_loader::original_global_name(callee);
@@ -396,8 +400,15 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         let is_batch = callee == "batch"
+            || callee == "untrack"
+            || callee == "createRoot"
             || callee == tyrus_core::web::BATCH_TARGET
-            || tyrus_core::module_loader::original_global_name(callee) == "batch";
+            || callee == tyrus_core::web::UNTRACK_TARGET
+            || callee == tyrus_core::web::CREATE_ROOT_TARGET
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "batch" | "untrack" | "createRoot"
+            );
         if is_batch {
             if let Some(arg) = args.first() {
                 if let ExprKind::ArrowFn { body, .. } = &arg.kind {

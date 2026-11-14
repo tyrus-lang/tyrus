@@ -34,6 +34,10 @@ pub const RESOURCE_TARGET: &str = "__tyrus_web_resource";
 pub const TRANSITION_TARGET: &str = "__tyrus_web_transition";
 pub const START_TRANSITION_TARGET: &str = "__tyrus_web_start_transition";
 pub const RENDER_TO_STRING_TARGET: &str = "__tyrus_web_render_to_string";
+pub const UNTRACK_TARGET: &str = "__tyrus_web_untrack";
+pub const PORTAL_TARGET: &str = "__tyrus_web_Portal";
+pub const DYNAMIC_TARGET: &str = "__tyrus_web_Dynamic";
+pub const CREATE_ROOT_TARGET: &str = "__tyrus_web_create_root";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -460,6 +464,34 @@ pub fn suspense_props_fields() -> Vec<Field> {
     vec![web_optional_field("fallback", Type::Unknown)]
 }
 
+/// Fields for the `PortalProps` interface: `{ mount?: unknown }`.
+pub fn portal_props_fields() -> Vec<Field> {
+    vec![web_optional_field("mount", Type::Unknown)]
+}
+
+/// Fields for the `DynamicProps` interface: `{ component: unknown }`.
+pub fn dynamic_props_fields() -> Vec<Field> {
+    vec![web_field("component", Type::Unknown)]
+}
+
+/// The `createRoot` function type: `<T>(fn: (dispose: () => void) => T) -> T`.
+fn create_root_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Function {
+            params: vec![Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            }],
+            ret: Box::new(Type::Generic("T".to_string())),
+        }],
+        ret: Box::new(Type::Generic("T".to_string())),
+    }
+}
+
 /// The `resource` function type: `<T>(fetcher: () => Promise<T>) -> [T, () => void]`.
 fn resource_type() -> Type {
     Type::GenericFunction {
@@ -516,6 +548,21 @@ fn post_json_type() -> Type {
 
 /// The `batch` function type: `<T>(fn: () -> T) -> T`.
 fn batch_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Generic("T".to_string())),
+        }],
+        ret: Box::new(Type::Generic("T".to_string())),
+    }
+}
+
+/// The `untrack` function type: `<T>(fn: () -> T) -> T`.
+fn untrack_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
             name: "T".to_string(),
@@ -1403,6 +1450,84 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: RENDER_TO_STRING_TARGET.to_string(),
                 ty: render_to_string_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Portal".to_string(),
+            ExportInfo {
+                target: PORTAL_TARGET.to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "PortalProps".to_string(),
+            ExportInfo {
+                target: "PortalProps".to_string(),
+                ty: Type::Named("PortalProps".to_string()),
+                interface_fields: Some(portal_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "untrack".to_string(),
+            ExportInfo {
+                target: UNTRACK_TARGET.to_string(),
+                ty: untrack_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Dynamic".to_string(),
+            ExportInfo {
+                target: DYNAMIC_TARGET.to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "DynamicProps".to_string(),
+            ExportInfo {
+                target: "DynamicProps".to_string(),
+                ty: Type::Named("DynamicProps".to_string()),
+                interface_fields: Some(dynamic_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createRoot".to_string(),
+            ExportInfo {
+                target: CREATE_ROOT_TARGET.to_string(),
+                ty: create_root_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

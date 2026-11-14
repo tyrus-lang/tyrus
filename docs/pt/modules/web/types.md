@@ -152,3 +152,19 @@ Propriedades aceitas pelo componente de coordenação assíncrona [`<Suspense>`]
 
 `Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Fornece um acessor reativo aos dados juntamente com sinais de carregamento e erro.
 
+## PortalProps
+
+Propriedades aceitas pelo componente de sobreposição [`<Portal>`](./portal.md):
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `mount` | `unknown?` | Elemento DOM de destino ou seletor CSS onde os filhos serão montados (padrão: `document.body`). |
+
+## DynamicProps
+
+Propriedades aceitas pelo componente de renderização dinâmica [`<Dynamic>`](./dynamic.md):
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `component` | `unknown` | Função de componente, nome de tag em string ou sinal reativo que determina o elemento a ser renderizado. |
+

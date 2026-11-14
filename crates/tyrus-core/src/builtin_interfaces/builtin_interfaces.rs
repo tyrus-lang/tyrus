@@ -257,6 +257,8 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "MatchProps" => Some(crate::web::match_props_fields()),
         "ErrorBoundaryProps" => Some(crate::web::error_boundary_props_fields()),
         "SuspenseProps" => Some(crate::web::suspense_props_fields()),
+        "PortalProps" => Some(crate::web::portal_props_fields()),
+        "DynamicProps" => Some(crate::web::dynamic_props_fields()),
         _ => None,
     }
 }
@@ -1465,6 +1467,11 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
             "SuspenseProps".to_string(),
             crate::web::suspense_props_fields(),
         ),
+        ("PortalProps".to_string(), crate::web::portal_props_fields()),
+        (
+            "DynamicProps".to_string(),
+            crate::web::dynamic_props_fields(),
+        ),
     ]
     .into_iter()
     .collect()
@@ -1667,6 +1674,11 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert(
         "SuspenseProps".to_string(),
         crate::web::suspense_props_fields(),
+    );
+    interfaces.insert("PortalProps".to_string(), crate::web::portal_props_fields());
+    interfaces.insert(
+        "DynamicProps".to_string(),
+        crate::web::dynamic_props_fields(),
     );
     interfaces
 }

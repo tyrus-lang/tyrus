@@ -1432,6 +1432,24 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "MatchProps") => Some("interface MatchProps"),
         ("tyrus:web", "fetchJson") => Some("<T>(url: string) => Promise<T>"),
         ("tyrus:web", "postJson") => Some("<T>(url: string, body: unknown) => Promise<T>"),
+        ("tyrus:web", "ErrorBoundary") => {
+            Some("(props: ErrorBoundaryProps, children?: unknown[]) => VNode")
+        }
+        ("tyrus:web", "ErrorBoundaryProps") => Some("interface ErrorBoundaryProps"),
+        ("tyrus:web", "Suspense") => Some("(props: SuspenseProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "SuspenseProps") => Some("interface SuspenseProps"),
+        ("tyrus:web", "Portal") => Some("(props?: PortalProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "PortalProps") => Some("interface PortalProps"),
+        ("tyrus:web", "resource") => {
+            Some("<T>(fetcher: () => Promise<T>, initial?: T) => [T, () => void]")
+        }
+        ("tyrus:web", "transition") => Some("() => [() => boolean, (fn: () => void) => void]"),
+        ("tyrus:web", "startTransition") => Some("(fn: () => void) => void"),
+        ("tyrus:web", "renderToString") => Some("(vnode: VNode) => string"),
+        ("tyrus:web", "untrack") => Some("<T>(fn: () => T) => T"),
+        ("tyrus:web", "Dynamic") => Some("(props: DynamicProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "DynamicProps") => Some("interface DynamicProps"),
+        ("tyrus:web", "createRoot") => Some("<T>(fn: (dispose: () => void) => T) => T"),
         _ => None,
     }
 }
@@ -1683,14 +1701,20 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "EditDistanceInfo",
         ) => &[][..],
         ("tyrus:web", "signal") => &["initial"][..],
-        ("tyrus:web", "computed" | "effect" | "onMount" | "onCleanup" | "batch") => &["fn"][..],
+        (
+            "tyrus:web",
+            "computed" | "effect" | "onMount" | "onCleanup" | "batch" | "untrack"
+            | "startTransition",
+        ) => &["fn"][..],
         ("tyrus:web", "mount") => &["selector", "root"][..],
         ("tyrus:web", "rawHtml") => &["html"][..],
         ("tyrus:web", "navigate") => &["path"][..],
         ("tyrus:web", "loadWasm") => &["name", "imports"][..],
-        ("tyrus:web", "Route" | "Link" | "NavLink" | "Show" | "For" | "Switch" | "Match") => {
-            &["props"][..]
-        }
+        (
+            "tyrus:web",
+            "Route" | "Link" | "NavLink" | "Show" | "For" | "Switch" | "Match" | "ErrorBoundary"
+            | "Suspense" | "Portal",
+        ) => &["props"][..],
         ("tyrus:web", "setInterval" | "setTimeout") => &["fn", "ms"][..],
         ("tyrus:web", "clearInterval" | "clearTimeout") => &["id"][..],
         ("tyrus:web", "setTitle") => &["title"][..],
@@ -1703,7 +1727,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "Router" | "Routes" | "Outlet" | "params" | "location" | "useParams" | "useLocation"
             | "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
             | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
-            | "SwitchProps" | "MatchProps" | "clearStorage",
+            | "SwitchProps" | "MatchProps" | "ErrorBoundaryProps" | "SuspenseProps" | "PortalProps"
+            | "transition" | "renderToString" | "resource" | "clearStorage",
         ) => &[][..],
         _ => return None,
     };
@@ -2051,6 +2076,8 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:web", "Match") => Some(format!("<{local} when={{count === 1}}><span>One</span></{local}>")),
         ("tyrus:web", "fetchJson") => Some(format!("const data = await {local}<Post[]>(\"https://api.example.com/posts\");")),
         ("tyrus:web", "postJson") => Some(format!("const res = await {local}<Response>(\"https://api.example.com/posts\", newPost);")),
+        ("tyrus:web", "Dynamic") => Some(format!("<{local} component={{activeComponent}} />")),
+        ("tyrus:web", "createRoot") => Some(format!("const dispose = {local}((dispose) => {{\n    return dispose;\n}});")),
         _ => None,
     }
 }
@@ -2779,6 +2806,21 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "MatchProps"),
         ("tyrus:web", "fetchJson"),
         ("tyrus:web", "postJson"),
+        ("tyrus:web", "ErrorBoundary"),
+        ("tyrus:web", "ErrorBoundaryProps"),
+        ("tyrus:web", "Suspense"),
+        ("tyrus:web", "SuspenseProps"),
+        ("tyrus:web", "Resource"),
+        ("tyrus:web", "resource"),
+        ("tyrus:web", "transition"),
+        ("tyrus:web", "startTransition"),
+        ("tyrus:web", "renderToString"),
+        ("tyrus:web", "Portal"),
+        ("tyrus:web", "PortalProps"),
+        ("tyrus:web", "untrack"),
+        ("tyrus:web", "Dynamic"),
+        ("tyrus:web", "DynamicProps"),
+        ("tyrus:web", "createRoot"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -2864,7 +2906,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 "tyrus:web",
                 "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
                 | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
-                | "SwitchProps" | "MatchProps",
+                | "SwitchProps" | "MatchProps" | "ErrorBoundaryProps" | "SuspenseProps"
+                | "PortalProps" | "DynamicProps",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",
