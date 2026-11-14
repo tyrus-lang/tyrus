@@ -2,7 +2,10 @@ use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tyrus_core::analysis::SymbolKind;
-use tyrus_core::ast::{Expr, ExprKind, ImportKind, Item, Program, Stmt, StmtKind, Type};
+use tyrus_core::ast::{
+    Expr, ExprKind, ImportKind, Item, JsxAttributeValue, JsxChild, JsxElement, JsxFragment,
+    Program, Stmt, StmtKind, Type,
+};
 use tyrus_core::collections::HashSet;
 use tyrus_core::lexer::Token;
 use tyrus_core::type_checker::is_mutating_method;
@@ -1903,7 +1906,35 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
                 }
             }
         }
+        ExprKind::JsxElement(element) => walk_jsx_element(element, names),
+        ExprKind::JsxFragment(fragment) => walk_jsx_fragment(fragment, names),
         _ => {}
+    }
+}
+
+fn walk_jsx_element(element: &JsxElement, names: &mut HashSet<String>) {
+    for attr in &element.attributes {
+        if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
+            walk_expr_assignments(expr, names);
+        }
+    }
+    for child in &element.children {
+        walk_jsx_child(child, names);
+    }
+}
+
+fn walk_jsx_fragment(fragment: &JsxFragment, names: &mut HashSet<String>) {
+    for child in &fragment.children {
+        walk_jsx_child(child, names);
+    }
+}
+
+fn walk_jsx_child(child: &JsxChild, names: &mut HashSet<String>) {
+    match child {
+        JsxChild::Element(elem) => walk_jsx_element(elem, names),
+        JsxChild::Fragment(frag) => walk_jsx_fragment(frag, names),
+        JsxChild::Expr(expr) => walk_expr_assignments(expr, names),
+        JsxChild::Text(_) => {}
     }
 }
 

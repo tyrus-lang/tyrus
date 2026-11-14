@@ -343,6 +343,35 @@ const main = (): void => {
 }
 
 #[test]
+fn prefer_const_recognizes_mutations_inside_jsx_event_handlers() {
+    let source = r#"
+import { FormEvent, VNode } from "tyrus:web";
+
+export const Page = (): VNode => {
+    return (
+        <input
+            onInput={(e: FormEvent) => {
+                let val: i32 = 10;
+                if (val < 0) {
+                    val = 0;
+                }
+                if (val > 46) {
+                    val = 46;
+                }
+                print(val);
+            }}
+        />
+    );
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "mutation inside JSX event handler must prevent prefer-const warning: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn prefer_const_still_reports_a_let_binding_that_is_never_modified() {
     let source = r#"
 const main = (): void => {
