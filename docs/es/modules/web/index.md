@@ -24,6 +24,8 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Contenedor condicional exclusivo que renderiza la primera rama coincidente. |
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Rama condicional evaluada secuencialmente dentro de `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura excepciones en subárboles de componentes y muestra una interfaz de contingencia. |
+| [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordina recursos asíncronos y muestra una interfaz de fallback durante la carga. |
+| [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Crea un recurso de datos reactivo asíncrono con estados de carga y error. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Programa una devolución de llamada de ciclo de vida tras el montaje en el DOM. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra un manejador de descarte para la limpieza del ámbito reactivo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Monta un árbol de componentes virtual DOM en un elemento del navegador. |

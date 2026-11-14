@@ -32,6 +32,41 @@ impl Codegen<'_> {
                     }
                 })
                 .or_else(|| {
+                    let is_resource = callee == "resource"
+                        || callee == tyrus_core::web::RESOURCE_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "resource";
+                    if is_resource {
+                        let elem_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| {
+                                args.first()
+                                    .and_then(|a| self.expr_type_hint(a))
+                                    .and_then(|t| match t {
+                                        Type::Function { ret, .. } => match *ret {
+                                            Type::Apply { ref name, ref args }
+                                                if name == "Promise" =>
+                                            {
+                                                args.first().cloned()
+                                            }
+                                            other => Some(other),
+                                        },
+                                        _ => None,
+                                    })
+                            })
+                            .unwrap_or(Type::Unknown);
+                        Some(Type::Tuple(vec![
+                            elem_ty,
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
                     let is_mount = callee == "mount"
                         || callee == tyrus_core::web::MOUNT_TARGET
                         || tyrus_core::module_loader::original_global_name(callee) == "mount"

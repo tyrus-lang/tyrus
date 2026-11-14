@@ -24,6 +24,8 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Multi-branch conditional container rendering the first matching branch. |
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Conditional branch evaluated sequentially inside `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Catches exceptions in child component subtrees and displays fallback UI. |
+| [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates asynchronous resources and renders fallback UI while pending. |
+| [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with loading and error states. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Schedules a lifecycle callback to execute once after DOM mounting. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registers a disposal handler for reactive scope cleanup. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Mounts a virtual DOM component tree into a browser DOM element. |

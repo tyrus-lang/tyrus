@@ -5,6 +5,7 @@ use tyrus_core::ast::*;
 const WEB_RUNTIME_PREAMBLE: &str = r##"// --- Tyrus Web Reactive Runtime ---
 let currentEffect = null;
 let currentErrorBoundary = null;
+let currentSuspense = null;
 let isBatching = false;
 const batchedSubscribers = new Set();
 
@@ -240,6 +241,76 @@ export function ErrorBoundary(props, children) {
     };
 }
 
+export function Suspense(props, children) {
+    return {
+        tag: Suspense,
+        props: props || {},
+        children: children || [],
+        __isVNode: true,
+        __isSuspense: true,
+    };
+}
+
+export function resource(fetcher, initial) {
+    const [data, setData] = signal(initial !== undefined ? initial : null);
+    const [loading, setLoading] = signal(true);
+    const [error, setError] = signal(null);
+
+    const refetch = async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            const p = typeof fetcher === "function" ? fetcher() : fetcher;
+            if (currentSuspense) {
+                currentSuspense.add(p);
+            }
+            const res = await p;
+            setData(res);
+            setLoading(false);
+            return res;
+        } catch (err) {
+            setError(err);
+            setLoading(false);
+            throw err;
+        }
+    };
+
+    const p = typeof fetcher === "function" ? fetcher() : fetcher;
+    if (p && typeof p.then === "function") {
+        if (currentSuspense) {
+            currentSuspense.add(p);
+        }
+        p.then(res => {
+            setData(res);
+            setLoading(false);
+        }).catch(err => {
+            setError(err);
+            setLoading(false);
+        });
+    } else {
+        setData(p);
+        setLoading(false);
+    }
+
+    const reader = () => data();
+    Object.defineProperty(reader, "loading", {
+        get() {
+            return loading();
+        },
+        configurable: true,
+    });
+    Object.defineProperty(reader, "error", {
+        get() {
+            return error();
+        },
+        configurable: true,
+    });
+    reader.mutate = (val) => setData(val);
+    reader.refetch = refetch;
+
+    return [reader, refetch];
+}
+
 export async function fetchJson(url) {
     const res = await window.fetch(url);
     if (!res.ok) {
@@ -403,6 +474,46 @@ export function render(vnode) {
                 currentErrorBoundary = prevBoundary;
             }
         });
+    }
+    if (vnode.tag === Suspense || vnode.__isSuspense) {
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const childrenList = vnode.children || [];
+        const [pendingCount, setPendingCount] = signal(0);
+        const suspenseCtx = {
+            add(promise) {
+                setPendingCount(c => c + 1);
+                promise.finally(() => {
+                    setPendingCount(c => Math.max(0, c - 1));
+                });
+            }
+        };
+
+        const prevSuspense = currentSuspense;
+        currentSuspense = suspenseCtx;
+        let renderedDom;
+        try {
+            const rawChildren = childrenList.length === 1 ? childrenList[0] : childrenList;
+            renderedDom = render(rawChildren);
+        } finally {
+            currentSuspense = prevSuspense;
+        }
+
+        const wrapper = document.createElement("span");
+        wrapper.className = "tyrus-suspense-slot";
+        wrapper.style.display = "contents";
+
+        effect(() => {
+            wrapper.innerHTML = "";
+            if (pendingCount() > 0) {
+                const fb = typeof fallbackProp === "function" ? fallbackProp() : fallbackProp;
+                if (fb !== undefined && fb !== null) {
+                    wrapper.appendChild(render(fb));
+                }
+            } else {
+                wrapper.appendChild(renderedDom);
+            }
+        });
+        return wrapper;
     }
     if (typeof vnode.tag === "function") {
         const prev = currentEffect;
@@ -807,6 +918,8 @@ export const __tyrus_web_remove_storage_item = removeStorageItem;
 export const __tyrus_web_clear_storage = clearStorage;
 export const __tyrus_web_fetch_json = fetchJson;
 export const __tyrus_web_post_json = postJson;
+export const __tyrus_web_Suspense = Suspense;
+export const __tyrus_web_resource = resource;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
@@ -838,6 +951,7 @@ pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String
 struct WebEmitter {
     output: String,
     signals: HashSet<String>,
+    resources: HashSet<String>,
     signal_setters: Vec<(String, String)>,
     exported_names: HashSet<String>,
     component_styles: HashMap<String, String>,
@@ -850,6 +964,7 @@ impl WebEmitter {
         Self {
             output: String::new(),
             signals: HashSet::new(),
+            resources: HashSet::new(),
             signal_setters: Vec::new(),
             exported_names: HashSet::new(),
             component_styles,
@@ -862,6 +977,7 @@ impl WebEmitter {
         Self {
             output: String::new(),
             signals: self.signals.clone(),
+            resources: self.resources.clone(),
             signal_setters: self.signal_setters.clone(),
             exported_names: self.exported_names.clone(),
             component_styles: self.component_styles.clone(),
@@ -938,6 +1054,7 @@ impl WebEmitter {
                     }
 
                     let outer_signals = self.signals.clone();
+                    let outer_resources = self.resources.clone();
                     let outer_setters = self.signal_setters.clone();
 
                     for stmt in body {
@@ -945,6 +1062,7 @@ impl WebEmitter {
                     }
 
                     self.signals = outer_signals;
+                    self.resources = outer_resources;
                     self.signal_setters = outer_setters;
                     self.current_component = prev_comp;
 
@@ -999,8 +1117,20 @@ if (typeof document !== 'undefined') {{
                     },
                     None => false,
                 };
-                if is_computed_call {
+                let is_resource_call = match value {
+                    Some(v) => match &v.kind {
+                        ExprKind::FnCall { callee, .. } => {
+                            callee == "resource" || callee == "__tyrus_web_resource"
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                if is_computed_call || is_resource_call {
                     self.signals.insert(name.clone());
+                    if is_resource_call {
+                        self.resources.insert(name.clone());
+                    }
                 }
                 let val_str = match value {
                     Some(v) => self.emit_expr_to_string(v),
@@ -1022,6 +1152,12 @@ if (typeof document !== 'undefined') {{
                     }
                     _ => false,
                 };
+                let is_resource_call = match &value.kind {
+                    ExprKind::FnCall { callee, .. } => {
+                        callee == "resource" || callee == "__tyrus_web_resource"
+                    }
+                    _ => false,
+                };
 
                 let names: Vec<String> = bindings
                     .iter()
@@ -1039,6 +1175,12 @@ if (typeof document !== 'undefined') {{
                     let setter_name = names[1].clone();
                     self.signals.insert(sig_name.clone());
                     self.signal_setters.push((sig_name, setter_name));
+                }
+
+                if is_resource_call && !names.is_empty() {
+                    let res_name = names[0].clone();
+                    self.signals.insert(res_name.clone());
+                    self.resources.insert(res_name);
                 }
 
                 let names_str = names.join(", ");
@@ -1360,11 +1502,31 @@ if (typeof document !== 'undefined') {{
             }
 
             ExprKind::FieldAccess { object, field } => {
+                if let ExprKind::Ident(name) = &object.kind {
+                    if self.resources.contains(name)
+                        && (field == "loading"
+                            || field == "error"
+                            || field == "mutate"
+                            || field == "refetch")
+                    {
+                        return format!("{name}.{field}");
+                    }
+                }
                 let obj_str = self.emit_expr_to_string(object);
                 format!("{obj_str}.{field}")
             }
 
             ExprKind::OptionalFieldAccess { object, field } => {
+                if let ExprKind::Ident(name) = &object.kind {
+                    if self.resources.contains(name)
+                        && (field == "loading"
+                            || field == "error"
+                            || field == "mutate"
+                            || field == "refetch")
+                    {
+                        return format!("{name}?.{field}");
+                    }
+                }
                 let obj_str = self.emit_expr_to_string(object);
                 format!("{obj_str}?.{field}")
             }
@@ -1752,6 +1914,12 @@ if (typeof document !== 'undefined') {{
     fn expr_reads_any_signal(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Ident(name) => self.signals.contains(name),
+            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
+                self.expr_reads_any_signal(object)
+            }
+            ExprKind::IndexAccess { object, index } => {
+                self.expr_reads_any_signal(object) || self.expr_reads_any_signal(index)
+            }
             ExprKind::BinOp { left, right, .. } => {
                 self.expr_reads_any_signal(left) || self.expr_reads_any_signal(right)
             }

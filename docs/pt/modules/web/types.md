@@ -137,3 +137,16 @@ Propriedades aceitas pelo componente de contenção de erros de runtime [`<Error
 |-------|------|-----------|
 | `code` | `string` | Identificador estável do erro (ex: `ERR_WEB_MOUNT_TARGET_NOT_FOUND`). |
 | `message` | `string` | Descrição legível da falha. |
+
+## SuspenseProps
+
+Propriedades aceitas pelo componente de coordenação assíncrona [`<Suspense>`](./suspense.md):
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `fallback` | `unknown?` | Nó ou componente de contingência opcional renderizado enquanto recursos filhos estiverem pendentes. |
+
+## Resource
+
+`Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Fornece um acessor reativo aos dados juntamente com sinais de carregamento e erro.
+

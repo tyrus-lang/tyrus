@@ -29,6 +29,8 @@ pub const REMOVE_STORAGE_ITEM_TARGET: &str = "__tyrus_web_remove_storage_item";
 pub const CLEAR_STORAGE_TARGET: &str = "__tyrus_web_clear_storage";
 pub const FETCH_JSON_TARGET: &str = "__tyrus_web_fetch_json";
 pub const POST_JSON_TARGET: &str = "__tyrus_web_post_json";
+pub const SUSPENSE_TARGET: &str = "__tyrus_web_Suspense";
+pub const RESOURCE_TARGET: &str = "__tyrus_web_resource";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -446,6 +448,35 @@ pub fn match_props_fields() -> Vec<Field> {
 /// Fields for the `ErrorBoundaryProps` interface: `{ fallback?: unknown }`.
 pub fn error_boundary_props_fields() -> Vec<Field> {
     vec![web_optional_field("fallback", Type::Unknown)]
+}
+
+/// Fields for the `SuspenseProps` interface: `{ fallback?: unknown }`.
+pub fn suspense_props_fields() -> Vec<Field> {
+    vec![web_optional_field("fallback", Type::Unknown)]
+}
+
+/// The `resource` function type: `<T>(fetcher: () => Promise<T>) -> [T, () => void]`.
+fn resource_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Generic("T".to_string())],
+            }),
+        }],
+        ret: Box::new(Type::Tuple(vec![
+            Type::Generic("T".to_string()),
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ])),
+    }
 }
 
 /// The `fetchJson` function type: `<T>(url: string) -> Promise<T>`.
@@ -1212,6 +1243,58 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 target: "ErrorBoundaryProps".to_string(),
                 ty: Type::Named("ErrorBoundaryProps".to_string()),
                 interface_fields: Some(error_boundary_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Suspense".to_string(),
+            ExportInfo {
+                target: SUSPENSE_TARGET.to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "SuspenseProps".to_string(),
+            ExportInfo {
+                target: "SuspenseProps".to_string(),
+                ty: Type::Named("SuspenseProps".to_string()),
+                interface_fields: Some(suspense_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Resource".to_string(),
+            ExportInfo {
+                target: "Resource".to_string(),
+                ty: Type::Generic("T".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(Type::Generic("T".to_string())),
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "resource".to_string(),
+            ExportInfo {
+                target: RESOURCE_TARGET.to_string(),
+                ty: resource_type(),
+                interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

@@ -83,6 +83,87 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(tuple.into()));
         }
 
+        let is_resource = callee == "resource"
+            || callee == tyrus_core::web::RESOURCE_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "resource";
+        if is_resource {
+            let elem_ty = type_args
+                .first()
+                .cloned()
+                .or_else(|| {
+                    args.first()
+                        .and_then(|a| self.expr_type_hint(a))
+                        .and_then(|t| match t {
+                            Type::Function { ret, .. } => match *ret {
+                                Type::Apply { ref name, ref args } if name == "Promise" => {
+                                    args.first().cloned()
+                                }
+                                other => Some(other),
+                            },
+                            _ => None,
+                        })
+                })
+                .unwrap_or(Type::I32);
+            let initial_val = self.llvm_type(&elem_ty).const_zero();
+
+            let refetch_fn_name = "__tyrus_web_noop_refetch";
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            let fn_val = match self.module.get_function(refetch_fn_name) {
+                Some(f) => f,
+                None => {
+                    let fn_type = self.context.void_type().fn_type(&[ptr_ty.into()], false);
+                    let f = self.module.add_function(refetch_fn_name, fn_type, None);
+                    let entry = self.context.append_basic_block(f, "entry");
+                    let current_bb = self.builder.get_insert_block();
+                    self.builder.position_at_end(entry);
+                    self.builder.build_return(None).unwrap();
+                    if let Some(bb) = current_bb {
+                        self.builder.position_at_end(bb);
+                    }
+                    f
+                }
+            };
+            let closure_struct_ty = self
+                .context
+                .struct_type(&[ptr_ty.into(), ptr_ty.into()], false);
+            let mut closure = closure_struct_ty.get_undef();
+            closure = self
+                .builder
+                .build_insert_value(
+                    closure,
+                    fn_val.as_global_value().as_pointer_value(),
+                    0,
+                    "fn_ptr",
+                )
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            closure = self
+                .builder
+                .build_insert_value(closure, ptr_ty.const_null(), 1, "env_ptr")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+
+            let tuple_ty = Type::Tuple(vec![
+                elem_ty.clone(),
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Void),
+                },
+            ]);
+            let mut tuple = self.llvm_type(&tuple_ty).into_struct_type().get_undef();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, initial_val, 0, "resource_val")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, closure, 1, "resource_refetch")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            return Ok(Some(tuple.into()));
+        }
+
         let is_mount = callee == "mount"
             || callee == tyrus_core::web::MOUNT_TARGET
             || tyrus_core::module_loader::original_global_name(callee) == "mount";
@@ -147,6 +228,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "For"
                 | "Switch"
                 | "Match"
+                | "ErrorBoundary"
+                | "Suspense"
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "Router"
@@ -159,6 +242,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "For"
                 | "Switch"
                 | "Match"
+                | "ErrorBoundary"
+                | "Suspense"
         );
         if is_router_component {
             let orig = tyrus_core::module_loader::original_global_name(callee);

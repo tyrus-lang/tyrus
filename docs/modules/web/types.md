@@ -137,3 +137,16 @@ Properties accepted by the runtime error containment component [`<ErrorBoundary>
 |-------|------|-------------|
 | `code` | `string` | Stable error identifier (such as `ERR_WEB_MOUNT_TARGET_NOT_FOUND`). |
 | `message` | `string` | Human-readable explanation of the failure. |
+
+## SuspenseProps
+
+Properties accepted by the asynchronous coordination container component [`<Suspense>`](./suspense.md):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `fallback` | `unknown?` | Optional node or component rendered while child resources are pending. |
+
+## Resource
+
+`Resource<T>` represents an asynchronous reactive resource managed by `resource()`. It provides a reactive accessor to data alongside loading and error signals.
+

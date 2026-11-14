@@ -179,6 +179,35 @@ export const SafeView = (): VNode => {
 };
 ```
 
+### 3.5. `<Suspense>` e `resource()`
+
+Coordena o carregamento assíncrono de dados gerenciados por `resource()`, exibindo uma interface de fallback enquanto as operações pendentes não forem resolvidas:
+
+```tyrus
+import { Suspense, resource, fetchJson, VNode } from "tyrus:web";
+
+interface UserProfileData {
+    name: string;
+    role: string;
+}
+
+export const UserCard = (): VNode => {
+    const [user, refetch] = resource((): Promise<UserProfileData> => {
+        return fetchJson<UserProfileData>("/api/user");
+    });
+
+    return (
+        <Suspense fallback={<p class="loading">Carregando perfil...</p>}>
+            <div class="user-card">
+                <h3>{user.name}</h3>
+                <p>{user.role}</p>
+                <button onClick={refetch}>Recarregar</button>
+            </div>
+        </Suspense>
+    );
+};
+```
+
 ---
 
 ## 4. Diretivas e Propriedades JSX Especiais
@@ -388,6 +417,8 @@ export const WasmDemo = (): VNode => {
 | `Switch` | Componente | Contêiner condicional exclusivo multirramo. |
 | `Match` | Componente | Ramo condicional avaliado dentro de `<Switch>`. |
 | `ErrorBoundary` | Componente | Captura de falhas em subárvores e exibição de fallback. |
+| `Suspense` | Componente | Coordenação assíncrona de recursos com exibição de fallback. |
+| `resource` | Função genérica | Criação de recurso reativo assíncrono `[Resource<T>, () => void]`. |
 | `Router` | Componente | Contêiner raiz do roteador SPA. |
 | `Routes` | Componente | Comutador reativo de rotas ativas. |
 | `Route` | Componente | Declaração de caminho e componente associado. |
@@ -419,6 +450,8 @@ export const WasmDemo = (): VNode => {
 | `SwitchProps` | Interface | Propriedades aceitas pelo componente `<Switch>`. |
 | `MatchProps` | Interface | Propriedades aceitas pelo componente `<Match>`. |
 | `ErrorBoundaryProps` | Interface | Propriedades aceitas pelo componente `<ErrorBoundary>`. |
+| `SuspenseProps` | Interface | Propriedades aceitas pelo componente `<Suspense>`. |
+| `Resource` | Tipo genérico | Recurso reativo assíncrono com sinais de loading e error. |
 | `FormEvent` | Interface | Evento sintético de formulários do navegador. |
 | `MouseEvent` | Interface | Evento sintético de mouse (`clientX`, `clientY`). |
 | `KeyboardEvent` | Interface | Evento sintético de teclado (`key`, `code`). |

@@ -137,3 +137,16 @@ Propiedades aceptadas por el componente de contención de errores en tiempo de e
 |-------|------|-------------|
 | `code` | `string` | Identificador estable del error (ej: `ERR_WEB_MOUNT_TARGET_NOT_FOUND`). |
 | `message` | `string` | Explicación legible del fallo. |
+
+## SuspenseProps
+
+Propiedades aceptadas por el componente de coordinación asíncrona [`<Suspense>`](./suspense.md):
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `fallback` | `unknown?` | Nodo o componente de contingencia opcional renderizado mientras haya recursos hijos pendientes. |
+
+## Resource
+
+`Resource<T>` representa un recurso reactivo asíncrono gestionado por `resource()`. Proporciona un descriptor de acceso reactivo a los datos junto con señales de carga y error.
+

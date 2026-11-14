@@ -494,6 +494,10 @@ fn web_module_exports_signals_and_router_primitives() {
         "MatchProps",
         "ErrorBoundary",
         "ErrorBoundaryProps",
+        "Suspense",
+        "SuspenseProps",
+        "Resource",
+        "resource",
         "fetchJson",
         "postJson",
     ] {
@@ -538,4 +542,17 @@ fn web_error_boundary_and_props_interfaces() {
     assert_eq!(boundary_fields.len(), 1);
     assert_eq!(boundary_fields[0].name, "fallback");
     assert!(boundary_fields[0].optional);
+}
+
+#[test]
+fn web_suspense_and_props_interfaces() {
+    let suspense_props =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "SuspenseProps")
+            .expect("SuspenseProps export");
+    let suspense_fields = suspense_props
+        .interface_fields
+        .expect("SuspenseProps interface fields");
+    assert_eq!(suspense_fields.len(), 1);
+    assert_eq!(suspense_fields[0].name, "fallback");
+    assert!(suspense_fields[0].optional);
 }

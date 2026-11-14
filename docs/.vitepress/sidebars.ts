@@ -1165,6 +1165,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'useParams / useLocation', link: withLocale('/modules/web/router-hooks') },
             { text: 'WebAssembly', link: withLocale('/modules/web/wasm') },
             { text: 'ErrorBoundary', link: withLocale('/modules/web/error-boundary') },
+            { text: 'Suspense', link: withLocale('/modules/web/suspense') },
             { text: t.types, link: withLocale('/modules/web/types') }
           ]
         },

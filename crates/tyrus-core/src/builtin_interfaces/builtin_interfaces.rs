@@ -1458,6 +1458,10 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
             "ErrorBoundaryProps".to_string(),
             crate::web::error_boundary_props_fields(),
         ),
+        (
+            "SuspenseProps".to_string(),
+            crate::web::suspense_props_fields(),
+        ),
     ]
     .into_iter()
     .collect()
@@ -1656,6 +1660,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert(
         "ErrorBoundaryProps".to_string(),
         crate::web::error_boundary_props_fields(),
+    );
+    interfaces.insert(
+        "SuspenseProps".to_string(),
+        crate::web::suspense_props_fields(),
     );
     interfaces
 }
