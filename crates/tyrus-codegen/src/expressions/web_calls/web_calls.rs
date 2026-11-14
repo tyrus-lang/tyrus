@@ -164,6 +164,74 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(tuple.into()));
         }
 
+        let is_use_transition = callee == "useTransition"
+            || callee == tyrus_core::web::USE_TRANSITION_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "useTransition";
+        if is_use_transition {
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            let closure_struct_ty = self
+                .context
+                .struct_type(&[ptr_ty.into(), ptr_ty.into()], false);
+            let mut closure = closure_struct_ty.get_undef();
+            closure = self
+                .builder
+                .build_insert_value(closure, ptr_ty.const_null(), 0, "fn_ptr")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            closure = self
+                .builder
+                .build_insert_value(closure, ptr_ty.const_null(), 1, "env_ptr")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+
+            let tuple_ty = Type::Tuple(vec![
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Bool),
+                },
+                Type::Function {
+                    params: vec![Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Void),
+                    }],
+                    ret: Box::new(Type::Void),
+                },
+            ]);
+            let mut tuple = self.llvm_type(&tuple_ty).into_struct_type().get_undef();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, closure, 0, "pending_fn")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, closure, 1, "run_fn")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            return Ok(Some(tuple.into()));
+        }
+
+        let is_start_transition = callee == "startTransition"
+            || callee == tyrus_core::web::START_TRANSITION_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "startTransition";
+        if is_start_transition {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_render_to_string = callee == "renderToString"
+            || callee == tyrus_core::web::RENDER_TO_STRING_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "renderToString";
+        if is_render_to_string {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let empty_str = self.const_string_abi("", "empty_str");
+            return Ok(Some(empty_str));
+        }
+
         let is_mount = callee == "mount"
             || callee == tyrus_core::web::MOUNT_TARGET
             || tyrus_core::module_loader::original_global_name(callee) == "mount";

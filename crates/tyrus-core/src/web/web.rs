@@ -31,6 +31,9 @@ pub const FETCH_JSON_TARGET: &str = "__tyrus_web_fetch_json";
 pub const POST_JSON_TARGET: &str = "__tyrus_web_post_json";
 pub const SUSPENSE_TARGET: &str = "__tyrus_web_Suspense";
 pub const RESOURCE_TARGET: &str = "__tyrus_web_resource";
+pub const USE_TRANSITION_TARGET: &str = "__tyrus_web_use_transition";
+pub const START_TRANSITION_TARGET: &str = "__tyrus_web_start_transition";
+pub const RENDER_TO_STRING_TARGET: &str = "__tyrus_web_render_to_string";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -553,6 +556,45 @@ fn clear_storage_type() -> Type {
     Type::Function {
         params: Vec::new(),
         ret: Box::new(Type::Void),
+    }
+}
+
+/// The `useTransition` function type: `() -> [() => bool, (fn: () => void) => void]`.
+fn use_transition_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Tuple(vec![
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Bool),
+            },
+            Type::Function {
+                params: vec![Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Void),
+                }],
+                ret: Box::new(Type::Void),
+            },
+        ])),
+    }
+}
+
+/// The `startTransition` function type: `(fn: () => void) => void`.
+fn start_transition_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `renderToString` function type: `(vnode: VNode) -> string`.
+fn render_to_string_type() -> Type {
+    Type::Function {
+        params: vec![Type::Named("VNode".to_string())],
+        ret: Box::new(Type::Str),
     }
 }
 
@@ -1294,6 +1336,45 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: RESOURCE_TARGET.to_string(),
                 ty: resource_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "useTransition".to_string(),
+            ExportInfo {
+                target: USE_TRANSITION_TARGET.to_string(),
+                ty: use_transition_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "startTransition".to_string(),
+            ExportInfo {
+                target: START_TRANSITION_TARGET.to_string(),
+                ty: start_transition_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "renderToString".to_string(),
+            ExportInfo {
+                target: RENDER_TO_STRING_TARGET.to_string(),
+                ty: render_to_string_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

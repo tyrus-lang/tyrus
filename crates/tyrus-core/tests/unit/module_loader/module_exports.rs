@@ -498,6 +498,9 @@ fn web_module_exports_signals_and_router_primitives() {
         "SuspenseProps",
         "Resource",
         "resource",
+        "useTransition",
+        "startTransition",
+        "renderToString",
         "fetchJson",
         "postJson",
     ] {
@@ -555,4 +558,24 @@ fn web_suspense_and_props_interfaces() {
     assert_eq!(suspense_fields.len(), 1);
     assert_eq!(suspense_fields[0].name, "fallback");
     assert!(suspense_fields[0].optional);
+}
+
+#[test]
+fn web_transition_and_render_to_string_exports() {
+    let use_trans = crate::module_loader::native_export_analysis_info("tyrus:web", "useTransition")
+        .expect("useTransition export");
+    assert!(matches!(use_trans.ty, Type::Function { .. }));
+
+    let start_trans =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "startTransition")
+            .expect("startTransition export");
+    assert!(matches!(start_trans.ty, Type::Function { .. }));
+
+    let render_str =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "renderToString")
+            .expect("renderToString export");
+    assert!(matches!(
+        render_str.ty,
+        Type::Function { ret, .. } if *ret == Type::Str
+    ));
 }

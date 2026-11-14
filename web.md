@@ -208,6 +208,54 @@ export const UserCard = (): VNode => {
 };
 ```
 
+### 3.6. Transições Reativas com `useTransition` e `startTransition`
+
+Permitem adiar atualizações custosas de interface sem congelar o navegador, expondo um sinal reativo `isPending` para exibir feedback de carregamento suave:
+
+```tyrus
+import { useTransition, signal, Show, VNode } from "tyrus:web";
+
+export const NavigationTabs = (): VNode => {
+    let [activeTab, setActiveTab] = signal<string>("overview");
+    const [isPending, startTransition] = useTransition();
+
+    const switchTab = (nextTab: string): void => {
+        startTransition((): void => {
+            setActiveTab(nextTab);
+        });
+    };
+
+    return (
+        <div class="tabs-container">
+            <button onClick={() => switchTab("overview")}>Visao Geral</button>
+            <button onClick={() => switchTab("reports")}>Relatorios</button>
+            <Show when={isPending()}>
+                <span>Atualizando visualizacao...</span>
+            </Show>
+            <section>Aba atual: {activeTab}</section>
+        </div>
+    );
+};
+```
+
+### 3.7. Server-Side Rendering (SSR) com `renderToString`
+
+Converte qualquer árvore de componentes ou VNode em uma string HTML pura e segura, pronta para renderização em servidores HTTP backend (`tyrus:http`), pré-renderização estática ou testes unitários headless:
+
+```tyrus
+import { renderToString, VNode } from "tyrus:web";
+
+export const PageHeader = (): VNode => {
+    return (
+        <header class="app-header">
+            <h1>Layout Renderizado no Servidor</h1>
+        </header>
+    );
+};
+
+export const htmlOutput: string = renderToString(<PageHeader />);
+```
+
 ---
 
 ## 4. Diretivas e Propriedades JSX Especiais
@@ -419,6 +467,9 @@ export const WasmDemo = (): VNode => {
 | `ErrorBoundary` | Componente | Captura de falhas em subárvores e exibição de fallback. |
 | `Suspense` | Componente | Coordenação assíncrona de recursos com exibição de fallback. |
 | `resource` | Função genérica | Criação de recurso reativo assíncrono `[Resource<T>, () => void]`. |
+| `useTransition` | Função | Coordenação de transições reativas de estado sem bloqueio da UI. |
+| `startTransition` | Função | Agendamento de atualizações em contexto de transição adiada. |
+| `renderToString` | Função | Renderização de componentes virtual DOM para strings HTML puras (SSR). |
 | `Router` | Componente | Contêiner raiz do roteador SPA. |
 | `Routes` | Componente | Comutador reativo de rotas ativas. |
 | `Route` | Componente | Declaração de caminho e componente associado. |

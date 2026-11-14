@@ -26,6 +26,9 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura exceções em subárvores de componentes e exibe interface de contingência. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordena recursos assíncronos e renderiza interface de fallback durante o carregamento. |
 | [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados de carregamento e erro. |
+| [`useTransition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordena transições de interface sem bloqueio com sinal de pendência local. |
+| [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marca atualizações de estado dentro do callback como transições adiadas. |
+| [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza uma árvore de componentes virtual DOM para uma string HTML estática. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Agenda um callback de ciclo de vida para rodar após a montagem no DOM. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra uma rotina de descarte para limpeza do escopo reativo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Monta uma árvore de componentes virtual DOM em um elemento do navegador. |

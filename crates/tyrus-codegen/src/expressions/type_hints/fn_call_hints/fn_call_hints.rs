@@ -67,6 +67,40 @@ impl Codegen<'_> {
                     }
                 })
                 .or_else(|| {
+                    let is_transition = callee == "useTransition"
+                        || callee == tyrus_core::web::USE_TRANSITION_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "useTransition";
+                    if is_transition {
+                        Some(Type::Tuple(vec![
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(Type::Bool),
+                            },
+                            Type::Function {
+                                params: vec![Type::Function {
+                                    params: Vec::new(),
+                                    ret: Box::new(Type::Void),
+                                }],
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_render_to_string = callee == "renderToString"
+                        || callee == tyrus_core::web::RENDER_TO_STRING_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "renderToString";
+                    if is_render_to_string {
+                        Some(Type::Str)
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
                     let is_mount = callee == "mount"
                         || callee == tyrus_core::web::MOUNT_TARGET
                         || tyrus_core::module_loader::original_global_name(callee) == "mount"

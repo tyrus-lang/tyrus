@@ -26,6 +26,9 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Catches exceptions in child component subtrees and displays fallback UI. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates asynchronous resources and renders fallback UI while pending. |
 | [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with loading and error states. |
+| [`useTransition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordinates non-blocking UI transitions with scoped pending signals. |
+| [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marks state updates inside callback as low-priority transitions. |
+| [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renders a virtual DOM component tree to a static HTML string. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Schedules a lifecycle callback to execute once after DOM mounting. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registers a disposal handler for reactive scope cleanup. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Mounts a virtual DOM component tree into a browser DOM element. |

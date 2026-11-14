@@ -319,6 +319,186 @@ export async function fetchJson(url) {
     return await res.json();
 }
 
+let currentTransitionCount = 0;
+const [isGlobalPending, setIsGlobalPending] = signal(false);
+
+export function startTransition(fn) {
+    setIsGlobalPending(true);
+    currentTransitionCount++;
+    const finish = () => {
+        currentTransitionCount = Math.max(0, currentTransitionCount - 1);
+        if (currentTransitionCount === 0) {
+            setIsGlobalPending(false);
+        }
+    };
+    try {
+        const res = fn();
+        if (res && typeof res.then === "function") {
+            return res.finally(finish);
+        }
+        finish();
+        return Promise.resolve(res);
+    } catch (err) {
+        finish();
+        return Promise.reject(err);
+    }
+}
+
+export function useTransition() {
+    const [pending, setPending] = signal(false);
+    const run = (fn) => {
+        setPending(true);
+        const finish = () => setPending(false);
+        try {
+            const res = fn();
+            if (res && typeof res.then === "function") {
+                return res.finally(finish);
+            }
+            finish();
+            return Promise.resolve(res);
+        } catch (err) {
+            finish();
+            return Promise.reject(err);
+        }
+    };
+    return [pending, run];
+}
+
+function escapeHtml(str) {
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+}
+
+function escapeAttr(str) {
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+}
+
+export function renderToString(vnode) {
+    if (vnode === null || vnode === undefined || vnode === false) {
+        return "";
+    }
+    if (typeof vnode === "number" || typeof vnode === "bigint") {
+        return String(vnode);
+    }
+    if (typeof vnode === "string") {
+        return escapeHtml(vnode);
+    }
+    if (Array.isArray(vnode)) {
+        return vnode.map(renderToString).join("");
+    }
+    if (typeof vnode === "function") {
+        return renderToString(vnode());
+    }
+    if (typeof vnode !== "object") {
+        return escapeHtml(String(vnode));
+    }
+    if (vnode.__rawHtml !== undefined) {
+        return String(vnode.__rawHtml);
+    }
+    if (vnode.tag === Show || vnode.__isShow) {
+        const whenProp = vnode.props ? vnode.props.when : null;
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const childrenList = vnode.children || [];
+        const cond = typeof whenProp === "function" ? whenProp() : Boolean(whenProp);
+        if (cond) {
+            return childrenList.length === 1 ? renderToString(childrenList[0]) : childrenList.map(renderToString).join("");
+        }
+        return fallbackProp !== undefined && fallbackProp !== null ? renderToString(fallbackProp) : "";
+    }
+    if (vnode.tag === For || vnode.__isFor) {
+        const eachProp = vnode.props ? vnode.props.each : [];
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const renderItem = typeof vnode.children[0] === "function" ? vnode.children[0] : null;
+        const raw = typeof eachProp === "function" ? eachProp() : eachProp;
+        const items = Array.isArray(raw) ? raw : [];
+        if (items.length === 0) {
+            return fallbackProp !== undefined && fallbackProp !== null ? renderToString(fallbackProp) : "";
+        }
+        if (!renderItem) {
+            return items.map(renderToString).join("");
+        }
+        return items.map((item, index) => renderToString(renderItem(item, index))).join("");
+    }
+    if (vnode.tag === Switch || vnode.__isSwitch) {
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const childrenList = vnode.children || [];
+        for (const child of childrenList) {
+            if (!child || (child.tag !== Match && !child.__isMatch)) continue;
+            const whenProp = child.props ? child.props.when : null;
+            const cond = typeof whenProp === "function" ? whenProp() : Boolean(whenProp);
+            if (cond) {
+                const matchChildren = child.children || [];
+                return matchChildren.length === 1 ? renderToString(matchChildren[0]) : matchChildren.map(renderToString).join("");
+            }
+        }
+        return fallbackProp !== undefined && fallbackProp !== null ? renderToString(fallbackProp) : "";
+    }
+    if (vnode.tag === ErrorBoundary || vnode.__isErrorBoundary) {
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const childrenList = vnode.children || [];
+        try {
+            return childrenList.length === 1 ? renderToString(childrenList[0]) : childrenList.map(renderToString).join("");
+        } catch (err) {
+            if (typeof fallbackProp === "function") {
+                return renderToString(fallbackProp(err, () => {}));
+            }
+            return fallbackProp !== undefined && fallbackProp !== null ? renderToString(fallbackProp) : escapeHtml(String(err));
+        }
+    }
+    if (vnode.tag === Suspense || vnode.__isSuspense) {
+        const childrenList = vnode.children || [];
+        return childrenList.length === 1 ? renderToString(childrenList[0]) : childrenList.map(renderToString).join("");
+    }
+    if (typeof vnode.tag === "function") {
+        const nextVNode = vnode.tag(vnode.props, vnode.children);
+        return renderToString(nextVNode);
+    }
+
+    const tag = vnode.tag || "div";
+    const attrs = [];
+    if (vnode.props) {
+        for (const [key, val] of Object.entries(vnode.props)) {
+            if (key === "ref" || key.startsWith("on")) continue;
+            const evaluated = typeof val === "function" ? val() : val;
+            if (evaluated === null || evaluated === undefined || evaluated === false) continue;
+            if (key === "className" || key === "class") {
+                attrs.push(`class="${escapeAttr(String(evaluated))}"`);
+            } else if (key === "classList" && typeof evaluated === "object") {
+                const classes = Object.entries(evaluated)
+                    .filter(([, active]) => Boolean(active))
+                    .map(([cls]) => cls);
+                if (classes.length > 0) {
+                    attrs.push(`class="${escapeAttr(classes.join(" "))}"`);
+                }
+            } else if (key === "style" && typeof evaluated === "object") {
+                const styleStr = Object.entries(evaluated)
+                    .map(([k, v]) => `${k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}:${v}`)
+                    .join(";");
+                attrs.push(`style="${escapeAttr(styleStr)}"`);
+            } else if (typeof evaluated === "boolean") {
+                if (evaluated) attrs.push(key);
+            } else {
+                attrs.push(`${key}="${escapeAttr(String(evaluated))}"`);
+            }
+        }
+    }
+
+    const attrStr = attrs.length > 0 ? " " + attrs.join(" ") : "";
+    const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+    if (voidTags.has(tag.toLowerCase())) {
+        return `<${tag}${attrStr} />`;
+    }
+
+    const childrenStr = (vnode.children || []).map(renderToString).join("");
+    return `<${tag}${attrStr}>${childrenStr}</${tag}>`;
+}
+
 export async function postJson(url, body) {
     const res = await window.fetch(url, {
         method: "POST",
@@ -920,6 +1100,9 @@ export const __tyrus_web_fetch_json = fetchJson;
 export const __tyrus_web_post_json = postJson;
 export const __tyrus_web_Suspense = Suspense;
 export const __tyrus_web_resource = resource;
+export const __tyrus_web_use_transition = useTransition;
+export const __tyrus_web_start_transition = startTransition;
+export const __tyrus_web_render_to_string = renderToString;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
@@ -1158,6 +1341,12 @@ if (typeof document !== 'undefined') {{
                     }
                     _ => false,
                 };
+                let is_transition_call = match &value.kind {
+                    ExprKind::FnCall { callee, .. } => {
+                        callee == "useTransition" || callee == "__tyrus_web_use_transition"
+                    }
+                    _ => false,
+                };
 
                 let names: Vec<String> = bindings
                     .iter()
@@ -1181,6 +1370,11 @@ if (typeof document !== 'undefined') {{
                     let res_name = names[0].clone();
                     self.signals.insert(res_name.clone());
                     self.resources.insert(res_name);
+                }
+
+                if is_transition_call && !names.is_empty() {
+                    let pending_name = names[0].clone();
+                    self.signals.insert(pending_name);
                 }
 
                 let names_str = names.join(", ");
