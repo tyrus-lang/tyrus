@@ -668,7 +668,15 @@ impl TypeChecker {
                 }
                 for attr in &element.attributes {
                     if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
-                        self.check_expr(expr);
+                        if attr.name.starts_with("on") {
+                            let expected = Type::Function {
+                                params: vec![Type::Named("FormEvent".to_string())],
+                                ret: Box::new(Type::Unknown),
+                            };
+                            self.check_expr_with_expected(expr, Some(&expected));
+                        } else {
+                            self.check_expr(expr);
+                        }
                     }
                 }
                 for child in &element.children {

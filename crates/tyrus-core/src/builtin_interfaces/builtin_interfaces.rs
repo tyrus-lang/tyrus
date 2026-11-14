@@ -246,6 +246,8 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "RouteProps" => Some(crate::web::route_props_fields()),
         "LinkProps" => Some(crate::web::link_props_fields()),
         "NavLinkProps" => Some(crate::web::nav_link_props_fields()),
+        "FormEvent" => Some(crate::web::form_event_fields()),
+        "EventTarget" => Some(crate::web::event_target_fields()),
         _ => None,
     }
 }
@@ -1435,6 +1437,8 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
                 readonly_field("system", Type::U64),
             ],
         ),
+        ("EventTarget".to_string(), crate::web::event_target_fields()),
+        ("FormEvent".to_string(), crate::web::form_event_fields()),
     ]
     .into_iter()
     .collect()
@@ -1619,6 +1623,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         "NavLinkProps".to_string(),
         crate::web::nav_link_props_fields(),
     );
+    interfaces.insert("FormEvent".to_string(), crate::web::form_event_fields());
+    interfaces.insert("EventTarget".to_string(), crate::web::event_target_fields());
     interfaces
 }
 

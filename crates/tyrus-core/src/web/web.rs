@@ -46,6 +46,36 @@ pub fn web_error_fields() -> Vec<Field> {
     ]
 }
 
+/// Fields for the `EventTarget` interface: `{ value: string, checked?: bool, name?: string }`.
+pub fn event_target_fields() -> Vec<Field> {
+    vec![
+        web_field("value", Type::Str),
+        web_optional_field("checked", Type::Bool),
+        web_optional_field("name", Type::Str),
+    ]
+}
+
+/// Fields for the `FormEvent` interface: `{ target: EventTarget, preventDefault?: () -> void, stopPropagation?: () -> void }`.
+pub fn form_event_fields() -> Vec<Field> {
+    vec![
+        web_field("target", Type::Named("EventTarget".to_string())),
+        web_optional_field(
+            "preventDefault",
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ),
+        web_optional_field(
+            "stopPropagation",
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
 /// Fields for the `VNode` interface (opaque virtual DOM node).
 ///
 /// `VNode` is intentionally opaque to user code: the fields listed here
@@ -590,6 +620,32 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 target: LOAD_WASM_TARGET.to_string(),
                 ty: load_wasm_type(),
                 interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "FormEvent".to_string(),
+            ExportInfo {
+                target: "FormEvent".to_string(),
+                ty: Type::Named("FormEvent".to_string()),
+                interface_fields: Some(form_event_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "EventTarget".to_string(),
+            ExportInfo {
+                target: "EventTarget".to_string(),
+                ty: Type::Named("EventTarget".to_string()),
+                interface_fields: Some(event_target_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

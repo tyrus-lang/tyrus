@@ -155,6 +155,15 @@ export function render(vnode) {
                     dom.className = val ?? "";
                 } else if (key === "style" && typeof val === "object") {
                     Object.assign(dom.style, val);
+                } else if (key === "value") {
+                    const strVal = String(val ?? "");
+                    if (dom.value !== strVal) {
+                        dom.value = strVal;
+                    }
+                } else if (key === "checked") {
+                    dom.checked = Boolean(val);
+                } else if (key === "disabled") {
+                    dom.disabled = Boolean(val);
                 } else if (typeof val === "boolean") {
                     if (val) dom.setAttribute(key, "");
                     else dom.removeAttribute(key);
@@ -168,6 +177,12 @@ export function render(vnode) {
             dom.className = value;
         } else if (key === "style" && typeof value === "object") {
             Object.assign(dom.style, value);
+        } else if (key === "value") {
+            dom.value = String(value ?? "");
+        } else if (key === "checked") {
+            dom.checked = Boolean(value);
+        } else if (key === "disabled") {
+            dom.disabled = Boolean(value);
         } else if (typeof value === "boolean") {
             if (value) dom.setAttribute(key, "");
         } else if (value !== null && value !== undefined) {
