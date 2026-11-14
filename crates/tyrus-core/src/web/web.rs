@@ -9,6 +9,8 @@ pub const SIGNAL_GET_TARGET: &str = "__tyrus_web_signal_get";
 pub const SIGNAL_SET_TARGET: &str = "__tyrus_web_signal_set";
 pub const COMPUTED_TARGET: &str = "__tyrus_web_computed";
 pub const EFFECT_TARGET: &str = "__tyrus_web_effect";
+pub const ON_MOUNT_TARGET: &str = "__tyrus_web_on_mount";
+pub const ON_CLEANUP_TARGET: &str = "__tyrus_web_on_cleanup";
 pub const MOUNT_TARGET: &str = "__tyrus_web_mount";
 pub const RAW_HTML_TARGET: &str = "__tyrus_web_raw_html";
 pub const CREATE_ELEMENT_TARGET: &str = "__tyrus_web_create_element";
@@ -150,6 +152,36 @@ fn effect_type() -> Type {
         params: vec![Type::Function {
             params: Vec::new(),
             ret: Box::new(Type::Generic("T".to_string())),
+        }],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `onMount` function type.
+///
+/// Signature: `onMount<T>(fn: () -> T) -> void`
+fn on_mount_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Generic("T".to_string())),
+        }],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `onCleanup` function type.
+///
+/// Signature: `onCleanup(fn: () -> void) -> void`
+fn on_cleanup_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
         }],
         ret: Box::new(Type::Void),
     }
@@ -343,6 +375,32 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: EFFECT_TARGET.to_string(),
                 ty: effect_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "onMount".to_string(),
+            ExportInfo {
+                target: ON_MOUNT_TARGET.to_string(),
+                ty: on_mount_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "onCleanup".to_string(),
+            ExportInfo {
+                target: ON_CLEANUP_TARGET.to_string(),
+                ty: on_cleanup_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

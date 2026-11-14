@@ -37,29 +37,61 @@ export function computed(fn) {
     return val;
 }
 
+let currentCleanups = null;
+
 export function effect(fn) {
-    let cleanup = null;
+    let cleanups = [];
     const run = () => {
-        if (typeof cleanup === "function") {
-            try {
-                cleanup();
-            } catch (e) {
-                console.error(e);
+        for (const cleanup of cleanups) {
+            if (typeof cleanup === "function") {
+                try {
+                    cleanup();
+                } catch (e) {
+                    console.error("Cleanup error:", e);
+                }
             }
-            cleanup = null;
         }
-        const prev = currentEffect;
+        cleanups = [];
+        const prevEffect = currentEffect;
+        const prevCleanups = currentCleanups;
         currentEffect = run;
+        currentCleanups = cleanups;
         try {
             const res = fn();
             if (typeof res === "function") {
-                cleanup = res;
+                cleanups.push(res);
             }
         } finally {
-            currentEffect = prev;
+            currentEffect = prevEffect;
+            currentCleanups = prevCleanups;
         }
     };
     run();
+}
+
+export function onMount(fn) {
+    if (typeof window !== "undefined") {
+        queueMicrotask(async () => {
+            try {
+                const res = await fn();
+                if (typeof res === "function") {
+                    onCleanup(res);
+                }
+            } catch (err) {
+                console.error("onMount error:", err);
+            }
+        });
+    }
+}
+
+export function onCleanup(fn) {
+    if (typeof fn === "function") {
+        if (currentCleanups) {
+            currentCleanups.push(fn);
+        } else if (typeof window !== "undefined") {
+            window.addEventListener("beforeunload", fn, { once: true });
+        }
+    }
 }
 
 export function h(tag, props, ...children) {
@@ -471,6 +503,8 @@ export const __tyrus_web_signal_get = (s) => (typeof s === "function" ? s() : s)
 export const __tyrus_web_signal_set = (s, v) => (typeof s.set === "function" ? s.set(v) : (typeof s === "function" ? s(v) : v));
 export const __tyrus_web_mount = mount;
 export const __tyrus_web_effect = effect;
+export const __tyrus_web_on_mount = onMount;
+export const __tyrus_web_on_cleanup = onCleanup;
 export const __tyrus_web_computed = computed;
 export const __tyrus_web_raw_html = rawHtml;
 export const __tyrus_web_navigate = navigate;

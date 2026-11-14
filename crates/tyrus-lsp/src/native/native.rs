@@ -1386,6 +1386,30 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(left: string, right: string) => EditDistanceInfo, edit-distance metrics")
         }
         ("tyrus:algorithm", "EditDistanceInfo") => Some("interface EditDistanceInfo"),
+        ("tyrus:web", "signal") => Some("<T>(initial: T) => [Signal<T>, (value: T) => void]"),
+        ("tyrus:web", "computed") => Some("<T>(fn: () => T) => Signal<T>"),
+        ("tyrus:web", "effect") => Some("<T>(fn: () => T) => void"),
+        ("tyrus:web", "onMount") => Some("<T>(fn: () => T) => void"),
+        ("tyrus:web", "onCleanup") => Some("(fn: () => void) => void"),
+        ("tyrus:web", "mount") => Some("(selector: string, root: VNode) => void"),
+        ("tyrus:web", "rawHtml") => Some("(html: string) => VNode"),
+        ("tyrus:web", "Router" | "Routes" | "Outlet") => {
+            Some("(props?: unknown, children?: unknown[]) => VNode")
+        }
+        ("tyrus:web", "Route") => Some("(props: RouteProps) => VNode"),
+        ("tyrus:web", "Link") => Some("(props: LinkProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "NavLink") => Some("(props: NavLinkProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "navigate") => Some("(path: string) => void"),
+        ("tyrus:web", "useParams") => Some("() => Record<string, string>"),
+        ("tyrus:web", "useLocation") => Some("() => string"),
+        ("tyrus:web", "loadWasm") => Some("<T>(name: string, imports?: unknown) => Promise<T>"),
+        ("tyrus:web", "VNode") => Some("interface VNode"),
+        ("tyrus:web", "WebError") => Some("interface WebError"),
+        ("tyrus:web", "RouteProps") => Some("interface RouteProps"),
+        ("tyrus:web", "LinkProps") => Some("interface LinkProps"),
+        ("tyrus:web", "NavLinkProps") => Some("interface NavLinkProps"),
+        ("tyrus:web", "FormEvent") => Some("interface FormEvent"),
+        ("tyrus:web", "EventTarget") => Some("interface EventTarget"),
         _ => None,
     }
 }
@@ -1635,6 +1659,18 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "BoyerMooreInfo"
             | "AhoCorasickInfo"
             | "EditDistanceInfo",
+        ) => &[][..],
+        ("tyrus:web", "signal") => &["initial"][..],
+        ("tyrus:web", "computed" | "effect" | "onMount" | "onCleanup") => &["fn"][..],
+        ("tyrus:web", "mount") => &["selector", "root"][..],
+        ("tyrus:web", "rawHtml") => &["html"][..],
+        ("tyrus:web", "navigate") => &["path"][..],
+        ("tyrus:web", "loadWasm") => &["name", "imports"][..],
+        ("tyrus:web", "Route" | "Link" | "NavLink") => &["props"][..],
+        (
+            "tyrus:web",
+            "Router" | "Routes" | "Outlet" | "useParams" | "useLocation" | "VNode" | "WebError"
+            | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent" | "EventTarget",
         ) => &[][..],
         _ => return None,
     };
@@ -1957,6 +1993,19 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "boyerMooreInfo") => Some("const info: BoyerMooreInfo = boyerMooreInfo(\"ababa\", \"aba\");".to_string()),
         ("tyrus:algorithm", "ahoCorasickInfo") => Some("const info: AhoCorasickInfo = ahoCorasickInfo(\"ababa\", [\"aba\", \"ba\"]);".to_string()),
         ("tyrus:algorithm", "levenshteinInfo") => Some("const info: EditDistanceInfo = levenshteinInfo(\"kitten\", \"sitting\");".to_string()),
+        ("tyrus:web", "signal") => Some(format!("let [count, setCount] = {local}<i32>(0);")),
+        ("tyrus:web", "computed") => Some(format!("const doubled = {local}(() => count * 2);")),
+        ("tyrus:web", "effect") => Some(format!("{local}(() => {{ console.log(count); }});")),
+        ("tyrus:web", "onMount") => Some(format!("{local}(() => {{ console.log(\"mounted\"); }});")),
+        ("tyrus:web", "onCleanup") => Some(format!("{local}(() => {{ console.log(\"clean\"); }});")),
+        ("tyrus:web", "mount") => Some(format!("{local}(\"#app\", <App />);")),
+        ("tyrus:web", "rawHtml") => Some(format!("{local}(\"<strong>raw</strong>\");")),
+        ("tyrus:web", "Router") => Some(format!("<{local}><Routes><Route path=\"/\" component={{Home}} /></Routes></{local}>")),
+        ("tyrus:web", "Link") => Some(format!("<{local} to=\"/about\">About</{local}>")),
+        ("tyrus:web", "NavLink") => Some(format!("<{local} to=\"/signal\">Signals</{local}>")),
+        ("tyrus:web", "navigate") => Some(format!("{local}(\"/home\");")),
+        ("tyrus:web", "loadWasm") => Some(format!("const wasm = await {local}<MathModule>(\"math\");")),
+        ("tyrus:web", "FormEvent") => Some(format!("const onInput = (e: {local}) => {{ console.log(e.target.value); }};")),
         _ => None,
     }
 }
@@ -2637,6 +2686,30 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "AhoCorasickInfo"),
         ("tyrus:algorithm", "levenshteinInfo"),
         ("tyrus:algorithm", "EditDistanceInfo"),
+        ("tyrus:web", "signal"),
+        ("tyrus:web", "computed"),
+        ("tyrus:web", "effect"),
+        ("tyrus:web", "onMount"),
+        ("tyrus:web", "onCleanup"),
+        ("tyrus:web", "mount"),
+        ("tyrus:web", "rawHtml"),
+        ("tyrus:web", "Router"),
+        ("tyrus:web", "Routes"),
+        ("tyrus:web", "Route"),
+        ("tyrus:web", "Link"),
+        ("tyrus:web", "NavLink"),
+        ("tyrus:web", "Outlet"),
+        ("tyrus:web", "navigate"),
+        ("tyrus:web", "useParams"),
+        ("tyrus:web", "useLocation"),
+        ("tyrus:web", "loadWasm"),
+        ("tyrus:web", "VNode"),
+        ("tyrus:web", "WebError"),
+        ("tyrus:web", "RouteProps"),
+        ("tyrus:web", "LinkProps"),
+        ("tyrus:web", "NavLinkProps"),
+        ("tyrus:web", "FormEvent"),
+        ("tyrus:web", "EventTarget"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -2718,6 +2791,11 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 "utf8" | "utf16" | "hex" | "base64" | "base64Url" | "base32" | "radix",
             ) => SymbolKind::TypeAlias,
             ("tyrus:encoding", "EncodingError") => SymbolKind::Interface,
+            (
+                "tyrus:web",
+                "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
+                | "EventTarget",
+            ) => SymbolKind::Interface,
             (
                 "tyrus:math",
                 "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",

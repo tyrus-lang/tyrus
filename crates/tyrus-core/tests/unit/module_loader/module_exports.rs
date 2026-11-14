@@ -450,6 +450,8 @@ fn web_module_exports_signals_and_router_primitives() {
         "signal",
         "computed",
         "effect",
+        "onMount",
+        "onCleanup",
         "mount",
         "rawHtml",
         "VNode",
@@ -468,6 +470,8 @@ fn web_module_exports_signals_and_router_primitives() {
         "LinkProps",
         "NavLinkProps",
         "loadWasm",
+        "FormEvent",
+        "EventTarget",
     ] {
         assert!(
             crate::module_loader::native_export_analysis_info("tyrus:web", name).is_some(),

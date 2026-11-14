@@ -9,7 +9,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Importações
 
-<SignatureBlock label="Importações">import { Link, NavLink, Outlet, Route, Router, Routes, VNode, WebError, computed, effect, loadWasm, mount, navigate, rawHtml, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importações">import { EventTarget, FormEvent, Link, NavLink, Outlet, Route, Router, Routes, VNode, WebError, computed, effect, loadWasm, mount, navigate, onCleanup, onMount, rawHtml, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
 
 ## Itens Exportados
 
@@ -18,6 +18,8 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`signal`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Cria um contêiner de estado reativo granular. |
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Cria um valor reativo derivado com rastreamento automático de dependências. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Executa um efeito colateral que reage a alterações de sinais. |
+| [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Agenda um callback de ciclo de vida para rodar após a montagem no DOM. |
+| [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra uma rotina de descarte para limpeza do escopo reativo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Monta uma árvore de componentes virtual DOM em um elemento do navegador. |
 | [`rawHtml`](./raw-html.md) | `(html: string) => VNode` | Produz um nó de virtual DOM com HTML não escapado. |
 | [`Router`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Contêiner de roteamento que rastreia navegações do navegador. |

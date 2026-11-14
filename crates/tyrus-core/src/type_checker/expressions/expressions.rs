@@ -671,7 +671,7 @@ impl TypeChecker {
                         if attr.name.starts_with("on") {
                             let expected = Type::Function {
                                 params: vec![Type::Named("FormEvent".to_string())],
-                                ret: Box::new(Type::Unknown),
+                                ret: Box::new(Type::Infer),
                             };
                             self.check_expr_with_expected(expr, Some(&expected));
                         } else {

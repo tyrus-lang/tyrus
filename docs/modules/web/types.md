@@ -43,6 +43,26 @@ Properties accepted by [`NavLink`](./link.md):
 | `class` | `string?` | Base CSS class name. |
 | `activeClass` | `string?` | Class name applied when the route is active (defaults to `"active"`). |
 
+## EventTarget
+
+Target object delivering input data in DOM form events:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `value` | `string` | Current text or numeric value entered in the target element. |
+| `checked` | `boolean?` | Checked status for checkboxes and radio inputs. |
+| `name` | `string?` | Form control name attribute. |
+
+## FormEvent
+
+Synthetic form event passed to `onInput`, `onChange`, and other DOM event handlers:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `target` | `EventTarget` | The DOM element receiving user interaction. |
+| `preventDefault` | `(() => void)?` | Cancels default browser submission or action when provided. |
+| `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
+
 ## WebError
 
 `WebError` represents a runtime error that occurred during DOM mounting, signal dispatch, or web application execution.

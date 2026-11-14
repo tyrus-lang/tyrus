@@ -9,7 +9,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 
 ## Importaciones
 
-<SignatureBlock label="Importaciones">import { Link, NavLink, Outlet, Route, Router, Routes, VNode, WebError, computed, effect, loadWasm, mount, navigate, rawHtml, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { EventTarget, FormEvent, Link, NavLink, Outlet, Route, Router, Routes, VNode, WebError, computed, effect, loadWasm, mount, navigate, onCleanup, onMount, rawHtml, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
 
 ## Elementos Exportados
 
@@ -18,6 +18,8 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`signal`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Crea un contenedor de estado reactivo granular. |
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Crea un valor reactivo derivado con seguimiento automático de dependencias. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Ejecuta un efecto secundario que reacciona a cambios en señales. |
+| [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Programa una devolución de llamada de ciclo de vida tras el montaje en el DOM. |
+| [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra un manejador de descarte para la limpieza del ámbito reactivo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Monta un árbol de componentes virtual DOM en un elemento del navegador. |
 | [`rawHtml`](./raw-html.md) | `(html: string) => VNode` | Produce un nodo de virtual DOM con marcado HTML sin escapar. |
 | [`Router`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Contenedor de enrutamiento que rastrea la navegación del navegador. |

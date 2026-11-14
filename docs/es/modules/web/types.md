@@ -43,6 +43,26 @@ Propiedades aceptadas por [`NavLink`](./link.md):
 | `class` | `string?` | Nombre de clase CSS base. |
 | `activeClass` | `string?` | Clase CSS aplicada al estar activo (por defecto: `"active"`). |
 
+## EventTarget
+
+Objeto de destino que entrega datos de entrada en eventos de formulario:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `value` | `string` | Valor de texto o numérico actual ingresado en el elemento objetivo. |
+| `checked` | `boolean?` | Estado de selección para casillas de verificación y botones de radio. |
+| `name` | `string?` | Atributo de nombre del control de formulario. |
+
+## FormEvent
+
+Evento sintético de formulario entregado a los manejadores `onInput`, `onChange` y otros eventos del DOM:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `target` | `EventTarget` | El elemento del DOM que recibió la interacción del usuario. |
+| `preventDefault` | `(() => void)?` | Cancela la acción predeterminada del navegador cuando se invoca. |
+| `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
+
 ## WebError
 
 `WebError` representa un error en tiempo de ejecución ocurrido durante el montaje en el DOM, el despacho de señales o la ejecución de la aplicación web.

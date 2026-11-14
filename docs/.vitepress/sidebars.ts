@@ -1152,6 +1152,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'signal', link: withLocale('/modules/web/signal') },
             { text: 'computed', link: withLocale('/modules/web/computed') },
             { text: 'effect', link: withLocale('/modules/web/effect') },
+            { text: 'onMount / onCleanup', link: withLocale('/modules/web/lifecycle') },
             { text: 'mount', link: withLocale('/modules/web/mount') },
             { text: 'rawHtml', link: withLocale('/modules/web/raw-html') },
             { text: 'VNode', link: withLocale('/modules/web/vnode') },

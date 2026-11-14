@@ -354,11 +354,147 @@ pub(super) fn cmd_build(
     }
 
     if config.project.target.as_deref() == Some("web") {
-        emit_web_artifacts(&target_dir, &artifact_dir, dir, &program);
+        emit_web_artifacts(&target_dir, &artifact_dir, dir, &program, optimized);
     }
 
     eprintln!("  Finished → {}", binary_path.display());
     binary_path
+}
+
+fn minify_js(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut in_string = None;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        let next = if i + 1 < chars.len() {
+            chars[i + 1]
+        } else {
+            '\0'
+        };
+
+        if in_line_comment {
+            if ch == '\n' {
+                in_line_comment = false;
+                out.push('\n');
+            }
+            i += 1;
+            continue;
+        }
+
+        if in_block_comment {
+            if ch == '*' && next == '/' {
+                in_block_comment = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if let Some(quote) = in_string {
+            out.push(ch);
+            if ch == '\\' && next != '\0' {
+                out.push(next);
+                i += 2;
+                continue;
+            }
+            if ch == quote {
+                in_string = None;
+            }
+            i += 1;
+            continue;
+        }
+
+        if ch == '/' && next == '/' {
+            in_line_comment = true;
+            i += 2;
+            continue;
+        }
+
+        if ch == '/' && next == '*' {
+            in_block_comment = true;
+            i += 2;
+            continue;
+        }
+
+        if ch == '"' || ch == '\'' || ch == '`' {
+            in_string = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+
+        out.push(ch);
+        i += 1;
+    }
+
+    let mut minified = String::with_capacity(out.len());
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            minified.push_str(trimmed);
+            minified.push('\n');
+        }
+    }
+    minified
+}
+
+fn minify_css(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut in_comment = false;
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        let next = if i + 1 < chars.len() {
+            chars[i + 1]
+        } else {
+            '\0'
+        };
+
+        if in_comment {
+            if ch == '*' && next == '/' {
+                in_comment = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if ch == '/' && next == '*' {
+            in_comment = true;
+            i += 2;
+            continue;
+        }
+
+        out.push(ch);
+        i += 1;
+    }
+
+    let mut minified = String::with_capacity(out.len());
+    let mut last_was_space = false;
+    for ch in out.chars() {
+        if ch.is_whitespace() {
+            if !last_was_space {
+                minified.push(' ');
+                last_was_space = true;
+            }
+        } else {
+            if last_was_space && matches!(ch, '{' | '}' | ':' | ';' | ',' | '>') {
+                if minified.ends_with(' ') {
+                    minified.pop();
+                }
+            }
+            minified.push(ch);
+            last_was_space = matches!(ch, '{' | '}' | ':' | ';' | ',' | '>');
+        }
+    }
+    minified.trim().to_string()
 }
 
 fn emit_web_artifacts(
@@ -366,8 +502,14 @@ fn emit_web_artifacts(
     artifact_dir: &Path,
     dir: &Path,
     program: &tyrus_core::ast::Program,
+    release: bool,
 ) {
-    let (js, css) = web::emit_web_bundle(program, dir);
+    let (raw_js, raw_css) = web::emit_web_bundle(program, dir);
+    let (js, css) = if release {
+        (minify_js(&raw_js), minify_css(&raw_css))
+    } else {
+        (raw_js, raw_css)
+    };
 
     let web_dir = target_dir.join("web");
     let _ = fs::create_dir_all(&web_dir);
@@ -518,6 +660,9 @@ fn compile_wasm_folder(
         let wasm_ld = find_wasm_ld();
         let mut ld_cmd = process::Command::new(&wasm_ld);
         ld_cmd.arg(&obj_path);
+        if let Some(wasm_runtime) = find_wasm_runtime_library() {
+            ld_cmd.arg(&wasm_runtime);
+        }
         ld_cmd.arg("--no-entry");
         ld_cmd.arg("--strip-all");
         ld_cmd.arg("--allow-undefined");
