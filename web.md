@@ -1,230 +1,436 @@
-# Plano de Implementação: `tyrus:web` (Framework Web Declarativo com Signals para o Tyrus)
+# tyrus:web: Framework Web Reativo Nativo para Tyrus
 
 ## 1. Visão Geral e Filosofia
 
-O `tyrus:web` é um framework web declarativo e de alto desempenho para o Tyrus. Ele une a familiaridade da marcação HTML padrão ao poder reativo moderno dos **Signals**, com execução unificada em arquivos regulares `.tyr` e divisão automática entre servidor e cliente pelo compilador.
+O `tyrus:web` é o módulo frontend do Tyrus projetado para a construção de Single Page Applications (SPA) reativas, rápidas e tipadas diretamente em arquivos `.tyr`.
 
-Pilares de design:
-- **Reatividade com Signals de Leitura Direta**: `const [count, setCount] = signal(0)`. No corpo da marcação, o desenvolvedor interpola diretamente `{count}` sem necessidade de invocar chamadas de função como `count()`. O compilador reconhece o tipo `Signal<T>` e liga a inscrição reativa diretamente ao nó de texto ou atributo do DOM.
-- **Marcação HTML Nativa em `.tyr`**: Sintaxe padrão `<div>{texto}</div>` e `<MeuComponente>{texto}</MeuComponente>` diretamente em arquivos `.tyr`, sem necessidade de extensões separadas (como `.tyrx` ou `.tsx`) e sem funções utilitárias verbosas como `h()`.
-- **Detecção Automática de Cliente e Servidor (Zero Diretivas)**: O compilador faz análise estática na AST. Componentes que utilizam ouvintes de eventos (`onClick`, `onInput`) ou `signal` são automaticamente compilados como ilhas interativas no WebAssembly do cliente. Componentes estáticos rodam exclusivamente no backend nativo gerando HTML puro com zero custo de bundle no navegador.
-- **Renderização Isomórfica com Hidratação Automática**: O servidor pré-renderiza a página completa instantaneamente (SSR) e o cliente WASM apenas acopla a interatividade nos nós existentes (hidratação cirúrgica), sem recriar elementos no DOM.
-- **Sanitização Automática por Padrão**: Todas as expressões dinâmicas `{expr}` são escapadas contra ataques XSS durante a serialização HTML.
+Diferente de frameworks tradicionais que realizam diffing custoso de Virtual DOM ou que utilizam modelos complexos de hooks com regras de execução cíclica, o `tyrus:web` adota reatividade de granularidade fina (fine-grained reactivity) baseada em **Signals**:
 
-## 2. Sintaxe de Componentes em `.tyr`
+- **Execução Única do Corpo do Componente**: As funções de componentes são executadas apenas uma vez durante a montagem inicial da árvore. O código não re-executa a cada alteração de estado.
+- **Atualização Cirúrgica do DOM**: Quando o valor de um sinal muda, apenas as expressões de texto ou atributos diretamente ligados àquele sinal sofrem mutação no navegador, eliminando reconciliação de árvores de nós.
+- **Reatividade Pura sem `useRef` ou Hooks Estilo React**: No Tyrus, mutabilidade de estado e referências pertencem exclusivamente aos signals. Não existem `useRef`, `useState` ou `useEffect`: o gerenciamento de estado e captura de referências DOM são modelados diretamente com `signal`, `computed`, `effect`, `onMount` e `onCleanup`.
+- **Co-located Scoped CSS**: Arquivos `.css` posicionados ao lado de seus componentes `.tyr` (ex: `Header.tyr` e `Header.css`) são escopados automaticamente pelo compilador usando atributos isolados `data-tyr`, sem necessidade de bibliotecas externas de CSS-in-JS ou CSS Modules.
+- **Automação WebAssembly**: Arquivos `.tyr` colocados na pasta `src/wasm/` são compilados nativamente para módulos `.wasm` de alto desempenho, integrados ao frontend via o helper `loadWasm`.
 
-Componentes são funções normais em arquivos `.tyr` que recebem propriedades tipadas e retornam um nó de marcação `VNode`:
+---
+
+## 2. Primitivas de Reatividade
+
+### 2.1. `signal`
+
+Cria um contêiner de estado reativo atômico:
 
 ```tyrus
-import { signal, VNode } from "tyrus:web";
+import { signal } from "tyrus:web";
 
-interface CounterProps {
-    initialCount?: i32;
-    label: string;
-}
+let [count, setCount] = signal<i32>(0);
 
-export const Counter = (props: CounterProps): VNode => {
-    const [count, setCount] = signal<i32>(props.initialCount ?? 0);
+// Leitura reativa dentro de JSX ou efeitos
+print(count); // no JSX: <span>{count}</span>
 
+// Mutação direta ou funcional
+setCount(count + 1);
+setCount((prev: i32): i32 => prev + 1);
+```
+
+### 2.2. `computed`
+
+Cria um sinal derivado que memoriza seu valor e rastreia automaticamente sinais lidos em sua função:
+
+```tyrus
+import { computed, signal } from "tyrus:web";
+
+let [firstName, setFirstName] = signal<string>("Ada");
+let [lastName, setLastName] = signal<string>("Lovelace");
+
+const fullName = computed<string>((): string => {
+    return firstName + " " + lastName;
+});
+```
+
+### 2.3. `effect`
+
+Registra uma rotina de efeito colateral que executa imediatamente e re-executa de forma reativa sempre que qualquer sinal lido em seu escopo for atualizado:
+
+```tyrus
+import { effect, signal } from "tyrus:web";
+
+let [count, setCount] = signal<i32>(1);
+
+effect((): void => {
+    print("Contador alterado: " + String(count));
+});
+```
+
+### 2.4. `batch`
+
+Executa múltiplas alterações de sinais agrupadas, suprimindo notificações intermediárias e disparando efeitos apenas uma vez ao final do lote:
+
+```tyrus
+import { batch, signal } from "tyrus:web";
+
+let [a, setA] = signal<i32>(1);
+let [b, setB] = signal<i32>(2);
+
+batch((): void => {
+    setA(10);
+    setB(20);
+});
+```
+
+---
+
+## 3. Componentes Declarativos de Controle de Fluxo
+
+Em vez de usar ternários aninhados ou `Array.prototype.map` verbosos no JSX, o `tyrus:web` fornece componentes declarativos otimizados para reatividade fina:
+
+### 3.1. `<Show>`
+
+Renderização condicional declarativa sem desmontar nem recriar nós desnecessariamente:
+
+```tyrus
+import { Show, signal, VNode } from "tyrus:web";
+
+let [isLoggedIn, setIsLoggedIn] = signal<boolean>(false);
+
+export const AuthStatus = (): VNode => {
     return (
-        <div class="counter-box">
-            <h3>{props.label}</h3>
-            <p>Contagem atual: {count}</p>
-            <button onClick={() => setCount(count + 1)}>Incrementar</button>
-        </div>
+        <Show
+            when={isLoggedIn}
+            fallback={<button onClick={() => setIsLoggedIn(true)}>Entrar</button>}
+        >
+            <p>Bem-vindo de volta!</p>
+        </Show>
     );
 };
 ```
 
-### 2.1. Estrutura de Diretórios da Aplicação Web (`web/`)
+### 3.2. `<For>`
 
-Assim como em aplicações modernas (Vite/React), o projeto web possui um arquivo anfitrião `index.html` que recebe os componentes compilados:
-
-- `web/index.html`: Página HTML com `<div id="app"></div>` e o carregador do bundle cliente.
-- `web/tyrus.json`: Manifesto do projeto Tyrus com comandos de compilação para WebAssembly (`tyrus build --compile-target wasm`).
-- `web/src/main.tyr`: Ponto de entrada do Tyrus que importa a função `mount` e renderiza a raiz da aplicação no `#app`.
-- `web/src/counter.tyr`: Componentes isolados com reatividade via Signals.
-
-### 2.2. Regras da Marcação HTML em `.tyr`
-
-- **Tags Nativas**: Nomes de tags em minúsculas (ex: `<div>`, `<span>`, `<button>`, `<input>`, `<form>`) geram elementos HTML nativos correspondentes.
-- **Componentes Customizados**: Nomes iniciados em maiúsculas (ex: `<Counter />`, `<Navbar />`, `<UserProfile />`) chamam funções de componentes definidas no código.
-- **Tags Autofechadas**: Tags sem nós filhos suportam a forma simplificada `<tag />` ou `<Componente />`.
-- **Fragmentos**: `<> ... </>` agrupa múltiplos elementos irmãos sem gerar nós wrappers adicionais no DOM.
-- **Interpolação de Signals Direta**: Ao interpolar uma variável `{count}` onde `count` é `Signal<T>`, o compilador gera a vinculação reativa automática. Não é necessário escrever `count()`.
-- **Propriedades Opcionais e Ausência**: O Tyrus não possui `null` ou `undefined`. Props opcionais usam `T?` com valores padrão resolvidos via `??` (ex: `props.initialCount ?? 0`).
+Iteração granular sobre coleções com mapeamento individual de itens e tratamento de lista vazia via `fallback`:
 
 ```tyrus
-export const ListaTarefas = (props: { tarefas: string[] }): VNode => {
+import { For, signal, VNode } from "tyrus:web";
+
+let [items, setItems] = signal<string[]>(["Tyrus", "Web", "Signals"]);
+
+export const ItemList = (): VNode => {
     return (
-        <ul class="lista">
-            {props.tarefas.map((tarefa: string): VNode => (
-                <li key={tarefa} class="item">{tarefa}</li>
-            ))}
+        <ul>
+            <For
+                each={items}
+                fallback={<li>Nenhum item cadastrado</li>}
+            >
+                {(item: string, index: usize): VNode => (
+                    <li class="item">{item} (indice {index})</li>
+                )}
+            </For>
         </ul>
     );
 };
 ```
 
-## 3. Motor de Reatividade: Signals
+### 3.3. `<Switch>` e `<Match>`
 
-A reatividade de granularidade fina (fine-grained reactivity) executa a função do componente apenas uma única vez para montar a estrutura, garantindo máximo desempenho e alinhamento com a segurança de memória do Tyrus.
-
-### 3.1. Primitivas Principais
-
-- `signal<T>(valorInicial: T): [Signal<T>, SetSignal<T>]`: Retorna uma tupla contendo o leitor do sinal e a função de atualização.
-- `computed<T>(fn: () => T): Signal<T>`: Cria um sinal derivado que recalcula seu valor apenas quando os sinais lidos em seu interior mudarem.
-- `effect(fn: () => void | (() => void)): void`: Executa um efeito colateral e o re-executa automaticamente sempre que qualquer sinal lido em seu escopo for atualizado. Pode opcionalmente retornar uma closure de limpeza.
-
-### 3.2. Formas Suportadas de Atualização do Signal
-
-O Tyrus oferece ergonomia flexível para mutação de sinais numéricos e escalares:
-- **Atribuição Direta / Função**: `setCount(count + 1)` ou com função updater `setCount(c => c + 1)`.
-- **Operador de Incremento Direto**: `count++` ou `++count` podem ser usados diretamente em callbacks de eventos (`onClick={() => count++}`), sem necessidade de invocar explicitamente a função setter.
-- **Incremento dentro do Setter**: `setCount(count++)` é tratado de forma segura pelo compilador, atualizando o sinal para o próximo valor incremental sem sofrer da armadilha clássica de avaliar o valor pré-fixado como no JavaScript comum.
+Controle de fluxo condicional exclusivo multirramo, avaliando sequencialmente as condições dos ramos `<Match>` e exibindo a primeira que resultar verdadeira:
 
 ```tyrus
-const [primeiroNome, setPrimeiroNome] = signal<string>("Ada");
-const [sobrenome, setSobrenome] = signal<string>("Lovelace");
+import { Match, Switch, signal, VNode } from "tyrus:web";
 
-// Computado reativo que memoriza a combinacao
-const nomeCompleto = computed<string>(() => `${primeiroNome} ${sobrenome}`);
+let [tab, setTab] = signal<string>("overview");
 
-// Efeito disparado apenas quando nomeCompleto for alterado
-effect(() => {
-    print(`Nome completo alterado para: ${nomeCompleto}`);
-});
-```
-
-### 3.2. Vantagens dos Signals no Compilador Tyrus
-
-- **Sem Virtual DOM Diffing**: O cliente WebAssembly não compara árvores inteiras de nós. Quando um sinal muda, o compilador emite uma instrução direta de mutação para o nó de texto ou atributo inscrito.
-- **Zero Sobrecarga de Re-render**: O corpo do componente não é executado novamente após a montagem inicial.
-- **Compatibilidade com Ownership**: Elimina problemas de closures desatualizadas (stale closures), pois a leitura do valor acessa diretamente a célula reativa gerenciada pelo runtime.
-
-## 4. Divisão Automática entre Servidor e Cliente (Zero Diretivas)
-
-O Tyrus dispensa diretivas manuais como `"use client"`. O compilador realiza uma análise estática de dependências diretamente na árvore sintática da aplicação:
-
-### 4.1. Classificação Automática
-
-1. **Ilha de Cliente (Compilada para WASM + SSR)**: O componente é classificado automaticamente como cliente se:
-   - Contém manipuladores de eventos do navegador (`onClick`, `onInput`, `onSubmit`, `onKeyDown`, etc.).
-   - Cria ou recebe e manipula instâncias de `signal()`, `computed()` ou `effect()`.
-   - Acessa APIs específicas de navegador (como nós de DOM ou eventos de janela).
-2. **Componente de Servidor Puro (Apenas Binário Nativo)**: O componente é classificado automaticamente como servidor se:
-   - Apenas renderiza marcação e textos a partir de suas propriedades recebidas.
-   - Faz chamadas a módulos de backend como `tyrus:db`, `tyrus:fs` e `tyrus:http`.
-   - Gera exclusivamente HTML estático para o navegador, sem gerar nenhum código WebAssembly no pacote do cliente.
-
-```tyrus
-// O compilador identifica automaticamente: sem eventos ou signals = Componente de Servidor Puro
-import { db } from "tyrus:db";
-import { VNode } from "tyrus:web";
-
-export const PainelUsuario = async (props: { id: i32 }): Promise<VNode> => {
-    const usuario = await db.query("SELECT nome, papel FROM usuarios WHERE id = ?", [props.id]);
-
+export const TabPanel = (): VNode => {
     return (
-        <div class="painel">
-            <h2>{usuario.nome}</h2>
-            <span>Papel: {usuario.papel}</span>
-        </div>
+        <Switch fallback={<div>Aba desconhecida</div>}>
+            <Match when={tab === "overview"}>
+                <section>Visao Geral</section>
+            </Match>
+            <Match when={tab === "analytics"}>
+                <section>Relatorios e Metricas</section>
+            </Match>
+            <Match when={tab === "settings"}>
+                <section>Configuracoes do Sistema</section>
+            </Match>
+        </Switch>
     );
 };
 ```
 
+### 3.4. `<ErrorBoundary>`
+
+Captura exceções disparadas durante a renderização de subárvores de componentes ou em efeitos reativos, exibindo uma interface de contingência amigável em vez de interromper toda a aplicação:
+
 ```tyrus
-// O compilador identifica automaticamente: possui signal e onClick = Componente de Cliente
+import { ErrorBoundary, VNode } from "tyrus:web";
+
+export const SafeView = (): VNode => {
+    return (
+        <ErrorBoundary
+            fallback={(err: unknown, reset: () => void): VNode => (
+                <div class="error-banner">
+                    <p>Ocorreu uma falha inesperada: {String(err)}</p>
+                    <button onClick={reset}>Tentar Novamente</button>
+                </div>
+            )}
+        >
+            <DangerousComponent />
+        </ErrorBoundary>
+    );
+};
+```
+
+---
+
+## 4. Diretivas e Propriedades JSX Especiais
+
+### 4.1. `classList` Reativo e Estático
+
+Permite alternar classes CSS condicionalmente usando um mapa chave-valor, onde chaves verdadeiras ativam a classe correspondente:
+
+```tyrus
 import { signal, VNode } from "tyrus:web";
 
-export const CurtirBotao = (props: { inicial: i32 }): VNode => {
-    const [curtidas, setCurtidas] = signal<i32>(props.inicial);
+let [activeTab, setActiveTab] = signal<string>("all");
 
+export const Tabs = (): VNode => {
     return (
-        <button onClick={() => setCurtidas(curtidas + 1)}>
-            Curtidas: {curtidas}
+        <button
+            class="tab-btn"
+            classList={{ active: activeTab === "all" }}
+            onClick={() => setActiveTab("all")}
+        >
+            Todas as Abas
         </button>
     );
 };
 ```
 
-### 4.2. Fluxo de Compilação e Hidratação
+### 4.2. Captura de Referências DOM via `ref` com Signals
 
-1. **Build Inteligente**: O comando `tyrus build` compila o executável do backend com as rotas e os componentes de servidor, empacotando apenas os componentes interativos necessários no arquivo WebAssembly otimizado em `target/web/app.wasm`.
-2. **Entrega de HTML Inicial (SSR)**: Em uma requisição HTTP, o servidor nativo emite o HTML completo com marcadores de hidratação leves (`data-hid="0"`).
-3. **Hidratação Transparente**: O navegador carrega o WASM em segundo plano e vincula diretamente os ouvintes de eventos e inscrições reativas nos nós que já existem na tela, sem recriar elementos gráficos.
-
-## 5. Serialização e Sanitização HTML (`renderToString` e `renderToStream`)
-
-O motor de SSR atua como um serializador de alta velocidade e como um **sanitizador de segurança**:
-- **Escape Automático contra XSS**: Todos os textos dinâmicos interpolados via `{expr}` passam por substituição automática de caracteres perigosos (`<` vira `&lt;`, `>` vira `&gt;`, `&` vira `&amp;`, `"` vira `&quot;`, `'` vira `&#39;`).
-- **Injeção Explícita de HTML Não-Sanitizado**: Caso o desenvolvedor precise deliberadamente injetar HTML confiável (por exemplo, Markdown convertido em HTML), deve usar a função explícita `rawHtml(conteudo)`:
+O Tyrus dispensa `useRef`. Referências a elementos do navegador são capturadas diretamente com o setter de um sinal ou com um callback:
 
 ```tyrus
-import { rawHtml, VNode } from "tyrus:web";
+import { signal, VNode } from "tyrus:web";
 
-export const Artigo = (props: { htmlPronto: string }): VNode => {
+let [inputElement, setInputElement] = signal<unknown>(0);
+
+export const FormView = (): VNode => {
     return (
-        <article class="conteudo">
-            {rawHtml(props.htmlPronto)}
-        </article>
+        <div>
+            <input
+                ref={setInputElement}
+                type="text"
+                placeholder="Foco automatico..."
+            />
+        </div>
     );
 };
 ```
 
-- **Streaming Progressivo**: `renderToStream` envia pedaços de HTML conforme componentes assíncronos terminam de carregar seus dados no servidor, utilizando a infraestrutura nativa de `ReadableStream<u8[]>` do Tyrus.
+### 4.3. Sincronização Bidirecional com `bind:value` e `bind:checked`
 
-## 6. Tratamento de Erros e `WebError`
+Para formulários, o Tyrus suporta vinculação bidirecional direta de sinais com elementos de entrada:
 
-Erros recuperáveis em runtime (falhas de hidratação, container DOM não encontrado, etc.) utilizam a interface `WebError`:
-- `code: string`: Identificadores estáveis no padrão `ERR_WEB_<MOTIVO>`, como `ERR_WEB_CONTAINER_NOT_FOUND`, `ERR_WEB_HYDRATION_MISMATCH` e `ERR_WEB_SIGNAL_CYCLE`.
-- `message: string`: Descrição textual detalhada da falha.
-- **Limites de Erro (Error Boundaries)**: Podem ser configurados em volta de componentes para interceptar falhas durante a renderização e exibir uma interface alternativa sem interromper a execução do restante da tela.
+```tyrus
+import { signal, VNode } from "tyrus:web";
 
-## 7. Roteiro de Implementação em Fases Atualizado
+let [username, setUsername] = signal<string>("");
+let [agreed, setAgreed] = signal<boolean>(false);
 
-1. **Fase 1: Alinhamento de Especificação e Regras (Concluída)**: Definição do modelo de Signals com leitura direta `{count}`, sintaxe HTML nativa em `.tyr`, divisão automática de cliente/servidor sem diretivas e SSR isomórfico com sanitização.
-2. **Fase 2: Motor Central de Signals e Reatividade (Em Andamento)**:
-   - **2.1**: Implementação da estrutura de dados central `SignalCell<T>` e dos handles de leitura e escrita (`Signal<T>`, `SetSignal<T>`).
-   - **2.2**: Implementação do contexto de rastreamento (`ObserverScope`) e despacho reativo de dependências para `computed` e `effect`.
-   - **2.3**: Registro das exportações e tipos do módulo `tyrus:web` em `crates/tyrus-core/src/module_loader/`.
-   - **2.4**: Disponibilização do primeiro teste executável para validação de criação de sinal, leitura direta e mutação via `setCount` / `count++`.
-3. **Fase 3: Frontend do Compilador para Marcação HTML em `.tyr`**: Implementar no lexer e no parser de `crates/tyrus-core` o reconhecimento de tags HTML diretamente em arquivos `.tyr`, diferenciando expressões de abertura `<tag>` de operadores relacionais `<`.
-4. **Fase 4: Análise Estática de Cliente vs Servidor**: Implementar no analisador semântico de `crates/tyrus-core` o detector automático de fronteira de cliente (detecção de eventos e signals), gerando a lista de ilhas para compilação WASM.
-5. **Fase 5: Serializador SSR Nativo e Sanitizador**: Implementar `renderToString` com escape seguro contra XSS e `renderToStream` com streaming de bytes integrado ao `tyrus:http`.
-6. **Fase 6: Runtime WASM e Ponte com o DOM**: Implementar o despachante de eventos e as funções FFI de criação e atualização cirúrgica de nós no `crates/tyrus-runtime-wasm`.
-7. **Fase 7: Mecanismo de Hidratação Isomórfica**: Implementar `hydrateRoot` no cliente WASM com casamento de atributos de hidratação (`data-hid`).
-8. **Fase 8: Suporte em Ferramental (LSP, Tree-Sitter, VS Code, Formatter)**: Estender a gramática tree-sitter e o cliente LSP para realce de tags HTML em arquivos `.tyr`, além de regras no `tyrus-fmt` e `tyrus-lint`.
+export const UserForm = (): VNode => {
+    return (
+        <form>
+            <input type="text" bind:value={username} placeholder="Seu nome" />
+            <input type="checkbox" bind:checked={agreed} />
+            <p>Digitado: {username}</p>
+        </form>
+    );
+};
+```
 
-## 8. Próximos Passos de Frontend SPA e Framework Web
+---
 
-Com as primitivas reativas centrais (`signal`, `computed`, `effect`), templates JSX, Co-located Scoped CSS e passagem de props reativas já funcionais, os próximos passos para o framework web são:
+## 5. Roteador SPA Declarativo
 
-### 8.1. Router SPA Declarativo Nativo (Inspirado em Solid Router e TanStack)
-- **Roteamento Baseado em Signals**: Em vez de reconciliação de Virtual DOM pesado, o roteador é gerido por um signal de rota ativa (`currentPath()`). Componentes fixos (como Header e Sidebar) nunca são remontados ou destruídos ao trocar de página; apenas os links ativos e o conteúdo interno reagem de forma cirúrgica.
-- **Componentes Declarativos**:
-  - `<Router>`: Provedor do contexto de navegação que escuta eventos `popstate` do navegador.
-  - `<Routes>`: Selecionador reativo que renderiza a rota ativa.
-  - `<Route path="/caminho" component={MinhaPagina} />`: Mapeamento declarativo de caminho para componente.
-  - `<Outlet />`: Ponto de inserção para páginas filhas dentro de um layout persistente (rotas aninhadas).
-  - `<Link to="/caminho">`: Renderiza uma tag `<a>` padrão para SEO e acessibilidade, interceptando cliques para navegação via `history.pushState` sem recarregar a página.
-  - `<NavLink to="/caminho">`: Versão de `<Link>` que detecta automaticamente se a rota atual coincide com `to` e aplica a classe `active` dinamicamente.
-  - `navigate(path: string)`: Função de navegação imperativa/programática.
-  - `useParams()` ou `props.params`: Acesso tipado a parâmetros dinâmicos de URL (ex: `/usuario/:id`).
-  - Rota curinga `<Route path="*" component={NotFoundPage} />`: Tratamento transparente de páginas 404.
+O `tyrus:web` inclui um roteador SPA completo que rastreia navegações do navegador via `popstate` e `hashchange`:
 
-### 8.2. Ciclo de Vida e Cleanup (`onMount` e `onCleanup`)
-- **`onMount`**: Execução garantida uma única vez após o nó ser montado no DOM real. Ideal para inicializar timers, requisições de dados (`fetch`), Canvas/WebGL e instâncias WebAssembly.
-- **`onCleanup`**: Registro de callbacks de desmontagem para limpeza de `setInterval`, ouvintes globais em `window` e cancelamento de tarefas quando o componente sai da tela.
+### 5.1. Componentes do Roteador
 
-### 8.3. Two-Way Data Binding em Formulários
-- **Vinculação Direta com Signals**: Ergonomia simplificada em inputs nativos (`<input bind:value={nome} />` ou açúcar sintático para `value={nome} onInput={setNome}`), com suporte a `input[type=text]`, `input[type=checkbox]`, `select` e `textarea`.
+- `<Router>`: Contêiner raiz de roteamento que inicializa a escuta de URLs.
+- `<Routes>`: Comutador reativo que renderiza a rota ativa.
+- `<Route path="/caminho" component={MinhaPagina} />`: Declaração de rota associada a um componente.
+- `<Link to="/caminho">`: Link declarativo que intercepta o clique do usuário para navegação no cliente.
+- `<NavLink to="/caminho">`: Versão inteligente do `<Link>` que adiciona automaticamente a classe CSS `active` quando a rota estiver ativa.
+- `<Outlet />`: Marcador de posição para rotas aninhadas em layouts persistentes.
+- `navigate(path: string)`: Navegação imperativa via código.
+- `useParams()`: Acesso reativo a parâmetros de rota.
+- `useLocation()`: Acesso a `pathname`, `search` e `hash`.
 
-### 8.4. Automação de WebAssembly via Pasta `src/wasm/` e Helper `loadWasm`
-- **Convenção de Pasta `src/wasm/`**: Arquivos `.tyr` colocados dentro de `src/wasm/` (por exemplo, `src/wasm/math.tyr`) são detectados automaticamente pelo `tyrus dev` e `tyrus build`.
-- **Compilação Automática para WASM**: O compilador compila esses arquivos usando o alvo WebAssembly nativo do Tyrus e gera os binários correspondentes (ex: `math.tyr` gera `math.wasm`) na pasta de distribuição/assets, sem requerer scripts manuais ou ferramentas externas como Clang.
-- **Helper `loadWasm` no Runtime Web**: Função utilitária no cliente web para carregar e instanciar esses módulos com facilidade e tipagem estática nos retornos das exportações.
+```tyrus
+import { Link, NavLink, Route, Router, Routes, VNode, mount } from "tyrus:web";
+import { HomePage } from "#/pages/HomePage.tyr";
+import { UserPage } from "#/pages/UserPage.tyr";
 
-### 8.5. Otimização e Minificação em Modo Release
-- Minificação do JavaScript gerado (`app.js`) e do CSS escopado (`app.css`) quando o comando `tyrus build --release` for executado, removendo espaços e reduzindo o peso do bundle para produção.
+export const App = (): VNode => {
+    return (
+        <Router>
+            <nav class="navbar">
+                <NavLink to="/" class="nav-item">Inicio</NavLink>
+                <NavLink to="/users" class="nav-item">Usuarios</NavLink>
+            </nav>
+            <main>
+                <Routes>
+                    <Route path="/" component={HomePage} />
+                    <Route path="/users" component={UserPage} />
+                </Routes>
+            </main>
+        </Router>
+    );
+};
+
+const main = (): void => {
+    mount("#app", <App />);
+};
+```
+
+---
+
+## 6. Ciclo de Vida e Utilitários Web
+
+### 6.1. Ciclo de Vida
+
+- **`onMount(fn)`**: Executa após a árvore ser montada no DOM do navegador. Ideal para requisições iniciais, inicialização de WebAssembly e configuração de títulos.
+- **`onCleanup(fn)`**: Registra uma rotina de descarte executada na desmontagem do componente ou antes de re-executar efeitos.
+
+### 6.2. Utilitários do Navegador
+
+- `setInterval(fn, ms: i32): i32`: Agenda repetição de rotinas.
+- `clearInterval(id: i32): void`: Cancela intervalo agendado.
+- `setTimeout(fn, ms: i32): i32`: Agenda execução única após atraso.
+- `clearTimeout(id: i32): void`: Cancela atraso agendado.
+- `setTitle(title: string): void`: Atualiza o título do documento HTML.
+- `getStorageItem(key: string): string?`: Lê item do `localStorage`.
+- `setStorageItem(key: string, value: string): void`: Grava item no `localStorage`.
+- `removeStorageItem(key: string): void`: Remove item do `localStorage`.
+- `clearStorage(): void`: Limpa todo o `localStorage`.
+
+---
+
+## 7. Requisições HTTP Frontend
+
+Requisições assíncronas no navegador utilizam `fetchJson` e `postJson`, sem dependência de bibliotecas de terceiros:
+
+```tyrus
+import { fetchJson, onMount, postJson, signal, VNode } from "tyrus:web";
+
+interface Post {
+    id: usize;
+    title: string;
+    body: string;
+}
+
+export const PostsView = (): VNode => {
+    let [posts, setPosts] = signal<Post[]>([]);
+
+    onMount(async (): Promise<void> => {
+        const data: Post[] = await fetchJson<Post[]>("/api/posts");
+        setPosts(data);
+    });
+
+    return (
+        <div>...</div>
+    );
+};
+```
+
+---
+
+## 8. WebAssembly Integrado (`src/wasm/` e `loadWasm`)
+
+O Tyrus permite combinar a reatividade da interface web com a performance de algoritmos compilados nativamente para WebAssembly:
+
+1. **Estrutura**: Adicione rotinas em `src/wasm/<nome>.tyr`.
+2. **Compilação**: Durante `tyrus build`, o compilador compila automaticamente cada arquivo `.tyr` em `src/wasm/` gerando `public/wasm/<nome>.wasm`.
+3. **Consumo no Frontend**: Carregue o módulo de forma assíncrona com `loadWasm<T>("<nome>")`:
+
+```tyrus
+import { loadWasm, onMount, signal, VNode } from "tyrus:web";
+
+interface MathModule {
+    fib: (n: i32) => i32;
+    sum: (n: i32) => i32;
+}
+
+export const WasmDemo = (): VNode => {
+    let [result, setResult] = signal<i32>(0);
+
+    onMount(async (): Promise<void> => {
+        const wasm: MathModule = await loadWasm<MathModule>("math");
+        setResult(wasm.fib(20));
+    });
+
+    return <div>Fibonacci: {result}</div>;
+};
+```
+
+---
+
+## 9. Tabela de Exportações e Interfaces do Módulo
+
+| Exportação | Tipo | Finalidade |
+|------------|------|------------|
+| `signal` | Função genérica | Criação de sinal reativo `[Signal<T>, (T) => void]`. |
+| `computed` | Função genérica | Sinal derivado que recalcula ao mudar dependências. |
+| `effect` | Função | Efeito colateral reativo com rastreamento automático. |
+| `batch` | Função genérica | Agrupamento de mutações de sinais em um único ciclo. |
+| `Show` | Componente | Renderização condicional binária com fallback. |
+| `For` | Componente | Renderização de listas com fallback de lista vazia. |
+| `Switch` | Componente | Contêiner condicional exclusivo multirramo. |
+| `Match` | Componente | Ramo condicional avaliado dentro de `<Switch>`. |
+| `ErrorBoundary` | Componente | Captura de falhas em subárvores e exibição de fallback. |
+| `Router` | Componente | Contêiner raiz do roteador SPA. |
+| `Routes` | Componente | Comutador reativo de rotas ativas. |
+| `Route` | Componente | Declaração de caminho e componente associado. |
+| `Link` | Componente | Link de navegação no cliente sem recarregamento. |
+| `NavLink` | Componente | Link com comutação automática da classe `active`. |
+| `Outlet` | Componente | Ponto de inserção de rotas filhas. |
+| `navigate` | Função | Navegação programática. |
+| `useParams` | Função | Acesso a parâmetros dinâmicos de rota. |
+| `useLocation` | Função | Acesso a pathname, search query e hash. |
+| `onMount` | Função | Callback disparado após montagem no DOM. |
+| `onCleanup` | Função | Callback de descarte e limpeza de recursos. |
+| `mount` | Função | Montagem da aplicação virtual DOM no DOM real. |
+| `rawHtml` | Função | Injeção deliberada de HTML confiável não-sanitizado. |
+| `fetchJson` | Função genérica | Requisição HTTP GET no navegador com retorno JSON. |
+| `postJson` | Função genérica | Requisição HTTP POST com corpo serializado em JSON. |
+| `loadWasm` | Função genérica | Carregamento e instanciação de binários WebAssembly. |
+| `setTitle` | Função | Atualização do título do documento HTML. |
+| `setInterval` / `clearInterval` | Funções | Agendamento e cancelamento de timers periódicos. |
+| `setTimeout` / `clearTimeout` | Funções | Agendamento e cancelamento de atrasos. |
+| `getStorageItem` / `setStorageItem` | Funções | Leitura e escrita síncronas no `localStorage`. |
+| `removeStorageItem` / `clearStorage` | Funções | Remoção e limpeza de entradas no `localStorage`. |
+| `VNode` | Interface | Nó representativo do Virtual DOM. |
+| `WebError` | Interface | Estrutura de erro de runtime (`code`, `message`). |
+| `RouteProps` | Interface | Propriedades aceitas pelo componente `<Route>`. |
+| `LinkProps` | Interface | Propriedades aceitas pelo componente `<Link>`. |
+| `NavLinkProps` | Interface | Propriedades aceitas pelo componente `<NavLink>`. |
+| `ShowProps` | Interface | Propriedades aceitas pelo componente `<Show>`. |
+| `ForProps` | Interface | Propriedades aceitas pelo componente `<For>`. |
+| `SwitchProps` | Interface | Propriedades aceitas pelo componente `<Switch>`. |
+| `MatchProps` | Interface | Propriedades aceitas pelo componente `<Match>`. |
+| `ErrorBoundaryProps` | Interface | Propriedades aceitas pelo componente `<ErrorBoundary>`. |
+| `FormEvent` | Interface | Evento sintético de formulários do navegador. |
+| `MouseEvent` | Interface | Evento sintético de mouse (`clientX`, `clientY`). |
+| `KeyboardEvent` | Interface | Evento sintético de teclado (`key`, `code`). |
+| `EventTarget` | Interface | Elemento alvo de evento com acesso a `value` e `checked`. |
+
+---
+
+## 10. Próximos Passos de Evolução
+
+1. **Hydration e Server-Side Rendering (SSR)**:
+   Renderização antecipada de nós HTML em tempo de compilação ou no backend `tyrus:http` com hidratação de reatividade fina no navegador.
+2. **Suspense e Transições Assíncronas**:
+   Coordenação de carregamento assíncrono com fallback de carregamento automático para recursos remotos e módulos WebAssembly pesados.
+3. **Animações e Transições CSS Reativas**:
+   Diretivas de entrada e saída automática de elementos com transições CSS fluidas.

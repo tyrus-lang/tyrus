@@ -492,6 +492,8 @@ fn web_module_exports_signals_and_router_primitives() {
         "SwitchProps",
         "Match",
         "MatchProps",
+        "ErrorBoundary",
+        "ErrorBoundaryProps",
         "fetchJson",
         "postJson",
     ] {
@@ -523,4 +525,17 @@ fn web_switch_and_match_props_interfaces() {
     assert_eq!(match_fields[0].name, "when");
     assert!(!match_fields[0].optional);
     assert_eq!(match_fields[0].ty, Type::Bool);
+}
+
+#[test]
+fn web_error_boundary_and_props_interfaces() {
+    let boundary_props =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "ErrorBoundaryProps")
+            .expect("ErrorBoundaryProps export");
+    let boundary_fields = boundary_props
+        .interface_fields
+        .expect("ErrorBoundaryProps interface fields");
+    assert_eq!(boundary_fields.len(), 1);
+    assert_eq!(boundary_fields[0].name, "fallback");
+    assert!(boundary_fields[0].optional);
 }

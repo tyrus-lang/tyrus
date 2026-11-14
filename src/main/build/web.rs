@@ -4,6 +4,7 @@ use tyrus_core::ast::*;
 
 const WEB_RUNTIME_PREAMBLE: &str = r##"// --- Tyrus Web Reactive Runtime ---
 let currentEffect = null;
+let currentErrorBoundary = null;
 let isBatching = false;
 const batchedSubscribers = new Set();
 
@@ -85,6 +86,12 @@ export function effect(fn) {
             const res = fn();
             if (typeof res === "function") {
                 cleanups.push(res);
+            }
+        } catch (err) {
+            if (currentErrorBoundary) {
+                currentErrorBoundary(err);
+            } else {
+                console.error("Effect error:", err);
             }
         } finally {
             currentEffect = prevEffect;
@@ -220,6 +227,16 @@ export function Match(props, children) {
         children: children || [],
         __isVNode: true,
         __isMatch: true,
+    };
+}
+
+export function ErrorBoundary(props, children) {
+    return {
+        tag: ErrorBoundary,
+        props: props || {},
+        children: children || [],
+        __isVNode: true,
+        __isErrorBoundary: true,
     };
 }
 
@@ -359,12 +376,46 @@ export function render(vnode) {
             return fallbackProp !== undefined ? fallbackProp : null;
         });
     }
+    if (vnode.tag === ErrorBoundary || vnode.__isErrorBoundary) {
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const childrenList = vnode.children || [];
+        const [error, setError] = signal(null);
+        return render(() => {
+            const err = error();
+            if (err) {
+                if (typeof fallbackProp === "function") {
+                    try {
+                        return fallbackProp(err, () => setError(null));
+                    } catch (e2) {
+                        return document.createTextNode(String(err));
+                    }
+                }
+                return fallbackProp !== undefined ? fallbackProp : document.createTextNode(String(err));
+            }
+            const prevBoundary = currentErrorBoundary;
+            currentErrorBoundary = (caught) => setError(caught);
+            try {
+                return childrenList.length === 1 ? childrenList[0] : childrenList;
+            } catch (caught) {
+                setError(caught);
+                return null;
+            } finally {
+                currentErrorBoundary = prevBoundary;
+            }
+        });
+    }
     if (typeof vnode.tag === "function") {
         const prev = currentEffect;
         currentEffect = null;
         try {
             const nextVNode = vnode.tag(vnode.props, vnode.children);
             return render(nextVNode);
+        } catch (thrown) {
+            if (currentErrorBoundary) {
+                currentErrorBoundary(thrown);
+                return document.createTextNode("");
+            }
+            throw thrown;
         } finally {
             currentEffect = prev;
         }
@@ -373,6 +424,35 @@ export function render(vnode) {
     for (const [key, value] of Object.entries(vnode.props)) {
         if (key === "ref" && typeof value === "function") {
             value(dom);
+        } else if (key === "bind:value") {
+            const read = typeof value === "function" ? value : null;
+            const write = read && typeof read.set === "function" ? read.set : (typeof value === "function" ? value : null);
+            if (read) {
+                effect(() => {
+                    const strVal = String(read() ?? "");
+                    if (dom.value !== strVal) {
+                        dom.value = strVal;
+                    }
+                });
+            }
+            if (write) {
+                dom.addEventListener("input", (e) => {
+                    write(e.target.value);
+                });
+            }
+        } else if (key === "bind:checked") {
+            const read = typeof value === "function" ? value : null;
+            const write = read && typeof read.set === "function" ? read.set : (typeof value === "function" ? value : null);
+            if (read) {
+                effect(() => {
+                    dom.checked = Boolean(read());
+                });
+            }
+            if (write) {
+                dom.addEventListener("change", (e) => {
+                    write(e.target.checked);
+                });
+            }
         } else if (key.startsWith("on") && typeof value === "function") {
             const eventName = key.slice(2).toLowerCase();
             dom.addEventListener(eventName, value);
@@ -1555,9 +1635,12 @@ if (typeof document !== 'undefined') {{
         }
         for attr in &elem.attributes {
             let is_event = attr.name.starts_with("on");
-            let key = match attr.name.as_str() {
-                "class" => "\"class\"".to_string(),
-                other => other.to_string(),
+            let is_bind = attr.name.starts_with("bind:");
+            let key = if attr.name.contains(':') || attr.name.contains('-') || attr.name == "class"
+            {
+                format!("\"{}\"", attr.name)
+            } else {
+                attr.name.clone()
             };
             match &attr.value {
                 Some(JsxAttributeValue::Str(s)) => {
@@ -1566,7 +1649,10 @@ if (typeof document !== 'undefined') {{
                 }
                 Some(JsxAttributeValue::Expr(e)) => {
                     let e_str = self.emit_expr_to_string(e);
-                    if is_event || attr.name == "ref" || matches!(e.kind, ExprKind::ArrowFn { .. })
+                    if is_event
+                        || is_bind
+                        || attr.name == "ref"
+                        || matches!(e.kind, ExprKind::ArrowFn { .. })
                     {
                         props_strs.push(format!("{key}: {e_str}"));
                     } else if is_native_html {

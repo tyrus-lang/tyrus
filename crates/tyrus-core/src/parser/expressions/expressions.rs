@@ -663,12 +663,29 @@ impl Parser {
                 other => return Err(format!("Expected attribute name, found {}", found(&other))),
             };
 
-            while matches!(self.peek(), Some(Token::Minus)) {
+            while matches!(self.peek(), Some(Token::Minus | Token::Colon)) {
+                let sep = if matches!(self.peek(), Some(Token::Colon)) {
+                    ':'
+                } else {
+                    '-'
+                };
                 self.advance();
-                if let Some(Token::Ident(part)) = self.peek() {
-                    attr_name.push('-');
-                    attr_name.push_str(part);
-                    self.advance();
+                let next_name = match self.peek() {
+                    Some(Token::Ident(part)) => {
+                        let part = part.clone();
+                        self.advance();
+                        Some(part)
+                    }
+                    Some(token) if keyword_as_name(token).is_some() => {
+                        let part = keyword_as_name(token).unwrap().to_string();
+                        self.advance();
+                        Some(part)
+                    }
+                    _ => None,
+                };
+                if let Some(part) = next_name {
+                    attr_name.push(sep);
+                    attr_name.push_str(&part);
                 } else {
                     break;
                 }

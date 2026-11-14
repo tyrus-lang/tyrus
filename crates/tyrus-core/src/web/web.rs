@@ -443,6 +443,11 @@ pub fn match_props_fields() -> Vec<Field> {
     vec![web_field("when", Type::Bool)]
 }
 
+/// Fields for the `ErrorBoundaryProps` interface: `{ fallback?: unknown }`.
+pub fn error_boundary_props_fields() -> Vec<Field> {
+    vec![web_optional_field("fallback", Type::Unknown)]
+}
+
 /// The `fetchJson` function type: `<T>(url: string) -> Promise<T>`.
 fn fetch_json_type() -> Type {
     Type::GenericFunction {
@@ -1181,6 +1186,32 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 target: "MatchProps".to_string(),
                 ty: Type::Named("MatchProps".to_string()),
                 interface_fields: Some(match_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "ErrorBoundary".to_string(),
+            ExportInfo {
+                target: "ErrorBoundary".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "ErrorBoundaryProps".to_string(),
+            ExportInfo {
+                target: "ErrorBoundaryProps".to_string(),
+                ty: Type::Named("ErrorBoundaryProps".to_string()),
+                interface_fields: Some(error_boundary_props_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

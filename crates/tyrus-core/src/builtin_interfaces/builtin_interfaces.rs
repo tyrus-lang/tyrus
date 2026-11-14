@@ -1454,6 +1454,10 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
         ("ForProps".to_string(), crate::web::for_props_fields()),
         ("SwitchProps".to_string(), crate::web::switch_props_fields()),
         ("MatchProps".to_string(), crate::web::match_props_fields()),
+        (
+            "ErrorBoundaryProps".to_string(),
+            crate::web::error_boundary_props_fields(),
+        ),
     ]
     .into_iter()
     .collect()
@@ -1649,6 +1653,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("ForProps".to_string(), crate::web::for_props_fields());
     interfaces.insert("SwitchProps".to_string(), crate::web::switch_props_fields());
     interfaces.insert("MatchProps".to_string(), crate::web::match_props_fields());
+    interfaces.insert(
+        "ErrorBoundaryProps".to_string(),
+        crate::web::error_boundary_props_fields(),
+    );
     interfaces
 }
 
