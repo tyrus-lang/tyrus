@@ -344,13 +344,16 @@ export function startTransition(fn) {
     }
 }
 
-export function useTransition() {
+export function transition(fn) {
+    if (typeof fn === "function") {
+        return startTransition(fn);
+    }
     const [pending, setPending] = signal(false);
-    const run = (fn) => {
+    const run = (task) => {
         setPending(true);
         const finish = () => setPending(false);
         try {
-            const res = fn();
+            const res = task();
             if (res && typeof res.then === "function") {
                 return res.finally(finish);
             }
@@ -856,17 +859,20 @@ export function navigate(to) {
     __tyrus_router_set_path(to);
 }
 
-export function useParams() {
+export function params() {
     return __tyrus_router_params;
 }
 
-export function useLocation() {
+export function location() {
     return {
         pathname: __tyrus_router_path,
         search: () => (typeof window !== "undefined" ? window.location.search : ""),
         hash: () => (typeof window !== "undefined" ? window.location.hash : ""),
     };
 }
+
+export const useParams = params;
+export const useLocation = location;
 
 function __tyrus_match_path(pattern, pathname) {
     if (pattern === "*") return {};
@@ -1083,6 +1089,8 @@ export const __tyrus_web_on_cleanup = onCleanup;
 export const __tyrus_web_computed = computed;
 export const __tyrus_web_raw_html = rawHtml;
 export const __tyrus_web_navigate = navigate;
+export const __tyrus_web_params = params;
+export const __tyrus_web_location = location;
 export const __tyrus_web_use_params = useParams;
 export const __tyrus_web_use_location = useLocation;
 export const __tyrus_web_load_wasm = loadWasm;
@@ -1100,7 +1108,7 @@ export const __tyrus_web_fetch_json = fetchJson;
 export const __tyrus_web_post_json = postJson;
 export const __tyrus_web_Suspense = Suspense;
 export const __tyrus_web_resource = resource;
-export const __tyrus_web_use_transition = useTransition;
+export const __tyrus_web_transition = transition;
 export const __tyrus_web_start_transition = startTransition;
 export const __tyrus_web_render_to_string = renderToString;
 "##;
@@ -1343,7 +1351,7 @@ if (typeof document !== 'undefined') {{
                 };
                 let is_transition_call = match &value.kind {
                     ExprKind::FnCall { callee, .. } => {
-                        callee == "useTransition" || callee == "__tyrus_web_use_transition"
+                        callee == "transition" || callee == "__tyrus_web_transition"
                     }
                     _ => false,
                 };

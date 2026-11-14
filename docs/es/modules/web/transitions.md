@@ -5,20 +5,20 @@ description: Coordina transiciones reactivas de estado sin bloqueo e indicadores
 
 # Transiciones
 
-Las transiciones permiten actualizar el estado de la aplicación sin bloquear la interfaz de usuario. Al posponer actualizaciones costosas o asíncronas, `useTransition` y `startTransition` mantienen la agilidad de la interfaz mientras exponen un indicador reactivo de espera.
+Las transiciones permiten actualizar el estado de la aplicación sin bloquear la interfaz de usuario. Al posponer actualizaciones costosas o asíncronas, `transition` y `startTransition` mantienen la agilidad de la interfaz mientras exponen un indicador reactivo de espera.
 
-<SignatureBlock label="Firma">useTransition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
+<SignatureBlock label="Firma">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
 
 ## Uso
 
-Utiliza `useTransition` para obtener una señal de espera junto con el activador de transición:
+Utiliza `transition` para obtener una señal de espera junto con el activador de transición:
 
 ```tyrus
-import { useTransition, signal, Show, VNode } from "tyrus:web";
+import { transition, signal, Show, VNode } from "tyrus:web";
 
 export const NavigationTabs = (): VNode => {
     let [activeTab, setActiveTab] = signal<string>("overview");
-    const [isPending, startTransition] = useTransition();
+    const [isPending, startTransition] = transition();
 
     const switchTab = (nextTab: string): void => {
         startTransition((): void => {
@@ -65,5 +65,5 @@ export const NavigationTabs = (): VNode => {
 
 | Función | Firma | Descripción |
 |---------|-------|-------------|
-| `useTransition` | `() => [() => boolean, (fn: () => void) => void]` | Devuelve una señal de espera con ámbito y el activador de transición. |
+| `transition` | `() => [() => boolean, (fn: () => void) => void]` | Devuelve una señal de espera con ámbito y el activador de transición. |
 | `startTransition` | `(fn: () => void) => void` | Marca globalmente las actualizaciones dentro de `fn` como transiciones de baja prioridad. |

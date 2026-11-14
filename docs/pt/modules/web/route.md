@@ -36,7 +36,7 @@ Use dois-pontos (`:nomeParam`) para capturar segmentos dinâmicos da URL:
 <Route path="/users/:id" component={UserProfilePage} />
 ```
 
-Dentro de `UserProfilePage`, acesse o parâmetro capturado via [`useParams()`](./router-hooks.md) ou pela propriedade `params` de `RouteProps`:
+Dentro de `UserProfilePage`, acesse o parâmetro capturado via [`params()`](./router-primitives.md) ou pela propriedade `params` de `RouteProps`:
 
 ```tyrus
 import { RouteProps } from "tyrus:web";

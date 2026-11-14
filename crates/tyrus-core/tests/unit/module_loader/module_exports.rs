@@ -464,6 +464,8 @@ fn web_module_exports_signals_and_router_primitives() {
         "NavLink",
         "Outlet",
         "navigate",
+        "params",
+        "location",
         "useParams",
         "useLocation",
         "RouteProps",
@@ -498,7 +500,7 @@ fn web_module_exports_signals_and_router_primitives() {
         "SuspenseProps",
         "Resource",
         "resource",
-        "useTransition",
+        "transition",
         "startTransition",
         "renderToString",
         "fetchJson",
@@ -562,9 +564,9 @@ fn web_suspense_and_props_interfaces() {
 
 #[test]
 fn web_transition_and_render_to_string_exports() {
-    let use_trans = crate::module_loader::native_export_analysis_info("tyrus:web", "useTransition")
-        .expect("useTransition export");
-    assert!(matches!(use_trans.ty, Type::Function { .. }));
+    let trans = crate::module_loader::native_export_analysis_info("tyrus:web", "transition")
+        .expect("transition export");
+    assert!(matches!(trans.ty, Type::Function { .. }));
 
     let start_trans =
         crate::module_loader::native_export_analysis_info("tyrus:web", "startTransition")

@@ -8,7 +8,7 @@ Diferente de frameworks tradicionais que realizam diffing custoso de Virtual DOM
 
 - **Execução Única do Corpo do Componente**: As funções de componentes são executadas apenas uma vez durante a montagem inicial da árvore. O código não re-executa a cada alteração de estado.
 - **Atualização Cirúrgica do DOM**: Quando o valor de um sinal muda, apenas as expressões de texto ou atributos diretamente ligados àquele sinal sofrem mutação no navegador, eliminando reconciliação de árvores de nós.
-- **Reatividade Pura sem `useRef` ou Hooks Estilo React**: No Tyrus, mutabilidade de estado e referências pertencem exclusivamente aos signals. Não existem `useRef`, `useState` ou `useEffect`: o gerenciamento de estado e captura de referências DOM são modelados diretamente com `signal`, `computed`, `effect`, `onMount` e `onCleanup`.
+- **Reatividade Pura sem Hooks Estilo React (`use*`)**: No Tyrus, mutabilidade de estado, transições e parâmetros de roteamento pertencem exclusivamente aos signals e primitivas reativas. Não existem hooks estilo React como `useState`, `useEffect`, `useRef`, `useTransition`, `useParams` ou `useLocation`. Toda a reatividade é expressa diretamente por `signal`, `computed`, `effect`, `resource`, `transition`, `params` e `location`.
 - **Co-located Scoped CSS**: Arquivos `.css` posicionados ao lado de seus componentes `.tyr` (ex: `Header.tyr` e `Header.css`) são escopados automaticamente pelo compilador usando atributos isolados `data-tyr`, sem necessidade de bibliotecas externas de CSS-in-JS ou CSS Modules.
 - **Automação WebAssembly**: Arquivos `.tyr` colocados na pasta `src/wasm/` são compilados nativamente para módulos `.wasm` de alto desempenho, integrados ao frontend via o helper `loadWasm`.
 
@@ -208,16 +208,16 @@ export const UserCard = (): VNode => {
 };
 ```
 
-### 3.6. Transições Reativas com `useTransition` e `startTransition`
+### 3.6. Transições Reativas com `transition` e `startTransition`
 
 Permitem adiar atualizações custosas de interface sem congelar o navegador, expondo um sinal reativo `isPending` para exibir feedback de carregamento suave:
 
 ```tyrus
-import { useTransition, signal, Show, VNode } from "tyrus:web";
+import { transition, signal, Show, VNode } from "tyrus:web";
 
 export const NavigationTabs = (): VNode => {
     let [activeTab, setActiveTab] = signal<string>("overview");
-    const [isPending, startTransition] = useTransition();
+    const [isPending, startTransition] = transition();
 
     const switchTab = (nextTab: string): void => {
         startTransition((): void => {
@@ -340,8 +340,8 @@ O `tyrus:web` inclui um roteador SPA completo que rastreia navegações do naveg
 - `<NavLink to="/caminho">`: Versão inteligente do `<Link>` que adiciona automaticamente a classe CSS `active` quando a rota estiver ativa.
 - `<Outlet />`: Marcador de posição para rotas aninhadas em layouts persistentes.
 - `navigate(path: string)`: Navegação imperativa via código.
-- `useParams()`: Acesso reativo a parâmetros de rota.
-- `useLocation()`: Acesso a `pathname`, `search` e `hash`.
+- `params()`: Acesso reativo a parâmetros de rota como sinal.
+- `location()`: Acesso reativo a `pathname`, `search` e `hash`.
 
 ```tyrus
 import { Link, NavLink, Route, Router, Routes, VNode, mount } from "tyrus:web";
@@ -467,7 +467,7 @@ export const WasmDemo = (): VNode => {
 | `ErrorBoundary` | Componente | Captura de falhas em subárvores e exibição de fallback. |
 | `Suspense` | Componente | Coordenação assíncrona de recursos com exibição de fallback. |
 | `resource` | Função genérica | Criação de recurso reativo assíncrono `[Resource<T>, () => void]`. |
-| `useTransition` | Função | Coordenação de transições reativas de estado sem bloqueio da UI. |
+| `transition` | Função | Coordenação de transições reativas de estado sem bloqueio da UI. |
 | `startTransition` | Função | Agendamento de atualizações em contexto de transição adiada. |
 | `renderToString` | Função | Renderização de componentes virtual DOM para strings HTML puras (SSR). |
 | `Router` | Componente | Contêiner raiz do roteador SPA. |
@@ -477,8 +477,8 @@ export const WasmDemo = (): VNode => {
 | `NavLink` | Componente | Link com comutação automática da classe `active`. |
 | `Outlet` | Componente | Ponto de inserção de rotas filhas. |
 | `navigate` | Função | Navegação programática. |
-| `useParams` | Função | Acesso a parâmetros dinâmicos de rota. |
-| `useLocation` | Função | Acesso a pathname, search query e hash. |
+| `params` | Função | Acesso a parâmetros dinâmicos de rota como sinal reativo. |
+| `location` | Função | Acesso a pathname, search query e hash. |
 | `onMount` | Função | Callback disparado após montagem no DOM. |
 | `onCleanup` | Função | Callback de descarte e limpeza de recursos. |
 | `mount` | Função | Montagem da aplicação virtual DOM no DOM real. |

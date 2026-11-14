@@ -5,20 +5,20 @@ description: Coordene transições reativas de estado sem bloqueio e indicadores
 
 # Transições
 
-Transições permitem atualizar o estado da aplicação sem bloquear a interface com o usuário. Ao adiar atualizações custosas ou assíncronas, `useTransition` e `startTransition` mantêm a resposta da interface ágil enquanto expõem um indicador reativo de pendência.
+Transições permitem atualizar o estado da aplicação sem bloquear a interface com o usuário. Ao adiar atualizações custosas ou assíncronas, `transition` e `startTransition` mantêm a resposta da interface ágil enquanto expõem um indicador reativo de pendência.
 
-<SignatureBlock label="Assinatura">useTransition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
+<SignatureBlock label="Assinatura">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
 
 ## Uso
 
-Utilize `useTransition` para obter um sinal de pendência junto com o disparador de transição:
+Utilize `transition` para obter um sinal de pendência junto com o disparador de transição:
 
 ```tyrus
-import { useTransition, signal, Show, VNode } from "tyrus:web";
+import { transition, signal, Show, VNode } from "tyrus:web";
 
 export const NavigationTabs = (): VNode => {
     let [activeTab, setActiveTab] = signal<string>("overview");
-    const [isPending, startTransition] = useTransition();
+    const [isPending, startTransition] = transition();
 
     const switchTab = (nextTab: string): void => {
         startTransition((): void => {
@@ -65,5 +65,5 @@ export const NavigationTabs = (): VNode => {
 
 | Função | Assinatura | Descrição |
 |--------|------------|-----------|
-| `useTransition` | `() => [() => boolean, (fn: () => void) => void]` | Retorna um sinal de pendência com escopo e o disparador de transição. |
+| `transition` | `() => [() => boolean, (fn: () => void) => void]` | Retorna um sinal de pendência com escopo e o disparador de transição. |
 | `startTransition` | `(fn: () => void) => void` | Marca globalmente atualizações dentro de `fn` como transições de baixa prioridade. |

@@ -9,7 +9,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 
 ## Imports
 
-<SignatureBlock label="Imports">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Imports">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition } from "tyrus:web";</SignatureBlock>
 
 ## Exported Items
 
@@ -26,7 +26,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Catches exceptions in child component subtrees and displays fallback UI. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates asynchronous resources and renders fallback UI while pending. |
 | [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with loading and error states. |
-| [`useTransition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordinates non-blocking UI transitions with scoped pending signals. |
+| [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordinates non-blocking UI transitions with scoped pending signals. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marks state updates inside callback as low-priority transitions. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renders a virtual DOM component tree to a static HTML string. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Schedules a lifecycle callback to execute once after DOM mounting. |
@@ -40,8 +40,8 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`NavLink`](./link.md) | `(props: NavLinkProps, ...children: VNode[]) => VNode` | Reactive navigation link that automatically toggles the active CSS class. |
 | [`Outlet`](./outlet.md) | `() => VNode` | Placeholder rendering matched nested route content in persistent layouts. |
 | [`navigate`](./navigate.md) | `(to: string) => void` | Programmatically triggers client-side router navigation. |
-| [`useParams`](./router-hooks.md) | `() => Signal<any>` | Returns a reactive signal with parameters extracted from route patterns. |
-| [`useLocation`](./router-hooks.md) | `() => LocationInfo` | Returns accessors for current pathname, search query, and hash. |
+| [`params`](./router-primitives.md) | `() => Signal<any>` | Returns a reactive signal with parameters extracted from route patterns. |
+| [`location`](./router-primitives.md) | `() => LocationInfo` | Returns accessors for current pathname, search query, and hash. |
 | [`fetchJson`](./index.md) | `<T>(url: string) => Promise<T>` | Performs an HTTP GET fetch in the browser and parses JSON response. |
 | [`postJson`](./index.md) | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP POST fetch with JSON body and parses JSON response. |
 | [`setTitle`](./lifecycle.md) | `(title: string) => void` | Sets the browser document title reactively or imperatively. |

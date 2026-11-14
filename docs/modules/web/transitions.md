@@ -5,20 +5,20 @@ description: Coordinate non-blocking reactive state transitions and pending indi
 
 # Transitions
 
-Transitions allow updating state without blocking the user interface. By deferring expensive or asynchronous view updates, `useTransition` and `startTransition` keep the application responsive while exposing a reactive pending indicator.
+Transitions allow updating state without blocking the user interface. By deferring expensive or asynchronous view updates, `transition` and `startTransition` keep the application responsive while exposing a reactive pending indicator.
 
-<SignatureBlock label="Signature">useTransition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
+<SignatureBlock label="Signature">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
 
 ## Usage
 
-Use `useTransition` to access a pending state signal alongside a transition dispatcher:
+Use `transition` to access a pending state signal alongside a transition dispatcher:
 
 ```tyrus
-import { useTransition, signal, Show, VNode } from "tyrus:web";
+import { transition, signal, Show, VNode } from "tyrus:web";
 
 export const NavigationTabs = (): VNode => {
     let [activeTab, setActiveTab] = signal<string>("overview");
-    const [isPending, startTransition] = useTransition();
+    const [isPending, startTransition] = transition();
 
     const switchTab = (nextTab: string): void => {
         startTransition((): void => {
@@ -65,5 +65,5 @@ export const NavigationTabs = (): VNode => {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `useTransition` | `() => [() => boolean, (fn: () => void) => void]` | Returns a scoped pending signal and transition trigger. |
+| `transition` | `() => [() => boolean, (fn: () => void) => void]` | Returns a scoped pending signal and transition trigger. |
 | `startTransition` | `(fn: () => void) => void` | Globally marks updates inside `fn` as low-priority transitions. |

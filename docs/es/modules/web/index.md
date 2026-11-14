@@ -9,7 +9,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 
 ## Importaciones
 
-<SignatureBlock label="Importaciones">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition } from "tyrus:web";</SignatureBlock>
 
 ## Elementos Exportados
 
@@ -26,7 +26,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura excepciones en subárboles de componentes y muestra una interfaz de contingencia. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordina recursos asíncronos y muestra una interfaz de fallback durante la carga. |
 | [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Crea un recurso de datos reactivo asíncrono con estados de carga y error. |
-| [`useTransition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordina transiciones de interfaz sin bloqueo con señal de espera local. |
+| [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordina transiciones de interfaz sin bloqueo con señal de espera local. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marca actualizaciones de estado dentro del callback como transiciones pospuestas. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza un árbol de componentes virtual DOM a una cadena HTML estática. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Programa una devolución de llamada de ciclo de vida tras el montaje en el DOM. |
@@ -40,8 +40,8 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`NavLink`](./link.md) | `(props: NavLinkProps, ...children: VNode[]) => VNode` | Enlace reactivo que conmuta automáticamente la clase CSS activa. |
 | [`Outlet`](./outlet.md) | `() => VNode` | Espacio reservado para renderizar rutas secundarias en diseños persistentes. |
 | [`navigate`](./navigate.md) | `(to: string) => void` | Dispara transiciones de ruta en el cliente mediante código. |
-| [`useParams`](./router-hooks.md) | `() => Signal<any>` | Devuelve una señal reactiva con los parámetros extraídos de la ruta activa. |
-| [`useLocation`](./router-hooks.md) | `() => LocationInfo` | Devuelve descriptores de acceso para la ruta, búsqueda y hash de la URL. |
+| [`params`](./router-primitives.md) | `() => Signal<any>` | Devuelve una señal reactiva con los parámetros extraídos de la ruta activa. |
+| [`location`](./router-primitives.md) | `() => LocationInfo` | Devuelve descriptores de acceso para la ruta, búsqueda y hash de la URL. |
 | [`fetchJson`](./index.md) | `<T>(url: string) => Promise<T>` | Realiza una solicitud HTTP GET en el navegador y analiza la respuesta JSON. |
 | [`postJson`](./index.md) | `<T>(url: string, body: unknown) => Promise<T>` | Realiza una solicitud HTTP POST con cuerpo JSON y analiza la respuesta. |
 | [`setTitle`](./lifecycle.md) | `(title: string) => void` | Actualiza el título de la pestaña del documento en el navegador. |

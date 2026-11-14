@@ -9,7 +9,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Importações
 
-<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition } from "tyrus:web";</SignatureBlock>
 
 ## Itens Exportados
 
@@ -26,7 +26,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura exceções em subárvores de componentes e exibe interface de contingência. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordena recursos assíncronos e renderiza interface de fallback durante o carregamento. |
 | [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados de carregamento e erro. |
-| [`useTransition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordena transições de interface sem bloqueio com sinal de pendência local. |
+| [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordena transições de interface sem bloqueio com sinal de pendência local. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marca atualizações de estado dentro do callback como transições adiadas. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza uma árvore de componentes virtual DOM para uma string HTML estática. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Agenda um callback de ciclo de vida para rodar após a montagem no DOM. |
@@ -40,8 +40,8 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`NavLink`](./link.md) | `(props: NavLinkProps, ...children: VNode[]) => VNode` | Link reativo que alterna automaticamente a classe CSS ativa. |
 | [`Outlet`](./outlet.md) | `() => VNode` | Espaço reservado para renderização de rotas filhas em layouts persistentes. |
 | [`navigate`](./navigate.md) | `(to: string) => void` | Dispara transições de rota no cliente via código. |
-| [`useParams`](./router-hooks.md) | `() => Signal<any>` | Retorna um sinal reativo com os parâmetros extraídos da rota ativa. |
-| [`useLocation`](./router-hooks.md) | `() => LocationInfo` | Retorna acessores para caminho atual, busca e hash da URL. |
+| [`params`](./router-primitives.md) | `() => Signal<any>` | Retorna um sinal reativo com os parâmetros extraídos da rota ativa. |
+| [`location`](./router-primitives.md) | `() => LocationInfo` | Retorna acessores para caminho atual, busca e hash da URL. |
 | [`fetchJson`](./index.md) | `<T>(url: string) => Promise<T>` | Executa requisição HTTP GET no navegador e parseia a resposta como JSON. |
 | [`postJson`](./index.md) | `<T>(url: string, body: unknown) => Promise<T>` | Executa requisição HTTP POST com corpo JSON e parseia o retorno. |
 | [`setTitle`](./lifecycle.md) | `(title: string) => void` | Atualiza o título da aba do documento no navegador. |

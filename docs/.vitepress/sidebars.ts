@@ -1162,7 +1162,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'Link / NavLink', link: withLocale('/modules/web/link') },
             { text: 'Outlet', link: withLocale('/modules/web/outlet') },
             { text: 'navigate', link: withLocale('/modules/web/navigate') },
-            { text: 'useParams / useLocation', link: withLocale('/modules/web/router-hooks') },
+            { text: 'params / location', link: withLocale('/modules/web/router-primitives') },
             { text: 'WebAssembly', link: withLocale('/modules/web/wasm') },
             { text: 'ErrorBoundary', link: withLocale('/modules/web/error-boundary') },
             { text: 'Suspense', link: withLocale('/modules/web/suspense') },

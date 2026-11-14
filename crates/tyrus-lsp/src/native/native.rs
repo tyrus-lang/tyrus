@@ -1400,6 +1400,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "Link") => Some("(props: LinkProps, children?: unknown[]) => VNode"),
         ("tyrus:web", "NavLink") => Some("(props: NavLinkProps, children?: unknown[]) => VNode"),
         ("tyrus:web", "navigate") => Some("(path: string) => void"),
+        ("tyrus:web", "params") => Some("() => Record<string, string>"),
+        ("tyrus:web", "location") => Some("() => string"),
         ("tyrus:web", "useParams") => Some("() => Record<string, string>"),
         ("tyrus:web", "useLocation") => Some("() => string"),
         ("tyrus:web", "loadWasm") => Some("<T>(name: string, imports?: unknown) => Promise<T>"),
@@ -1698,10 +1700,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:web", "postJson") => &["url", "body"][..],
         (
             "tyrus:web",
-            "Router" | "Routes" | "Outlet" | "useParams" | "useLocation" | "VNode" | "WebError"
-            | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent" | "EventTarget"
-            | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps" | "SwitchProps"
-            | "MatchProps" | "clearStorage",
+            "Router" | "Routes" | "Outlet" | "params" | "location" | "useParams" | "useLocation"
+            | "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
+            | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
+            | "SwitchProps" | "MatchProps" | "clearStorage",
         ) => &[][..],
         _ => return None,
     };
@@ -2743,6 +2745,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "NavLink"),
         ("tyrus:web", "Outlet"),
         ("tyrus:web", "navigate"),
+        ("tyrus:web", "params"),
+        ("tyrus:web", "location"),
         ("tyrus:web", "useParams"),
         ("tyrus:web", "useLocation"),
         ("tyrus:web", "loadWasm"),

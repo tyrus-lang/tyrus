@@ -36,7 +36,7 @@ Use a leading colon (`:paramName`) to capture dynamic URL segments:
 <Route path="/users/:id" component={UserProfilePage} />
 ```
 
-Inside `UserProfilePage`, read the captured parameter via [`useParams()`](./router-hooks.md) or via the `params` prop from `RouteProps`:
+Inside `UserProfilePage`, read the captured parameter via [`params()`](./router-primitives.md) or via the `params` prop from `RouteProps`:
 
 ```tyrus
 import { RouteProps } from "tyrus:web";

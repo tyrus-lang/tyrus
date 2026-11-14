@@ -67,10 +67,9 @@ impl Codegen<'_> {
                     }
                 })
                 .or_else(|| {
-                    let is_transition = callee == "useTransition"
-                        || callee == tyrus_core::web::USE_TRANSITION_TARGET
-                        || tyrus_core::module_loader::original_global_name(callee)
-                            == "useTransition";
+                    let is_transition = callee == "transition"
+                        || callee == tyrus_core::web::TRANSITION_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "transition";
                     if is_transition {
                         Some(Type::Tuple(vec![
                             Type::Function {

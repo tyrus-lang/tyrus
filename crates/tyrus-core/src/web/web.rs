@@ -31,7 +31,7 @@ pub const FETCH_JSON_TARGET: &str = "__tyrus_web_fetch_json";
 pub const POST_JSON_TARGET: &str = "__tyrus_web_post_json";
 pub const SUSPENSE_TARGET: &str = "__tyrus_web_Suspense";
 pub const RESOURCE_TARGET: &str = "__tyrus_web_resource";
-pub const USE_TRANSITION_TARGET: &str = "__tyrus_web_use_transition";
+pub const TRANSITION_TARGET: &str = "__tyrus_web_transition";
 pub const START_TRANSITION_TARGET: &str = "__tyrus_web_start_transition";
 pub const RENDER_TO_STRING_TARGET: &str = "__tyrus_web_render_to_string";
 
@@ -332,16 +332,16 @@ fn navigate_type() -> Type {
     }
 }
 
-/// The `useParams` function type: `() -> unknown`.
-fn use_params_type() -> Type {
+/// The `params` (and alias `useParams`) function type: `() -> unknown`.
+fn params_type() -> Type {
     Type::Function {
         params: Vec::new(),
         ret: Box::new(Type::Unknown),
     }
 }
 
-/// The `useLocation` function type: `() -> unknown`.
-fn use_location_type() -> Type {
+/// The `location` (and alias `useLocation`) function type: `() -> unknown`.
+fn location_type() -> Type {
     Type::Function {
         params: Vec::new(),
         ret: Box::new(Type::Unknown),
@@ -559,8 +559,8 @@ fn clear_storage_type() -> Type {
     }
 }
 
-/// The `useTransition` function type: `() -> [() => bool, (fn: () => void) => void]`.
-fn use_transition_type() -> Type {
+/// The `transition` function type: `() -> [() => bool, (fn: () => void) => void]`.
+fn transition_type() -> Type {
     Type::Function {
         params: Vec::new(),
         ret: Box::new(Type::Tuple(vec![
@@ -877,10 +877,36 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "params".to_string(),
+            ExportInfo {
+                target: "params".to_string(),
+                ty: params_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "location".to_string(),
+            ExportInfo {
+                target: "location".to_string(),
+                ty: location_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "useParams".to_string(),
             ExportInfo {
                 target: "useParams".to_string(),
-                ty: use_params_type(),
+                ty: params_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -893,7 +919,7 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             "useLocation".to_string(),
             ExportInfo {
                 target: "useLocation".to_string(),
-                ty: use_location_type(),
+                ty: location_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -1345,10 +1371,10 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
-            "useTransition".to_string(),
+            "transition".to_string(),
             ExportInfo {
-                target: USE_TRANSITION_TARGET.to_string(),
-                ty: use_transition_type(),
+                target: TRANSITION_TARGET.to_string(),
+                ty: transition_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

@@ -164,10 +164,10 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(tuple.into()));
         }
 
-        let is_use_transition = callee == "useTransition"
-            || callee == tyrus_core::web::USE_TRANSITION_TARGET
-            || tyrus_core::module_loader::original_global_name(callee) == "useTransition";
-        if is_use_transition {
+        let is_transition = callee == "transition"
+            || callee == tyrus_core::web::TRANSITION_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "transition";
+        if is_transition {
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             let closure_struct_ty = self
                 .context
@@ -330,10 +330,10 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
 
-        let is_router_hook = matches!(callee, "useParams" | "useLocation")
+        let is_router_hook = matches!(callee, "params" | "location" | "useParams" | "useLocation")
             || matches!(
                 tyrus_core::module_loader::original_global_name(callee),
-                "useParams" | "useLocation"
+                "params" | "location" | "useParams" | "useLocation"
             );
         if is_router_hook {
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
