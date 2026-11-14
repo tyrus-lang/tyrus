@@ -492,11 +492,6 @@ fn web_module_exports_signals_and_router_primitives() {
         "SwitchProps",
         "Match",
         "MatchProps",
-        "Ref",
-        "useRef",
-        "useState",
-        "useEffect",
-        "useMemo",
         "fetchJson",
         "postJson",
     ] {
@@ -528,18 +523,4 @@ fn web_switch_and_match_props_interfaces() {
     assert_eq!(match_fields[0].name, "when");
     assert!(!match_fields[0].optional);
     assert_eq!(match_fields[0].ty, Type::Bool);
-}
-
-#[test]
-fn web_ref_interface_and_use_ref_export() {
-    let ref_export =
-        crate::module_loader::native_export_analysis_info("tyrus:web", "Ref").expect("Ref export");
-    let ref_fields = ref_export.interface_fields.expect("Ref interface fields");
-    assert_eq!(ref_fields.len(), 1);
-    assert_eq!(ref_fields[0].name, "current");
-    assert_eq!(ref_fields[0].ty, Type::Unknown);
-
-    let use_ref_export = crate::module_loader::native_export_analysis_info("tyrus:web", "useRef")
-        .expect("useRef export");
-    assert!(matches!(use_ref_export.ty, Type::GenericFunction { .. }));
 }

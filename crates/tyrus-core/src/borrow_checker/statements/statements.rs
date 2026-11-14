@@ -448,11 +448,10 @@ impl BorrowChecker {
                 let is_signal = match &value.kind {
                     ExprKind::FnCall { callee, .. } => {
                         callee == "signal"
-                            || callee == "useState"
                             || callee == "__tyrus_web_signal_new"
                             || matches!(
                                 crate::module_loader::original_global_name(callee),
-                                "signal" | "useState" | "__tyrus_web_signal_new"
+                                "signal" | "__tyrus_web_signal_new"
                             )
                     }
                     _ => false,

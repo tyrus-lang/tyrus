@@ -1386,13 +1386,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(left: string, right: string) => EditDistanceInfo, edit-distance metrics")
         }
         ("tyrus:algorithm", "EditDistanceInfo") => Some("interface EditDistanceInfo"),
-        ("tyrus:web", "signal" | "useState") => {
-            Some("<T>(initial: T) => [Signal<T>, (value: T) => void]")
-        }
-        ("tyrus:web", "computed" | "useMemo") => Some("<T>(fn: () => T) => Signal<T>"),
-        ("tyrus:web", "effect" | "useEffect") => Some("<T>(fn: () => T) => void"),
-        ("tyrus:web", "useRef") => Some("<T>(initial: T) => Ref"),
-        ("tyrus:web", "Ref") => Some("interface Ref"),
+        ("tyrus:web", "signal") => Some("<T>(initial: T) => [Signal<T>, (value: T) => void]"),
+        ("tyrus:web", "computed") => Some("<T>(fn: () => T) => Signal<T>"),
+        ("tyrus:web", "effect") => Some("<T>(fn: () => T) => void"),
         ("tyrus:web", "onMount") => Some("<T>(fn: () => T) => void"),
         ("tyrus:web", "onCleanup") => Some("(fn: () => void) => void"),
         ("tyrus:web", "mount") => Some("(selector: string, root: VNode) => void"),
@@ -1684,11 +1680,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "AhoCorasickInfo"
             | "EditDistanceInfo",
         ) => &[][..],
-        ("tyrus:web", "signal" | "useState" | "useRef") => &["initial"][..],
-        (
-            "tyrus:web",
-            "computed" | "effect" | "onMount" | "onCleanup" | "batch" | "useEffect" | "useMemo",
-        ) => &["fn"][..],
+        ("tyrus:web", "signal") => &["initial"][..],
+        ("tyrus:web", "computed" | "effect" | "onMount" | "onCleanup" | "batch") => &["fn"][..],
         ("tyrus:web", "mount") => &["selector", "root"][..],
         ("tyrus:web", "rawHtml") => &["html"][..],
         ("tyrus:web", "navigate") => &["path"][..],
@@ -1708,7 +1701,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "Router" | "Routes" | "Outlet" | "useParams" | "useLocation" | "VNode" | "WebError"
             | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent" | "EventTarget"
             | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps" | "SwitchProps"
-            | "MatchProps" | "Ref" | "clearStorage",
+            | "MatchProps" | "clearStorage",
         ) => &[][..],
         _ => return None,
     };
@@ -2054,10 +2047,6 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:web", "For") => Some(format!("<{local} each={{items}} fallback={{<span>Empty</span>}}>{{\n    (item) => <div>{{item}}</div>\n}}</{local}>")),
         ("tyrus:web", "Switch") => Some(format!("<{local} fallback={{<span>Default</span>}}><Match when={{count === 1}}><span>One</span></Match></{local}>")),
         ("tyrus:web", "Match") => Some(format!("<{local} when={{count === 1}}><span>One</span></{local}>")),
-        ("tyrus:web", "useRef") => Some(format!("const inputRef = {local}<unknown>(null);")),
-        ("tyrus:web", "useState") => Some(format!("const [count, setCount] = {local}(0);")),
-        ("tyrus:web", "useEffect") => Some(format!("{local}(() => {{ console.log(\"mounted\"); }});")),
-        ("tyrus:web", "useMemo") => Some(format!("const doubled = {local}(() => count * 2);")),
         ("tyrus:web", "fetchJson") => Some(format!("const data = await {local}<Post[]>(\"https://api.example.com/posts\");")),
         ("tyrus:web", "postJson") => Some(format!("const res = await {local}<Response>(\"https://api.example.com/posts\", newPost);")),
         _ => None,
@@ -2784,11 +2773,6 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "SwitchProps"),
         ("tyrus:web", "Match"),
         ("tyrus:web", "MatchProps"),
-        ("tyrus:web", "Ref"),
-        ("tyrus:web", "useRef"),
-        ("tyrus:web", "useState"),
-        ("tyrus:web", "useEffect"),
-        ("tyrus:web", "useMemo"),
         ("tyrus:web", "fetchJson"),
         ("tyrus:web", "postJson"),
     ]
@@ -2876,7 +2860,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 "tyrus:web",
                 "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
                 | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
-                | "SwitchProps" | "MatchProps" | "Ref",
+                | "SwitchProps" | "MatchProps",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",

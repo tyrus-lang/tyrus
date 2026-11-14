@@ -121,14 +121,6 @@ Properties accepted by the condition branch component `<Match>` inside `<Switch>
 |-------|------|-------------|
 | `when` | `boolean` | Boolean condition controlling whether this branch renders. |
 
-## Ref
-
-Mutable reference container returned by `useRef` and bound to DOM elements via the `ref` JSX property:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `current` | `unknown` | Current referenced DOM element or mutable value. |
-
 ## WebError
 
 `WebError` represents a runtime error that occurred during DOM mounting, signal dispatch, or web application execution.

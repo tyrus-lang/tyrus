@@ -254,7 +254,6 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "ForProps" => Some(crate::web::for_props_fields()),
         "SwitchProps" => Some(crate::web::switch_props_fields()),
         "MatchProps" => Some(crate::web::match_props_fields()),
-        "Ref" => Some(crate::web::ref_fields()),
         _ => None,
     }
 }
@@ -1455,7 +1454,6 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
         ("ForProps".to_string(), crate::web::for_props_fields()),
         ("SwitchProps".to_string(), crate::web::switch_props_fields()),
         ("MatchProps".to_string(), crate::web::match_props_fields()),
-        ("Ref".to_string(), crate::web::ref_fields()),
     ]
     .into_iter()
     .collect()
@@ -1651,7 +1649,6 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("ForProps".to_string(), crate::web::for_props_fields());
     interfaces.insert("SwitchProps".to_string(), crate::web::switch_props_fields());
     interfaces.insert("MatchProps".to_string(), crate::web::match_props_fields());
-    interfaces.insert("Ref".to_string(), crate::web::ref_fields());
     interfaces
 }
 

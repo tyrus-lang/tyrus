@@ -121,14 +121,6 @@ Propriedades aceitas pelo ramo condicional `<Match>` dentro de `<Switch>`:
 |-------|------|-----------|
 | `when` | `boolean` | Condição booleana que controla se este ramo é renderizado. |
 
-## Ref
-
-Contêiner de referência mutável retornado por `useRef` e vinculado a elementos do DOM através da propriedade JSX `ref`:
-
-| Campo | Tipo | Descrição |
-|-------|------|-----------|
-| `current` | `unknown` | Elemento do DOM atualmente referenciado ou valor mutável armazenado. |
-
 ## WebError
 
 `WebError` representa um erro em tempo de execução ocorrido durante montagem no DOM, despacho de sinais ou execução da aplicação web.

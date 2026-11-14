@@ -9,19 +9,15 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 
 ## Importaciones
 
-<SignatureBlock label="Importaciones">import { EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Ref, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useEffect, useLocation, useMemo, useParams, useRef, useState } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
 
 ## Elementos Exportados
 
 | Elemento | Firma | Propósito |
 |----------|-------|-----------|
 | [`signal`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Crea un contenedor de estado reactivo granular. |
-| [`useState`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Alias compatible con React para `signal`. |
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Crea un valor reactivo derivado con seguimiento automático de dependencias. |
-| [`useMemo`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Alias compatible con React para `computed`. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Ejecuta un efecto secundario que reacciona a cambios en señales. |
-| [`useEffect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Alias compatible con React para `effect`. |
-| [`useRef`](./types.md#ref) | `<T>(initial: T) => Ref` | Crea un objeto de referencia mutable persistente para acceso directo al DOM. |
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suprime notificaciones intermedias y aplica actualizaciones de señales en lote. |
 | [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Renderizado condicional declarativo sin desmontar todo el árbol. |
 | [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderizado de listas reactivas con mapeo elemento por elemento y fallback. |
