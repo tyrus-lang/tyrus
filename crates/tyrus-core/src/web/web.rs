@@ -14,6 +14,7 @@ pub const RAW_HTML_TARGET: &str = "__tyrus_web_raw_html";
 pub const CREATE_ELEMENT_TARGET: &str = "__tyrus_web_create_element";
 pub const CREATE_TEXT_TARGET: &str = "__tyrus_web_create_text";
 pub const CREATE_FRAGMENT_TARGET: &str = "__tyrus_web_create_fragment";
+pub const LOAD_WASM_TARGET: &str = "__tyrus_web_load_wasm";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -109,12 +110,16 @@ fn computed_type() -> Type {
 
 /// The `effect` function type.
 ///
-/// Signature: `effect(fn: () -> void) -> void`
+/// Signature: `effect<T>(fn: () -> T) -> void`
 fn effect_type() -> Type {
-    Type::Function {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
         params: vec![Type::Function {
             params: Vec::new(),
-            ret: Box::new(Type::Void),
+            ret: Box::new(Type::Generic("T".to_string())),
         }],
         ret: Box::new(Type::Void),
     }
@@ -218,11 +223,20 @@ fn use_location_type() -> Type {
     }
 }
 
-/// The `loadWasm` function type: `(url: string) -> Promise<unknown>`.
+/// The `loadWasm` function type.
+///
+/// Signature: `loadWasm<T>(url: string) -> Promise<T>`
 fn load_wasm_type() -> Type {
-    Type::Function {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
         params: vec![Type::Str],
-        ret: Box::new(Type::Named("Promise".to_string())),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }),
     }
 }
 
@@ -573,7 +587,7 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
         (
             "loadWasm".to_string(),
             ExportInfo {
-                target: "loadWasm".to_string(),
+                target: LOAD_WASM_TARGET.to_string(),
                 ty: load_wasm_type(),
                 interface_fields: None,
                 behavior_info: None,

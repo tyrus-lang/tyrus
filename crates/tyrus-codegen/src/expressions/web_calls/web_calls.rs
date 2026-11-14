@@ -170,6 +170,7 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         let is_load_wasm = callee == "loadWasm"
+            || callee == tyrus_core::web::LOAD_WASM_TARGET
             || tyrus_core::module_loader::original_global_name(callee) == "loadWasm";
         if is_load_wasm {
             for arg in args {

@@ -462,7 +462,16 @@ impl<'ctx> Codegen<'ctx> {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let return_type = if matches!(declared_return, Type::Infer) {
-            expected_return.clone()
+            if is_async {
+                Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                }
+            } else if matches!(expected_return, Type::Infer | Type::Generic(_)) {
+                Type::Void
+            } else {
+                expected_return.clone()
+            }
         } else {
             declared_return.clone()
         };

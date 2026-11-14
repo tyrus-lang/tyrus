@@ -430,8 +430,10 @@ export async function loadWasm(url, customImports = {}) {
     };
     let resolvedUrl = url;
     if (typeof resolvedUrl === "string" && !resolvedUrl.startsWith("http://") && !resolvedUrl.startsWith("https://") && !resolvedUrl.startsWith("/")) {
-        if (!resolvedUrl.startsWith("./") && !resolvedUrl.startsWith("../")) {
-            resolvedUrl = "./public/wasm/" + (resolvedUrl.endsWith(".wasm") ? resolvedUrl : resolvedUrl + ".wasm");
+        if (resolvedUrl.startsWith("./")) {
+            resolvedUrl = "/" + resolvedUrl.slice(2);
+        } else if (!resolvedUrl.startsWith("../")) {
+            resolvedUrl = "/public/wasm/" + (resolvedUrl.endsWith(".wasm") ? resolvedUrl : resolvedUrl + ".wasm");
         }
     }
     const response = await fetch(resolvedUrl);
@@ -555,13 +557,18 @@ impl WebEmitter {
                 }
 
                 Item::FnDecl {
-                    name, params, body, ..
+                    name,
+                    is_async,
+                    params,
+                    body,
+                    ..
                 } => {
                     if name == "main" {
                         has_main = true;
                     }
                     let is_exported = self.exported_names.contains(name) || name == "main";
                     let prefix = if is_exported { "export " } else { "" };
+                    let async_prefix = if *is_async { "async " } else { "" };
                     let param_names: Vec<String> = params
                         .iter()
                         .map(|p| match &p.pattern {
@@ -571,8 +578,9 @@ impl WebEmitter {
                         })
                         .collect();
                     let params_str = param_names.join(", ");
-                    self.output
-                        .push_str(&format!("{prefix}const {name} = ({params_str}) => {{\n"));
+                    self.output.push_str(&format!(
+                        "{prefix}const {name} = {async_prefix}({params_str}) => {{\n"
+                    ));
 
                     let prev_comp = self.current_component.clone();
                     let matched_comp = self
@@ -1063,7 +1071,13 @@ if (typeof document !== 'undefined') {{
                 format!("{obj_str}?.{method}({})", args_str.join(", "))
             }
 
-            ExprKind::ArrowFn { params, body, .. } => {
+            ExprKind::ArrowFn {
+                is_async,
+                params,
+                body,
+                ..
+            } => {
+                let async_prefix = if *is_async { "async " } else { "" };
                 let param_names: Vec<String> = params
                     .iter()
                     .map(|p| match &p.pattern {
@@ -1077,11 +1091,11 @@ if (typeof document !== 'undefined') {{
                 if body.len() == 1 {
                     if let StmtKind::Expr(e) = &body[0].kind {
                         let e_str = self.emit_expr_to_string(e);
-                        return format!("({params_str}) => {e_str}");
+                        return format!("{async_prefix}({params_str}) => {e_str}");
                     }
                     if let StmtKind::Return(Some(e)) = &body[0].kind {
                         let e_str = self.emit_expr_to_string(e);
-                        return format!("({params_str}) => {e_str}");
+                        return format!("{async_prefix}({params_str}) => {e_str}");
                     }
                 }
 
@@ -1091,7 +1105,7 @@ if (typeof document !== 'undefined') {{
                     sub.emit_stmt(s, "  ");
                     body_str.push_str(&sub.output);
                 }
-                format!("({params_str}) => {{\n{body_str}}}")
+                format!("{async_prefix}({params_str}) => {{\n{body_str}}}")
             }
 
             ExprKind::ObjectLit(fields) => {
@@ -1142,6 +1156,38 @@ if (typeof document !== 'undefined') {{
                     })
                     .unwrap_or_else(|| "null".to_string());
                 format!("({cond_str} ? {then_val} : {else_val})")
+            }
+
+            ExprKind::Await(inner) => {
+                let inner_str = self.emit_expr_to_string(inner);
+                format!("(await {inner_str})")
+            }
+
+            ExprKind::TypeAssert { value, .. } | ExprKind::ConstAssert(value) => {
+                self.emit_expr_to_string(value)
+            }
+
+            ExprKind::Try(inner) | ExprKind::Unwrap(inner) => self.emit_expr_to_string(inner),
+
+            ExprKind::TemplateLit(parts) => {
+                let mut out = String::from("`");
+                for part in parts {
+                    match part {
+                        TemplatePart::Text(t) => {
+                            let escaped = t
+                                .replace('\\', "\\\\")
+                                .replace('`', "\\`")
+                                .replace("${", "\\${");
+                            out.push_str(&escaped);
+                        }
+                        TemplatePart::Expr(e, _) => {
+                            let e_str = self.emit_expr_to_string(e);
+                            out.push_str(&format!("${{{e_str}}}"));
+                        }
+                    }
+                }
+                out.push('`');
+                out
             }
 
             _ => "null".to_string(),

@@ -140,6 +140,15 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
         }
     }
 
+    let public_fallback = root.join("public").join(sanitized);
+    if public_fallback.is_file() {
+        if let Ok(content) = fs::read(&public_fallback) {
+            let mime = guess_mime_type(&public_fallback);
+            send_response(&mut stream, 200, "OK", mime, &content, !is_head);
+            return;
+        }
+    }
+
     if sanitized == "app.js" {
         for candidate in [
             root.join("target/web/app.js"),

@@ -2013,7 +2013,15 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 if *is_async {
-                    self.emit_async_arrow_fn(params, ret_type, body)
+                    let return_type = if matches!(ret_type, Type::Infer) {
+                        Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Void],
+                        }
+                    } else {
+                        ret_type.clone()
+                    };
+                    self.emit_async_arrow_fn(params, &return_type, body)
                 } else {
                     let confined = std::mem::take(&mut self.confined_closure_pending);
                     self.emit_arrow_fn(params, ret_type, body, !confined)

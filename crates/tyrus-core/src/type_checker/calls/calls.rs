@@ -184,6 +184,15 @@ impl TypeChecker {
             if is_db_query {
                 substitutions.entry("T".to_string()).or_insert(Type::Void);
             }
+            let is_load_wasm = callee == "loadWasm"
+                || self.import_targets.get(callee).is_some_and(|target| {
+                    target == "loadWasm" || target == crate::web::LOAD_WASM_TARGET
+                });
+            if is_load_wasm {
+                substitutions
+                    .entry("T".to_string())
+                    .or_insert(Type::Unknown);
+            }
             for parameter in &type_params {
                 if !substitutions.contains_key(&parameter.name) {
                     self.error(
@@ -1032,6 +1041,12 @@ impl TypeChecker {
             },
             _ => object_ty,
         };
+        if matches!(object_ty, ValueType::Unknown) {
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Unknown;
+        }
         if let ValueType::Known(receiver_ty) = &object_ty {
             let matching_extensions = self
                 .extension_methods
