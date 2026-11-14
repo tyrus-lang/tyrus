@@ -63,6 +63,30 @@ Synthetic form event passed to `onInput`, `onChange`, and other DOM event handle
 | `preventDefault` | `(() => void)?` | Cancels default browser submission or action when provided. |
 | `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
 
+## MouseEvent
+
+Synthetic mouse event passed to `onClick`, `onMouseDown`, and other mouse handlers:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `target` | `EventTarget` | The DOM element receiving the mouse event. |
+| `clientX` | `i32` | Horizontal coordinate within the client viewport. |
+| `clientY` | `i32` | Vertical coordinate within the client viewport. |
+| `preventDefault` | `(() => void)?` | Cancels default browser action when provided. |
+| `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
+
+## KeyboardEvent
+
+Synthetic keyboard event passed to `onKeyDown`, `onKeyUp`, and `onKeyPress`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `target` | `EventTarget` | The DOM element receiving keyboard focus. |
+| `key` | `string` | The value of the key pressed (such as `"Enter"`, `"Escape"`). |
+| `code` | `string` | Physical key code identifier. |
+| `preventDefault` | `(() => void)?` | Cancels default browser action when provided. |
+| `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
+
 ## WebError
 
 `WebError` represents a runtime error that occurred during DOM mounting, signal dispatch, or web application execution.

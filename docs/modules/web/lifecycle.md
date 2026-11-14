@@ -82,3 +82,15 @@ export const WindowTracker = () => {
     );
 };
 ```
+
+## Timers and Utilities
+
+`tyrus:web` exports browser timers and page utilities directly:
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `setInterval` | `(fn: () => void, ms: i32) => i32` | Repeatedly calls a function with a fixed time delay between each call. |
+| `clearInterval` | `(id: i32) => void` | Cancels a timed, repeating action previously established by `setInterval`. |
+| `setTimeout` | `(fn: () => void, ms: i32) => i32` | Sets a timer which executes a function once after the timer expires. |
+| `clearTimeout` | `(id: i32) => void` | Cancels a timeout previously established by `setTimeout`. |
+| `setTitle` | `(title: string) => void` | Updates the browser document title (`document.title`). |

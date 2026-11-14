@@ -63,6 +63,30 @@ Evento sintético de formulario entregado a los manejadores `onInput`, `onChange
 | `preventDefault` | `(() => void)?` | Cancela la acción predeterminada del navegador cuando se invoca. |
 | `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
 
+## MouseEvent
+
+Evento sintético de mouse entregado a los manejadores `onClick`, `onMouseDown` y otros eventos del ratón:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `target` | `EventTarget` | El elemento del DOM que recibió el evento del ratón. |
+| `clientX` | `i32` | Coordenada horizontal dentro de la ventana gráfica del cliente. |
+| `clientY` | `i32` | Coordenada vertical dentro de la ventana gráfica del cliente. |
+| `preventDefault` | `(() => void)?` | Cancela la acción predeterminada del navegador cuando se invoca. |
+| `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
+
+## KeyboardEvent
+
+Evento sintético de teclado entregado a los manejadores `onKeyDown`, `onKeyUp` y `onKeyPress`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `target` | `EventTarget` | El elemento del DOM con foco durante la pulsación. |
+| `key` | `string` | Valor de la tecla pulsada (ej: `"Enter"`, `"Escape"`). |
+| `code` | `string` | Identificador físico del código de la tecla. |
+| `preventDefault` | `(() => void)?` | Cancela la acción predeterminada del navegador cuando se invoca. |
+| `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
+
 ## WebError
 
 `WebError` representa un error en tiempo de ejecución ocurrido durante el montaje en el DOM, el despacho de señales o la ejecución de la aplicación web.

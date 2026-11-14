@@ -94,6 +94,38 @@ export function onCleanup(fn) {
     }
 }
 
+export function setInterval(fn, ms) {
+    if (typeof window !== "undefined") {
+        return window.setInterval(fn, ms);
+    }
+    return 0;
+}
+
+export function clearInterval(id) {
+    if (typeof window !== "undefined") {
+        window.clearInterval(id);
+    }
+}
+
+export function setTimeout(fn, ms) {
+    if (typeof window !== "undefined") {
+        return window.setTimeout(fn, ms);
+    }
+    return 0;
+}
+
+export function clearTimeout(id) {
+    if (typeof window !== "undefined") {
+        window.clearTimeout(id);
+    }
+}
+
+export function setTitle(title) {
+    if (typeof document !== "undefined") {
+        document.title = title;
+    }
+}
+
 export function h(tag, props, ...children) {
     const flatChildren = children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false);
     return {
@@ -511,6 +543,11 @@ export const __tyrus_web_navigate = navigate;
 export const __tyrus_web_use_params = useParams;
 export const __tyrus_web_use_location = useLocation;
 export const __tyrus_web_load_wasm = loadWasm;
+export const __tyrus_web_set_interval = setInterval;
+export const __tyrus_web_clear_interval = clearInterval;
+export const __tyrus_web_set_timeout = setTimeout;
+export const __tyrus_web_clear_timeout = clearTimeout;
+export const __tyrus_web_set_title = setTitle;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

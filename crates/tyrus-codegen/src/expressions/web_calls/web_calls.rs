@@ -180,6 +180,50 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(ptr_ty.const_null().into()));
         }
 
+        let is_lifecycle = callee == "onMount"
+            || callee == tyrus_core::web::ON_MOUNT_TARGET
+            || callee == "onCleanup"
+            || callee == tyrus_core::web::ON_CLEANUP_TARGET
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "onMount" | "onCleanup"
+            );
+        if is_lifecycle {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_timer = callee == "setInterval"
+            || callee == tyrus_core::web::SET_INTERVAL_TARGET
+            || callee == "clearInterval"
+            || callee == tyrus_core::web::CLEAR_INTERVAL_TARGET
+            || callee == "setTimeout"
+            || callee == tyrus_core::web::SET_TIMEOUT_TARGET
+            || callee == "clearTimeout"
+            || callee == tyrus_core::web::CLEAR_TIMEOUT_TARGET
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "setInterval" | "clearInterval" | "setTimeout" | "clearTimeout"
+            );
+        if is_timer {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i32_type().const_zero().into()));
+        }
+
+        let is_set_title = callee == "setTitle"
+            || callee == tyrus_core::web::SET_TITLE_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "setTitle";
+        if is_set_title {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
         Ok(None)
     }
 }

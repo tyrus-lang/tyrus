@@ -248,6 +248,8 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "NavLinkProps" => Some(crate::web::nav_link_props_fields()),
         "FormEvent" => Some(crate::web::form_event_fields()),
         "EventTarget" => Some(crate::web::event_target_fields()),
+        "MouseEvent" => Some(crate::web::mouse_event_fields()),
+        "KeyboardEvent" => Some(crate::web::keyboard_event_fields()),
         _ => None,
     }
 }
@@ -1439,6 +1441,11 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
         ),
         ("EventTarget".to_string(), crate::web::event_target_fields()),
         ("FormEvent".to_string(), crate::web::form_event_fields()),
+        ("MouseEvent".to_string(), crate::web::mouse_event_fields()),
+        (
+            "KeyboardEvent".to_string(),
+            crate::web::keyboard_event_fields(),
+        ),
     ]
     .into_iter()
     .collect()
@@ -1625,6 +1632,11 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     );
     interfaces.insert("FormEvent".to_string(), crate::web::form_event_fields());
     interfaces.insert("EventTarget".to_string(), crate::web::event_target_fields());
+    interfaces.insert("MouseEvent".to_string(), crate::web::mouse_event_fields());
+    interfaces.insert(
+        "KeyboardEvent".to_string(),
+        crate::web::keyboard_event_fields(),
+    );
     interfaces
 }
 

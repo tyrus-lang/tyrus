@@ -472,6 +472,13 @@ fn web_module_exports_signals_and_router_primitives() {
         "loadWasm",
         "FormEvent",
         "EventTarget",
+        "MouseEvent",
+        "KeyboardEvent",
+        "setInterval",
+        "clearInterval",
+        "setTimeout",
+        "clearTimeout",
+        "setTitle",
     ] {
         assert!(
             crate::module_loader::native_export_analysis_info("tyrus:web", name).is_some(),

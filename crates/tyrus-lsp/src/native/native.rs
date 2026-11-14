@@ -1410,6 +1410,11 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "NavLinkProps") => Some("interface NavLinkProps"),
         ("tyrus:web", "FormEvent") => Some("interface FormEvent"),
         ("tyrus:web", "EventTarget") => Some("interface EventTarget"),
+        ("tyrus:web", "MouseEvent") => Some("interface MouseEvent"),
+        ("tyrus:web", "KeyboardEvent") => Some("interface KeyboardEvent"),
+        ("tyrus:web", "setInterval" | "setTimeout") => Some("(fn: () => void, ms: i32) => i32"),
+        ("tyrus:web", "clearInterval" | "clearTimeout") => Some("(id: i32) => void"),
+        ("tyrus:web", "setTitle") => Some("(title: string) => void"),
         _ => None,
     }
 }
@@ -1667,10 +1672,14 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:web", "navigate") => &["path"][..],
         ("tyrus:web", "loadWasm") => &["name", "imports"][..],
         ("tyrus:web", "Route" | "Link" | "NavLink") => &["props"][..],
+        ("tyrus:web", "setInterval" | "setTimeout") => &["fn", "ms"][..],
+        ("tyrus:web", "clearInterval" | "clearTimeout") => &["id"][..],
+        ("tyrus:web", "setTitle") => &["title"][..],
         (
             "tyrus:web",
             "Router" | "Routes" | "Outlet" | "useParams" | "useLocation" | "VNode" | "WebError"
-            | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent" | "EventTarget",
+            | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent" | "EventTarget"
+            | "MouseEvent" | "KeyboardEvent",
         ) => &[][..],
         _ => return None,
     };
@@ -2006,6 +2015,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:web", "navigate") => Some(format!("{local}(\"/home\");")),
         ("tyrus:web", "loadWasm") => Some(format!("const wasm = await {local}<MathModule>(\"math\");")),
         ("tyrus:web", "FormEvent") => Some(format!("const onInput = (e: {local}) => {{ console.log(e.target.value); }};")),
+        ("tyrus:web", "setInterval") => Some(format!("const id = {local}(() => {{ console.log(\"tick\"); }}, 1000);")),
+        ("tyrus:web", "clearInterval") => Some(format!("{local}(timerId);")),
+        ("tyrus:web", "setTitle") => Some(format!("{local}(\"My Page | Tyrus Web\");")),
         _ => None,
     }
 }
@@ -2710,6 +2722,13 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "NavLinkProps"),
         ("tyrus:web", "FormEvent"),
         ("tyrus:web", "EventTarget"),
+        ("tyrus:web", "MouseEvent"),
+        ("tyrus:web", "KeyboardEvent"),
+        ("tyrus:web", "setInterval"),
+        ("tyrus:web", "clearInterval"),
+        ("tyrus:web", "setTimeout"),
+        ("tyrus:web", "clearTimeout"),
+        ("tyrus:web", "setTitle"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -2794,7 +2813,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             (
                 "tyrus:web",
                 "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
-                | "EventTarget",
+                | "EventTarget" | "MouseEvent" | "KeyboardEvent",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",

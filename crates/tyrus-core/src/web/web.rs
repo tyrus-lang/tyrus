@@ -17,6 +17,11 @@ pub const CREATE_ELEMENT_TARGET: &str = "__tyrus_web_create_element";
 pub const CREATE_TEXT_TARGET: &str = "__tyrus_web_create_text";
 pub const CREATE_FRAGMENT_TARGET: &str = "__tyrus_web_create_fragment";
 pub const LOAD_WASM_TARGET: &str = "__tyrus_web_load_wasm";
+pub const SET_INTERVAL_TARGET: &str = "__tyrus_web_set_interval";
+pub const CLEAR_INTERVAL_TARGET: &str = "__tyrus_web_clear_interval";
+pub const SET_TIMEOUT_TARGET: &str = "__tyrus_web_set_timeout";
+pub const CLEAR_TIMEOUT_TARGET: &str = "__tyrus_web_clear_timeout";
+pub const SET_TITLE_TARGET: &str = "__tyrus_web_set_title";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -61,6 +66,52 @@ pub fn event_target_fields() -> Vec<Field> {
 pub fn form_event_fields() -> Vec<Field> {
     vec![
         web_field("target", Type::Named("EventTarget".to_string())),
+        web_optional_field(
+            "preventDefault",
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ),
+        web_optional_field(
+            "stopPropagation",
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
+/// Fields for the `MouseEvent` interface: `{ target: EventTarget, clientX: i32, clientY: i32, preventDefault?: () -> void, stopPropagation?: () -> void }`.
+pub fn mouse_event_fields() -> Vec<Field> {
+    vec![
+        web_field("target", Type::Named("EventTarget".to_string())),
+        web_field("clientX", Type::I32),
+        web_field("clientY", Type::I32),
+        web_optional_field(
+            "preventDefault",
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ),
+        web_optional_field(
+            "stopPropagation",
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
+/// Fields for the `KeyboardEvent` interface: `{ target: EventTarget, key: string, code: string, preventDefault?: () -> void, stopPropagation?: () -> void }`.
+pub fn keyboard_event_fields() -> Vec<Field> {
+    vec![
+        web_field("target", Type::Named("EventTarget".to_string())),
+        web_field("key", Type::Str),
+        web_field("code", Type::Str),
         web_optional_field(
             "preventDefault",
             Type::Function {
@@ -299,6 +350,36 @@ fn load_wasm_type() -> Type {
             name: "Promise".to_string(),
             args: vec![Type::Generic("T".to_string())],
         }),
+    }
+}
+
+/// The `setInterval` and `setTimeout` function type: `(fn: () -> void, ms: i32) -> i32`.
+fn timer_schedule_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+            Type::I32,
+        ],
+        ret: Box::new(Type::I32),
+    }
+}
+
+/// The `clearInterval` and `clearTimeout` function type: `(id: i32) -> void`.
+fn timer_clear_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `setTitle` function type: `(title: string) -> void`.
+fn set_title_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Void),
     }
 }
 
@@ -704,6 +785,97 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 target: "EventTarget".to_string(),
                 ty: Type::Named("EventTarget".to_string()),
                 interface_fields: Some(event_target_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "MouseEvent".to_string(),
+            ExportInfo {
+                target: "MouseEvent".to_string(),
+                ty: Type::Named("MouseEvent".to_string()),
+                interface_fields: Some(mouse_event_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "KeyboardEvent".to_string(),
+            ExportInfo {
+                target: "KeyboardEvent".to_string(),
+                ty: Type::Named("KeyboardEvent".to_string()),
+                interface_fields: Some(keyboard_event_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setInterval".to_string(),
+            ExportInfo {
+                target: SET_INTERVAL_TARGET.to_string(),
+                ty: timer_schedule_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearInterval".to_string(),
+            ExportInfo {
+                target: CLEAR_INTERVAL_TARGET.to_string(),
+                ty: timer_clear_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setTimeout".to_string(),
+            ExportInfo {
+                target: SET_TIMEOUT_TARGET.to_string(),
+                ty: timer_schedule_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearTimeout".to_string(),
+            ExportInfo {
+                target: CLEAR_TIMEOUT_TARGET.to_string(),
+                ty: timer_clear_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setTitle".to_string(),
+            ExportInfo {
+                target: SET_TITLE_TARGET.to_string(),
+                ty: set_title_type(),
+                interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

@@ -82,3 +82,15 @@ export const WindowTracker = () => {
     );
 };
 ```
+
+## Temporizadores y Utilidades
+
+El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de página directamente:
+
+| Función | Firma | Descripción |
+|---------|-------|-------------|
+| `setInterval` | `(fn: () => void, ms: i32) => i32` | Ejecuta repetidamente una función con un retraso de tiempo fijo entre cada llamada. |
+| `clearInterval` | `(id: i32) => void` | Cancela una acción temporizada establecida previamente por `setInterval`. |
+| `setTimeout` | `(fn: () => void, ms: i32) => i32` | Establece un temporizador que ejecuta una función una vez tras expirar el tiempo. |
+| `clearTimeout` | `(id: i32) => void` | Cancela un timeout establecido previamente por `setTimeout`. |
+| `setTitle` | `(title: string) => void` | Actualiza el título del documento en el navegador (`document.title`). |
