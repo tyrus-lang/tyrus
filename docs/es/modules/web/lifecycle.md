@@ -25,7 +25,7 @@ La devolución de llamada puede ser síncrona o asíncrona (`async () => Promise
 import { onMount, signal } from "tyrus:web";
 
 export const Clock = () => {
-    let [time, setTime] = signal<string>("Cargando...");
+    let [time, setTime] = signal<string>("Loading...");
 
     onMount(() => {
         const update = () => {
@@ -34,7 +34,7 @@ export const Clock = () => {
         update();
         const intervalId = setInterval(update, 1000);
 
-        // Devolver una funcion de limpieza la registra automaticamente
+        // Returning a cleanup function automatically registers it
         return () => {
             clearInterval(intervalId);
         };
@@ -42,7 +42,7 @@ export const Clock = () => {
 
     return (
         <div class="clock-card">
-            <span>Hora actual: {time}</span>
+            <span>Current time: {time}</span>
         </div>
     );
 };
@@ -78,7 +78,7 @@ export const WindowTracker = () => {
     });
 
     return (
-        <p>Ancho de ventana: {width}px</p>
+        <p>Window width: {width}px</p>
     );
 };
 ```

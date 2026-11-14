@@ -9,7 +9,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 
 ## Importaciones
 
-<SignatureBlock label="Importaciones">import { EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
 
 ## Elementos Exportados
 
@@ -23,6 +23,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderizado de listas reactivas con mapeo elemento por elemento y fallback. |
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Contenedor condicional exclusivo que renderiza la primera rama coincidente. |
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Rama condicional evaluada secuencialmente dentro de `<Switch>`. |
+| [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura excepciones en subárboles de componentes y muestra una interfaz de contingencia. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Programa una devolución de llamada de ciclo de vida tras el montaje en el DOM. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra un manejador de descarte para la limpieza del ámbito reactivo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Monta un árbol de componentes virtual DOM en un elemento del navegador. |

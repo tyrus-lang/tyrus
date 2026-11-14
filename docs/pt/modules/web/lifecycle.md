@@ -25,7 +25,7 @@ O callback pode ser síncrono ou assíncrono (`async () => Promise<void>`). Se e
 import { onMount, signal } from "tyrus:web";
 
 export const Clock = () => {
-    let [time, setTime] = signal<string>("Carregando...");
+    let [time, setTime] = signal<string>("Loading...");
 
     onMount(() => {
         const update = () => {
@@ -34,7 +34,7 @@ export const Clock = () => {
         update();
         const intervalId = setInterval(update, 1000);
 
-        // Retornar uma funcao de limpeza registra o cleanup automaticamente
+        // Returning a cleanup function automatically registers it
         return () => {
             clearInterval(intervalId);
         };
@@ -42,7 +42,7 @@ export const Clock = () => {
 
     return (
         <div class="clock-card">
-            <span>Hora atual: {time}</span>
+            <span>Current time: {time}</span>
         </div>
     );
 };
@@ -78,7 +78,7 @@ export const WindowTracker = () => {
     });
 
     return (
-        <p>Largura da janela: {width}px</p>
+        <p>Window width: {width}px</p>
     );
 };
 ```

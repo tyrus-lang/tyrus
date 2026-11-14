@@ -121,6 +121,14 @@ Propriedades aceitas pelo ramo condicional `<Match>` dentro de `<Switch>`:
 |-------|------|-----------|
 | `when` | `boolean` | Condição booleana que controla se este ramo é renderizado. |
 
+## ErrorBoundaryProps
+
+Propriedades aceitas pelo componente de contenção de erros de runtime [`<ErrorBoundary>`](./error-boundary.md):
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `fallback` | `unknown?` | Nó ou callback de contingência opcional `(err: WebError, reset: () => void) => VNode` renderizado quando uma subárvore falha. |
+
 ## WebError
 
 `WebError` representa um erro em tempo de execução ocorrido durante montagem no DOM, despacho de sinais ou execução da aplicação web.

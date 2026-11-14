@@ -3780,3 +3780,19 @@ fn parses_jsx_elements_attributes_and_fragments() {
     let fragment = initializer_of(r#"const a = <><div>Hello</div></>;"#);
     assert!(matches!(fragment.kind(), ExprKind::JsxFragment(_)));
 }
+
+#[test]
+fn parses_jsx_colon_and_hyphen_attributes() {
+    let value = initializer_of(
+        r#"const a = <input type="text" bind:value={text} bind:checked={active} data-testid="inp" />;"#,
+    );
+    let ExprKind::JsxElement(elem) = value.kind() else {
+        panic!("expected JsxElement, got {value:?}");
+    };
+    assert_eq!(elem.tag, "input");
+    assert_eq!(elem.attributes.len(), 4);
+    assert_eq!(elem.attributes[0].name, "type");
+    assert_eq!(elem.attributes[1].name, "bind:value");
+    assert_eq!(elem.attributes[2].name, "bind:checked");
+    assert_eq!(elem.attributes[3].name, "data-testid");
+}

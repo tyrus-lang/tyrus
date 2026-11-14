@@ -121,6 +121,14 @@ Properties accepted by the condition branch component `<Match>` inside `<Switch>
 |-------|------|-------------|
 | `when` | `boolean` | Boolean condition controlling whether this branch renders. |
 
+## ErrorBoundaryProps
+
+Properties accepted by the runtime error containment component [`<ErrorBoundary>`](./error-boundary.md):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `fallback` | `unknown?` | Optional node or recovery callback `(err: WebError, reset: () => void) => VNode` rendered when children throw an error. |
+
 ## WebError
 
 `WebError` represents a runtime error that occurred during DOM mounting, signal dispatch, or web application execution.
