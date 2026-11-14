@@ -9,7 +9,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 
 ## Importaciones
 
-<SignatureBlock label="Importaciones">import { EventTarget, FormEvent, Link, NavLink, Outlet, Route, Router, Routes, VNode, WebError, computed, effect, loadWasm, mount, navigate, onCleanup, onMount, rawHtml, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
 
 ## Elementos Exportados
 
@@ -18,6 +18,9 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`signal`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Crea un contenedor de estado reactivo granular. |
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Crea un valor reactivo derivado con seguimiento automático de dependencias. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Ejecuta un efecto secundario que reacciona a cambios en señales. |
+| [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suprime notificaciones intermedias y aplica actualizaciones de señales en lote. |
+| [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Renderizado condicional declarativo sin desmontar todo el árbol. |
+| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderizado de listas reactivas con mapeo elemento por elemento y fallback. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Programa una devolución de llamada de ciclo de vida tras el montaje en el DOM. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra un manejador de descarte para la limpieza del ámbito reactivo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Monta un árbol de componentes virtual DOM en un elemento del navegador. |
@@ -31,6 +34,13 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`navigate`](./navigate.md) | `(to: string) => void` | Dispara transiciones de ruta en el cliente mediante código. |
 | [`useParams`](./router-hooks.md) | `() => Signal<any>` | Devuelve una señal reactiva con los parámetros extraídos de la ruta activa. |
 | [`useLocation`](./router-hooks.md) | `() => LocationInfo` | Devuelve descriptores de acceso para la ruta, búsqueda y hash de la URL. |
+| [`fetchJson`](./index.md) | `<T>(url: string) => Promise<T>` | Realiza una solicitud HTTP GET en el navegador y analiza la respuesta JSON. |
+| [`postJson`](./index.md) | `<T>(url: string, body: unknown) => Promise<T>` | Realiza una solicitud HTTP POST con cuerpo JSON y analiza la respuesta. |
+| [`setTitle`](./lifecycle.md) | `(title: string) => void` | Actualiza el título de la pestaña del documento en el navegador. |
+| [`getStorageItem`](./lifecycle.md) | `(key: string) => string?` | Lee un elemento de localStorage del navegador. |
+| [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Guarda un par clave-valor en localStorage del navegador. |
+| [`removeStorageItem`](./lifecycle.md) | `(key: string) => void` | Elimina una clave de localStorage del navegador. |
+| [`clearStorage`](./lifecycle.md) | `() => void` | Limpia todas las entradas almacenadas en localStorage. |
 | [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Carga e instancia módulos WebAssembly con funciones exportadas limpias. |
 
 ## Conceptos Principales

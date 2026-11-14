@@ -137,10 +137,10 @@ impl<'ctx> Codegen<'ctx> {
 
         let is_router_component = matches!(
             callee,
-            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet" | "Show"
+            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet" | "Show" | "For"
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
-            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet" | "Show"
+            "Router" | "Routes" | "Route" | "Link" | "NavLink" | "Outlet" | "Show" | "For"
         );
         if is_router_component {
             let orig = tyrus_core::module_loader::original_global_name(callee);
@@ -258,6 +258,23 @@ impl<'ctx> Codegen<'ctx> {
             "getStorageItem" | "setStorageItem" | "removeStorageItem" | "clearStorage"
         );
         if is_storage {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(ptr_ty.const_null().into()));
+        }
+
+        let is_fetch_json = matches!(callee, "fetchJson" | "postJson")
+            || matches!(
+                callee,
+                tyrus_core::web::FETCH_JSON_TARGET | tyrus_core::web::POST_JSON_TARGET
+            )
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "fetchJson" | "postJson"
+            );
+        if is_fetch_json {
             for arg in args {
                 let _ = self.emit_expr(arg)?;
             }

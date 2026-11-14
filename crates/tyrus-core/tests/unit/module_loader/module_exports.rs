@@ -486,6 +486,10 @@ fn web_module_exports_signals_and_router_primitives() {
         "setStorageItem",
         "removeStorageItem",
         "clearStorage",
+        "For",
+        "ForProps",
+        "fetchJson",
+        "postJson",
     ] {
         assert!(
             crate::module_loader::native_export_analysis_info("tyrus:web", name).is_some(),

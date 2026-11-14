@@ -1422,6 +1422,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "setStorageItem") => Some("(key: string, value: string) => void"),
         ("tyrus:web", "removeStorageItem") => Some("(key: string) => void"),
         ("tyrus:web", "clearStorage") => Some("() => void"),
+        ("tyrus:web", "For") => Some("(props: ForProps, children?: unknown[]) => VNode"),
+        ("tyrus:web", "ForProps") => Some("interface ForProps"),
+        ("tyrus:web", "fetchJson") => Some("<T>(url: string) => Promise<T>"),
+        ("tyrus:web", "postJson") => Some("<T>(url: string, body: unknown) => Promise<T>"),
         _ => None,
     }
 }
@@ -1678,17 +1682,19 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:web", "rawHtml") => &["html"][..],
         ("tyrus:web", "navigate") => &["path"][..],
         ("tyrus:web", "loadWasm") => &["name", "imports"][..],
-        ("tyrus:web", "Route" | "Link" | "NavLink" | "Show") => &["props"][..],
+        ("tyrus:web", "Route" | "Link" | "NavLink" | "Show" | "For") => &["props"][..],
         ("tyrus:web", "setInterval" | "setTimeout") => &["fn", "ms"][..],
         ("tyrus:web", "clearInterval" | "clearTimeout") => &["id"][..],
         ("tyrus:web", "setTitle") => &["title"][..],
         ("tyrus:web", "getStorageItem" | "removeStorageItem") => &["key"][..],
         ("tyrus:web", "setStorageItem") => &["key", "value"][..],
+        ("tyrus:web", "fetchJson") => &["url"][..],
+        ("tyrus:web", "postJson") => &["url", "body"][..],
         (
             "tyrus:web",
             "Router" | "Routes" | "Outlet" | "useParams" | "useLocation" | "VNode" | "WebError"
             | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent" | "EventTarget"
-            | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "clearStorage",
+            | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps" | "clearStorage",
         ) => &[][..],
         _ => return None,
     };
@@ -2031,6 +2037,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:web", "Show") => Some(format!("<{local} when={{count > 0}} fallback={{<span>Empty</span>}}><span>Count: {{count}}</span></{local}>")),
         ("tyrus:web", "getStorageItem") => Some(format!("const theme = {local}(\"theme\");")),
         ("tyrus:web", "setStorageItem") => Some(format!("{local}(\"theme\", \"dark\");")),
+        ("tyrus:web", "For") => Some(format!("<{local} each={{items}} fallback={{<span>Empty</span>}}>{{\n    (item) => <div>{{item}}</div>\n}}</{local}>")),
+        ("tyrus:web", "fetchJson") => Some(format!("const data = await {local}<Post[]>(\"https://api.example.com/posts\");")),
+        ("tyrus:web", "postJson") => Some(format!("const res = await {local}<Response>(\"https://api.example.com/posts\", newPost);")),
         _ => None,
     }
 }
@@ -2749,6 +2758,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "setStorageItem"),
         ("tyrus:web", "removeStorageItem"),
         ("tyrus:web", "clearStorage"),
+        ("tyrus:web", "For"),
+        ("tyrus:web", "ForProps"),
+        ("tyrus:web", "fetchJson"),
+        ("tyrus:web", "postJson"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -2833,7 +2846,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             (
                 "tyrus:web",
                 "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
-                | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps",
+                | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",

@@ -96,6 +96,15 @@ Propriedades aceitas pelo componente de renderização condicional `<Show>`:
 | `when` | `boolean` | Condição booleana que controla se os nós filhos são exibidos. |
 | `fallback` | `unknown?` | Nó ou componente opcional exibido quando `when` resulta em falso. |
 
+## ForProps
+
+Propriedades aceitas pelo componente de renderização de listas reativas `<For>`:
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `each` | `unknown` | Um array ou acessor reativo que retorna uma coleção de itens para iteração. |
+| `fallback` | `unknown?` | Nó ou componente opcional exibido quando a coleção estiver vazia. |
+
 ## WebError
 
 `WebError` representa um erro em tempo de execução ocorrido durante montagem no DOM, despacho de sinais ou execução da aplicação web.

@@ -1332,3 +1332,36 @@ fn nll_closure_keeps_borrow_live_until_closure_last_used() {
         "expected borrow error across closure call, got: {errors:?}"
     );
 }
+
+#[test]
+fn signal_bindings_are_not_moved_by_escaping_closure_captures() {
+    let source = r#"
+        import { signal } from "tyrus:web";
+
+        const main = (): void => {
+            let [items, setItems] = signal<string[]>(["one", "two"]);
+            let [text, setText] = signal<string>("draft");
+            const addItem = (): void => {
+                let next: string[] = [];
+                for (let i: usize = 0; i < items.length; i = i + 1) {
+                    next.push(items[i]);
+                }
+                next.push(text);
+                setItems(next);
+            };
+            addItem();
+            console.log(items.length);
+            console.log(text);
+        };
+    "#;
+    let analysis = super::analysis::analyze_standalone_source(source);
+    let borrow_errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("use of moved value"))
+        .collect::<Vec<_>>();
+    assert!(
+        borrow_errors.is_empty(),
+        "signal bindings must not be marked as moved: {borrow_errors:?}"
+    );
+}

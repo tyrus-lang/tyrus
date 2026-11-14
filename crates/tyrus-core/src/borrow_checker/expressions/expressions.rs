@@ -472,6 +472,9 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
+                        if self.signal_bindings.contains(name) {
+                            continue;
+                        }
                         if let Some(v) = self.lookup(name) {
                             if v.availability != Availability::Available
                                 || !v.moved_fields.is_empty()
@@ -492,6 +495,9 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
+                        if self.signal_bindings.contains(name) {
+                            continue;
+                        }
                         if !ty.is_copy() {
                             self.declare(name, false, ty.clone());
                         }
@@ -540,6 +546,9 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
+                        if self.signal_bindings.contains(name) {
+                            continue;
+                        }
                         if !ty.is_copy() {
                             if self.is_captured_by_pending_finalizer(name) {
                                 self.error(format!(

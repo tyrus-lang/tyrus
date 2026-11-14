@@ -1,3 +1,4 @@
+pub use tyrus_core::analysis;
 pub use tyrus_core::ast;
 pub use tyrus_core::builtin_interfaces;
 pub use tyrus_core::collections;

@@ -251,6 +251,7 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "MouseEvent" => Some(crate::web::mouse_event_fields()),
         "KeyboardEvent" => Some(crate::web::keyboard_event_fields()),
         "ShowProps" => Some(crate::web::show_props_fields()),
+        "ForProps" => Some(crate::web::for_props_fields()),
         _ => None,
     }
 }
@@ -1448,6 +1449,7 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
             crate::web::keyboard_event_fields(),
         ),
         ("ShowProps".to_string(), crate::web::show_props_fields()),
+        ("ForProps".to_string(), crate::web::for_props_fields()),
     ]
     .into_iter()
     .collect()
@@ -1640,6 +1642,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         crate::web::keyboard_event_fields(),
     );
     interfaces.insert("ShowProps".to_string(), crate::web::show_props_fields());
+    interfaces.insert("ForProps".to_string(), crate::web::for_props_fields());
     interfaces
 }
 

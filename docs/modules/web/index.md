@@ -9,7 +9,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 
 ## Imports
 
-<SignatureBlock label="Imports">import { EventTarget, FormEvent, Link, NavLink, Outlet, Route, Router, Routes, VNode, WebError, computed, effect, loadWasm, mount, navigate, onCleanup, onMount, rawHtml, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Imports">import { EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, MouseEvent, NavLink, NavLinkProps, Outlet, Route, RouteProps, Router, Routes, Show, ShowProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, mount, navigate, onCleanup, onMount, postJson, rawHtml, removeStorageItem, setInterval, setStorageItem, setTimeout, setTitle, signal, useLocation, useParams } from "tyrus:web";</SignatureBlock>
 
 ## Exported Items
 
@@ -18,6 +18,9 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`signal`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Creates a fine-grained reactive state container. |
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Creates a derived reactive value with automatic dependency tracking. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Runs a side-effect function that tracks signals and re-runs on changes. |
+| [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suppresses intermediate notifications and commits state changes at once. |
+| [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Declarative conditional rendering without unmounting the entire tree. |
+| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Fine-grained list rendering with individual item mapping and fallback. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Schedules a lifecycle callback to execute once after DOM mounting. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registers a disposal handler for reactive scope cleanup. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Mounts a virtual DOM component tree into a browser DOM element. |
@@ -31,6 +34,13 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`navigate`](./navigate.md) | `(to: string) => void` | Programmatically triggers client-side router navigation. |
 | [`useParams`](./router-hooks.md) | `() => Signal<any>` | Returns a reactive signal with parameters extracted from route patterns. |
 | [`useLocation`](./router-hooks.md) | `() => LocationInfo` | Returns accessors for current pathname, search query, and hash. |
+| [`fetchJson`](./index.md) | `<T>(url: string) => Promise<T>` | Performs an HTTP GET fetch in the browser and parses JSON response. |
+| [`postJson`](./index.md) | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP POST fetch with JSON body and parses JSON response. |
+| [`setTitle`](./lifecycle.md) | `(title: string) => void` | Sets the browser document title reactively or imperatively. |
+| [`getStorageItem`](./lifecycle.md) | `(key: string) => string?` | Reads an item from browser localStorage. |
+| [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Writes a key-value pair to browser localStorage. |
+| [`removeStorageItem`](./lifecycle.md) | `(key: string) => void` | Deletes an entry from browser localStorage. |
+| [`clearStorage`](./lifecycle.md) | `() => void` | Clears all entries from browser localStorage. |
 | [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Fetches and instantiates a WebAssembly module with clean exports. |
 
 ## Core Concepts

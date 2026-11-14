@@ -193,6 +193,36 @@ export function clearStorage() {
     } catch (e) {}
 }
 
+export function For(props, children) {
+    return {
+        tag: For,
+        props: props || {},
+        children: children || [],
+        __isVNode: true,
+        __isFor: true,
+    };
+}
+
+export async function fetchJson(url) {
+    const res = await window.fetch(url);
+    if (!res.ok) {
+        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+    return await res.json();
+}
+
+export async function postJson(url, body) {
+    const res = await window.fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+    return await res.json();
+}
+
 export function h(tag, props, ...children) {
     const flatChildren = children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false);
     return {
@@ -234,6 +264,7 @@ export function render(vnode) {
             } else if (Array.isArray(next)) {
                 const container = document.createElement("span");
                 container.className = "tyrus-list-slot";
+                container.style.display = "contents";
                 for (const item of next) {
                     container.appendChild(render(item));
                 }
@@ -274,6 +305,22 @@ export function render(vnode) {
                 return childrenList.length === 1 ? childrenList[0] : childrenList;
             }
             return fallbackProp !== undefined ? fallbackProp : null;
+        });
+    }
+    if (vnode.tag === For || vnode.__isFor) {
+        const eachProp = vnode.props ? vnode.props.each : [];
+        const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const renderItem = typeof vnode.children[0] === "function" ? vnode.children[0] : null;
+        return render(() => {
+            const raw = typeof eachProp === "function" ? eachProp() : eachProp;
+            const items = Array.isArray(raw) ? raw : [];
+            if (items.length === 0) {
+                return fallbackProp !== undefined ? fallbackProp : null;
+            }
+            if (!renderItem) {
+                return items.map(render);
+            }
+            return items.map((item, index) => renderItem(item, index));
         });
     }
     if (typeof vnode.tag === "function") {
@@ -632,6 +679,8 @@ export const __tyrus_web_get_storage_item = getStorageItem;
 export const __tyrus_web_set_storage_item = setStorageItem;
 export const __tyrus_web_remove_storage_item = removeStorageItem;
 export const __tyrus_web_clear_storage = clearStorage;
+export const __tyrus_web_fetch_json = fetchJson;
+export const __tyrus_web_post_json = postJson;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
@@ -936,6 +985,13 @@ if (typeof document !== 'undefined') {{
                 }
             }
 
+            StmtKind::IndexAssign { name, index, value } => {
+                let idx_str = self.emit_expr_to_string(index);
+                let val_str = self.emit_expr_to_string(value);
+                self.output
+                    .push_str(&format!("{indent}{name}[{idx_str}] = {val_str};\n"));
+            }
+
             StmtKind::FieldAssign {
                 object,
                 field,
@@ -968,6 +1024,28 @@ if (typeof document !== 'undefined') {{
             },
 
             StmtKind::Expr(expr) => {
+                if let ExprKind::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } = &expr.kind
+                {
+                    let cond_str = self.emit_expr_to_string(cond);
+                    self.output
+                        .push_str(&format!("{indent}if ({cond_str}) {{\n"));
+                    let nested_indent = format!("{indent}  ");
+                    for s in then_block {
+                        self.emit_stmt(s, &nested_indent);
+                    }
+                    if let Some(eb) = else_block {
+                        self.output.push_str(&format!("{indent}}} else {{\n"));
+                        for s in eb {
+                            self.emit_stmt(s, &nested_indent);
+                        }
+                    }
+                    self.output.push_str(&format!("{indent}}}\n"));
+                    return;
+                }
                 let expr_str = self.emit_expr_to_string(expr);
                 self.output.push_str(&format!("{indent}{expr_str};\n"));
             }
@@ -976,6 +1054,29 @@ if (typeof document !== 'undefined') {{
                 let cond_str = self.emit_expr_to_string(cond);
                 self.output
                     .push_str(&format!("{indent}while ({cond_str}) {{\n"));
+                let nested_indent = format!("{indent}  ");
+                for s in body {
+                    self.emit_stmt(s, &nested_indent);
+                }
+                self.output.push_str(&format!("{indent}}}\n"));
+            }
+
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                let mut init_sub = self.clone_context();
+                init_sub.emit_stmt(init, "");
+                let init_str = init_sub.output.trim().trim_end_matches(';');
+                let cond_str = self.emit_expr_to_string(cond);
+                let mut update_sub = self.clone_context();
+                update_sub.emit_stmt(update, "");
+                let update_str = update_sub.output.trim().trim_end_matches(';');
+                self.output.push_str(&format!(
+                    "{indent}for ({init_str}; {cond_str}; {update_str}) {{\n"
+                ));
                 let nested_indent = format!("{indent}  ");
                 for s in body {
                     self.emit_stmt(s, &nested_indent);
@@ -1224,6 +1325,9 @@ if (typeof document !== 'undefined') {{
                 ..
             } => {
                 let obj_str = self.emit_expr_to_string(object);
+                if method == "copy" && args.is_empty() {
+                    return obj_str;
+                }
                 let args_str: Vec<String> =
                     args.iter().map(|a| self.emit_expr_to_string(a)).collect();
                 format!("{obj_str}.{method}({})", args_str.join(", "))
@@ -1260,8 +1364,22 @@ if (typeof document !== 'undefined') {{
 
                 if body.len() == 1 {
                     if let StmtKind::Expr(e) = &body[0].kind {
-                        let e_str = self.emit_expr_to_string(e);
-                        return format!("{async_prefix}({params_str}) => {e_str}");
+                        let is_multistmt_if = match &e.kind {
+                            ExprKind::If { then_block, .. } => {
+                                then_block.len() > 1
+                                    || then_block.iter().any(|s| {
+                                        !matches!(
+                                            &s.kind,
+                                            StmtKind::Return(Some(_)) | StmtKind::Expr(_)
+                                        )
+                                    })
+                            }
+                            _ => false,
+                        };
+                        if !is_multistmt_if {
+                            let e_str = self.emit_expr_to_string(e);
+                            return format!("{async_prefix}({params_str}) => {e_str}");
+                        }
                     }
                     if let StmtKind::Return(Some(e)) = &body[0].kind {
                         let e_str = self.emit_expr_to_string(e);
@@ -1358,6 +1476,16 @@ if (typeof document !== 'undefined') {{
                 }
                 out.push('`');
                 out
+            }
+
+            ExprKind::Borrow { place, name, .. } => {
+                if let Some(place_expr) = place {
+                    self.emit_expr_to_string(place_expr)
+                } else if self.signals.contains(name) {
+                    format!("{name}()")
+                } else {
+                    name.clone()
+                }
             }
 
             _ => "null".to_string(),

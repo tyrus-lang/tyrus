@@ -27,6 +27,8 @@ pub const GET_STORAGE_ITEM_TARGET: &str = "__tyrus_web_get_storage_item";
 pub const SET_STORAGE_ITEM_TARGET: &str = "__tyrus_web_set_storage_item";
 pub const REMOVE_STORAGE_ITEM_TARGET: &str = "__tyrus_web_remove_storage_item";
 pub const CLEAR_STORAGE_TARGET: &str = "__tyrus_web_clear_storage";
+pub const FETCH_JSON_TARGET: &str = "__tyrus_web_fetch_json";
+pub const POST_JSON_TARGET: &str = "__tyrus_web_post_json";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -421,6 +423,44 @@ pub fn show_props_fields() -> Vec<Field> {
         web_field("when", Type::Bool),
         web_optional_field("fallback", Type::Unknown),
     ]
+}
+
+/// Fields for the `ForProps` interface: `{ each: unknown, fallback?: unknown }`.
+pub fn for_props_fields() -> Vec<Field> {
+    vec![
+        web_field("each", Type::Unknown),
+        web_optional_field("fallback", Type::Unknown),
+    ]
+}
+
+/// The `fetchJson` function type: `<T>(url: string) -> Promise<T>`.
+fn fetch_json_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }),
+    }
+}
+
+/// The `postJson` function type: `<T>(url: string, body: unknown) -> Promise<T>`.
+fn post_json_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Str, Type::Unknown],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }),
+    }
 }
 
 /// The `batch` function type: `<T>(fn: () -> T) -> T`.
@@ -1026,6 +1066,58 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: CLEAR_STORAGE_TARGET.to_string(),
                 ty: clear_storage_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "For".to_string(),
+            ExportInfo {
+                target: "For".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "ForProps".to_string(),
+            ExportInfo {
+                target: "ForProps".to_string(),
+                ty: Type::Named("ForProps".to_string()),
+                interface_fields: Some(for_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "fetchJson".to_string(),
+            ExportInfo {
+                target: FETCH_JSON_TARGET.to_string(),
+                ty: fetch_json_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "postJson".to_string(),
+            ExportInfo {
+                target: POST_JSON_TARGET.to_string(),
+                ty: post_json_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

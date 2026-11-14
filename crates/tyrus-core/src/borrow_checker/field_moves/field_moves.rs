@@ -182,6 +182,9 @@ impl BorrowChecker {
     }
 
     pub(super) fn maybe_move(&mut self, src: &str, _target_ty: &Type) {
+        if self.signal_bindings.contains(src) {
+            return;
+        }
         if self.is_captured_by_pending_finalizer(src) {
             self.error(format!(
                 "error: cannot move `{src}` because it is captured by a pending finalizer"

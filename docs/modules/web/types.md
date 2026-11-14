@@ -96,6 +96,15 @@ Properties accepted by the conditional rendering component `<Show>`:
 | `when` | `boolean` | Boolean condition controlling whether children are rendered. |
 | `fallback` | `unknown?` | Optional node or component rendered when `when` evaluates to false. |
 
+## ForProps
+
+Properties accepted by the fine-grained list rendering component `<For>`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `each` | `unknown` | An array or reactive accessor returning an array of items to iterate over. |
+| `fallback` | `unknown?` | Optional node or component rendered when the collection is empty. |
+
 ## WebError
 
 `WebError` represents a runtime error that occurred during DOM mounting, signal dispatch, or web application execution.
