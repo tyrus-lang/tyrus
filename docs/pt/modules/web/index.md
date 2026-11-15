@@ -53,6 +53,22 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Salva um par chave-valor no localStorage do navegador. |
 | [`removeStorageItem`](./lifecycle.md) | `(key: string) => void` | Remove um item do localStorage do navegador. |
 | [`clearStorage`](./lifecycle.md) | `() => void` | Limpa todos os dados armazenados no localStorage. |
+| [`getSessionItem`](./lifecycle.md) | `(key: string) => string?` | Lê uma chave do sessionStorage do navegador. |
+| [`setSessionItem`](./lifecycle.md) | `(key: string, value: string) => void` | Salva um par chave-valor no sessionStorage do navegador. |
+| [`removeSessionItem`](./lifecycle.md) | `(key: string) => void` | Remove um item do sessionStorage do navegador. |
+| [`clearSession`](./lifecycle.md) | `() => void` | Limpa todos os dados armazenados no sessionStorage. |
+| [`getCookie`](./lifecycle.md) | `(name: string) => string?` | Lê o valor de um cookie a partir de document.cookie. |
+| [`setCookie`](./lifecycle.md) | `(name: string, value: string) => void` | Grava um cookie em document.cookie. |
+| [`removeCookie`](./lifecycle.md) | `(name: string) => void` | Remove um cookie de document.cookie. |
+| [`clipboardWriteText`](./lifecycle.md) | `(text: string) => Promise<void>` | Escreve texto de forma assíncrona na área de transferência. |
+| [`clipboardReadText`](./lifecycle.md) | `() => Promise<string>` | Lê texto de forma assíncrona da área de transferência. |
+| [`requestAnimationFrame`](./lifecycle.md) | `(fn: () => void) => i32` | Agenda retorno de chamada antes da próxima repintura. |
+| [`cancelAnimationFrame`](./lifecycle.md) | `(id: i32) => void` | Cancela uma requisição de quadro de animação. |
+| [`performanceNow`](./lifecycle.md) | `() => f64` | Retorna carimbo de data/hora de alta resolução em milissegundos. |
+| [`scrollTo`](./lifecycle.md) | `(x: i32, y: i32) => void` | Rola a janela até coordenadas específicas. |
+| [`scrollBy`](./lifecycle.md) | `(x: i32, y: i32) => void` | Desloca a rolagem da janela pelo valor fornecido. |
+| [`isOnline`](./lifecycle.md) | `() => boolean` | Retorna true se o navegador possuir conectividade com a rede. |
+| [`vibrate`](./lifecycle.md) | `(durationMs: i32) => boolean` | Aciona vibração no dispositivo quando suportado. |
 | [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Carrega e instancia módulos WebAssembly com funções exportadas limpas. |
 
 ## Conceitos Principais

@@ -378,9 +378,18 @@ impl<'ctx> Codegen<'ctx> {
             || callee == tyrus_core::web::SET_TIMEOUT_TARGET
             || callee == "clearTimeout"
             || callee == tyrus_core::web::CLEAR_TIMEOUT_TARGET
+            || callee == "requestAnimationFrame"
+            || callee == tyrus_core::web::REQUEST_ANIMATION_FRAME_TARGET
+            || callee == "cancelAnimationFrame"
+            || callee == tyrus_core::web::CANCEL_ANIMATION_FRAME_TARGET
             || matches!(
                 tyrus_core::module_loader::original_global_name(callee),
-                "setInterval" | "clearInterval" | "setTimeout" | "clearTimeout"
+                "setInterval"
+                    | "clearInterval"
+                    | "setTimeout"
+                    | "clearTimeout"
+                    | "requestAnimationFrame"
+                    | "cancelAnimationFrame"
             );
         if is_timer {
             for arg in args {
@@ -537,6 +546,63 @@ impl<'ctx> Codegen<'ctx> {
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             return Ok(Some(ptr_ty.const_null().into()));
+        }
+
+        let is_clipboard = matches!(callee, "clipboardWriteText" | "clipboardReadText")
+            || matches!(
+                callee,
+                tyrus_core::web::CLIPBOARD_WRITE_TEXT_TARGET
+                    | tyrus_core::web::CLIPBOARD_READ_TEXT_TARGET
+            )
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "clipboardWriteText" | "clipboardReadText"
+            );
+        if is_clipboard {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(ptr_ty.const_null().into()));
+        }
+
+        let is_perf_now = callee == "performanceNow"
+            || callee == tyrus_core::web::PERFORMANCE_NOW_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "performanceNow";
+        if is_perf_now {
+            return Ok(Some(self.context.f64_type().const_zero().into()));
+        }
+
+        let is_scroll = matches!(callee, "scrollTo" | "scrollBy")
+            || matches!(
+                callee,
+                tyrus_core::web::SCROLL_TO_TARGET | tyrus_core::web::SCROLL_BY_TARGET
+            )
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "scrollTo" | "scrollBy"
+            );
+        if is_scroll {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_online_or_vibrate = matches!(callee, "isOnline" | "vibrate")
+            || matches!(
+                callee,
+                tyrus_core::web::IS_ONLINE_TARGET | tyrus_core::web::VIBRATE_TARGET
+            )
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "isOnline" | "vibrate"
+            );
+        if is_online_or_vibrate {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.bool_type().const_int(1, false).into()));
         }
 
         Ok(None)

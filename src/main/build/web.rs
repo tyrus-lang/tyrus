@@ -293,6 +293,65 @@ export function removeCookie(name) {
     document.cookie = `${encodeURIComponent(name)}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 }
 
+export async function clipboardWriteText(text) {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(String(text));
+    }
+}
+
+export async function clipboardReadText() {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+        return await navigator.clipboard.readText();
+    }
+    return "";
+}
+
+export function requestAnimationFrame(fn) {
+    if (typeof window !== "undefined") {
+        return window.requestAnimationFrame(fn);
+    }
+    return 0;
+}
+
+export function cancelAnimationFrame(id) {
+    if (typeof window !== "undefined") {
+        window.cancelAnimationFrame(id);
+    }
+}
+
+export function performanceNow() {
+    if (typeof performance !== "undefined") {
+        return performance.now();
+    }
+    return 0;
+}
+
+export function scrollTo(x, y) {
+    if (typeof window !== "undefined") {
+        window.scrollTo(x, y);
+    }
+}
+
+export function scrollBy(dx, dy) {
+    if (typeof window !== "undefined") {
+        window.scrollBy(dx, dy);
+    }
+}
+
+export function isOnline() {
+    if (typeof navigator !== "undefined") {
+        return Boolean(navigator.onLine);
+    }
+    return true;
+}
+
+export function vibrate(durationMs) {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        return navigator.vibrate(durationMs);
+    }
+    return false;
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -1342,6 +1401,15 @@ export const __tyrus_web_set_meta = setMeta;
 export const __tyrus_web_get_cookie = getCookie;
 export const __tyrus_web_set_cookie = setCookie;
 export const __tyrus_web_remove_cookie = removeCookie;
+export const __tyrus_web_clipboard_write_text = clipboardWriteText;
+export const __tyrus_web_clipboard_read_text = clipboardReadText;
+export const __tyrus_web_request_animation_frame = requestAnimationFrame;
+export const __tyrus_web_cancel_animation_frame = cancelAnimationFrame;
+export const __tyrus_web_performance_now = performanceNow;
+export const __tyrus_web_scroll_to = scrollTo;
+export const __tyrus_web_scroll_by = scrollBy;
+export const __tyrus_web_is_online = isOnline;
+export const __tyrus_web_vibrate = vibrate;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

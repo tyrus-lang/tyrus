@@ -53,6 +53,22 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Guarda un par clave-valor en localStorage del navegador. |
 | [`removeStorageItem`](./lifecycle.md) | `(key: string) => void` | Elimina una clave de localStorage del navegador. |
 | [`clearStorage`](./lifecycle.md) | `() => void` | Limpia todas las entradas almacenadas en localStorage. |
+| [`getSessionItem`](./lifecycle.md) | `(key: string) => string?` | Lee un elemento de sessionStorage del navegador. |
+| [`setSessionItem`](./lifecycle.md) | `(key: string, value: string) => void` | Guarda un par clave-valor en sessionStorage del navegador. |
+| [`removeSessionItem`](./lifecycle.md) | `(key: string) => void` | Elimina una clave de sessionStorage del navegador. |
+| [`clearSession`](./lifecycle.md) | `() => void` | Limpia todas las entradas almacenadas en sessionStorage. |
+| [`getCookie`](./lifecycle.md) | `(name: string) => string?` | Lee el valor de una cookie desde document.cookie. |
+| [`setCookie`](./lifecycle.md) | `(name: string, value: string) => void` | Escribe una cookie en document.cookie. |
+| [`removeCookie`](./lifecycle.md) | `(name: string) => void` | Elimina una cookie de document.cookie. |
+| [`clipboardWriteText`](./lifecycle.md) | `(text: string) => Promise<void>` | Escribe texto de forma asíncrona en el portapapeles. |
+| [`clipboardReadText`](./lifecycle.md) | `() => Promise<string>` | Lee texto de forma asíncrona desde el portapapeles. |
+| [`requestAnimationFrame`](./lifecycle.md) | `(fn: () => void) => i32` | Programa una función de retorno antes del siguiente repintado. |
+| [`cancelAnimationFrame`](./lifecycle.md) | `(id: i32) => void` | Cancela una solicitud de fotograma de animación. |
+| [`performanceNow`](./lifecycle.md) | `() => f64` | Devuelve una marca de tiempo de alta resolución en milisegundos. |
+| [`scrollTo`](./lifecycle.md) | `(x: i32, y: i32) => void` | Desplaza la ventana a coordenadas específicas. |
+| [`scrollBy`](./lifecycle.md) | `(x: i32, y: i32) => void` | Desplaza el documento en la ventana la cantidad indicada. |
+| [`isOnline`](./lifecycle.md) | `() => boolean` | Devuelve true si el navegador tiene conectividad de red. |
+| [`vibrate`](./lifecycle.md) | `(durationMs: i32) => boolean` | Hace vibrar el dispositivo cuando está soportado. |
 | [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Carga e instancia módulos WebAssembly con funciones exportadas limpias. |
 
 ## Conceptos Principales

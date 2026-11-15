@@ -641,3 +641,22 @@ fn web_storage_cookies_and_meta_exports() {
         assert!(matches!(info.ty, Type::Function { .. }));
     }
 }
+
+#[test]
+fn web_browser_utilities_exports() {
+    for op in [
+        "clipboardWriteText",
+        "clipboardReadText",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+        "performanceNow",
+        "scrollTo",
+        "scrollBy",
+        "isOnline",
+        "vibrate",
+    ] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
+            .unwrap_or_else(|| panic!("{op} must be exported"));
+        assert!(matches!(info.ty, Type::Function { .. }));
+    }
+}

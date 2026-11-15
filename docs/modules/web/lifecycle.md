@@ -106,3 +106,12 @@ export const WindowTracker = () => {
 | `getCookie` | `(name: string) => string?` | Reads a cookie value by name from `document.cookie`. |
 | `setCookie` | `(name: string, value: string) => void` | Writes a cookie to `document.cookie`. |
 | `removeCookie` | `(name: string) => void` | Deletes a cookie by setting its expiration in the past. |
+| `clipboardWriteText` | `(text: string) => Promise<void>` | Writes text asynchronously to the system clipboard. |
+| `clipboardReadText` | `() => Promise<string>` | Reads text asynchronously from the system clipboard. |
+| `requestAnimationFrame` | `(fn: () => void) => i32` | Enqueues a callback before the next browser repaint. |
+| `cancelAnimationFrame` | `(id: i32) => void` | Cancels an animation frame request previously scheduled. |
+| `performanceNow` | `() => f64` | Returns a high-resolution timestamp in milliseconds. |
+| `scrollTo` | `(x: i32, y: i32) => void` | Scrolls the window to a particular set of coordinates. |
+| `scrollBy` | `(x: i32, y: i32) => void` | Scrolls the document in the window by the given amount. |
+| `isOnline` | `() => boolean` | Returns true if the browser has network connectivity. |
+| `vibrate` | `(durationMs: i32) => boolean` | Pulses the vibration hardware on the device if supported. |

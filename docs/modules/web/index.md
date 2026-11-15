@@ -53,6 +53,22 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Writes a key-value pair to browser localStorage. |
 | [`removeStorageItem`](./lifecycle.md) | `(key: string) => void` | Deletes an entry from browser localStorage. |
 | [`clearStorage`](./lifecycle.md) | `() => void` | Clears all entries from browser localStorage. |
+| [`getSessionItem`](./lifecycle.md) | `(key: string) => string?` | Reads an entry from browser sessionStorage. |
+| [`setSessionItem`](./lifecycle.md) | `(key: string, value: string) => void` | Writes an entry to browser sessionStorage. |
+| [`removeSessionItem`](./lifecycle.md) | `(key: string) => void` | Removes an entry from browser sessionStorage. |
+| [`clearSession`](./lifecycle.md) | `() => void` | Clears all entries from browser sessionStorage. |
+| [`getCookie`](./lifecycle.md) | `(name: string) => string?` | Reads a cookie value by name from document.cookie. |
+| [`setCookie`](./lifecycle.md) | `(name: string, value: string) => void` | Writes a cookie to document.cookie. |
+| [`removeCookie`](./lifecycle.md) | `(name: string) => void` | Removes a cookie from document.cookie. |
+| [`clipboardWriteText`](./lifecycle.md) | `(text: string) => Promise<void>` | Writes text asynchronously to the system clipboard. |
+| [`clipboardReadText`](./lifecycle.md) | `() => Promise<string>` | Reads text asynchronously from the system clipboard. |
+| [`requestAnimationFrame`](./lifecycle.md) | `(fn: () => void) => i32` | Schedules a callback before next repaint. |
+| [`cancelAnimationFrame`](./lifecycle.md) | `(id: i32) => void` | Cancels an animation frame request. |
+| [`performanceNow`](./lifecycle.md) | `() => f64` | Returns a high-resolution timestamp in milliseconds. |
+| [`scrollTo`](./lifecycle.md) | `(x: i32, y: i32) => void` | Scrolls window to specific coordinates. |
+| [`scrollBy`](./lifecycle.md) | `(x: i32, y: i32) => void` | Scrolls document by given offset. |
+| [`isOnline`](./lifecycle.md) | `() => boolean` | Returns true if browser is online. |
+| [`vibrate`](./lifecycle.md) | `(durationMs: i32) => boolean` | Pulses vibration hardware if supported. |
 | [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Fetches and instantiates a WebAssembly module with clean exports. |
 
 ## Core Concepts

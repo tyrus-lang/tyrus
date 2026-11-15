@@ -622,7 +622,110 @@ export const WasmDemo = (): VNode => {
 
 ---
 
-## 10. Próximos Passos de Evolução
+## 10. Catálogo Completo de APIs e Recursos de Navegador do tyrus:web
+
+O `tyrus:web` é concebido para ser uma camada completa de interface e runtime frontend nativa do Tyrus, fornecendo cobertura total para as APIs e funcionalidades do navegador sem recorrer a bibliotecas externas nem a hooks no estilo React (`use*`). Todas as capacidades do ambiente web operam através de Signals atômicos, callbacks reativos e chamadas assíncronas tipadas:
+
+### 10.1. Viewport, Janela e Observadores Reativos
+
+Permite monitorar dimensões de tela, posições de rolagem e intersecções de elementos com granularidade fina:
+
+- `windowSize(): [() => i32, () => i32]`: Retorna um par de sinais `[width, height]` que atualizam cirurgicamente quando a janela do navegador sofre redimensionamento (`resize`).
+- `windowScroll(): [() => i32, () => i32]`: Retorna um par de sinais `[scrollX, scrollY]` sincronizados continuamente com o evento de rolagem do documento.
+- `scrollTo(x: i32, y: i32, smooth?: boolean): void`: Desloca a janela ou elemento para coordenadas absolutas com suporte a rolagem suave.
+- `scrollBy(dx: i32, dy: i32, smooth?: boolean): void`: Desloca a rolagem por uma distância relativa.
+- `inViewport(selectorOrElement: unknown): () => boolean`: Sinal reativo baseado em `IntersectionObserver` que informa se um elemento está visível no viewport.
+- `createIntersectionObserver(target: unknown, callback: (entry: unknown) => void, options?: unknown): () => void`: Cria um observador de intersecção com retorno de função de descarte automático.
+- `createResizeObserver(target: unknown, callback: (entry: unknown) => void): () => void`: Monitora alterações geométricas de um elemento DOM específico.
+- `createMutationObserver(target: unknown, callback: (mutations: unknown[]) => void, options?: unknown): () => void`: Monitora alterações estruturais na árvore DOM de um nó.
+
+### 10.2. Área de Transferência e Compartilhamento (Clipboard & Share)
+
+Acesso à área de transferência do sistema operacional e diálogo nativo de compartilhamento:
+
+- `clipboardWriteText(text: string): Promise<void>`: Grava texto na área de transferência do usuário (`navigator.clipboard.writeText`).
+- `clipboardReadText(): Promise<string>`: Lê texto da área de transferência com tratamento de permissões (`navigator.clipboard.readText`).
+- `share(data: { title?: string, text?: string, url?: string }): Promise<void>`: Abre o menu nativo de compartilhamento do dispositivo móvel ou desktop (`navigator.share`).
+- `canShare(data?: unknown): boolean`: Verifica se o dispositivo suporta compartilhamento dos dados especificados (`navigator.canShare`).
+
+### 10.3. Notificações e Badges do Sistema
+
+Envio de avisos na central de notificações do sistema operacional e contadores no ícone da aplicação (PWA):
+
+- `requestNotificationPermission(): Promise<string>`: Solicita autorização ao usuário para emissão de notificações (`"granted" | "denied" | "default"`).
+- `showNotification(title: string, options?: { body?: string, icon?: string, badge?: string, tag?: string }): void`: Dispara uma notificação nativa através de `Notification`.
+- `setAppBadge(count?: i32): Promise<void>`: Atualiza o indicador numérico no ícone do aplicativo na barra de tarefas ou tela inicial (`navigator.setAppBadge`).
+- `clearAppBadge(): Promise<void>`: Remove o indicador numérico do ícone (`navigator.clearAppBadge`).
+
+### 10.4. Dispositivo, Sensores e Hardware
+
+Acesso a capacidades físicas do hardware do cliente:
+
+- `getCurrentPosition(): Promise<{ latitude: f64, longitude: f64, accuracy: f64 }>`: Obtém as coordenadas geográficas atuais via `navigator.geolocation`.
+- `watchPosition(callback: (pos: unknown) => void, options?: unknown): i32`: Monitora o deslocamento contínuo do usuário.
+- `clearWatch(id: i32): void`: Cancela o monitoramento de geolocalização.
+- `getBattery(): Promise<{ level: f64, charging: boolean, chargingTime: f64 }>`: Consulta o status da bateria do dispositivo.
+- `isOnline(): () => boolean`: Sinal reativo indicando o estado de conectividade de rede (`navigator.onLine`).
+- `vibrate(pattern: i32 | i32[]): boolean`: Aciona o motor de vibração de dispositivos compatíveis via `navigator.vibrate`.
+- `requestWakeLock(): Promise<unknown>`: Impede que a tela do dispositivo apague ou entre em repouso durante operações críticas (`navigator.wakeLock`).
+- `requestFullscreen(target?: unknown): Promise<void>`: Coloca a janela ou um contêiner específico em modo de tela cheia.
+- `exitFullscreen(): Promise<void>`: Sai do modo de tela cheia.
+- `isFullscreen(): () => boolean`: Sinal reativo indicando se a página está atualmente em modo de tela cheia.
+
+### 10.5. Armazenamento Avançado, Cache e Suporte Offline (PWA)
+
+Gestão de dados volumosos no cliente e suporte a aplicações operando sem conexão de rede:
+
+- `localStorage` e `sessionStorage`: `getStorageItem`, `setStorageItem`, `removeStorageItem`, `clearStorage`, `getSessionItem`, `setSessionItem`, `removeSessionItem`, `clearSession`.
+- `document.cookie`: `getCookie`, `setCookie`, `removeCookie`.
+- `openDatabase(name: string, version: i32, upgradeFn?: (db: unknown) => void): Promise<unknown>`: Wrapper tipado e simplificado sobre `IndexedDB` para transações atômicas de registros estruturados.
+- `registerServiceWorker(scriptUrl: string, options?: unknown): Promise<unknown>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
+- `unregisterServiceWorker(): Promise<boolean>`: Remove o Service Worker ativo.
+- `openCache(cacheName: string): Promise<unknown>`: Acesso direto à Cache Storage API (`caches.open`) para estratégias Cache-First ou Network-First.
+
+### 10.6. Comunicação em Tempo Real e Concorrência
+
+Troca de mensagens assíncronas bidirecionais e processamento pesado fora da thread de UI:
+
+- `createWebSocket(url: string, protocols?: string[]): { send: (data: string) => void, close: () => void, message: () => string?, status: () => string }`: Cliente WebSocket reativo integrado a signals.
+- `createEventSource(url: string): { close: () => void, data: () => string?, error: () => unknown }`: Conexão unidiracional Server-Sent Events (SSE).
+- `createBroadcastChannel(channelName: string): { postMessage: (data: unknown) => void, message: () => unknown, close: () => void }`: Comunicação entre abas, janelas e iframes da mesma origem via `BroadcastChannel`.
+- `createWorker(scriptUrl: string): { postMessage: (data: unknown) => void, onMessage: (fn: (data: unknown) => void) => void, terminate: () => void }`: Instanciação de Web Workers dedicados para cálculo intensivo em segundo plano.
+
+### 10.7. Mídia, Áudio, Câmera e Síntese de Voz
+
+Captura e reprodução de fluxos multimídia e interação por voz:
+
+- `getUserMedia(constraints: { video?: boolean, audio?: boolean }): Promise<unknown>`: Captura fluxos de câmera e microfone (`navigator.mediaDevices.getUserMedia`).
+- `getDisplayMedia(constraints?: unknown): Promise<unknown>`: Captura de tela para compartilhamento de apresentações (`navigator.mediaDevices.getDisplayMedia`).
+- `speak(text: string, options?: { pitch?: f64, rate?: f64, volume?: f64, lang?: string }): void`: Converte texto em áudio vocal através da Web Speech Synthesis API (`window.speechSynthesis`).
+- `cancelSpeech(): void`: Interrompe qualquer reprodução de fala em andamento.
+- `createAudioContext(): unknown`: Instancia um grafo de nós de síntese sonora e manipulação digital de som (`AudioContext`).
+
+### 10.8. Animação, Desempenho e Agendamento
+
+Sincronização de taxa de quadros e métricas de telemetria:
+
+- `requestAnimationFrame(fn: (timestamp: f64) => void): i32`: Agenda uma rotina de renderização antes da próxima repintura do monitor (`requestAnimationFrame`).
+- `cancelAnimationFrame(id: i32): void`: Cancela quadro de animação agendado.
+- `requestIdleCallback(fn: (deadline: unknown) => void, options?: { timeout: i32 }): i32`: Executa rotinas de baixa prioridade quando a thread de interface estiver ociosa (`requestIdleCallback`).
+- `cancelIdleCallback(id: i32): void`: Cancela tarefa de ociosidade agendada.
+- `performanceNow(): f64`: Retorna o carimbo de alta precisão em milissegundos desde o início da navegação (`performance.now()`).
+
+### 10.9. Preferências do Sistema, Acessibilidade e Estilo Dinâmico
+
+Adaptação automática ao ambiente do usuário e garantia de conformidade WCAG:
+
+- `prefersColorScheme(): () => string`: Sinal reativo que retorna `"dark"` ou `"light"` acompanhando o tema do sistema operacional (`prefers-color-scheme`).
+- `prefersReducedMotion(): () => boolean`: Sinal reativo que indica se o usuário solicitou redução de movimentos e transições (`prefers-reduced-motion`).
+- `setCssVariable(name: string, value: string, element?: unknown): void`: Grava dinamicamente uma variável CSS customizada (`--var`) no elemento ou na raiz `:root`.
+- `getCssVariable(name: string, element?: unknown): string`: Lê o valor computado de uma variável CSS.
+- `announce(message: string, priority?: string): void`: Injeta texto em uma região viva ARIA (`aria-live="polite"` ou `"assertive"`) para leitura por leitores de tela.
+- `onShortcut(keyCombo: string, handler: (e: KeyboardEvent) => void): () => void`: Registra atalhos de teclado globais (ex: `"ctrl+k"`, `"escape"`, `"shift+alt+d"`) com descarte automático no ciclo de vida.
+
+---
+
+## 11. Próximos Passos de Evolução
 
 1. **Hydration e Server-Side Rendering (SSR)**:
    Renderização antecipada de nós HTML em tempo de compilação ou no backend `tyrus:http` com hidratação de reatividade fina no navegador.
@@ -630,3 +733,5 @@ export const WasmDemo = (): VNode => {
    Coordenação de carregamento assíncrono com fallback de carregamento automático para recursos remotos e módulos WebAssembly pesados.
 3. **Animações e Transições CSS Reativas**:
    Diretivas de entrada e saída automática de elementos com transições CSS fluidas.
+4. **Implementação Progressiva das APIs de Navegador**:
+   Lowering progressivo das assinaturas de hardware, observadores, mídia e comunicação para o runtime JS e binários WebAssembly nativos.

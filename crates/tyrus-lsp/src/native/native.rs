@@ -1458,6 +1458,14 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "getCookie") => Some("(name: string) => string?"),
         ("tyrus:web", "setCookie") => Some("(name: string, value: string) => void"),
         ("tyrus:web", "removeCookie") => Some("(name: string) => void"),
+        ("tyrus:web", "clipboardWriteText") => Some("(text: string) => Promise<void>"),
+        ("tyrus:web", "clipboardReadText") => Some("() => Promise<string>"),
+        ("tyrus:web", "requestAnimationFrame") => Some("(fn: () => void) => i32"),
+        ("tyrus:web", "cancelAnimationFrame") => Some("(id: i32) => void"),
+        ("tyrus:web", "performanceNow") => Some("() => f64"),
+        ("tyrus:web", "scrollTo" | "scrollBy") => Some("(x: i32, y: i32) => void"),
+        ("tyrus:web", "isOnline") => Some("() => boolean"),
+        ("tyrus:web", "vibrate") => Some("(durationMs: i32) => boolean"),
         _ => None,
     }
 }
@@ -2837,6 +2845,15 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "getCookie"),
         ("tyrus:web", "setCookie"),
         ("tyrus:web", "removeCookie"),
+        ("tyrus:web", "clipboardWriteText"),
+        ("tyrus:web", "clipboardReadText"),
+        ("tyrus:web", "requestAnimationFrame"),
+        ("tyrus:web", "cancelAnimationFrame"),
+        ("tyrus:web", "performanceNow"),
+        ("tyrus:web", "scrollTo"),
+        ("tyrus:web", "scrollBy"),
+        ("tyrus:web", "isOnline"),
+        ("tyrus:web", "vibrate"),
     ]
     .into_iter()
     .map(|(module, name)| {

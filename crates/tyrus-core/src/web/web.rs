@@ -46,6 +46,15 @@ pub const SET_META_TARGET: &str = "__tyrus_web_set_meta";
 pub const GET_COOKIE_TARGET: &str = "__tyrus_web_get_cookie";
 pub const SET_COOKIE_TARGET: &str = "__tyrus_web_set_cookie";
 pub const REMOVE_COOKIE_TARGET: &str = "__tyrus_web_remove_cookie";
+pub const CLIPBOARD_WRITE_TEXT_TARGET: &str = "__tyrus_web_clipboard_write_text";
+pub const CLIPBOARD_READ_TEXT_TARGET: &str = "__tyrus_web_clipboard_read_text";
+pub const REQUEST_ANIMATION_FRAME_TARGET: &str = "__tyrus_web_request_animation_frame";
+pub const CANCEL_ANIMATION_FRAME_TARGET: &str = "__tyrus_web_cancel_animation_frame";
+pub const PERFORMANCE_NOW_TARGET: &str = "__tyrus_web_performance_now";
+pub const SCROLL_TO_TARGET: &str = "__tyrus_web_scroll_to";
+pub const SCROLL_BY_TARGET: &str = "__tyrus_web_scroll_by";
+pub const IS_ONLINE_TARGET: &str = "__tyrus_web_is_online";
+pub const VIBRATE_TARGET: &str = "__tyrus_web_vibrate";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -613,6 +622,71 @@ fn clear_storage_type() -> Type {
     Type::Function {
         params: Vec::new(),
         ret: Box::new(Type::Void),
+    }
+}
+
+/// The `clipboardWriteText` function type: `(text: string) -> Promise<void>`.
+fn clipboard_write_text_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
+    }
+}
+
+/// The `clipboardReadText` function type: `() -> Promise<string>`.
+fn clipboard_read_text_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// The `requestAnimationFrame` function type: `(fn: () => void) -> i32`.
+fn request_animation_frame_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::I32),
+    }
+}
+
+/// The `performanceNow` function type: `() -> f64`.
+fn performance_now_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::F64),
+    }
+}
+
+/// The `scrollTo` and `scrollBy` function type: `(x: i32, y: i32) -> void`.
+fn scroll_coord_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32, Type::I32],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `isOnline` function type: `() -> bool`.
+fn is_online_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// The `vibrate` function type: `(durationMs: i32) -> bool`.
+fn vibrate_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Bool),
     }
 }
 
@@ -1341,6 +1415,123 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: REMOVE_COOKIE_TARGET.to_string(),
                 ty: remove_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clipboardWriteText".to_string(),
+            ExportInfo {
+                target: CLIPBOARD_WRITE_TEXT_TARGET.to_string(),
+                ty: clipboard_write_text_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clipboardReadText".to_string(),
+            ExportInfo {
+                target: CLIPBOARD_READ_TEXT_TARGET.to_string(),
+                ty: clipboard_read_text_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "requestAnimationFrame".to_string(),
+            ExportInfo {
+                target: REQUEST_ANIMATION_FRAME_TARGET.to_string(),
+                ty: request_animation_frame_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cancelAnimationFrame".to_string(),
+            ExportInfo {
+                target: CANCEL_ANIMATION_FRAME_TARGET.to_string(),
+                ty: timer_clear_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "performanceNow".to_string(),
+            ExportInfo {
+                target: PERFORMANCE_NOW_TARGET.to_string(),
+                ty: performance_now_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "scrollTo".to_string(),
+            ExportInfo {
+                target: SCROLL_TO_TARGET.to_string(),
+                ty: scroll_coord_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "scrollBy".to_string(),
+            ExportInfo {
+                target: SCROLL_BY_TARGET.to_string(),
+                ty: scroll_coord_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isOnline".to_string(),
+            ExportInfo {
+                target: IS_ONLINE_TARGET.to_string(),
+                ty: is_online_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "vibrate".to_string(),
+            ExportInfo {
+                target: VIBRATE_TARGET.to_string(),
+                ty: vibrate_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

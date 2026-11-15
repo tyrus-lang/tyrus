@@ -106,3 +106,12 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `getCookie` | `(name: string) => string?` | Lee el valor de una cookie desde `document.cookie`. |
 | `setCookie` | `(name: string, value: string) => void` | Escribe una cookie en `document.cookie`. |
 | `removeCookie` | `(name: string) => void` | Elimina una cookie fijando su caducidad en el pasado. |
+| `clipboardWriteText` | `(text: string) => Promise<void>` | Escribe texto de forma asíncrona en el portapapeles del sistema. |
+| `clipboardReadText` | `() => Promise<string>` | Lee texto de forma asíncrona desde el portapapeles del sistema. |
+| `requestAnimationFrame` | `(fn: () => void) => i32` | Encola una función de retorno antes del siguiente repintado del navegador. |
+| `cancelAnimationFrame` | `(id: i32) => void` | Cancela una solicitud de fotograma de animación programada previamente. |
+| `performanceNow` | `() => f64` | Devuelve una marca de tiempo de alta resolución en milisegundos. |
+| `scrollTo` | `(x: i32, y: i32) => void` | Desplaza la ventana a un conjunto específico de coordenadas. |
+| `scrollBy` | `(x: i32, y: i32) => void` | Desplaza el documento en la ventana la cantidad especificada. |
+| `isOnline` | `() => boolean` | Devuelve true si el navegador tiene conectividad de red. |
+| `vibrate` | `(durationMs: i32) => boolean` | Hace vibrar el dispositivo si el hardware lo soporta. |
