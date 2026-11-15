@@ -12,8 +12,11 @@ impl Codegen<'_> {
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| {
                     let is_signal = callee == "signal"
+                        || callee == "createSignal"
                         || callee == tyrus_core::web::SIGNAL_NEW_TARGET
-                        || tyrus_core::module_loader::original_global_name(callee) == "signal";
+                        || tyrus_core::module_loader::original_global_name(callee) == "signal"
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "createSignal";
                     if is_signal {
                         let elem_ty = type_args
                             .first()
@@ -135,6 +138,29 @@ impl Codegen<'_> {
                     }
                 })
                 .or_else(|| {
+                    let is_window_pair = callee == "windowSize"
+                        || callee == "windowScroll"
+                        || callee == tyrus_core::web::WINDOW_SIZE_TARGET
+                        || callee == tyrus_core::web::WINDOW_SCROLL_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "windowSize"
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "windowScroll";
+                    if is_window_pair {
+                        Some(Type::Tuple(vec![
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(Type::I32),
+                            },
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(Type::I32),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
                     let is_render_to_string = callee == "renderToString"
                         || callee == tyrus_core::web::RENDER_TO_STRING_TARGET
                         || tyrus_core::module_loader::original_global_name(callee)
@@ -150,8 +176,11 @@ impl Codegen<'_> {
                         || callee == tyrus_core::web::MOUNT_TARGET
                         || tyrus_core::module_loader::original_global_name(callee) == "mount"
                         || callee == "effect"
+                        || callee == "createEffect"
                         || callee == tyrus_core::web::EFFECT_TARGET
-                        || tyrus_core::module_loader::original_global_name(callee) == "effect";
+                        || tyrus_core::module_loader::original_global_name(callee) == "effect"
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "createEffect";
                     if is_mount { Some(Type::Void) } else { None }
                 })
                 .or_else(|| {

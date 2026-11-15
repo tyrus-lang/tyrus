@@ -1556,9 +1556,35 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "createContext") => {
             Some("<T>(defaultValue: T) => [() => T, (value: T) => void]")
         }
-        ("tyrus:web", "createStore") => {
-            Some("<T>(initial: T) => [T, (key: string, value: unknown) => void]")
+        ("tyrus:web", "createStore") => Some("<T>(initial: T) => [T, (value: T) => void]"),
+        ("tyrus:web", "windowSize") => Some("() => [() => i32, () => i32]"),
+        ("tyrus:web", "windowScroll") => Some("() => [() => i32, () => i32]"),
+        ("tyrus:web", "inViewport") => Some("(selector: string) => () => boolean"),
+        ("tyrus:web", "scrollIntoView") => Some("(selector: string, smooth?: boolean) => void"),
+        ("tyrus:web", "cryptoRandomUUID") => Some("() => string"),
+        ("tyrus:web", "queryPermission") => Some("(name: string) => Promise<string>"),
+        ("tyrus:web", "deviceOrientation") => {
+            Some("(callback: (alpha: f64, beta: f64, gamma: f64) => void) => () => void")
         }
+        ("tyrus:web", "deviceMotion") => {
+            Some("(callback: (accelX: f64, accelY: f64, accelZ: f64) => void) => () => void")
+        }
+        ("tyrus:web", "getSearchParam") => Some("(name: string) => string?"),
+        ("tyrus:web", "setSearchParam") => Some("(name: string, value: string) => void"),
+        ("tyrus:web", "getHash") => Some("() => string"),
+        ("tyrus:web", "setHash") => Some("(hash: string) => void"),
+        ("tyrus:web", "measureText") => Some("(text: string, font: string) => f64"),
+        ("tyrus:web", "createSignal") => Some("<T>(initial: T) => [Signal<T>, (value: T) => void]"),
+        ("tyrus:web", "createEffect") => Some("(fn: () => void | (() => void)) => void"),
+        ("tyrus:web", "createMemo") => Some("<T>(fn: () => T) => Signal<T>"),
+        ("tyrus:web", "fetchText") => Some("(url: string) => Promise<string>"),
+        ("tyrus:web", "putJson") => Some("<T>(url: string, body: unknown) => Promise<T>"),
+        ("tyrus:web", "patchJson") => Some("<T>(url: string, body: unknown) => Promise<T>"),
+        ("tyrus:web", "deleteJson") => Some("<T>(url: string) => Promise<T>"),
+        ("tyrus:web", "base64Encode") => Some("(raw: string) => string"),
+        ("tyrus:web", "base64Decode") => Some("(encoded: string) => string"),
+        ("tyrus:web", "encodeUri") => Some("(str: string) => string"),
+        ("tyrus:web", "decodeUri") => Some("(str: string) => string"),
         _ => None,
     }
 }

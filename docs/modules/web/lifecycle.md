@@ -180,3 +180,27 @@ export const WindowTracker = () => {
 | `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Deletes an entry from Cache Storage. |
 | `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Creates a context provider and consumer accessor pair for tree dependency injection. |
 | `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Creates a deeply reactive proxy store for complex state structures. |
+| `windowSize` | `() => [() => i32, () => i32]` | Returns reactive getters for window innerWidth and innerHeight. |
+| `windowScroll` | `() => [() => i32, () => i32]` | Returns reactive getters for window scrollX and scrollY. |
+| `inViewport` | `(selector: string) => () => boolean` | Returns a reactive signal indicating whether element is visible in viewport. |
+| `scrollIntoView` | `(selector: string, smooth?: boolean) => void` | Scrolls the matched element into view. |
+| `cryptoRandomUUID` | `() => string` | Generates a cryptographically secure v4 UUID string. |
+| `queryPermission` | `(name: string) => Promise<string>` | Queries status of a browser permission (granted, denied, prompt). |
+| `deviceOrientation` | `(callback: (alpha: f64, beta: f64, gamma: f64) => void) => () => void` | Listens to device orientation changes with automatic disposal. |
+| `deviceMotion` | `(callback: (accelX: f64, accelY: f64, accelZ: f64) => void) => () => void` | Listens to device motion telemetry with automatic disposal. |
+| `getSearchParam` | `(name: string) => string?` | Reads a URL query parameter from current location. |
+| `setSearchParam` | `(name: string, value: string) => void` | Sets a URL query parameter without full page reload. |
+| `getHash` | `() => string` | Returns the current URL fragment hash. |
+| `setHash` | `(hash: string) => void` | Sets the current URL fragment hash. |
+| `measureText` | `(text: string, font: string) => f64` | Measures text width in pixels using canvas rendering context. |
+| `createSignal` | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Canonical alias for signal state constructor. |
+| `createEffect` | `(fn: () => void) => void` | Canonical alias for effect reactive runner. |
+| `createMemo` | `<T>(fn: () => T) => Signal<T>` | Canonical alias for computed derived signal. |
+| `fetchText` | `(url: string) => Promise<string>` | Performs an HTTP GET request and resolves with the response text. |
+| `putJson` | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP PUT request with JSON payload. |
+| `patchJson` | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP PATCH request with JSON payload. |
+| `deleteJson` | `<T>(url: string) => Promise<T>` | Performs an HTTP DELETE request and parses JSON response. |
+| `base64Encode` | `(raw: string) => string` | Encodes a UTF-8 string into Base64 format. |
+| `base64Decode` | `(encoded: string) => string` | Decodes a Base64 string into plain text. |
+| `encodeUri` | `(str: string) => string` | Encodes URI component replacing special characters with hex escapes. |
+| `decodeUri` | `(str: string) => string` | Decodes encoded URI component back to normal string. |

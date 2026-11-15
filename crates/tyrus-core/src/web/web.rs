@@ -121,6 +121,27 @@ pub const CACHE_MATCH_TARGET: &str = "__tyrus_web_cache_match";
 pub const CACHE_DELETE_TARGET: &str = "__tyrus_web_cache_delete";
 pub const CREATE_CONTEXT_TARGET: &str = "__tyrus_web_create_context";
 pub const CREATE_STORE_TARGET: &str = "__tyrus_web_create_store";
+pub const WINDOW_SIZE_TARGET: &str = "__tyrus_web_window_size";
+pub const WINDOW_SCROLL_TARGET: &str = "__tyrus_web_window_scroll";
+pub const IN_VIEWPORT_TARGET: &str = "__tyrus_web_in_viewport";
+pub const SCROLL_INTO_VIEW_TARGET: &str = "__tyrus_web_scroll_into_view";
+pub const CRYPTO_RANDOM_UUID_TARGET: &str = "__tyrus_web_crypto_random_uuid";
+pub const QUERY_PERMISSION_TARGET: &str = "__tyrus_web_query_permission";
+pub const DEVICE_ORIENTATION_TARGET: &str = "__tyrus_web_device_orientation";
+pub const DEVICE_MOTION_TARGET: &str = "__tyrus_web_device_motion";
+pub const GET_SEARCH_PARAM_TARGET: &str = "__tyrus_web_get_search_param";
+pub const SET_SEARCH_PARAM_TARGET: &str = "__tyrus_web_set_search_param";
+pub const GET_HASH_TARGET: &str = "__tyrus_web_get_hash";
+pub const SET_HASH_TARGET: &str = "__tyrus_web_set_hash";
+pub const MEASURE_TEXT_TARGET: &str = "__tyrus_web_measure_text";
+pub const FETCH_TEXT_TARGET: &str = "__tyrus_web_fetch_text";
+pub const PUT_JSON_TARGET: &str = "__tyrus_web_put_json";
+pub const PATCH_JSON_TARGET: &str = "__tyrus_web_patch_json";
+pub const DELETE_JSON_TARGET: &str = "__tyrus_web_delete_json";
+pub const BASE64_ENCODE_TARGET: &str = "__tyrus_web_base64_encode";
+pub const BASE64_DECODE_TARGET: &str = "__tyrus_web_base64_decode";
+pub const ENCODE_URI_TARGET: &str = "__tyrus_web_encode_uri";
+pub const DECODE_URI_TARGET: &str = "__tyrus_web_decode_uri";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -226,6 +247,24 @@ pub fn keyboard_event_fields() -> Vec<Field> {
             },
         ),
     ]
+}
+
+/// Fields for the `DragEvent` interface: `{ clientX: i32, clientY: i32 }`.
+pub fn drag_event_fields() -> Vec<Field> {
+    vec![
+        web_field("clientX", Type::I32),
+        web_field("clientY", Type::I32),
+    ]
+}
+
+/// Fields for the `TouchEvent` interface: `{ touchesCount: i32 }`.
+pub fn touch_event_fields() -> Vec<Field> {
+    vec![web_field("touchesCount", Type::I32)]
+}
+
+/// Fields for the `FocusEvent` interface: `{ isFocused: bool }`.
+pub fn focus_event_fields() -> Vec<Field> {
+    vec![web_field("isFocused", Type::Bool)]
 }
 
 /// Fields for the `GeoPosition` interface: `{ latitude: f64, longitude: f64, accuracy: f64 }`.
@@ -1393,6 +1432,148 @@ fn create_store_type() -> Type {
                 ret: Box::new(Type::Void),
             },
         ])),
+    }
+}
+
+/// The `windowSize` and `windowScroll` function type: `() -> [() => i32, () => i32]`.
+fn window_pair_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Tuple(vec![
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::I32),
+            },
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::I32),
+            },
+        ])),
+    }
+}
+
+/// The `inViewport` function type: `(selector: string) -> () => bool`.
+fn in_viewport_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Bool),
+        }),
+    }
+}
+
+/// The `scrollIntoView` function type: `(selector: string, smooth?: bool) -> void`.
+fn scroll_into_view_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Bool))],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `cryptoRandomUUID` function type: `() -> string`.
+fn crypto_random_uuid_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `queryPermission` function type: `(name: string) -> Promise<string>`.
+fn query_permission_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// The `deviceOrientation` function type: `(callback: (alpha: f64, beta: f64, gamma: f64) => void) -> () => void`.
+fn device_orientation_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: vec![Type::F64, Type::F64, Type::F64],
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `deviceMotion` function type: `(callback: (accelX: f64, accelY: f64, accelZ: f64) => void) -> () => void`.
+fn device_motion_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: vec![Type::F64, Type::F64, Type::F64],
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `getSearchParam` function type: `(name: string) -> string?`.
+fn get_search_param_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Optional(Box::new(Type::Str))),
+    }
+}
+
+/// The `setSearchParam` function type: `(name: string, value: string) -> void`.
+fn set_search_param_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `getHash` function type: `() -> string`.
+fn get_hash_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `setHash` function type: `(hash: string) -> void`.
+fn set_hash_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `measureText` function type: `(text: string, font: string) -> f64`.
+fn measure_text_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::F64),
+    }
+}
+
+/// The `fetchText` function type: `(url: string) -> Promise<string>`.
+fn fetch_text_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// The `base64Encode`, `base64Decode`, `encodeUri`, and `decodeUri` function type: `(s: string) -> string`.
+fn string_transform_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Str),
     }
 }
 
@@ -3434,6 +3615,357 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: CREATE_ROOT_TARGET.to_string(),
                 ty: create_root_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "windowSize".to_string(),
+            ExportInfo {
+                target: WINDOW_SIZE_TARGET.to_string(),
+                ty: window_pair_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "windowScroll".to_string(),
+            ExportInfo {
+                target: WINDOW_SCROLL_TARGET.to_string(),
+                ty: window_pair_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "inViewport".to_string(),
+            ExportInfo {
+                target: IN_VIEWPORT_TARGET.to_string(),
+                ty: in_viewport_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "scrollIntoView".to_string(),
+            ExportInfo {
+                target: SCROLL_INTO_VIEW_TARGET.to_string(),
+                ty: scroll_into_view_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cryptoRandomUUID".to_string(),
+            ExportInfo {
+                target: CRYPTO_RANDOM_UUID_TARGET.to_string(),
+                ty: crypto_random_uuid_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "queryPermission".to_string(),
+            ExportInfo {
+                target: QUERY_PERMISSION_TARGET.to_string(),
+                ty: query_permission_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "deviceOrientation".to_string(),
+            ExportInfo {
+                target: DEVICE_ORIENTATION_TARGET.to_string(),
+                ty: device_orientation_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "deviceMotion".to_string(),
+            ExportInfo {
+                target: DEVICE_MOTION_TARGET.to_string(),
+                ty: device_motion_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getSearchParam".to_string(),
+            ExportInfo {
+                target: GET_SEARCH_PARAM_TARGET.to_string(),
+                ty: get_search_param_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setSearchParam".to_string(),
+            ExportInfo {
+                target: SET_SEARCH_PARAM_TARGET.to_string(),
+                ty: set_search_param_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getHash".to_string(),
+            ExportInfo {
+                target: GET_HASH_TARGET.to_string(),
+                ty: get_hash_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setHash".to_string(),
+            ExportInfo {
+                target: SET_HASH_TARGET.to_string(),
+                ty: set_hash_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "measureText".to_string(),
+            ExportInfo {
+                target: MEASURE_TEXT_TARGET.to_string(),
+                ty: measure_text_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSignal".to_string(),
+            ExportInfo {
+                target: SIGNAL_NEW_TARGET.to_string(),
+                ty: signal_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createEffect".to_string(),
+            ExportInfo {
+                target: EFFECT_TARGET.to_string(),
+                ty: effect_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createMemo".to_string(),
+            ExportInfo {
+                target: COMPUTED_TARGET.to_string(),
+                ty: computed_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "DragEvent".to_string(),
+            ExportInfo {
+                target: "DragEvent".to_string(),
+                ty: Type::Named("DragEvent".to_string()),
+                interface_fields: Some(drag_event_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "TouchEvent".to_string(),
+            ExportInfo {
+                target: "TouchEvent".to_string(),
+                ty: Type::Named("TouchEvent".to_string()),
+                interface_fields: Some(touch_event_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "FocusEvent".to_string(),
+            ExportInfo {
+                target: "FocusEvent".to_string(),
+                ty: Type::Named("FocusEvent".to_string()),
+                interface_fields: Some(focus_event_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "fetchText".to_string(),
+            ExportInfo {
+                target: FETCH_TEXT_TARGET.to_string(),
+                ty: fetch_text_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "putJson".to_string(),
+            ExportInfo {
+                target: PUT_JSON_TARGET.to_string(),
+                ty: post_json_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "patchJson".to_string(),
+            ExportInfo {
+                target: PATCH_JSON_TARGET.to_string(),
+                ty: post_json_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "deleteJson".to_string(),
+            ExportInfo {
+                target: DELETE_JSON_TARGET.to_string(),
+                ty: fetch_json_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "base64Encode".to_string(),
+            ExportInfo {
+                target: BASE64_ENCODE_TARGET.to_string(),
+                ty: string_transform_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "base64Decode".to_string(),
+            ExportInfo {
+                target: BASE64_DECODE_TARGET.to_string(),
+                ty: string_transform_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "encodeUri".to_string(),
+            ExportInfo {
+                target: ENCODE_URI_TARGET.to_string(),
+                ty: string_transform_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "decodeUri".to_string(),
+            ExportInfo {
+                target: DECODE_URI_TARGET.to_string(),
+                ty: string_transform_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

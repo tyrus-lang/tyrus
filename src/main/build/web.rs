@@ -1066,6 +1066,189 @@ export function createStore(initial) {
     return [storeSignal, updateProp];
 }
 
+export function windowSize() {
+    const [size, setSize] = signal({ width: typeof window !== "undefined" ? window.innerWidth : 0, height: typeof window !== "undefined" ? window.innerHeight : 0 });
+    if (typeof window !== "undefined") {
+        window.addEventListener("resize", () => {
+            setSize({ width: window.innerWidth, height: window.innerHeight });
+        });
+    }
+    return [() => size().width, () => size().height];
+}
+
+export function windowScroll() {
+    const [pos, setPos] = signal({ x: typeof window !== "undefined" ? window.scrollX : 0, y: typeof window !== "undefined" ? window.scrollY : 0 });
+    if (typeof window !== "undefined") {
+        window.addEventListener("scroll", () => {
+            setPos({ x: window.scrollX, y: window.scrollY });
+        }, { passive: true });
+    }
+    return [() => pos().x, () => pos().y];
+}
+
+export function inViewport(selector) {
+    const [visible, setVisible] = signal(false);
+    onMount(() => {
+        const el = typeof document !== "undefined" ? document.querySelector(selector) : null;
+        if (!el || typeof IntersectionObserver === "undefined") return;
+        const observer = new IntersectionObserver(([entry]) => {
+            setVisible(entry.isIntersecting);
+        });
+        observer.observe(el);
+        onCleanup(() => observer.disconnect());
+    });
+    return visible;
+}
+
+export function scrollIntoView(selector, smooth) {
+    if (typeof document !== "undefined") {
+        const el = document.querySelector(selector);
+        if (el && el.scrollIntoView) {
+            el.scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
+        }
+    }
+}
+
+export function cryptoRandomUUID() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+    }
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+        return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c =>
+            (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16)
+        );
+    }
+    return "00000000-0000-0000-0000-000000000000";
+}
+
+export async function queryPermission(name) {
+    if (typeof navigator !== "undefined" && navigator.permissions && navigator.permissions.query) {
+        try {
+            const p = await navigator.permissions.query({ name });
+            return p.state;
+        } catch (e) {
+            return "denied";
+        }
+    }
+    return "denied";
+}
+
+export function deviceOrientation(callback) {
+    if (typeof window === "undefined") return () => {};
+    const handler = (e) => {
+        if (typeof callback === "function") {
+            callback(e.alpha || 0, e.beta || 0, e.gamma || 0);
+        }
+    };
+    window.addEventListener("deviceorientation", handler);
+    return () => window.removeEventListener("deviceorientation", handler);
+}
+
+export function deviceMotion(callback) {
+    if (typeof window === "undefined") return () => {};
+    const handler = (e) => {
+        if (typeof callback === "function") {
+            const acc = e.accelerationIncludingGravity || e.acceleration || {};
+            callback(acc.x || 0, acc.y || 0, acc.z || 0);
+        }
+    };
+    window.addEventListener("devicemotion", handler);
+    return () => window.removeEventListener("devicemotion", handler);
+}
+
+export function getSearchParam(name) {
+    if (typeof window === "undefined") return undefined;
+    const params = new URLSearchParams(window.location.search);
+    const val = params.get(name);
+    return val !== null ? val : undefined;
+}
+
+export function setSearchParam(name, value) {
+    if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        url.searchParams.set(name, value);
+        window.history.replaceState({}, "", url.toString());
+    }
+}
+
+export function getHash() {
+    return typeof window !== "undefined" ? window.location.hash || "" : "";
+}
+
+export function setHash(hash) {
+    if (typeof window !== "undefined") {
+        window.location.hash = hash;
+    }
+}
+
+export function measureText(text, font) {
+    if (typeof document !== "undefined") {
+        const canvas = measureText._canvas || (measureText._canvas = document.createElement("canvas"));
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+            ctx.font = font || "16px sans-serif";
+            return ctx.measureText(text).width;
+        }
+    }
+    return (text ? text.length : 0) * 8.0;
+}
+
+export const createSignal = signal;
+export const createEffect = effect;
+export const createMemo = computed;
+
+export async function fetchText(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("HTTP error " + res.status);
+    return await res.text();
+}
+
+export async function putJson(url, body) {
+    const res = await fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+    });
+    if (!res.ok) throw new Error("HTTP error " + res.status);
+    return await res.json();
+}
+
+export async function patchJson(url, body) {
+    const res = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+    });
+    if (!res.ok) throw new Error("HTTP error " + res.status);
+    return await res.json();
+}
+
+export async function deleteJson(url) {
+    const res = await fetch(url, {
+        method: "DELETE"
+    });
+    if (!res.ok) throw new Error("HTTP error " + res.status);
+    return await res.json();
+}
+
+export function base64Encode(raw) {
+    if (typeof btoa === "function") return btoa(raw);
+    return "";
+}
+
+export function base64Decode(encoded) {
+    if (typeof atob === "function") return atob(encoded);
+    return "";
+}
+
+export function encodeUri(str) {
+    return encodeURIComponent(str);
+}
+
+export function decodeUri(str) {
+    return decodeURIComponent(str);
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -2189,6 +2372,27 @@ export const __tyrus_web_cache_match = cacheMatch;
 export const __tyrus_web_cache_delete = cacheDelete;
 export const __tyrus_web_create_context = createContext;
 export const __tyrus_web_create_store = createStore;
+export const __tyrus_web_window_size = windowSize;
+export const __tyrus_web_window_scroll = windowScroll;
+export const __tyrus_web_in_viewport = inViewport;
+export const __tyrus_web_scroll_into_view = scrollIntoView;
+export const __tyrus_web_crypto_random_uuid = cryptoRandomUUID;
+export const __tyrus_web_query_permission = queryPermission;
+export const __tyrus_web_device_orientation = deviceOrientation;
+export const __tyrus_web_device_motion = deviceMotion;
+export const __tyrus_web_get_search_param = getSearchParam;
+export const __tyrus_web_set_search_param = setSearchParam;
+export const __tyrus_web_get_hash = getHash;
+export const __tyrus_web_set_hash = setHash;
+export const __tyrus_web_measure_text = measureText;
+export const __tyrus_web_fetch_text = fetchText;
+export const __tyrus_web_put_json = putJson;
+export const __tyrus_web_patch_json = patchJson;
+export const __tyrus_web_delete_json = deleteJson;
+export const __tyrus_web_base64_encode = base64Encode;
+export const __tyrus_web_base64_decode = base64Decode;
+export const __tyrus_web_encode_uri = encodeUri;
+export const __tyrus_web_decode_uri = decodeUri;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

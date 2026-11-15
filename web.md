@@ -497,10 +497,10 @@ const main = (): void => {
 
 ## 7. Requisições HTTP Frontend
 
-Requisições assíncronas no navegador utilizam `fetchJson` e `postJson`, sem dependência de bibliotecas de terceiros:
+Requisições assíncronas no navegador utilizam métodos HTTP tipados nativos (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`), sem dependência de bibliotecas de terceiros:
 
 ```tyrus
-import { fetchJson, onMount, postJson, signal, VNode } from "tyrus:web";
+import { deleteJson, fetchJson, fetchText, onMount, patchJson, postJson, putJson, signal, VNode } from "tyrus:web";
 
 interface Post {
     id: usize;
@@ -510,11 +510,26 @@ interface Post {
 
 export const PostsView = (): VNode => {
     let [posts, setPosts] = signal<Post[]>([]);
+    let [rawDoc, setRawDoc] = signal<string>("");
 
     onMount(async (): Promise<void> => {
         const data: Post[] = await fetchJson<Post[]>("/api/posts");
+        const doc: string = await fetchText("/robots.txt");
         setPosts(data);
+        setRawDoc(doc);
     });
+
+    const handleCreate = async (): Promise<void> => {
+        const created: Post = await postJson<Post>("/api/posts", { title: "New", body: "Content" });
+    };
+
+    const handleUpdate = async (id: usize): Promise<void> => {
+        const updated: Post = await putJson<Post>("/api/posts/" + String(id), { title: "Updated" });
+    };
+
+    const handleDelete = async (id: usize): Promise<void> => {
+        await deleteJson<{ success: boolean }>("/api/posts/" + String(id));
+    };
 
     return (
         <div>...</div>
@@ -618,6 +633,9 @@ export const WasmDemo = (): VNode => {
 | `FormEvent` | Interface | Evento sintético de formulários do navegador. |
 | `MouseEvent` | Interface | Evento sintético de mouse (`clientX`, `clientY`). |
 | `KeyboardEvent` | Interface | Evento sintético de teclado (`key`, `code`). |
+| `DragEvent` | Interface | Evento sintético de arrastar e soltar (`clientX`, `clientY`). |
+| `TouchEvent` | Interface | Evento sintético de toque em dispositivos móveis (`touchesCount`). |
+| `FocusEvent` | Interface | Evento sintético de foco (`isFocused`). |
 | `EventTarget` | Interface | Elemento alvo de evento com acesso a `value` e `checked`. |
 
 ---
@@ -678,6 +696,10 @@ Acesso a capacidades físicas do hardware do cliente:
 - `requestFullscreen(): Promise<void>`: Coloca a janela ou contêiner em modo de tela cheia.
 - `exitFullscreen(): Promise<void>`: Sai do modo de tela cheia.
 - `isFullscreen(): () => boolean`: Sinal reativo indicando se a página está atualmente em modo de tela cheia.
+- `cryptoRandomUUID(): string`: Gera identificadores UUID v4 criptograficamente seguros no navegador (`crypto.randomUUID()`).
+- `queryPermission(name: string): Promise<string>`: Consulta permissões de recursos do sistema (`"granted" | "denied" | "prompt"` via `navigator.permissions.query`).
+- `deviceOrientation(callback: (alpha: f64, beta: f64, gamma: f64) => void): () => void`: Monitora giroscópio e orientação física do dispositivo.
+- `deviceMotion(callback: (accelX: f64, accelY: f64, accelZ: f64) => void): () => void`: Monitora acelerômetro e vetores de movimento tridimensionais.
 
 ### 10.5. Armazenamento Avançado, Cache e Suporte Offline (PWA)
 
@@ -695,6 +717,10 @@ Gestão de dados volumosos no cliente e suporte a aplicações operando sem cone
 - `registerServiceWorker(scriptUrl: string): Promise<boolean>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
 - `unregisterServiceWorker(): Promise<boolean>`: Remove o Service Worker ativo.
 - `downloadFile(filename: string, content: string, mimeType?: string): void`: Dispara download instantâneo de arquivo no navegador gerado no cliente via Blob virtual.
+- `base64Encode(raw: string): string`: Converte uma string UTF-8 em representação Base64 (`btoa`).
+- `base64Decode(encoded: string): string`: Decodifica uma string Base64 para texto simples (`atob`).
+- `encodeUri(str: string): string`: Codifica componentes de URI (`encodeURIComponent`).
+- `decodeUri(str: string): string`: Decodifica componentes de URI (`decodeURIComponent`).
 
 ### 10.6. Comunicação em Tempo Real e Concorrência
 
@@ -732,6 +758,12 @@ Sincronização de taxa de quadros, histórico de navegação e impressão:
 - `requestIdleCallback(fn: () => void): i32`: Executa rotinas de baixa prioridade em momentos de ociosidade da thread.
 - `cancelIdleCallback(id: i32): void`: Cancela tarefa de ociosidade agendada.
 - `performanceNow(): f64`: Retorna o carimbo de alta precisão em milissegundos desde o início da navegação (`performance.now()`).
+- `scrollIntoView(selector: string, smooth?: boolean): void`: Desloca o elemento especificado para a área visível do navegador.
+- `measureText(text: string, font: string): f64`: Mede a largura exata de texto em pixels via Canvas 2D.
+- `getSearchParam(name: string): string?`: Lê parâmetros de busca na URL atual.
+- `setSearchParam(name: string, value: string): void`: Grava parâmetros de busca na URL sem recarregar a página.
+- `getHash(): string`: Lê o hash fragment da URL.
+- `setHash(hash: string): void`: Grava o hash fragment da URL.
 
 ### 10.9. Preferências do Sistema, Acessibilidade e Estilo Dinâmico
 
@@ -750,6 +782,9 @@ Compartilhamento hierárquico e gerenciamento de modelos de dados complexos com 
 
 - `createContext<T>(defaultValue: T): [() => T, (value: T) => void]`: Cria um par de leitor e gravador de contexto, permitindo injeção de dependências através da árvore de componentes sem prop drilling.
 - `createStore<T>(initialValue: T): [T, (updater: (prev: T) => T) => void]`: Cria um repositório reativo profundo com proxy reativo, viabilizando mutações granulares em árvores de objetos sem reconstruir o estado inteiro.
+- `createSignal<T>(initial: T): [Signal<T>, (value: T) => void]`: Alias canônico compatível para a criação de sinais atômicos.
+- `createEffect(fn: () => void): void`: Alias canônico compatível para efeitos reativos.
+- `createMemo<T>(fn: () => T): Signal<T>`: Alias canônico compatível para sinais derivados computados.
 
 ---
 

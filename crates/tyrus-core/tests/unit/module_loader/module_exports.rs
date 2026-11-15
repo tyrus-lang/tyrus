@@ -717,19 +717,54 @@ fn web_browser_utilities_exports() {
         "cachePut",
         "cacheMatch",
         "cacheDelete",
+        "windowSize",
+        "windowScroll",
+        "inViewport",
+        "scrollIntoView",
+        "cryptoRandomUUID",
+        "queryPermission",
+        "deviceOrientation",
+        "deviceMotion",
+        "getSearchParam",
+        "setSearchParam",
+        "getHash",
+        "setHash",
+        "measureText",
+        "fetchText",
+        "base64Encode",
+        "base64Decode",
+        "encodeUri",
+        "decodeUri",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));
         assert!(matches!(info.ty, Type::Function { .. }));
     }
 
-    for op in ["createContext", "createStore"] {
+    for op in [
+        "createContext",
+        "createStore",
+        "createSignal",
+        "createMemo",
+        "createEffect",
+        "putJson",
+        "patchJson",
+        "deleteJson",
+    ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));
         assert!(matches!(info.ty, Type::GenericFunction { .. }));
     }
 
-    for interface_name in ["GeoPosition", "BatteryInfo", "ScreenInfo", "NetworkInfo"] {
+    for interface_name in [
+        "GeoPosition",
+        "BatteryInfo",
+        "ScreenInfo",
+        "NetworkInfo",
+        "DragEvent",
+        "TouchEvent",
+        "FocusEvent",
+    ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", interface_name)
             .unwrap_or_else(|| panic!("{interface_name} must be exported"));
         assert!(info.interface_fields.is_some());

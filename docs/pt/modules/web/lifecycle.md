@@ -180,3 +180,27 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Remove uma entrada da Cache Storage API. |
 | `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Cria par de provedor e consumidor de contexto para injecao na arvore. |
 | `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Cria uma store reativa com proxy para estruturas complexas de estado. |
+| `windowSize` | `() => [() => i32, () => i32]` | Retorna leitores reativos para innerWidth e innerHeight da janela. |
+| `windowScroll` | `() => [() => i32, () => i32]` | Retorna leitores reativos para scrollX e scrollY da janela. |
+| `inViewport` | `(selector: string) => () => boolean` | Retorna sinal reativo indicando se o elemento esta visivel no viewport. |
+| `scrollIntoView` | `(selector: string, smooth?: boolean) => void` | Rola o elemento correspondente para dentro da area visivel. |
+| `cryptoRandomUUID` | `() => string` | Gera um identificador UUID v4 criptograficamente seguro. |
+| `queryPermission` | `(name: string) => Promise<string>` | Consulta o status de permissao do navegador (granted, denied, prompt). |
+| `deviceOrientation` | `(callback: (alpha: f64, beta: f64, gamma: f64) => void) => () => void` | Monitora orientacao do dispositivo com descarte automatico. |
+| `deviceMotion` | `(callback: (accelX: f64, accelY: f64, accelZ: f64) => void) => () => void` | Monitora telemetria de aceleracao do dispositivo. |
+| `getSearchParam` | `(name: string) => string?` | Le um parametro da query string da URL atual. |
+| `setSearchParam` | `(name: string, value: string) => void` | Atualiza um parametro da URL sem recarregar a pagina. |
+| `getHash` | `() => string` | Retorna o fragmento hash atual da URL. |
+| `setHash` | `(hash: string) => void` | Atualiza o fragmento hash da URL. |
+| `measureText` | `(text: string, font: string) => f64` | Mede a largura do texto em pixels via contexto de renderizacao canvas. |
+| `createSignal` | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Alias canonico para criacao de sinal de estado. |
+| `createEffect` | `(fn: () => void) => void` | Alias canonico para execucao de efeito reativo. |
+| `createMemo` | `<T>(fn: () => T) => Signal<T>` | Alias canonico para sinal computado derivado. |
+| `fetchText` | `(url: string) => Promise<string>` | Executa requisicao HTTP GET e retorna o texto da resposta. |
+| `putJson` | `<T>(url: string, body: unknown) => Promise<T>` | Executa requisicao HTTP PUT com payload JSON. |
+| `patchJson` | `<T>(url: string, body: unknown) => Promise<T>` | Executa requisicao HTTP PATCH com payload JSON. |
+| `deleteJson` | `<T>(url: string) => Promise<T>` | Executa requisicao HTTP DELETE e analisa a resposta JSON. |
+| `base64Encode` | `(raw: string) => string` | Codifica uma string UTF-8 em formato Base64. |
+| `base64Decode` | `(encoded: string) => string` | Decodifica uma string Base64 para texto simples. |
+| `encodeUri` | `(str: string) => string` | Codifica componente de URI substituindo caracteres especiais por escapes hex. |
+| `decodeUri` | `(str: string) => string` | Decodifica componente de URI de volta para string legivel. |

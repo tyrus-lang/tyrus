@@ -180,3 +180,27 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Elimina una entrada de la Cache Storage API. |
 | `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Crea un par de proveedor y consumidor de contexto para inyeccion en el arbol. |
 | `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Crea un store reactivo con proxy para estructuras de estado complejas. |
+| `windowSize` | `() => [() => i32, () => i32]` | Devuelve lectores reactivos para innerWidth e innerHeight de la ventana. |
+| `windowScroll` | `() => [() => i32, () => i32]` | Devuelve lectores reactivos para scrollX y scrollY de la ventana. |
+| `inViewport` | `(selector: string) => () => boolean` | Devuelve una senal reactiva indicando si el elemento es visible en el viewport. |
+| `scrollIntoView` | `(selector: string, smooth?: boolean) => void` | Desplaza el elemento coincidente al area visible. |
+| `cryptoRandomUUID` | `() => string` | Genera un identificador UUID v4 criptograficamente seguro. |
+| `queryPermission` | `(name: string) => Promise<string>` | Consulta el estado de permiso del navegador (granted, denied, prompt). |
+| `deviceOrientation` | `(callback: (alpha: f64, beta: f64, gamma: f64) => void) => () => void` | Escucha cambios en la orientacion del dispositivo con limpieza automatica. |
+| `deviceMotion` | `(callback: (accelX: f64, accelY: f64, accelZ: f64) => void) => () => void` | Escucha telemetria de aceleracion del dispositivo. |
+| `getSearchParam` | `(name: string) => string?` | Lee un parametro de query en la URL actual. |
+| `setSearchParam` | `(name: string, value: string) => void` | Actualiza un parametro en la URL sin recargar la pagina. |
+| `getHash` | `() => string` | Devuelve el fragmento hash actual de la URL. |
+| `setHash` | `(hash: string) => void` | Actualiza el fragmento hash de la URL. |
+| `measureText` | `(text: string, font: string) => f64` | Mide el ancho del texto en pixeles mediante canvas. |
+| `createSignal` | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Alias canonico para creacion de senal reactiva. |
+| `createEffect` | `(fn: () => void) => void` | Alias canonico para ejecucion de efecto reactivo. |
+| `createMemo` | `<T>(fn: () => T) => Signal<T>` | Alias canonico para senal computada derivada. |
+| `fetchText` | `(url: string) => Promise<string>` | Ejecuta solicitud HTTP GET y resuelve con el texto de respuesta. |
+| `putJson` | `<T>(url: string, body: unknown) => Promise<T>` | Ejecuta solicitud HTTP PUT con carga util JSON. |
+| `patchJson` | `<T>(url: string, body: unknown) => Promise<T>` | Ejecuta solicitud HTTP PATCH con carga util JSON. |
+| `deleteJson` | `<T>(url: string) => Promise<T>` | Ejecuta solicitud HTTP DELETE y analiza respuesta JSON. |
+| `base64Encode` | `(raw: string) => string` | Codifica una cadena UTF-8 en formato Base64. |
+| `base64Decode` | `(encoded: string) => string` | Descodifica una cadena Base64 a texto plano. |
+| `encodeUri` | `(str: string) => string` | Codifica componente de URI reemplazando caracteres especiales. |
+| `decodeUri` | `(str: string) => string` | Descodifica componente de URI al texto original. |
