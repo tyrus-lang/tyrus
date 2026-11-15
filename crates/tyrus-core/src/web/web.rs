@@ -188,6 +188,26 @@ pub const CLEAR_PERFORMANCE_MEASURES_TARGET: &str = "__tyrus_web_clear_performan
 pub const CALCULATE_VIRTUAL_WINDOW_TARGET: &str = "__tyrus_web_calculate_virtual_window";
 pub const BUILD_URL_TARGET: &str = "__tyrus_web_build_url";
 pub const MATCH_ROUTE_TARGET: &str = "__tyrus_web_match_route";
+pub const SET_ELEMENT_STYLE_TARGET: &str = "__tyrus_web_set_element_style";
+pub const GET_ELEMENT_STYLE_TARGET: &str = "__tyrus_web_get_element_style";
+pub const INSERT_HTML_TARGET: &str = "__tyrus_web_insert_html";
+pub const REMOVE_ELEMENT_TARGET: &str = "__tyrus_web_remove_element";
+pub const CRYPTO_DIGEST_TARGET: &str = "__tyrus_web_crypto_digest";
+pub const CRYPTO_RANDOM_BYTES_TARGET: &str = "__tyrus_web_crypto_random_bytes";
+pub const FORMAT_NUMBER_TARGET: &str = "__tyrus_web_format_number";
+pub const FORMAT_DATE_TIME_TARGET: &str = "__tyrus_web_format_date_time";
+pub const FORMAT_RELATIVE_TIME_TARGET: &str = "__tyrus_web_format_relative_time";
+pub const GET_DEVICE_PIXEL_RATIO_TARGET: &str = "__tyrus_web_get_device_pixel_ratio";
+pub const IS_TOUCH_DEVICE_TARGET: &str = "__tyrus_web_is_touch_device";
+pub const IDB_GET_ALL_KEYS_TARGET: &str = "__tyrus_web_idb_get_all_keys";
+pub const IDB_COUNT_TARGET: &str = "__tyrus_web_idb_count";
+pub const COMPRESS_STRING_TARGET: &str = "__tyrus_web_compress_string";
+pub const DECOMPRESS_STRING_TARGET: &str = "__tyrus_web_decompress_string";
+pub const REQUEST_POINTER_LOCK_TARGET: &str = "__tyrus_web_request_pointer_lock";
+pub const EXIT_POINTER_LOCK_TARGET: &str = "__tyrus_web_exit_pointer_lock";
+pub const IS_POINTER_LOCKED_TARGET: &str = "__tyrus_web_is_pointer_locked";
+pub const GET_GAMEPAD_COUNT_TARGET: &str = "__tyrus_web_get_gamepad_count";
+pub const SCROLL_TO_ELEMENT_TARGET: &str = "__tyrus_web_scroll_to_element";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -1981,6 +2001,86 @@ fn calculate_virtual_window_type() -> Type {
             Type::Optional(Box::new(Type::I32)),
         ],
         ret: Box::new(Type::Named("VirtualWindow".to_string())),
+    }
+}
+
+/// Helper for `(s1: string, s2: string) -> Promise<string>`.
+fn two_str_to_promise_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// Helper for `(n: i32) -> string`.
+fn i32_to_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `(val: f64, opt1?: string, opt2?: string) -> string`.
+fn f64_two_opt_str_to_str_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::F64,
+            Type::Optional(Box::new(Type::Str)),
+            Type::Optional(Box::new(Type::Str)),
+        ],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `(val: f64, unit: string, locale?: string) -> string`.
+fn f64_str_opt_str_to_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::F64, Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `() -> Promise<string[]>`.
+fn promise_str_array_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Array(Box::new(Type::Str))],
+        }),
+    }
+}
+
+/// Helper for `() -> Promise<i32>`.
+fn promise_i32_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::I32],
+        }),
+    }
+}
+
+/// Helper for `(data: string, format?: string) -> Promise<string>`.
+fn str_opt_str_to_promise_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// Helper for `(selector: string, behavior?: string) -> void`.
+fn str_opt_str_to_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Void),
     }
 }
 
@@ -4971,6 +5071,266 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: MATCH_ROUTE_TARGET.to_string(),
                 ty: two_str_to_opt_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setElementStyle".to_string(),
+            ExportInfo {
+                target: SET_ELEMENT_STYLE_TARGET.to_string(),
+                ty: three_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getElementStyle".to_string(),
+            ExportInfo {
+                target: GET_ELEMENT_STYLE_TARGET.to_string(),
+                ty: two_str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "insertHtml".to_string(),
+            ExportInfo {
+                target: INSERT_HTML_TARGET.to_string(),
+                ty: three_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "removeElement".to_string(),
+            ExportInfo {
+                target: REMOVE_ELEMENT_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cryptoDigest".to_string(),
+            ExportInfo {
+                target: CRYPTO_DIGEST_TARGET.to_string(),
+                ty: two_str_to_promise_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cryptoRandomBytes".to_string(),
+            ExportInfo {
+                target: CRYPTO_RANDOM_BYTES_TARGET.to_string(),
+                ty: i32_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "formatNumber".to_string(),
+            ExportInfo {
+                target: FORMAT_NUMBER_TARGET.to_string(),
+                ty: f64_two_opt_str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "formatDateTime".to_string(),
+            ExportInfo {
+                target: FORMAT_DATE_TIME_TARGET.to_string(),
+                ty: f64_two_opt_str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "formatRelativeTime".to_string(),
+            ExportInfo {
+                target: FORMAT_RELATIVE_TIME_TARGET.to_string(),
+                ty: f64_str_opt_str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getDevicePixelRatio".to_string(),
+            ExportInfo {
+                target: GET_DEVICE_PIXEL_RATIO_TARGET.to_string(),
+                ty: performance_now_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isTouchDevice".to_string(),
+            ExportInfo {
+                target: IS_TOUCH_DEVICE_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "idbGetAllKeys".to_string(),
+            ExportInfo {
+                target: IDB_GET_ALL_KEYS_TARGET.to_string(),
+                ty: promise_str_array_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "idbCount".to_string(),
+            ExportInfo {
+                target: IDB_COUNT_TARGET.to_string(),
+                ty: promise_i32_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "compressString".to_string(),
+            ExportInfo {
+                target: COMPRESS_STRING_TARGET.to_string(),
+                ty: str_opt_str_to_promise_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "decompressString".to_string(),
+            ExportInfo {
+                target: DECOMPRESS_STRING_TARGET.to_string(),
+                ty: str_opt_str_to_promise_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "requestPointerLock".to_string(),
+            ExportInfo {
+                target: REQUEST_POINTER_LOCK_TARGET.to_string(),
+                ty: str_to_promise_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "exitPointerLock".to_string(),
+            ExportInfo {
+                target: EXIT_POINTER_LOCK_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isPointerLocked".to_string(),
+            ExportInfo {
+                target: IS_POINTER_LOCKED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getGamepadCount".to_string(),
+            ExportInfo {
+                target: GET_GAMEPAD_COUNT_TARGET.to_string(),
+                ty: get_hardware_concurrency_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "scrollToElement".to_string(),
+            ExportInfo {
+                target: SCROLL_TO_ELEMENT_TARGET.to_string(),
+                ty: str_opt_str_to_void_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

@@ -347,9 +347,14 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             let mut closure_args = vec![environment.into()];
             closure_args.extend(compiled_args);
+            let closure_ret = if matches!(ret.as_ref(), Type::Infer) {
+                &Type::Void
+            } else {
+                ret.as_ref()
+            };
             self.builder
                 .build_indirect_call(
-                    self.llvm_closure_fn_type(params, ret),
+                    self.llvm_closure_fn_type(params, closure_ret),
                     pointer,
                     &closure_args,
                     "call",

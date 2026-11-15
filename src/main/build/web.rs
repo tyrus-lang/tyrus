@@ -1731,6 +1731,232 @@ export function matchRoute(pattern, path) {
     return JSON.stringify(params);
 }
 
+export function setElementStyle(selector, property, value) {
+    if (typeof document !== "undefined" && selector && property) {
+        const el = document.querySelector(selector);
+        if (el && el.style) el.style.setProperty(property, String(value != null ? value : ""));
+    }
+}
+
+export function getElementStyle(selector, property) {
+    if (typeof window !== "undefined" && selector && property) {
+        const el = document.querySelector(selector);
+        if (el) return window.getComputedStyle(el).getPropertyValue(property) || "";
+    }
+    return "";
+}
+
+export function insertHtml(selector, position, html) {
+    if (typeof document !== "undefined" && selector && position) {
+        const el = document.querySelector(selector);
+        if (el) el.insertAdjacentHTML(position, String(html || ""));
+    }
+}
+
+export function removeElement(selector) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el) el.remove();
+    }
+}
+
+export async function cryptoDigest(algorithm, data) {
+    if (typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
+        try {
+            const enc = new TextEncoder();
+            const buf = await crypto.subtle.digest(String(algorithm || "SHA-256"), enc.encode(String(data || "")));
+            return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+        } catch (e) {
+            return "";
+        }
+    }
+    return "";
+}
+
+export function cryptoRandomBytes(length) {
+    const len = Math.max(0, Number(length) || 0);
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function" && len > 0) {
+        const bytes = new Uint8Array(len);
+        crypto.getRandomValues(bytes);
+        return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    return "";
+}
+
+export function formatNumber(value, locale, currency) {
+    const val = Number(value) || 0;
+    try {
+        const loc = locale ? String(locale) : undefined;
+        if (currency) {
+            return new Intl.NumberFormat(loc, { style: "currency", currency: String(currency) }).format(val);
+        }
+        return new Intl.NumberFormat(loc).format(val);
+    } catch (e) {
+        return String(val);
+    }
+}
+
+export function formatDateTime(epochMs, locale, dateStyle) {
+    const val = Number(epochMs) || 0;
+    try {
+        const loc = locale ? String(locale) : undefined;
+        const style = (dateStyle && String(dateStyle)) || "medium";
+        return new Intl.DateTimeFormat(loc, { dateStyle: style, timeStyle: style }).format(new Date(val));
+    } catch (e) {
+        return new Date(val).toISOString();
+    }
+}
+
+export function formatRelativeTime(value, unit, locale) {
+    const val = Number(value) || 0;
+    const u = String(unit || "day");
+    try {
+        const loc = locale ? String(locale) : undefined;
+        return new Intl.RelativeTimeFormat(loc, { numeric: "auto" }).format(val, u);
+    } catch (e) {
+        return val + " " + u;
+    }
+}
+
+export function getDevicePixelRatio() {
+    if (typeof window !== "undefined" && window.devicePixelRatio) {
+        return Number(window.devicePixelRatio);
+    }
+    return 1.0;
+}
+
+export function isTouchDevice() {
+    if (typeof window !== "undefined") {
+        return "ontouchstart" in window || (navigator && navigator.maxTouchPoints > 0);
+    }
+    return false;
+}
+
+export async function idbGetAllKeys() {
+    if (typeof indexedDB === "undefined") return [];
+    return new Promise((resolve) => {
+        try {
+            const req = indexedDB.open("tyrus_store", 1);
+            req.onupgradeneeded = (e) => { e.target.result.createObjectStore("kv"); };
+            req.onsuccess = (e) => {
+                const db = e.target.result;
+                const tx = db.transaction("kv", "readonly");
+                const store = tx.objectStore("kv");
+                const allKeysReq = store.getAllKeys();
+                allKeysReq.onsuccess = () => { resolve(Array.from(allKeysReq.result || []).map(String)); };
+                allKeysReq.onerror = () => { resolve([]); };
+            };
+            req.onerror = () => { resolve([]); };
+        } catch (e) {
+            resolve([]);
+        }
+    });
+}
+
+export async function idbCount() {
+    if (typeof indexedDB === "undefined") return 0;
+    return new Promise((resolve) => {
+        try {
+            const req = indexedDB.open("tyrus_store", 1);
+            req.onupgradeneeded = (e) => { e.target.result.createObjectStore("kv"); };
+            req.onsuccess = (e) => {
+                const db = e.target.result;
+                const tx = db.transaction("kv", "readonly");
+                const store = tx.objectStore("kv");
+                const countReq = store.count();
+                countReq.onsuccess = () => { resolve(Number(countReq.result) || 0); };
+                countReq.onerror = () => { resolve(0); };
+            };
+            req.onerror = () => { resolve(0); };
+        } catch (e) {
+            resolve(0);
+        }
+    });
+}
+
+export async function compressString(data, format) {
+    if (typeof CompressionStream !== "undefined") {
+        try {
+            const enc = new TextEncoder();
+            const cs = new CompressionStream((format && String(format)) || "gzip");
+            const writer = cs.writable.getWriter();
+            writer.write(enc.encode(String(data || "")));
+            writer.close();
+            const buf = await new Response(cs.readable).arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            let binary = "";
+            for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+            return btoa(binary);
+        } catch (e) {
+            return "";
+        }
+    }
+    return "";
+}
+
+export async function decompressString(base64Data, format) {
+    if (typeof DecompressionStream !== "undefined" && base64Data) {
+        try {
+            const binary = atob(String(base64Data));
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const ds = new DecompressionStream((format && String(format)) || "gzip");
+            const writer = ds.writable.getWriter();
+            writer.write(bytes);
+            writer.close();
+            return await new Response(ds.readable).text();
+        } catch (e) {
+            return "";
+        }
+    }
+    return "";
+}
+
+export async function requestPointerLock(selector) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el && typeof el.requestPointerLock === "function") {
+            try {
+                const res = el.requestPointerLock();
+                if (res instanceof Promise) await res;
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+export function exitPointerLock() {
+    if (typeof document !== "undefined" && typeof document.exitPointerLock === "function") {
+        document.exitPointerLock();
+    }
+}
+
+export function isPointerLocked() {
+    if (typeof document !== "undefined") {
+        return !!document.pointerLockElement;
+    }
+    return false;
+}
+
+export function getGamepadCount() {
+    if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
+        return Array.from(navigator.getGamepads() || []).filter(Boolean).length;
+    }
+    return 0;
+}
+
+export function scrollToElement(selector, behavior) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el && typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: (behavior && String(behavior)) || "smooth" });
+        }
+    }
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -2921,6 +3147,26 @@ export const __tyrus_web_clear_performance_measures = clearPerformanceMeasures;
 export const __tyrus_web_calculate_virtual_window = calculateVirtualWindow;
 export const __tyrus_web_build_url = buildUrl;
 export const __tyrus_web_match_route = matchRoute;
+export const __tyrus_web_set_element_style = setElementStyle;
+export const __tyrus_web_get_element_style = getElementStyle;
+export const __tyrus_web_insert_html = insertHtml;
+export const __tyrus_web_remove_element = removeElement;
+export const __tyrus_web_crypto_digest = cryptoDigest;
+export const __tyrus_web_crypto_random_bytes = cryptoRandomBytes;
+export const __tyrus_web_format_number = formatNumber;
+export const __tyrus_web_format_date_time = formatDateTime;
+export const __tyrus_web_format_relative_time = formatRelativeTime;
+export const __tyrus_web_get_device_pixel_ratio = getDevicePixelRatio;
+export const __tyrus_web_is_touch_device = isTouchDevice;
+export const __tyrus_web_idb_get_all_keys = idbGetAllKeys;
+export const __tyrus_web_idb_count = idbCount;
+export const __tyrus_web_compress_string = compressString;
+export const __tyrus_web_decompress_string = decompressString;
+export const __tyrus_web_request_pointer_lock = requestPointerLock;
+export const __tyrus_web_exit_pointer_lock = exitPointerLock;
+export const __tyrus_web_is_pointer_locked = isPointerLocked;
+export const __tyrus_web_get_gamepad_count = getGamepadCount;
+export const __tyrus_web_scroll_to_element = scrollToElement;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

@@ -1652,6 +1652,35 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ),
         ("tyrus:web", "buildUrl") => Some("(base: string, paramsJson: string) => string"),
         ("tyrus:web", "matchRoute") => Some("(pattern: string, path: string) => string?"),
+        ("tyrus:web", "setElementStyle" | "insertHtml") => {
+            Some("(selector: string, keyOrPosition: string, valueOrHtml: string) => void")
+        }
+        ("tyrus:web", "getElementStyle") => Some("(selector: string, property: string) => string"),
+        ("tyrus:web", "removeElement") => Some("(selector: string) => void"),
+        ("tyrus:web", "cryptoDigest") => {
+            Some("(algorithm: string, data: string) => Promise<string>")
+        }
+        ("tyrus:web", "cryptoRandomBytes") => Some("(length: i32) => string"),
+        ("tyrus:web", "formatNumber") => {
+            Some("(value: f64, locale?: string, currency?: string) => string")
+        }
+        ("tyrus:web", "formatDateTime") => {
+            Some("(epochMs: f64, locale?: string, dateStyle?: string) => string")
+        }
+        ("tyrus:web", "formatRelativeTime") => {
+            Some("(value: f64, unit: string, locale?: string) => string")
+        }
+        ("tyrus:web", "getDevicePixelRatio") => Some("() => f64"),
+        ("tyrus:web", "isTouchDevice" | "isPointerLocked") => Some("() => boolean"),
+        ("tyrus:web", "idbGetAllKeys") => Some("() => Promise<string[]>"),
+        ("tyrus:web", "idbCount") => Some("() => Promise<i32>"),
+        ("tyrus:web", "compressString" | "decompressString") => {
+            Some("(data: string, format?: string) => Promise<string>")
+        }
+        ("tyrus:web", "requestPointerLock") => Some("(selector: string) => Promise<boolean>"),
+        ("tyrus:web", "exitPointerLock") => Some("() => void"),
+        ("tyrus:web", "getGamepadCount") => Some("() => i32"),
+        ("tyrus:web", "scrollToElement") => Some("(selector: string, behavior?: string) => void"),
         _ => None,
     }
 }

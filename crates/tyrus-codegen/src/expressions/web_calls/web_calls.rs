@@ -666,16 +666,25 @@ impl<'ctx> Codegen<'ctx> {
 
         let is_perf_now = matches!(
             callee,
-            "performanceNow" | "measureText" | "getDeviceMemory" | "performanceMeasure"
+            "performanceNow"
+                | "measureText"
+                | "getDeviceMemory"
+                | "performanceMeasure"
+                | "getDevicePixelRatio"
         ) || matches!(
             callee,
             tyrus_core::web::PERFORMANCE_NOW_TARGET
                 | tyrus_core::web::MEASURE_TEXT_TARGET
                 | tyrus_core::web::GET_DEVICE_MEMORY_TARGET
                 | tyrus_core::web::PERFORMANCE_MEASURE_TARGET
+                | tyrus_core::web::GET_DEVICE_PIXEL_RATIO_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
-            "performanceNow" | "measureText" | "getDeviceMemory" | "performanceMeasure"
+            "performanceNow"
+                | "measureText"
+                | "getDeviceMemory"
+                | "performanceMeasure"
+                | "getDevicePixelRatio"
         );
         if is_perf_now {
             for arg in args {
@@ -738,6 +747,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "getFormData"
                 | "serializeForm"
                 | "buildUrl"
+                | "getElementStyle"
+                | "cryptoRandomBytes"
+                | "formatNumber"
+                | "formatDateTime"
+                | "formatRelativeTime"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -760,6 +774,11 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::GET_FORM_DATA_TARGET
                 | tyrus_core::web::SERIALIZE_FORM_TARGET
                 | tyrus_core::web::BUILD_URL_TARGET
+                | tyrus_core::web::GET_ELEMENT_STYLE_TARGET
+                | tyrus_core::web::CRYPTO_RANDOM_BYTES_TARGET
+                | tyrus_core::web::FORMAT_NUMBER_TARGET
+                | tyrus_core::web::FORMAT_DATE_TIME_TARGET
+                | tyrus_core::web::FORMAT_RELATIVE_TIME_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -782,6 +801,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "getFormData"
                 | "serializeForm"
                 | "buildUrl"
+                | "getElementStyle"
+                | "cryptoRandomBytes"
+                | "formatNumber"
+                | "formatDateTime"
+                | "formatRelativeTime"
         );
         if is_browser_string {
             for arg in args {
@@ -801,6 +825,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "toggleClass"
                 | "hasClass"
                 | "hasElementAttribute"
+                | "isTouchDevice"
+                | "isPointerLocked"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -812,6 +838,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::TOGGLE_CLASS_TARGET
                 | tyrus_core::web::HAS_CLASS_TARGET
                 | tyrus_core::web::HAS_ELEMENT_ATTRIBUTE_TARGET
+                | tyrus_core::web::IS_TOUCH_DEVICE_TARGET
+                | tyrus_core::web::IS_POINTER_LOCKED_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -823,6 +851,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "toggleClass"
                 | "hasClass"
                 | "hasElementAttribute"
+                | "isTouchDevice"
+                | "isPointerLocked"
         );
         if is_browser_bool {
             for arg in args {
@@ -867,6 +897,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "performanceMark"
                 | "clearPerformanceMarks"
                 | "clearPerformanceMeasures"
+                | "setElementStyle"
+                | "insertHtml"
+                | "removeElement"
+                | "exitPointerLock"
+                | "scrollToElement"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -903,6 +938,11 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::PERFORMANCE_MARK_TARGET
                 | tyrus_core::web::CLEAR_PERFORMANCE_MARKS_TARGET
                 | tyrus_core::web::CLEAR_PERFORMANCE_MEASURES_TARGET
+                | tyrus_core::web::SET_ELEMENT_STYLE_TARGET
+                | tyrus_core::web::INSERT_HTML_TARGET
+                | tyrus_core::web::REMOVE_ELEMENT_TARGET
+                | tyrus_core::web::EXIT_POINTER_LOCK_TARGET
+                | tyrus_core::web::SCROLL_TO_ELEMENT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -939,6 +979,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "performanceMark"
                 | "clearPerformanceMarks"
                 | "clearPerformanceMeasures"
+                | "setElementStyle"
+                | "insertHtml"
+                | "removeElement"
+                | "exitPointerLock"
+                | "scrollToElement"
         );
         if is_browser_void {
             for arg in args {
@@ -981,6 +1026,12 @@ impl<'ctx> Codegen<'ctx> {
                 | "lockScreenOrientation"
                 | "copyToClipboard"
                 | "readFromClipboard"
+                | "cryptoDigest"
+                | "idbGetAllKeys"
+                | "idbCount"
+                | "compressString"
+                | "decompressString"
+                | "requestPointerLock"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -1015,6 +1066,12 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::LOCK_SCREEN_ORIENTATION_TARGET
                 | tyrus_core::web::COPY_TO_CLIPBOARD_TARGET
                 | tyrus_core::web::READ_FROM_CLIPBOARD_TARGET
+                | tyrus_core::web::CRYPTO_DIGEST_TARGET
+                | tyrus_core::web::IDB_GET_ALL_KEYS_TARGET
+                | tyrus_core::web::IDB_COUNT_TARGET
+                | tyrus_core::web::COMPRESS_STRING_TARGET
+                | tyrus_core::web::DECOMPRESS_STRING_TARGET
+                | tyrus_core::web::REQUEST_POINTER_LOCK_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -1049,6 +1106,12 @@ impl<'ctx> Codegen<'ctx> {
                 | "lockScreenOrientation"
                 | "copyToClipboard"
                 | "readFromClipboard"
+                | "cryptoDigest"
+                | "idbGetAllKeys"
+                | "idbCount"
+                | "compressString"
+                | "decompressString"
+                | "requestPointerLock"
         );
         if is_browser_async {
             for arg in args {
@@ -1165,6 +1228,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "windowScrollY"
                 | "watchPosition"
                 | "getHardwareConcurrency"
+                | "getGamepadCount"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_IDLE_CALLBACK_TARGET
@@ -1174,6 +1238,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::WINDOW_SCROLL_Y_TARGET
                 | tyrus_core::web::WATCH_POSITION_TARGET
                 | tyrus_core::web::GET_HARDWARE_CONCURRENCY_TARGET
+                | tyrus_core::web::GET_GAMEPAD_COUNT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestIdleCallback"
@@ -1183,6 +1248,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "windowScrollY"
                 | "watchPosition"
                 | "getHardwareConcurrency"
+                | "getGamepadCount"
         );
         if is_browser_i32 {
             for arg in args {

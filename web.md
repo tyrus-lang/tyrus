@@ -837,6 +837,31 @@ APIs complementares de produtividade para manipulação direta e segura do DOM, 
 - `buildUrl(base: string, paramsJson: string): string`: Constrói dinamicamente uma URL contendo os parâmetros informados em formato JSON.
 - `matchRoute(pattern: string, path: string): string?`: Testa um padrão de rota com parâmetros nomeados (ex: `"/users/:id"`) contra um caminho real e extrai os parâmetros em formato JSON.
 
+### 10.12. Estilos Dinâmicos, Criptografia Web, Internacionalização, Compressão e Sensores de Hardware
+
+Primitivas de baixo nível e alta performance para aplicações web modernas, jogos em canvas e PWAs avançados:
+
+- `setElementStyle(selector: string, property: string, value: string): void`: Define diretamente o valor de uma propriedade CSS no elemento correspondente.
+- `getElementStyle(selector: string, property: string): string`: Retorna o valor computado de uma propriedade de estilo CSS do elemento.
+- `insertHtml(selector: string, position: string, html: string): void`: Insere código HTML em posições relativas (`"beforebegin"`, `"afterbegin"`, `"beforeend"`, `"afterend"`).
+- `removeElement(selector: string): void`: Remove o elemento correspondente diretamente da árvore do DOM.
+- `cryptoDigest(algorithm: string, data: string): Promise<string>`: Gera hash criptográfico (ex: `"SHA-256"`, `"SHA-512"`) em formato hexadecimal via Web Crypto API.
+- `cryptoRandomBytes(length: i32): string`: Produz sequência de bytes aleatórios criptograficamente seguros em string hexadecimal.
+- `formatNumber(value: f64, locale?: string, currency?: string): string`: Formata valores numéricos e monetários com localização via Intl.NumberFormat.
+- `formatDateTime(epochMs: f64, locale?: string, dateStyle?: string): string`: Formata timestamps em data e hora localizadas via Intl.DateTimeFormat.
+- `formatRelativeTime(value: f64, unit: string, locale?: string): string`: Formata tempos relativos (ex: `"há 2 dias"`, `"amanhã"`) via Intl.RelativeTimeFormat.
+- `getDevicePixelRatio(): f64`: Obtém a proporção de pixels físicos por pixel CSS da tela (`window.devicePixelRatio`).
+- `isTouchDevice(): boolean`: Identifica se o dispositivo possui suporte a toque na tela.
+- `idbGetAllKeys(): Promise<string[]>`: Recupera todas as chaves primárias armazenadas no repositório IndexedDB.
+- `idbCount(): Promise<i32>`: Retorna a contagem total de itens persistidos no IndexedDB.
+- `compressString(data: string, format?: string): Promise<string>`: Comprime strings usando streams nativas (CompressionStream) em formato gzip/deflate codificado em base64.
+- `decompressString(base64Data: string, format?: string): Promise<string>`: Descomprime dados em base64 com DecompressionStream retornando o texto original.
+- `requestPointerLock(selector: string): Promise<boolean>`: Solicita captura e travamento exclusivo do ponteiro do mouse (Pointer Lock API).
+- `exitPointerLock(): void`: Libera o travamento do ponteiro do mouse.
+- `isPointerLocked(): boolean`: Verifica se o ponteiro do mouse está travado em algum elemento.
+- `getGamepadCount(): i32`: Retorna o número de controles/gamepads conectados ao navegador.
+- `scrollToElement(selector: string, behavior?: string): void`: Rola a página suavemente até o elemento selecionado.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos

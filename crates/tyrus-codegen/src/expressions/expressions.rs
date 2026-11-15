@@ -3974,15 +3974,31 @@ impl<'ctx> Codegen<'ctx> {
             "internal: inferred binding without an initializer reached code generation".to_string()
         })?;
         if let Expr {
-            kind: ExprKind::ArrowFn {
-                params, ret_type, ..
-            },
+            kind:
+                ExprKind::ArrowFn {
+                    params,
+                    ret_type,
+                    is_async,
+                    ..
+                },
             ..
         } = value
         {
+            let ret = if matches!(ret_type, Type::Infer) {
+                if *is_async {
+                    Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Void],
+                    }
+                } else {
+                    Type::Void
+                }
+            } else {
+                ret_type.clone()
+            };
             return Ok(self.resolve_type(&Type::Function {
                 params: params.iter().map(|p| p.ty.clone()).collect(),
-                ret: Box::new(ret_type.clone()),
+                ret: Box::new(ret),
             }));
         }
         let inferred = self.infer_decl_type(value).ok_or_else(|| {
