@@ -168,3 +168,23 @@ Properties accepted by the dynamic rendering component [`<Dynamic>`](./dynamic.m
 |-------|------|-------------|
 | `component` | `unknown` | Component function, tag name string, or reactive signal determining the element to render. |
 
+## GeoPosition
+
+Represents the geographical position coordinates and accuracy of the client device returned by `getCurrentPosition`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `latitude` | `f64` | Latitude coordinate in decimal degrees. |
+| `longitude` | `f64` | Longitude coordinate in decimal degrees. |
+| `accuracy` | `f64` | Accuracy level of the coordinates measured in meters. |
+
+## BatteryInfo
+
+Represents device battery telemetry and charging status returned by `getBattery`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `level` | `f64` | Current battery level between `0.0` (empty) and `1.0` (full). |
+| `charging` | `boolean` | True if the device battery is currently charging. |
+| `chargingTime` | `f64` | Estimated time remaining until full charge in seconds. |
+

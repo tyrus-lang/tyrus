@@ -279,8 +279,15 @@ export function setMeta(name, content) {
 
 export function getCookie(name) {
     if (typeof document === "undefined") return null;
-    const matches = document.cookie.match(new RegExp("(?:^|; )" + name.replace(/([\\.$?*|{}\\(\\)\\[\\]\\\\\\/\\+^])/g, "\\$1") + "=([^;]*)"));
-    return matches ? decodeURIComponent(matches[1]) : null;
+    const prefix = encodeURIComponent(name) + "=";
+    const parts = document.cookie.split(";");
+    for (let i = 0; i < parts.length; i++) {
+        let part = parts[i].trim();
+        if (part.indexOf(prefix) === 0) {
+            return decodeURIComponent(part.substring(prefix.length));
+        }
+    }
+    return null;
 }
 
 export function setCookie(name, value) {
@@ -350,6 +357,313 @@ export function vibrate(durationMs) {
         return navigator.vibrate(durationMs);
     }
     return false;
+}
+
+export function prefersColorScheme() {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    return "light";
+}
+
+export function prefersReducedMotion() {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+    return false;
+}
+
+export function setCssVariable(name, value) {
+    if (typeof document !== "undefined" && document.documentElement) {
+        const prop = name.startsWith("--") ? name : "--" + name;
+        document.documentElement.style.setProperty(prop, String(value));
+    }
+}
+
+export function getCssVariable(name) {
+    if (typeof window !== "undefined" && typeof document !== "undefined" && document.documentElement) {
+        const prop = name.startsWith("--") ? name : "--" + name;
+        return window.getComputedStyle(document.documentElement).getPropertyValue(prop).trim();
+    }
+    return "";
+}
+
+export function requestFullscreen() {
+    if (typeof document !== "undefined" && document.documentElement && typeof document.documentElement.requestFullscreen === "function") {
+        return document.documentElement.requestFullscreen();
+    }
+    return Promise.resolve();
+}
+
+export function exitFullscreen() {
+    if (typeof document !== "undefined" && typeof document.exitFullscreen === "function" && document.fullscreenElement) {
+        return document.exitFullscreen();
+    }
+    return Promise.resolve();
+}
+
+export function isFullscreen() {
+    if (typeof document !== "undefined") {
+        return Boolean(document.fullscreenElement);
+    }
+    return false;
+}
+
+export function requestIdleCallback(fn) {
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+        return window.requestIdleCallback(fn);
+    }
+    return setTimeout(fn, 1);
+}
+
+export function cancelIdleCallback(id) {
+    if (typeof window !== "undefined" && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(id);
+    } else {
+        clearTimeout(id);
+    }
+}
+
+export function speak(text) {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        const utterance = new SpeechSynthesisUtterance(String(text));
+        window.speechSynthesis.speak(utterance);
+    }
+}
+
+export function cancelSpeech() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+    }
+}
+
+export function share(title, text, url) {
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        return navigator.share({
+            title: title || undefined,
+            text: text || undefined,
+            url: url || undefined,
+        });
+    }
+    return Promise.resolve();
+}
+
+export function canShare() {
+    if (typeof navigator !== "undefined" && typeof navigator.canShare === "function") {
+        return navigator.canShare({ text: "test" });
+    }
+    return false;
+}
+
+export function requestNotificationPermission() {
+    if (typeof Notification !== "undefined" && typeof Notification.requestPermission === "function") {
+        return Notification.requestPermission();
+    }
+    return Promise.resolve("denied");
+}
+
+export function showNotification(title, body) {
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        new Notification(String(title), { body: body || undefined });
+    }
+}
+
+export function setAppBadge(count) {
+    if (typeof navigator !== "undefined" && typeof navigator.setAppBadge === "function") {
+        return navigator.setAppBadge(count);
+    }
+    return Promise.resolve();
+}
+
+export function clearAppBadge() {
+    if (typeof navigator !== "undefined" && typeof navigator.clearAppBadge === "function") {
+        return navigator.clearAppBadge();
+    }
+    return Promise.resolve();
+}
+
+export function windowWidth() {
+    if (typeof window !== "undefined") {
+        return window.innerWidth | 0;
+    }
+    return 0;
+}
+
+export function windowHeight() {
+    if (typeof window !== "undefined") {
+        return window.innerHeight | 0;
+    }
+    return 0;
+}
+
+export function windowScrollX() {
+    if (typeof window !== "undefined") {
+        return (window.scrollX || window.pageXOffset || 0) | 0;
+    }
+    return 0;
+}
+
+export function windowScrollY() {
+    if (typeof window !== "undefined") {
+        return (window.scrollY || window.pageYOffset || 0) | 0;
+    }
+    return 0;
+}
+
+export function getCurrentPosition() {
+    if (typeof navigator !== "undefined" && navigator.geolocation) {
+        return new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(
+                (pos) => resolve({
+                    latitude: pos.coords.latitude,
+                    longitude: pos.coords.longitude,
+                    accuracy: pos.coords.accuracy,
+                }),
+                (err) => reject(new Error(err.message || "Geolocation error"))
+            );
+        });
+    }
+    return Promise.resolve({ latitude: 0, longitude: 0, accuracy: 0 });
+}
+
+export function getBattery() {
+    if (typeof navigator !== "undefined" && typeof navigator.getBattery === "function") {
+        return navigator.getBattery().then((b) => ({
+            level: b.level,
+            charging: b.charging,
+            chargingTime: b.chargingTime,
+        }));
+    }
+    return Promise.resolve({ level: 1.0, charging: true, chargingTime: 0 });
+}
+
+let __tyrus_wake_lock_sentinel = null;
+
+export async function requestWakeLock() {
+    if (typeof navigator !== "undefined" && "wakeLock" in navigator) {
+        try {
+            __tyrus_wake_lock_sentinel = await navigator.wakeLock.request("screen");
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export async function releaseWakeLock() {
+    if (__tyrus_wake_lock_sentinel) {
+        try {
+            await __tyrus_wake_lock_sentinel.release();
+        } catch (e) {}
+        __tyrus_wake_lock_sentinel = null;
+    }
+}
+
+const __tyrus_broadcast_channels = new Map();
+
+function __get_or_create_broadcast(channel) {
+    if (!__tyrus_broadcast_channels.has(channel)) {
+        if (typeof BroadcastChannel !== "undefined") {
+            __tyrus_broadcast_channels.set(channel, new BroadcastChannel(channel));
+        } else {
+            __tyrus_broadcast_channels.set(channel, null);
+        }
+    }
+    return __tyrus_broadcast_channels.get(channel);
+}
+
+export function broadcastPost(channel, message) {
+    const bc = __get_or_create_broadcast(channel);
+    if (bc) {
+        bc.postMessage(String(message));
+    }
+}
+
+export function broadcastSubscribe(channel, handler) {
+    const bc = __get_or_create_broadcast(channel);
+    if (bc && typeof handler === "function") {
+        const listener = (event) => handler(event.data);
+        bc.addEventListener("message", listener);
+        return () => bc.removeEventListener("message", listener);
+    }
+    return () => {};
+}
+
+export async function registerServiceWorker(scriptUrl) {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        try {
+            await navigator.serviceWorker.register(scriptUrl);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export async function unregisterServiceWorker() {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        try {
+            const reg = await navigator.serviceWorker.getRegistration();
+            if (reg) {
+                return await reg.unregister();
+            }
+        } catch (e) {}
+    }
+    return false;
+}
+
+export function announce(message) {
+    if (typeof document === "undefined") return;
+    let liveRegion = document.getElementById("__tyrus_live_region");
+    if (!liveRegion) {
+        liveRegion = document.createElement("div");
+        liveRegion.id = "__tyrus_live_region";
+        liveRegion.setAttribute("aria-live", "polite");
+        liveRegion.setAttribute("aria-atomic", "true");
+        liveRegion.style.position = "absolute";
+        liveRegion.style.width = "1px";
+        liveRegion.style.height = "1px";
+        liveRegion.style.padding = "0";
+        liveRegion.style.overflow = "hidden";
+        liveRegion.style.clip = "rect(0, 0, 0, 0)";
+        liveRegion.style.whiteSpace = "nowrap";
+        liveRegion.style.border = "0";
+        document.body.appendChild(liveRegion);
+    }
+    liveRegion.textContent = String(message);
+}
+
+export function createIntersectionObserver(targetSelector, callback) {
+    if (typeof window === "undefined" || !("IntersectionObserver" in window)) {
+        return () => {};
+    }
+    const el = typeof targetSelector === "string" ? document.querySelector(targetSelector) : targetSelector;
+    if (!el) return () => {};
+    const observer = new IntersectionObserver((entries) => {
+        if (entries.length > 0 && typeof callback === "function") {
+            callback(entries[0].isIntersecting);
+        }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+}
+
+export function createResizeObserver(targetSelector, callback) {
+    if (typeof window === "undefined" || !("ResizeObserver" in window)) {
+        return () => {};
+    }
+    const el = typeof targetSelector === "string" ? document.querySelector(targetSelector) : targetSelector;
+    if (!el) return () => {};
+    const observer = new ResizeObserver((entries) => {
+        if (entries.length > 0 && typeof callback === "function") {
+            const cr = entries[0].contentRect;
+            callback(Math.round(cr.width), Math.round(cr.height));
+        }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
 }
 
 export function For(props, children) {
@@ -1410,6 +1724,38 @@ export const __tyrus_web_scroll_to = scrollTo;
 export const __tyrus_web_scroll_by = scrollBy;
 export const __tyrus_web_is_online = isOnline;
 export const __tyrus_web_vibrate = vibrate;
+export const __tyrus_web_prefers_color_scheme = prefersColorScheme;
+export const __tyrus_web_prefers_reduced_motion = prefersReducedMotion;
+export const __tyrus_web_set_css_variable = setCssVariable;
+export const __tyrus_web_get_css_variable = getCssVariable;
+export const __tyrus_web_request_fullscreen = requestFullscreen;
+export const __tyrus_web_exit_fullscreen = exitFullscreen;
+export const __tyrus_web_is_fullscreen = isFullscreen;
+export const __tyrus_web_request_idle_callback = requestIdleCallback;
+export const __tyrus_web_cancel_idle_callback = cancelIdleCallback;
+export const __tyrus_web_speak = speak;
+export const __tyrus_web_cancel_speech = cancelSpeech;
+export const __tyrus_web_share = share;
+export const __tyrus_web_can_share = canShare;
+export const __tyrus_web_request_notification_permission = requestNotificationPermission;
+export const __tyrus_web_show_notification = showNotification;
+export const __tyrus_web_set_app_badge = setAppBadge;
+export const __tyrus_web_clear_app_badge = clearAppBadge;
+export const __tyrus_web_window_width = windowWidth;
+export const __tyrus_web_window_height = windowHeight;
+export const __tyrus_web_window_scroll_x = windowScrollX;
+export const __tyrus_web_window_scroll_y = windowScrollY;
+export const __tyrus_web_get_current_position = getCurrentPosition;
+export const __tyrus_web_get_battery = getBattery;
+export const __tyrus_web_request_wake_lock = requestWakeLock;
+export const __tyrus_web_release_wake_lock = releaseWakeLock;
+export const __tyrus_web_broadcast_post = broadcastPost;
+export const __tyrus_web_broadcast_subscribe = broadcastSubscribe;
+export const __tyrus_web_register_service_worker = registerServiceWorker;
+export const __tyrus_web_unregister_service_worker = unregisterServiceWorker;
+export const __tyrus_web_announce = announce;
+export const __tyrus_web_create_intersection_observer = createIntersectionObserver;
+export const __tyrus_web_create_resize_observer = createResizeObserver;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

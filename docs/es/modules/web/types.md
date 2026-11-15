@@ -168,3 +168,23 @@ Propiedades aceptadas por el componente de renderizado dinamico [`<Dynamic>`](./
 |-------|------|-------------|
 | `component` | `unknown` | Funcion de componente, nombre de etiqueta en string o senal reactiva que determina el elemento a renderizar. |
 
+## GeoPosition
+
+Representa las coordenadas de posición geográfica y precisión del dispositivo cliente devueltas por `getCurrentPosition`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `latitude` | `f64` | Coordenada de latitud en grados decimales. |
+| `longitude` | `f64` | Coordenada de longitud en grados decimales. |
+| `accuracy` | `f64` | Nivel de precisión de las coordenadas medido en metros. |
+
+## BatteryInfo
+
+Representa la telemetría de batería del dispositivo y el estado de carga devueltos por `getBattery`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `level` | `f64` | Nivel actual de batería entre `0.0` (vacía) y `1.0` (llena). |
+| `charging` | `boolean` | True si la batería del dispositivo está cargándose actualmente. |
+| `chargingTime` | `f64` | Tiempo estimado restante hasta la carga completa en segundos. |
+

@@ -55,6 +55,39 @@ pub const SCROLL_TO_TARGET: &str = "__tyrus_web_scroll_to";
 pub const SCROLL_BY_TARGET: &str = "__tyrus_web_scroll_by";
 pub const IS_ONLINE_TARGET: &str = "__tyrus_web_is_online";
 pub const VIBRATE_TARGET: &str = "__tyrus_web_vibrate";
+pub const PREFERS_COLOR_SCHEME_TARGET: &str = "__tyrus_web_prefers_color_scheme";
+pub const PREFERS_REDUCED_MOTION_TARGET: &str = "__tyrus_web_prefers_reduced_motion";
+pub const SET_CSS_VARIABLE_TARGET: &str = "__tyrus_web_set_css_variable";
+pub const GET_CSS_VARIABLE_TARGET: &str = "__tyrus_web_get_css_variable";
+pub const REQUEST_FULLSCREEN_TARGET: &str = "__tyrus_web_request_fullscreen";
+pub const EXIT_FULLSCREEN_TARGET: &str = "__tyrus_web_exit_fullscreen";
+pub const IS_FULLSCREEN_TARGET: &str = "__tyrus_web_is_fullscreen";
+pub const REQUEST_IDLE_CALLBACK_TARGET: &str = "__tyrus_web_request_idle_callback";
+pub const CANCEL_IDLE_CALLBACK_TARGET: &str = "__tyrus_web_cancel_idle_callback";
+pub const SPEAK_TARGET: &str = "__tyrus_web_speak";
+pub const CANCEL_SPEECH_TARGET: &str = "__tyrus_web_cancel_speech";
+pub const SHARE_TARGET: &str = "__tyrus_web_share";
+pub const CAN_SHARE_TARGET: &str = "__tyrus_web_can_share";
+pub const REQUEST_NOTIFICATION_PERMISSION_TARGET: &str =
+    "__tyrus_web_request_notification_permission";
+pub const SHOW_NOTIFICATION_TARGET: &str = "__tyrus_web_show_notification";
+pub const SET_APP_BADGE_TARGET: &str = "__tyrus_web_set_app_badge";
+pub const CLEAR_APP_BADGE_TARGET: &str = "__tyrus_web_clear_app_badge";
+pub const WINDOW_WIDTH_TARGET: &str = "__tyrus_web_window_width";
+pub const WINDOW_HEIGHT_TARGET: &str = "__tyrus_web_window_height";
+pub const WINDOW_SCROLL_X_TARGET: &str = "__tyrus_web_window_scroll_x";
+pub const WINDOW_SCROLL_Y_TARGET: &str = "__tyrus_web_window_scroll_y";
+pub const GET_CURRENT_POSITION_TARGET: &str = "__tyrus_web_get_current_position";
+pub const GET_BATTERY_TARGET: &str = "__tyrus_web_get_battery";
+pub const REQUEST_WAKE_LOCK_TARGET: &str = "__tyrus_web_request_wake_lock";
+pub const RELEASE_WAKE_LOCK_TARGET: &str = "__tyrus_web_release_wake_lock";
+pub const BROADCAST_POST_TARGET: &str = "__tyrus_web_broadcast_post";
+pub const BROADCAST_SUBSCRIBE_TARGET: &str = "__tyrus_web_broadcast_subscribe";
+pub const REGISTER_SERVICE_WORKER_TARGET: &str = "__tyrus_web_register_service_worker";
+pub const UNREGISTER_SERVICE_WORKER_TARGET: &str = "__tyrus_web_unregister_service_worker";
+pub const ANNOUNCE_TARGET: &str = "__tyrus_web_announce";
+pub const CREATE_INTERSECTION_OBSERVER_TARGET: &str = "__tyrus_web_create_intersection_observer";
+pub const CREATE_RESIZE_OBSERVER_TARGET: &str = "__tyrus_web_create_resize_observer";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -159,6 +192,24 @@ pub fn keyboard_event_fields() -> Vec<Field> {
                 ret: Box::new(Type::Void),
             },
         ),
+    ]
+}
+
+/// Fields for the `GeoPosition` interface: `{ latitude: f64, longitude: f64, accuracy: f64 }`.
+pub fn geo_position_fields() -> Vec<Field> {
+    vec![
+        web_field("latitude", Type::F64),
+        web_field("longitude", Type::F64),
+        web_field("accuracy", Type::F64),
+    ]
+}
+
+/// Fields for the `BatteryInfo` interface: `{ level: f64, charging: bool, chargingTime: f64 }`.
+pub fn battery_info_fields() -> Vec<Field> {
+    vec![
+        web_field("level", Type::F64),
+        web_field("charging", Type::Bool),
+        web_field("chargingTime", Type::F64),
     ]
 }
 
@@ -687,6 +738,293 @@ fn vibrate_type() -> Type {
     Type::Function {
         params: vec![Type::I32],
         ret: Box::new(Type::Bool),
+    }
+}
+
+/// The `prefersColorScheme` function type: `() -> string`.
+fn prefers_color_scheme_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `prefersReducedMotion` function type: `() -> bool`.
+fn prefers_reduced_motion_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// The `setCssVariable` function type: `(name: string, value: string) -> void`.
+fn set_css_variable_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `getCssVariable` function type: `(name: string) -> string`.
+fn get_css_variable_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `requestFullscreen` and `exitFullscreen` function type: `() -> Promise<void>`.
+fn async_fullscreen_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
+    }
+}
+
+/// The `isFullscreen` function type: `() -> bool`.
+fn is_fullscreen_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// The `requestIdleCallback` function type: `(fn: () => void) -> i32`.
+fn request_idle_callback_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::I32),
+    }
+}
+
+/// The `cancelIdleCallback` function type: `(id: i32) -> void`.
+fn cancel_idle_callback_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `speak` function type: `(text: string) -> void`.
+fn speak_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `cancelSpeech` function type: `() -> void`.
+fn cancel_speech_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `share` function type: `(title: string, text: string, url: string) -> Promise<void>`.
+fn share_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
+    }
+}
+
+/// The `canShare` function type: `() -> bool`.
+fn can_share_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// The `requestNotificationPermission` function type: `() -> Promise<string>`.
+fn request_notification_permission_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// The `showNotification` function type: `(title: string, body: string) -> void`.
+fn show_notification_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `setAppBadge` function type: `(count: i32) -> Promise<void>`.
+fn set_app_badge_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
+    }
+}
+
+/// The `clearAppBadge` function type: `() -> Promise<void>`.
+fn clear_app_badge_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
+    }
+}
+
+/// The `windowWidth`, `windowHeight`, `windowScrollX`, and `windowScrollY` function type: `() -> i32`.
+fn window_dim_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::I32),
+    }
+}
+
+/// The `getCurrentPosition` function type: `() -> Promise<GeoPosition>`.
+fn get_current_position_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Named("GeoPosition".to_string())],
+        }),
+    }
+}
+
+/// The `getBattery` function type: `() -> Promise<BatteryInfo>`.
+fn get_battery_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Named("BatteryInfo".to_string())],
+        }),
+    }
+}
+
+/// The `requestWakeLock` function type: `() -> Promise<bool>`.
+fn request_wake_lock_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `releaseWakeLock` function type: `() -> Promise<void>`.
+fn release_wake_lock_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
+    }
+}
+
+/// The `broadcastPost` function type: `(channel: string, message: string) -> void`.
+fn broadcast_post_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `broadcastSubscribe` function type: `(channel: string, handler: (message: string) => void) -> () => void`.
+fn broadcast_subscribe_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `registerServiceWorker` function type: `(scriptUrl: string) -> Promise<bool>`.
+fn register_service_worker_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `unregisterServiceWorker` function type: `() -> Promise<bool>`.
+fn unregister_service_worker_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `announce` function type: `(message: string) -> void`.
+fn announce_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `createIntersectionObserver` function type: `(targetSelector: string, callback: (isIntersecting: bool) => void) -> () => void`.
+fn create_intersection_observer_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Bool],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `createResizeObserver` function type: `(targetSelector: string, callback: (width: i32, height: i32) => void) -> () => void`.
+fn create_resize_observer_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::I32, Type::I32],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
     }
 }
 
@@ -1532,6 +1870,448 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: VIBRATE_TARGET.to_string(),
                 ty: vibrate_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "prefersColorScheme".to_string(),
+            ExportInfo {
+                target: PREFERS_COLOR_SCHEME_TARGET.to_string(),
+                ty: prefers_color_scheme_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "prefersReducedMotion".to_string(),
+            ExportInfo {
+                target: PREFERS_REDUCED_MOTION_TARGET.to_string(),
+                ty: prefers_reduced_motion_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setCssVariable".to_string(),
+            ExportInfo {
+                target: SET_CSS_VARIABLE_TARGET.to_string(),
+                ty: set_css_variable_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getCssVariable".to_string(),
+            ExportInfo {
+                target: GET_CSS_VARIABLE_TARGET.to_string(),
+                ty: get_css_variable_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "requestFullscreen".to_string(),
+            ExportInfo {
+                target: REQUEST_FULLSCREEN_TARGET.to_string(),
+                ty: async_fullscreen_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "exitFullscreen".to_string(),
+            ExportInfo {
+                target: EXIT_FULLSCREEN_TARGET.to_string(),
+                ty: async_fullscreen_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isFullscreen".to_string(),
+            ExportInfo {
+                target: IS_FULLSCREEN_TARGET.to_string(),
+                ty: is_fullscreen_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "requestIdleCallback".to_string(),
+            ExportInfo {
+                target: REQUEST_IDLE_CALLBACK_TARGET.to_string(),
+                ty: request_idle_callback_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cancelIdleCallback".to_string(),
+            ExportInfo {
+                target: CANCEL_IDLE_CALLBACK_TARGET.to_string(),
+                ty: cancel_idle_callback_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "speak".to_string(),
+            ExportInfo {
+                target: SPEAK_TARGET.to_string(),
+                ty: speak_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cancelSpeech".to_string(),
+            ExportInfo {
+                target: CANCEL_SPEECH_TARGET.to_string(),
+                ty: cancel_speech_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "share".to_string(),
+            ExportInfo {
+                target: SHARE_TARGET.to_string(),
+                ty: share_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "canShare".to_string(),
+            ExportInfo {
+                target: CAN_SHARE_TARGET.to_string(),
+                ty: can_share_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "requestNotificationPermission".to_string(),
+            ExportInfo {
+                target: REQUEST_NOTIFICATION_PERMISSION_TARGET.to_string(),
+                ty: request_notification_permission_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "showNotification".to_string(),
+            ExportInfo {
+                target: SHOW_NOTIFICATION_TARGET.to_string(),
+                ty: show_notification_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setAppBadge".to_string(),
+            ExportInfo {
+                target: SET_APP_BADGE_TARGET.to_string(),
+                ty: set_app_badge_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearAppBadge".to_string(),
+            ExportInfo {
+                target: CLEAR_APP_BADGE_TARGET.to_string(),
+                ty: clear_app_badge_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "windowWidth".to_string(),
+            ExportInfo {
+                target: WINDOW_WIDTH_TARGET.to_string(),
+                ty: window_dim_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "windowHeight".to_string(),
+            ExportInfo {
+                target: WINDOW_HEIGHT_TARGET.to_string(),
+                ty: window_dim_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "windowScrollX".to_string(),
+            ExportInfo {
+                target: WINDOW_SCROLL_X_TARGET.to_string(),
+                ty: window_dim_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "windowScrollY".to_string(),
+            ExportInfo {
+                target: WINDOW_SCROLL_Y_TARGET.to_string(),
+                ty: window_dim_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "GeoPosition".to_string(),
+            ExportInfo {
+                target: "GeoPosition".to_string(),
+                ty: Type::Named("GeoPosition".to_string()),
+                interface_fields: Some(geo_position_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "BatteryInfo".to_string(),
+            ExportInfo {
+                target: "BatteryInfo".to_string(),
+                ty: Type::Named("BatteryInfo".to_string()),
+                interface_fields: Some(battery_info_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getCurrentPosition".to_string(),
+            ExportInfo {
+                target: GET_CURRENT_POSITION_TARGET.to_string(),
+                ty: get_current_position_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getBattery".to_string(),
+            ExportInfo {
+                target: GET_BATTERY_TARGET.to_string(),
+                ty: get_battery_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "requestWakeLock".to_string(),
+            ExportInfo {
+                target: REQUEST_WAKE_LOCK_TARGET.to_string(),
+                ty: request_wake_lock_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "releaseWakeLock".to_string(),
+            ExportInfo {
+                target: RELEASE_WAKE_LOCK_TARGET.to_string(),
+                ty: release_wake_lock_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "broadcastPost".to_string(),
+            ExportInfo {
+                target: BROADCAST_POST_TARGET.to_string(),
+                ty: broadcast_post_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "broadcastSubscribe".to_string(),
+            ExportInfo {
+                target: BROADCAST_SUBSCRIBE_TARGET.to_string(),
+                ty: broadcast_subscribe_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "registerServiceWorker".to_string(),
+            ExportInfo {
+                target: REGISTER_SERVICE_WORKER_TARGET.to_string(),
+                ty: register_service_worker_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "unregisterServiceWorker".to_string(),
+            ExportInfo {
+                target: UNREGISTER_SERVICE_WORKER_TARGET.to_string(),
+                ty: unregister_service_worker_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "announce".to_string(),
+            ExportInfo {
+                target: ANNOUNCE_TARGET.to_string(),
+                ty: announce_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createIntersectionObserver".to_string(),
+            ExportInfo {
+                target: CREATE_INTERSECTION_OBSERVER_TARGET.to_string(),
+                ty: create_intersection_observer_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createResizeObserver".to_string(),
+            ExportInfo {
+                target: CREATE_RESIZE_OBSERVER_TARGET.to_string(),
+                ty: create_resize_observer_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

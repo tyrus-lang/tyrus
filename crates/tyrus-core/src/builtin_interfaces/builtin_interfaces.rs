@@ -259,6 +259,8 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "SuspenseProps" => Some(crate::web::suspense_props_fields()),
         "PortalProps" => Some(crate::web::portal_props_fields()),
         "DynamicProps" => Some(crate::web::dynamic_props_fields()),
+        "GeoPosition" => Some(crate::web::geo_position_fields()),
+        "BatteryInfo" => Some(crate::web::battery_info_fields()),
         _ => None,
     }
 }
@@ -1679,6 +1681,16 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert(
         "DynamicProps".to_string(),
         crate::web::dynamic_props_fields(),
+    );
+    interfaces.insert("GeoPosition".to_string(), crate::web::geo_position_fields());
+    interfaces.insert("BatteryInfo".to_string(), crate::web::battery_info_fields());
+    interfaces.insert(
+        "GeoPosition".to_string(),
+        crate::web::geo_position_fields(),
+    );
+    interfaces.insert(
+        "BatteryInfo".to_string(),
+        crate::web::battery_info_fields(),
     );
     interfaces
 }

@@ -115,3 +115,35 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `scrollBy` | `(x: i32, y: i32) => void` | Desloca a rolagem da janela pela distância informada. |
 | `isOnline` | `() => boolean` | Retorna true se o navegador possuir conectividade com a rede. |
 | `vibrate` | `(durationMs: i32) => boolean` | Aciona vibração no dispositivo se o hardware for suportado. |
+| `prefersColorScheme` | `() => string` | Retorna `"dark"` ou `"light"` conforme a preferência de tema do sistema operacional. |
+| `prefersReducedMotion` | `() => boolean` | Retorna true se o usuário configurou redução de efeitos visuais de movimento. |
+| `setCssVariable` | `(name: string, value: string) => void` | Define o valor de uma variável CSS customizada no elemento raiz do documento. |
+| `getCssVariable` | `(name: string) => string` | Lê o valor computado de uma variável CSS customizada. |
+| `requestFullscreen` | `() => Promise<void>` | Solicita a exibição do documento em tela cheia. |
+| `exitFullscreen` | `() => Promise<void>` | Encerra a exibição em tela cheia se estiver ativa. |
+| `isFullscreen` | `() => boolean` | Retorna true se o documento estiver atualmente em modo tela cheia. |
+| `requestIdleCallback` | `(fn: () => void) => i32` | Agenda tarefa de baixa prioridade durante períodos ociosos da thread de UI. |
+| `cancelIdleCallback` | `(id: i32) => void` | Cancela uma tarefa ociosa agendada previamente. |
+| `speak` | `(text: string) => void` | Sintetiza voz a partir de texto via Web Speech Synthesis API. |
+| `cancelSpeech` | `() => void` | Cancela qualquer reprodução de síntese de fala em andamento. |
+| `share` | `(title: string, text: string, url: string) => Promise<void>` | Aciona o diálogo nativo de compartilhamento do dispositivo. |
+| `canShare` | `() => boolean` | Retorna true se o dispositivo suportar compartilhamento nativo. |
+| `requestNotificationPermission` | `() => Promise<string>` | Solicita autorização ao usuário para exibir notificações do sistema. |
+| `showNotification` | `(title: string, body: string) => void` | Exibe uma notificação nativa do sistema operacional. |
+| `setAppBadge` | `(count: i32) => Promise<void>` | Define um indicador numérico no ícone do aplicativo. |
+| `clearAppBadge` | `() => Promise<void>` | Remove o indicador numérico do ícone do aplicativo. |
+| `windowWidth` | `() => i32` | Retorna a largura interna da janela do navegador em pixels. |
+| `windowHeight` | `() => i32` | Retorna a altura interna da janela do navegador em pixels. |
+| `windowScrollX` | `() => i32` | Retorna a coordenada horizontal atual de rolagem da janela. |
+| `windowScrollY` | `() => i32` | Retorna a coordenada vertical atual de rolagem da janela. |
+| `getCurrentPosition` | `() => Promise<GeoPosition>` | Obtém as coordenadas geográficas atuais do dispositivo via geolocalização. |
+| `getBattery` | `() => Promise<BatteryInfo>` | Retorna informações de status e nível de bateria do dispositivo. |
+| `requestWakeLock` | `() => Promise<boolean>` | Impede que a tela do dispositivo apague ou entre em repouso. |
+| `releaseWakeLock` | `() => Promise<void>` | Libera a trava de tela ativa permitindo repouso normal. |
+| `broadcastPost` | `(channel: string, message: string) => void` | Transmite uma mensagem para todas as abas no canal especificado. |
+| `broadcastSubscribe` | `(channel: string, handler: (message: string) => void) => () => void` | Inscreve-se para mensagens em um canal de broadcast com descarte automático. |
+| `registerServiceWorker` | `(scriptUrl: string) => Promise<boolean>` | Registra um Service Worker para cache e execução offline. |
+| `unregisterServiceWorker` | `() => Promise<boolean>` | Remove o registro ativo do Service Worker. |
+| `announce` | `(message: string) => void` | Injeta mensagem acessível em uma região viva ARIA. |
+| `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Monitora a visibilidade de um elemento no viewport. |
+| `createResizeObserver` | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Monitora alterações dimensionais de um elemento na tela. |

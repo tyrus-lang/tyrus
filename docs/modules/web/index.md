@@ -69,6 +69,38 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`scrollBy`](./lifecycle.md) | `(x: i32, y: i32) => void` | Scrolls document by given offset. |
 | [`isOnline`](./lifecycle.md) | `() => boolean` | Returns true if browser is online. |
 | [`vibrate`](./lifecycle.md) | `(durationMs: i32) => boolean` | Pulses vibration hardware if supported. |
+| [`prefersColorScheme`](./lifecycle.md) | `() => string` | Returns system color scheme preference. |
+| [`prefersReducedMotion`](./lifecycle.md) | `() => boolean` | Checks if reduced motion is requested. |
+| [`setCssVariable`](./lifecycle.md) | `(name: string, value: string) => void` | Sets a root CSS variable. |
+| [`getCssVariable`](./lifecycle.md) | `(name: string) => string` | Reads a computed CSS variable. |
+| [`requestFullscreen`](./lifecycle.md) | `() => Promise<void>` | Requests fullscreen display mode. |
+| [`exitFullscreen`](./lifecycle.md) | `() => Promise<void>` | Exits fullscreen display mode. |
+| [`isFullscreen`](./lifecycle.md) | `() => boolean` | Returns true if in fullscreen mode. |
+| [`requestIdleCallback`](./lifecycle.md) | `(fn: () => void) => i32` | Schedules callback during idle periods. |
+| [`cancelIdleCallback`](./lifecycle.md) | `(id: i32) => void` | Cancels scheduled idle callback. |
+| [`speak`](./lifecycle.md) | `(text: string) => void` | Synthesizes vocal speech from text. |
+| [`cancelSpeech`](./lifecycle.md) | `() => void` | Cancels active speech synthesis. |
+| [`share`](./lifecycle.md) | `(title: string, text: string, url: string) => Promise<void>` | Invokes device share modal dialog. |
+| [`canShare`](./lifecycle.md) | `() => boolean` | Checks if native sharing is supported. |
+| [`requestNotificationPermission`](./lifecycle.md) | `() => Promise<string>` | Requests permission for system notifications. |
+| [`showNotification`](./lifecycle.md) | `(title: string, body: string) => void` | Displays a system notification. |
+| [`setAppBadge`](./lifecycle.md) | `(count: i32) => Promise<void>` | Sets app icon badge count. |
+| [`clearAppBadge`](./lifecycle.md) | `() => Promise<void>` | Clears app icon badge. |
+| [`windowWidth`](./lifecycle.md) | `() => i32` | Returns window inner width in pixels. |
+| [`windowHeight`](./lifecycle.md) | `() => i32` | Returns window inner height in pixels. |
+| [`windowScrollX`](./lifecycle.md) | `() => i32` | Returns window horizontal scroll coordinate. |
+| [`windowScrollY`](./lifecycle.md) | `() => i32` | Returns window vertical scroll coordinate. |
+| [`getCurrentPosition`](./lifecycle.md) | `() => Promise<GeoPosition>` | Retrieves geographic coordinates. |
+| [`getBattery`](./lifecycle.md) | `() => Promise<BatteryInfo>` | Returns device battery telemetry. |
+| [`requestWakeLock`](./lifecycle.md) | `() => Promise<boolean>` | Prevents device screen sleep. |
+| [`releaseWakeLock`](./lifecycle.md) | `() => Promise<void>` | Releases active screen wake lock. |
+| [`broadcastPost`](./lifecycle.md) | `(channel: string, message: string) => void` | Broadcasts message across browser tabs. |
+| [`broadcastSubscribe`](./lifecycle.md) | `(channel: string, handler: (message: string) => void) => () => void` | Subscribes to cross-tab broadcast messages. |
+| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registers Service Worker for offline use. |
+| [`unregisterServiceWorker`](./lifecycle.md) | `() => Promise<boolean>` | Unregisters active Service Worker. |
+| [`announce`](./lifecycle.md) | `(message: string) => void` | Injects message into ARIA live region. |
+| [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observes viewport element intersection. |
+| [`createResizeObserver`](./lifecycle.md) | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observes element size changes. |
 | [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Fetches and instantiates a WebAssembly module with clean exports. |
 
 ## Core Concepts

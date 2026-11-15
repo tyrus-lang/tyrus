@@ -115,3 +115,35 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `scrollBy` | `(x: i32, y: i32) => void` | Desplaza el documento en la ventana la cantidad especificada. |
 | `isOnline` | `() => boolean` | Devuelve true si el navegador tiene conectividad de red. |
 | `vibrate` | `(durationMs: i32) => boolean` | Hace vibrar el dispositivo si el hardware lo soporta. |
+| `prefersColorScheme` | `() => string` | Devuelve `"dark"` o `"light"` según la preferencia de tema del sistema operativo. |
+| `prefersReducedMotion` | `() => boolean` | Devuelve true si el usuario ha solicitado reducción de efectos de movimiento. |
+| `setCssVariable` | `(name: string, value: string) => void` | Establece el valor de una variable CSS personalizada en la raíz del documento. |
+| `getCssVariable` | `(name: string) => string` | Lee el valor computado de una variable CSS personalizada. |
+| `requestFullscreen` | `() => Promise<void>` | Solicita que el documento se muestre en modo de pantalla completa. |
+| `exitFullscreen` | `() => Promise<void>` | Sale del modo de pantalla completa si está activo. |
+| `isFullscreen` | `() => boolean` | Devuelve true si el documento está actualmente en modo de pantalla completa. |
+| `requestIdleCallback` | `(fn: () => void) => i32` | Pone en cola una tarea de baja prioridad durante periodos de inactividad del navegador. |
+| `cancelIdleCallback` | `(id: i32) => void` | Cancela una tarea inactiva programada previamente. |
+| `speak` | `(text: string) => void` | Sintetiza voz a partir de texto utilizando la Web Speech Synthesis API. |
+| `cancelSpeech` | `() => void` | Cancela cualquier reproducción de síntesis de voz en curso. |
+| `share` | `(title: string, text: string, url: string) => Promise<void>` | Abre el diálogo nativo de compartir del dispositivo. |
+| `canShare` | `() => boolean` | Devuelve true si el dispositivo soporta compartir contenidos de forma nativa. |
+| `requestNotificationPermission` | `() => Promise<string>` | Solicita permiso al usuario para mostrar notificaciones del sistema. |
+| `showNotification` | `(title: string, body: string) => void` | Muestra una notificación nativa del sistema operativo. |
+| `setAppBadge` | `(count: i32) => Promise<void>` | Establece una insignia numérica en el icono de la aplicación. |
+| `clearAppBadge` | `() => Promise<void>` | Elimina la insignia numérica del icono de la aplicación. |
+| `windowWidth` | `() => i32` | Devuelve el ancho interno de la ventana del navegador en píxeles. |
+| `windowHeight` | `() => i32` | Devuelve la altura interna de la ventana del navegador en píxeles. |
+| `windowScrollX` | `() => i32` | Devuelve la coordenada horizontal actual de desplazamiento de la ventana. |
+| `windowScrollY` | `() => i32` | Devuelve la coordenada vertical actual de desplazamiento de la ventana. |
+| `getCurrentPosition` | `() => Promise<GeoPosition>` | Obtiene la posición geográfica actual del dispositivo mediante geolocalización. |
+| `getBattery` | `() => Promise<BatteryInfo>` | Devuelve información sobre el nivel y estado de la batería del dispositivo. |
+| `requestWakeLock` | `() => Promise<boolean>` | Impide que la pantalla del dispositivo se apague o entre en reposo. |
+| `releaseWakeLock` | `() => Promise<void>` | Libera el bloqueo de pantalla activo permitiendo el reposo normal. |
+| `broadcastPost` | `(channel: string, message: string) => void` | Emite un mensaje a todas las pestañas en el canal indicado. |
+| `broadcastSubscribe` | `(channel: string, handler: (message: string) => void) => () => void` | Se suscribe a mensajes en un canal de difusión con limpieza automática. |
+| `registerServiceWorker` | `(scriptUrl: string) => Promise<boolean>` | Registra un Service Worker para almacenamiento en caché y soporte offline. |
+| `unregisterServiceWorker` | `() => Promise<boolean>` | Elimina el registro activo del Service Worker. |
+| `announce` | `(message: string) => void` | Inyecta un mensaje accesible en una región viva ARIA. |
+| `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa la visibilidad de un elemento en el viewport. |
+| `createResizeObserver` | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observa los cambios dimensionales de un elemento en pantalla. |

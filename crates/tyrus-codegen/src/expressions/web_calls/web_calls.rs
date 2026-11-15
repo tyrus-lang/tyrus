@@ -605,6 +605,212 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.bool_type().const_int(1, false).into()));
         }
 
+        let is_browser_string = matches!(callee, "prefersColorScheme" | "getCssVariable")
+            || matches!(
+                callee,
+                tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
+                    | tyrus_core::web::GET_CSS_VARIABLE_TARGET
+            )
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "prefersColorScheme" | "getCssVariable"
+            );
+        if is_browser_string {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.const_string_abi("", "web_str").into()));
+        }
+
+        let is_browser_bool =
+            matches!(callee, "prefersReducedMotion" | "isFullscreen" | "canShare")
+                || matches!(
+                    callee,
+                    tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
+                        | tyrus_core::web::IS_FULLSCREEN_TARGET
+                        | tyrus_core::web::CAN_SHARE_TARGET
+                )
+                || matches!(
+                    tyrus_core::module_loader::original_global_name(callee),
+                    "prefersReducedMotion" | "isFullscreen" | "canShare"
+                );
+        if is_browser_bool {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.bool_type().const_int(0, false).into()));
+        }
+
+        let is_browser_void = matches!(
+            callee,
+            "setCssVariable"
+                | "cancelIdleCallback"
+                | "speak"
+                | "cancelSpeech"
+                | "showNotification"
+                | "broadcastPost"
+                | "announce"
+        ) || matches!(
+            callee,
+            tyrus_core::web::SET_CSS_VARIABLE_TARGET
+                | tyrus_core::web::CANCEL_IDLE_CALLBACK_TARGET
+                | tyrus_core::web::SPEAK_TARGET
+                | tyrus_core::web::CANCEL_SPEECH_TARGET
+                | tyrus_core::web::SHOW_NOTIFICATION_TARGET
+                | tyrus_core::web::BROADCAST_POST_TARGET
+                | tyrus_core::web::ANNOUNCE_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "setCssVariable"
+                | "cancelIdleCallback"
+                | "speak"
+                | "cancelSpeech"
+                | "showNotification"
+                | "broadcastPost"
+                | "announce"
+        );
+        if is_browser_void {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        let is_browser_async = matches!(
+            callee,
+            "requestFullscreen"
+                | "exitFullscreen"
+                | "share"
+                | "requestNotificationPermission"
+                | "setAppBadge"
+                | "clearAppBadge"
+                | "getCurrentPosition"
+                | "getBattery"
+                | "requestWakeLock"
+                | "releaseWakeLock"
+                | "registerServiceWorker"
+                | "unregisterServiceWorker"
+        ) || matches!(
+            callee,
+            tyrus_core::web::REQUEST_FULLSCREEN_TARGET
+                | tyrus_core::web::EXIT_FULLSCREEN_TARGET
+                | tyrus_core::web::SHARE_TARGET
+                | tyrus_core::web::REQUEST_NOTIFICATION_PERMISSION_TARGET
+                | tyrus_core::web::SET_APP_BADGE_TARGET
+                | tyrus_core::web::CLEAR_APP_BADGE_TARGET
+                | tyrus_core::web::GET_CURRENT_POSITION_TARGET
+                | tyrus_core::web::GET_BATTERY_TARGET
+                | tyrus_core::web::REQUEST_WAKE_LOCK_TARGET
+                | tyrus_core::web::RELEASE_WAKE_LOCK_TARGET
+                | tyrus_core::web::REGISTER_SERVICE_WORKER_TARGET
+                | tyrus_core::web::UNREGISTER_SERVICE_WORKER_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "requestFullscreen"
+                | "exitFullscreen"
+                | "share"
+                | "requestNotificationPermission"
+                | "setAppBadge"
+                | "clearAppBadge"
+                | "getCurrentPosition"
+                | "getBattery"
+                | "requestWakeLock"
+                | "releaseWakeLock"
+                | "registerServiceWorker"
+                | "unregisterServiceWorker"
+        );
+        if is_browser_async {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(ptr_ty.const_null().into()));
+        }
+
+        let is_browser_closure = matches!(
+            callee,
+            "broadcastSubscribe" | "createIntersectionObserver" | "createResizeObserver"
+        ) || matches!(
+            callee,
+            tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
+                | tyrus_core::web::CREATE_INTERSECTION_OBSERVER_TARGET
+                | tyrus_core::web::CREATE_RESIZE_OBSERVER_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "broadcastSubscribe" | "createIntersectionObserver" | "createResizeObserver"
+        );
+        if is_browser_closure {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            let noop_fn_name = "__tyrus_web_noop_disposer";
+            let fn_val = match self.module.get_function(noop_fn_name) {
+                Some(f) => f,
+                None => {
+                    let fn_type = self.context.void_type().fn_type(&[ptr_ty.into()], false);
+                    let f = self.module.add_function(noop_fn_name, fn_type, None);
+                    let entry = self.context.append_basic_block(f, "entry");
+                    let current_bb = self.builder.get_insert_block();
+                    self.builder.position_at_end(entry);
+                    self.builder.build_return(None).unwrap();
+                    if let Some(bb) = current_bb {
+                        self.builder.position_at_end(bb);
+                    }
+                    f
+                }
+            };
+            let closure_struct_ty = self
+                .context
+                .struct_type(&[ptr_ty.into(), ptr_ty.into()], false);
+            let mut closure = closure_struct_ty.get_undef();
+            closure = self
+                .builder
+                .build_insert_value(
+                    closure,
+                    fn_val.as_global_value().as_pointer_value(),
+                    0,
+                    "fn_ptr",
+                )
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            closure = self
+                .builder
+                .build_insert_value(closure, ptr_ty.const_null(), 1, "env_ptr")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            return Ok(Some(closure.into()));
+        }
+
+        let is_browser_i32 = matches!(
+            callee,
+            "requestIdleCallback"
+                | "windowWidth"
+                | "windowHeight"
+                | "windowScrollX"
+                | "windowScrollY"
+        ) || matches!(
+            callee,
+            tyrus_core::web::REQUEST_IDLE_CALLBACK_TARGET
+                | tyrus_core::web::WINDOW_WIDTH_TARGET
+                | tyrus_core::web::WINDOW_HEIGHT_TARGET
+                | tyrus_core::web::WINDOW_SCROLL_X_TARGET
+                | tyrus_core::web::WINDOW_SCROLL_Y_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "requestIdleCallback"
+                | "windowWidth"
+                | "windowHeight"
+                | "windowScrollX"
+                | "windowScrollY"
+        );
+        if is_browser_i32 {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i32_type().const_zero().into()));
+        }
+
         Ok(None)
     }
 }

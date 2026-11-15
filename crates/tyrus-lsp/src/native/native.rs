@@ -1466,6 +1466,46 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "scrollTo" | "scrollBy") => Some("(x: i32, y: i32) => void"),
         ("tyrus:web", "isOnline") => Some("() => boolean"),
         ("tyrus:web", "vibrate") => Some("(durationMs: i32) => boolean"),
+        ("tyrus:web", "prefersColorScheme") => Some("() => string"),
+        ("tyrus:web", "prefersReducedMotion") => Some("() => boolean"),
+        ("tyrus:web", "setCssVariable") => Some("(name: string, value: string) => void"),
+        ("tyrus:web", "getCssVariable") => Some("(name: string) => string"),
+        ("tyrus:web", "requestFullscreen" | "exitFullscreen") => Some("() => Promise<void>"),
+        ("tyrus:web", "isFullscreen") => Some("() => boolean"),
+        ("tyrus:web", "requestIdleCallback") => Some("(fn: () => void) => i32"),
+        ("tyrus:web", "cancelIdleCallback") => Some("(id: i32) => void"),
+        ("tyrus:web", "speak") => Some("(text: string) => void"),
+        ("tyrus:web", "cancelSpeech") => Some("() => void"),
+        ("tyrus:web", "share") => {
+            Some("(title: string, text: string, url: string) => Promise<void>")
+        }
+        ("tyrus:web", "canShare") => Some("() => boolean"),
+        ("tyrus:web", "requestNotificationPermission") => Some("() => Promise<string>"),
+        ("tyrus:web", "showNotification") => Some("(title: string, body: string) => void"),
+        ("tyrus:web", "setAppBadge") => Some("(count: i32) => Promise<void>"),
+        ("tyrus:web", "clearAppBadge") => Some("() => Promise<void>"),
+        ("tyrus:web", "windowWidth" | "windowHeight" | "windowScrollX" | "windowScrollY") => {
+            Some("() => i32")
+        }
+        ("tyrus:web", "GeoPosition") => Some("interface GeoPosition"),
+        ("tyrus:web", "BatteryInfo") => Some("interface BatteryInfo"),
+        ("tyrus:web", "getCurrentPosition") => Some("() => Promise<GeoPosition>"),
+        ("tyrus:web", "getBattery") => Some("() => Promise<BatteryInfo>"),
+        ("tyrus:web", "requestWakeLock") => Some("() => Promise<boolean>"),
+        ("tyrus:web", "releaseWakeLock") => Some("() => Promise<void>"),
+        ("tyrus:web", "broadcastPost") => Some("(channel: string, message: string) => void"),
+        ("tyrus:web", "broadcastSubscribe") => {
+            Some("(channel: string, handler: (message: string) => void) => () => void")
+        }
+        ("tyrus:web", "registerServiceWorker") => Some("(scriptUrl: string) => Promise<boolean>"),
+        ("tyrus:web", "unregisterServiceWorker") => Some("() => Promise<boolean>"),
+        ("tyrus:web", "announce") => Some("(message: string) => void"),
+        ("tyrus:web", "createIntersectionObserver") => Some(
+            "(targetSelector: string, callback: (isIntersecting: boolean) => void) => () => void",
+        ),
+        ("tyrus:web", "createResizeObserver") => Some(
+            "(targetSelector: string, callback: (width: i32, height: i32) => void) => () => void",
+        ),
         _ => None,
     }
 }
@@ -2854,6 +2894,40 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "scrollBy"),
         ("tyrus:web", "isOnline"),
         ("tyrus:web", "vibrate"),
+        ("tyrus:web", "prefersColorScheme"),
+        ("tyrus:web", "prefersReducedMotion"),
+        ("tyrus:web", "setCssVariable"),
+        ("tyrus:web", "getCssVariable"),
+        ("tyrus:web", "requestFullscreen"),
+        ("tyrus:web", "exitFullscreen"),
+        ("tyrus:web", "isFullscreen"),
+        ("tyrus:web", "requestIdleCallback"),
+        ("tyrus:web", "cancelIdleCallback"),
+        ("tyrus:web", "speak"),
+        ("tyrus:web", "cancelSpeech"),
+        ("tyrus:web", "share"),
+        ("tyrus:web", "canShare"),
+        ("tyrus:web", "requestNotificationPermission"),
+        ("tyrus:web", "showNotification"),
+        ("tyrus:web", "setAppBadge"),
+        ("tyrus:web", "clearAppBadge"),
+        ("tyrus:web", "windowWidth"),
+        ("tyrus:web", "windowHeight"),
+        ("tyrus:web", "windowScrollX"),
+        ("tyrus:web", "windowScrollY"),
+        ("tyrus:web", "GeoPosition"),
+        ("tyrus:web", "BatteryInfo"),
+        ("tyrus:web", "getCurrentPosition"),
+        ("tyrus:web", "getBattery"),
+        ("tyrus:web", "requestWakeLock"),
+        ("tyrus:web", "releaseWakeLock"),
+        ("tyrus:web", "broadcastPost"),
+        ("tyrus:web", "broadcastSubscribe"),
+        ("tyrus:web", "registerServiceWorker"),
+        ("tyrus:web", "unregisterServiceWorker"),
+        ("tyrus:web", "announce"),
+        ("tyrus:web", "createIntersectionObserver"),
+        ("tyrus:web", "createResizeObserver"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -2940,7 +3014,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
                 | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
                 | "SwitchProps" | "MatchProps" | "ErrorBoundaryProps" | "SuspenseProps"
-                | "PortalProps" | "DynamicProps",
+                | "PortalProps" | "DynamicProps" | "GeoPosition" | "BatteryInfo",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",

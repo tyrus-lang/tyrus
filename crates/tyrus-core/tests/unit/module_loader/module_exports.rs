@@ -654,9 +654,47 @@ fn web_browser_utilities_exports() {
         "scrollBy",
         "isOnline",
         "vibrate",
+        "prefersColorScheme",
+        "prefersReducedMotion",
+        "setCssVariable",
+        "getCssVariable",
+        "requestFullscreen",
+        "exitFullscreen",
+        "isFullscreen",
+        "requestIdleCallback",
+        "cancelIdleCallback",
+        "speak",
+        "cancelSpeech",
+        "share",
+        "canShare",
+        "requestNotificationPermission",
+        "showNotification",
+        "setAppBadge",
+        "clearAppBadge",
+        "windowWidth",
+        "windowHeight",
+        "windowScrollX",
+        "windowScrollY",
+        "getCurrentPosition",
+        "getBattery",
+        "requestWakeLock",
+        "releaseWakeLock",
+        "broadcastPost",
+        "broadcastSubscribe",
+        "registerServiceWorker",
+        "unregisterServiceWorker",
+        "announce",
+        "createIntersectionObserver",
+        "createResizeObserver",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));
         assert!(matches!(info.ty, Type::Function { .. }));
+    }
+
+    for interface_name in ["GeoPosition", "BatteryInfo"] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:web", interface_name)
+            .unwrap_or_else(|| panic!("{interface_name} must be exported"));
+        assert!(info.interface_fields.is_some());
     }
 }

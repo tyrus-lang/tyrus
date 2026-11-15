@@ -69,6 +69,38 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`scrollBy`](./lifecycle.md) | `(x: i32, y: i32) => void` | Desplaza el documento en la ventana la cantidad indicada. |
 | [`isOnline`](./lifecycle.md) | `() => boolean` | Devuelve true si el navegador tiene conectividad de red. |
 | [`vibrate`](./lifecycle.md) | `(durationMs: i32) => boolean` | Hace vibrar el dispositivo cuando está soportado. |
+| [`prefersColorScheme`](./lifecycle.md) | `() => string` | Devuelve la preferencia de tema del sistema operativo. |
+| [`prefersReducedMotion`](./lifecycle.md) | `() => boolean` | Comprueba si se solicita reducción de movimiento. |
+| [`setCssVariable`](./lifecycle.md) | `(name: string, value: string) => void` | Establece variable CSS en la raíz del documento. |
+| [`getCssVariable`](./lifecycle.md) | `(name: string) => string` | Lee el valor computado de una variable CSS. |
+| [`requestFullscreen`](./lifecycle.md) | `() => Promise<void>` | Solicita modo de pantalla completa. |
+| [`exitFullscreen`](./lifecycle.md) | `() => Promise<void>` | Sale del modo de pantalla completa. |
+| [`isFullscreen`](./lifecycle.md) | `() => boolean` | Devuelve true si está en pantalla completa. |
+| [`requestIdleCallback`](./lifecycle.md) | `(fn: () => void) => i32` | Programa tarea durante inactividad de la UI. |
+| [`cancelIdleCallback`](./lifecycle.md) | `(id: i32) => void` | Cancela tarea inactiva programada. |
+| [`speak`](./lifecycle.md) | `(text: string) => void` | Sintetiza voz a partir de texto. |
+| [`cancelSpeech`](./lifecycle.md) | `() => void` | Cancela reproducción de voz activa. |
+| [`share`](./lifecycle.md) | `(title: string, text: string, url: string) => Promise<void>` | Abre el diálogo nativo para compartir. |
+| [`canShare`](./lifecycle.md) | `() => boolean` | Comprueba compatibilidad con compartir nativo. |
+| [`requestNotificationPermission`](./lifecycle.md) | `() => Promise<string>` | Solicita permiso para notificaciones del sistema. |
+| [`showNotification`](./lifecycle.md) | `(title: string, body: string) => void` | Muestra una notificación en el sistema operativo. |
+| [`setAppBadge`](./lifecycle.md) | `(count: i32) => Promise<void>` | Establece contador numérico en el icono de la app. |
+| [`clearAppBadge`](./lifecycle.md) | `() => Promise<void>` | Borra el contador del icono de la aplicación. |
+| [`windowWidth`](./lifecycle.md) | `() => i32` | Devuelve el ancho interno de la ventana en píxeles. |
+| [`windowHeight`](./lifecycle.md) | `() => i32` | Devuelve la altura interna de la ventana en píxeles. |
+| [`windowScrollX`](./lifecycle.md) | `() => i32` | Devuelve la coordenada horizontal de desplazamiento. |
+| [`windowScrollY`](./lifecycle.md) | `() => i32` | Devuelve la coordenada vertical actual de desplazamiento. |
+| [`getCurrentPosition`](./lifecycle.md) | `() => Promise<GeoPosition>` | Obtiene coordenadas geográficas actuales. |
+| [`getBattery`](./lifecycle.md) | `() => Promise<BatteryInfo>` | Devuelve telemetría de batería del dispositivo. |
+| [`requestWakeLock`](./lifecycle.md) | `() => Promise<boolean>` | Impide que la pantalla del dispositivo se apague. |
+| [`releaseWakeLock`](./lifecycle.md) | `() => Promise<void>` | Libera el bloqueo de pantalla del dispositivo. |
+| [`broadcastPost`](./lifecycle.md) | `(channel: string, message: string) => void` | Transmite mensaje entre pestañas del navegador. |
+| [`broadcastSubscribe`](./lifecycle.md) | `(channel: string, handler: (message: string) => void) => () => void` | Se suscribe a mensajes de broadcast entre pestañas. |
+| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registra Service Worker para soporte offline. |
+| [`unregisterServiceWorker`](./lifecycle.md) | `() => Promise<boolean>` | Elimina el Service Worker activo. |
+| [`announce`](./lifecycle.md) | `(message: string) => void` | Inyecta mensaje en región viva ARIA. |
+| [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa intersección de elemento en el viewport. |
+| [`createResizeObserver`](./lifecycle.md) | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observa cambios de tamaño de elemento. |
 | [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Carga e instancia módulos WebAssembly con funciones exportadas limpias. |
 
 ## Conceptos Principales

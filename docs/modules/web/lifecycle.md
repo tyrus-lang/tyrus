@@ -115,3 +115,35 @@ export const WindowTracker = () => {
 | `scrollBy` | `(x: i32, y: i32) => void` | Scrolls the document in the window by the given amount. |
 | `isOnline` | `() => boolean` | Returns true if the browser has network connectivity. |
 | `vibrate` | `(durationMs: i32) => boolean` | Pulses the vibration hardware on the device if supported. |
+| `prefersColorScheme` | `() => string` | Returns `"dark"` or `"light"` matching the OS color scheme preference. |
+| `prefersReducedMotion` | `() => boolean` | Returns true if the user requested reduced motion effects. |
+| `setCssVariable` | `(name: string, value: string) => void` | Sets a custom CSS property on the document root element. |
+| `getCssVariable` | `(name: string) => string` | Reads the computed value of a custom CSS property. |
+| `requestFullscreen` | `() => Promise<void>` | Requests that the document be displayed in fullscreen mode. |
+| `exitFullscreen` | `() => Promise<void>` | Exits fullscreen mode if active. |
+| `isFullscreen` | `() => boolean` | Returns true if the document is currently in fullscreen mode. |
+| `requestIdleCallback` | `(fn: () => void) => i32` | Queues a low-priority task to run during browser idle periods. |
+| `cancelIdleCallback` | `(id: i32) => void` | Cancels an idle callback previously scheduled. |
+| `speak` | `(text: string) => void` | Synthesizes speech from text using the Web Speech Synthesis API. |
+| `cancelSpeech` | `() => void` | Cancels any active speech synthesis utterances in progress. |
+| `share` | `(title: string, text: string, url: string) => Promise<void>` | Invokes the native device share modal dialog. |
+| `canShare` | `() => boolean` | Returns true if the device supports native content sharing. |
+| `requestNotificationPermission` | `() => Promise<string>` | Requests permission from the user to display system notifications. |
+| `showNotification` | `(title: string, body: string) => void` | Displays a native operating system notification. |
+| `setAppBadge` | `(count: i32) => Promise<void>` | Sets the numeric notification badge on the app icon. |
+| `clearAppBadge` | `() => Promise<void>` | Clears the notification badge from the app icon. |
+| `windowWidth` | `() => i32` | Returns the inner width of the browser window in pixels. |
+| `windowHeight` | `() => i32` | Returns the inner height of the browser window in pixels. |
+| `windowScrollX` | `() => i32` | Returns the current horizontal scroll coordinate of the window. |
+| `windowScrollY` | `() => i32` | Returns the current vertical scroll coordinate of the window. |
+| `getCurrentPosition` | `() => Promise<GeoPosition>` | Retrieves the current geographic position of the device. |
+| `getBattery` | `() => Promise<BatteryInfo>` | Returns information about the device battery status. |
+| `requestWakeLock` | `() => Promise<boolean>` | Requests a screen wake lock preventing display sleep. |
+| `releaseWakeLock` | `() => Promise<void>` | Releases an active screen wake lock. |
+| `broadcastPost` | `(channel: string, message: string) => void` | Broadcasts a message to all tabs on a BroadcastChannel. |
+| `broadcastSubscribe` | `(channel: string, handler: (message: string) => void) => () => void` | Subscribes to broadcast channel messages with auto-cleanup. |
+| `registerServiceWorker` | `(scriptUrl: string) => Promise<boolean>` | Registers a Service Worker for offline background processing. |
+| `unregisterServiceWorker` | `() => Promise<boolean>` | Unregisters the active Service Worker registration. |
+| `announce` | `(message: string) => void` | Injects an accessible message into an ARIA live region. |
+| `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observes element visibility within the viewport. |
+| `createResizeObserver` | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observes element bounding box dimensional changes. |
