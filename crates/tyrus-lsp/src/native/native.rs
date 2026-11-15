@@ -1961,6 +1961,63 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "createHighlightSearch") => {
             Some("(selector: string, term: string, highlightClass?: string) => () => void")
         }
+        ("tyrus:web", "createIntersectionObserverRatio") => {
+            Some("(selector: string, onRatio: (ratio: f64) => void) => () => void")
+        }
+        ("tyrus:web", "createClipboardListener") => {
+            Some("(onPaste: (text: string) => void) => () => void")
+        }
+        ("tyrus:web", "createFileDropReader") => Some(
+            "(selector: string, onRead: (fileName: string, content: string) => void) => () => void",
+        ),
+        ("tyrus:web", "createBeforeUnloadPrompt") => {
+            Some("(message: string, isDirty: () => boolean) => () => void")
+        }
+        ("tyrus:web", "isOnlineConnection") => Some("() => boolean"),
+        ("tyrus:web", "createFontLoader") => {
+            Some("(fontFamily: string, fontUrl: string) => Promise<boolean>")
+        }
+        ("tyrus:web", "isFontAvailable") => Some("(fontFamily: string) => boolean"),
+        ("tyrus:web", "createCookieStore") => Some(
+            "(cookieName: string) => (action: string, value?: string, maxAgeSecs?: i32) => string",
+        ),
+        ("tyrus:web", "createDomMutationWatcher") => {
+            Some("(selector: string, onMutation: (mutatedCount: i32) => void) => () => void")
+        }
+        ("tyrus:web", "getDeviceCpuCores") => Some("() => i32"),
+        ("tyrus:web", "createWorkerTaskQueue") => Some(
+            "(workerUrl: string, concurrency?: i32) => (taskPayload: string) => Promise<string>",
+        ),
+        ("tyrus:web", "createPageVisibilityTracker") => {
+            Some("(onVisible: () => void, onHidden: () => void) => () => void")
+        }
+        ("tyrus:web", "createScreenOrientationLock") => {
+            Some("(orientation: string) => Promise<boolean>")
+        }
+        ("tyrus:web", "unlockScreenOrientationLock") => Some("() => void"),
+        ("tyrus:web", "createCssClassToggle") => {
+            Some("(selector: string, className: string, when: boolean) => void")
+        }
+        ("tyrus:web", "createHoverCard") => {
+            Some("(targetSelector: string, cardSelector: string, delayMs?: i32) => () => void")
+        }
+        ("tyrus:web", "createLongPressListener") => {
+            Some("(selector: string, delayMs: i32, onLongPress: () => void) => () => void")
+        }
+        ("tyrus:web", "createClickAwayListener") => {
+            Some("(targetSelector: string, onClickAway: () => void) => () => void")
+        }
+        ("tyrus:web", "createSessionStorageStore" | "createLocalStorageStore") => {
+            Some("(key: string, initialValue: string) => (action: string, val?: string) => string")
+        }
+        ("tyrus:web", "createFpsMeter") => Some("(onFpsUpdate: (fps: i32) => void) => () => void"),
+        ("tyrus:web", "createFocusTrapContainer") => {
+            Some("(containerSelector: string) => () => void")
+        }
+        ("tyrus:web", "createSmoothScrollTop" | "createSmoothScrollBottom") => {
+            Some("(smooth?: boolean) => void")
+        }
+        ("tyrus:web", "createDynamicFavicon") => Some("(emojiOrUrl: string) => void"),
         _ => None,
     }
 }

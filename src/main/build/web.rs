@@ -4862,6 +4862,412 @@ export function createHighlightSearch(selector, term, highlightClass) {
     return teardown;
 }
 
+export function createIntersectionObserverRatio(selector, onRatio) {
+    if (typeof document === "undefined" || !selector || typeof onRatio !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el || typeof IntersectionObserver === "undefined") return () => {};
+    const thresholds = [];
+    for (let i = 0; i <= 100; i += 2) thresholds.push(i / 100);
+    const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            onRatio(Number(entry.intersectionRatio) || 0.0);
+        }
+    }, { threshold: thresholds });
+    observer.observe(el);
+    const teardown = () => observer.disconnect();
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createClipboardListener(onPaste) {
+    if (typeof window === "undefined" || typeof onPaste !== "function") return () => {};
+    const handler = (e) => {
+        const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+        onPaste(String(text || ""));
+    };
+    window.addEventListener("paste", handler);
+    const teardown = () => window.removeEventListener("paste", handler);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createFileDropReader(selector, onRead) {
+    if (typeof document === "undefined" || !selector || typeof onRead !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const onOver = (e) => e.preventDefault();
+    const onDrop = (e) => {
+        e.preventDefault();
+        const files = e.dataTransfer ? e.dataTransfer.files : [];
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const content = ev.target && ev.target.result ? String(ev.target.result) : "";
+                onRead(String(file.name), content);
+            };
+            reader.readAsText(file);
+        }
+    };
+    el.addEventListener("dragover", onOver);
+    el.addEventListener("drop", onDrop);
+    const teardown = () => {
+        el.removeEventListener("dragover", onOver);
+        el.removeEventListener("drop", onDrop);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createBeforeUnloadPrompt(message, isDirty) {
+    if (typeof window === "undefined" || typeof isDirty !== "function") return () => {};
+    const handler = (e) => {
+        if (Boolean(isDirty())) {
+            e.preventDefault();
+            e.returnValue = String(message || "");
+            return String(message || "");
+        }
+    };
+    window.addEventListener("beforeunload", handler);
+    const teardown = () => window.removeEventListener("beforeunload", handler);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function isOnlineConnection() {
+    return typeof navigator !== "undefined" ? Boolean(navigator.onLine) : true;
+}
+
+export async function createFontLoader(fontFamily, fontUrl) {
+    if (typeof document === "undefined" || !document.fonts || !fontFamily || !fontUrl) return false;
+    try {
+        const font = new FontFace(String(fontFamily), `url(${fontUrl})`);
+        const loaded = await font.load();
+        document.fonts.add(loaded);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function isFontAvailable(fontFamily) {
+    if (typeof document === "undefined" || !document.fonts || !fontFamily) return false;
+    try {
+        return Boolean(document.fonts.check(`16px "${fontFamily}"`));
+    } catch {
+        return false;
+    }
+}
+
+export function createCookieStore(cookieName) {
+    const name = String(cookieName || "");
+    return (action, value, maxAgeSecs) => {
+        if (typeof document === "undefined") return "";
+        if (action === "get") {
+            const match = document.cookie.match(new RegExp(`(^|;\\s*)${name}=([^;]*)`));
+            return match ? decodeURIComponent(match[2]) : "";
+        }
+        if (action === "set") {
+            const age = maxAgeSecs != null ? `; max-age=${Number(maxAgeSecs)}` : "";
+            document.cookie = `${name}=${encodeURIComponent(String(value ?? ""))}; path=/${age}`;
+            return String(value ?? "");
+        }
+        if (action === "delete") {
+            document.cookie = `${name}=; path=/; max-age=0`;
+            return "";
+        }
+        return "";
+    };
+}
+
+export function createDomMutationWatcher(selector, onMutation) {
+    if (typeof document === "undefined" || !selector || typeof onMutation !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el || typeof MutationObserver === "undefined") return () => {};
+    const observer = new MutationObserver((mutations) => {
+        let count = 0;
+        for (const m of mutations) {
+            count += m.addedNodes.length + m.removedNodes.length;
+        }
+        onMutation(count);
+    });
+    observer.observe(el, { childList: true, subtree: true });
+    const teardown = () => observer.disconnect();
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function getDeviceCpuCores() {
+    return typeof navigator !== "undefined" && navigator.hardwareConcurrency ? Number(navigator.hardwareConcurrency) : 4;
+}
+
+export function createWorkerTaskQueue(workerUrl, concurrency) {
+    const limit = Math.max(1, Number(concurrency) || 2);
+    const queue = [];
+    let active = 0;
+    const processQueue = () => {
+        if (active >= limit || queue.length === 0) return;
+        const item = queue.shift();
+        active++;
+        runWorkerTask(workerUrl, item.payload).then((res) => {
+            active--;
+            item.resolve(res);
+            processQueue();
+        }).catch((err) => {
+            active--;
+            item.reject(err);
+            processQueue();
+        });
+    };
+    return (taskPayload) => {
+        return new Promise((resolve, reject) => {
+            queue.push({ payload: String(taskPayload ?? ""), resolve, reject });
+            processQueue();
+        });
+    };
+}
+
+export function createPageVisibilityTracker(onVisible, onHidden) {
+    if (typeof document === "undefined") return () => {};
+    const handler = () => {
+        if (document.hidden) {
+            if (typeof onHidden === "function") onHidden();
+        } else {
+            if (typeof onVisible === "function") onVisible();
+        }
+    };
+    document.addEventListener("visibilitychange", handler);
+    const teardown = () => document.removeEventListener("visibilitychange", handler);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export async function createScreenOrientationLock(orientation) {
+    if (typeof screen === "undefined" || !screen.orientation || typeof screen.orientation.lock !== "function") return false;
+    try {
+        await screen.orientation.lock(String(orientation || "portrait"));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function unlockScreenOrientationLock() {
+    if (typeof screen !== "undefined" && screen.orientation && typeof screen.orientation.unlock === "function") {
+        try { screen.orientation.unlock(); } catch {}
+    }
+}
+
+export function createCssClassToggle(selector, className, when) {
+    if (typeof document === "undefined" || !selector || !className) return;
+    const el = document.querySelector(selector);
+    if (el) {
+        if (Boolean(when)) {
+            el.classList.add(String(className));
+        } else {
+            el.classList.remove(String(className));
+        }
+    }
+}
+
+export function createHoverCard(targetSelector, cardSelector, delayMs) {
+    if (typeof document === "undefined" || !targetSelector || !cardSelector) return () => {};
+    const target = document.querySelector(targetSelector);
+    const card = document.querySelector(cardSelector);
+    if (!target || !card) return () => {};
+    const delay = Math.max(0, Number(delayMs) || 150);
+    let timer = 0;
+    const show = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { card.style.display = "block"; }, delay);
+    };
+    const hide = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { card.style.display = "none"; }, delay);
+    };
+    target.addEventListener("mouseenter", show);
+    target.addEventListener("mouseleave", hide);
+    card.addEventListener("mouseenter", show);
+    card.addEventListener("mouseleave", hide);
+    const teardown = () => {
+        clearTimeout(timer);
+        target.removeEventListener("mouseenter", show);
+        target.removeEventListener("mouseleave", hide);
+        card.removeEventListener("mouseenter", show);
+        card.removeEventListener("mouseleave", hide);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createLongPressListener(selector, delayMs, onLongPress) {
+    if (typeof document === "undefined" || !selector || typeof onLongPress !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const ms = Math.max(0, Number(delayMs) || 500);
+    let timer = 0;
+    const start = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => onLongPress(), ms);
+    };
+    const cancel = () => clearTimeout(timer);
+    el.addEventListener("mousedown", start);
+    el.addEventListener("mouseup", cancel);
+    el.addEventListener("mouseleave", cancel);
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchend", cancel);
+    const teardown = () => {
+        clearTimeout(timer);
+        el.removeEventListener("mousedown", start);
+        el.removeEventListener("mouseup", cancel);
+        el.removeEventListener("mouseleave", cancel);
+        el.removeEventListener("touchstart", start);
+        el.removeEventListener("touchend", cancel);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createClickAwayListener(targetSelector, onClickAway) {
+    if (typeof document === "undefined" || !targetSelector || typeof onClickAway !== "function") return () => {};
+    const handler = (e) => {
+        const el = document.querySelector(targetSelector);
+        if (el && !el.contains(e.target)) {
+            onClickAway();
+        }
+    };
+    document.addEventListener("click", handler);
+    const teardown = () => document.removeEventListener("click", handler);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createSessionStorageStore(key, initialValue) {
+    const k = String(key || "");
+    return (action, val) => {
+        if (typeof sessionStorage === "undefined") return String(initialValue ?? "");
+        if (action === "get") {
+            const v = sessionStorage.getItem(k);
+            return v != null ? String(v) : String(initialValue ?? "");
+        }
+        if (action === "set") {
+            sessionStorage.setItem(k, String(val ?? ""));
+            return String(val ?? "");
+        }
+        if (action === "remove") {
+            sessionStorage.removeItem(k);
+            return "";
+        }
+        return "";
+    };
+}
+
+export function createLocalStorageStore(key, initialValue) {
+    const k = String(key || "");
+    return (action, val) => {
+        if (typeof localStorage === "undefined") return String(initialValue ?? "");
+        if (action === "get") {
+            const v = localStorage.getItem(k);
+            return v != null ? String(v) : String(initialValue ?? "");
+        }
+        if (action === "set") {
+            localStorage.setItem(k, String(val ?? ""));
+            return String(val ?? "");
+        }
+        if (action === "remove") {
+            localStorage.removeItem(k);
+            return "";
+        }
+        return "";
+    };
+}
+
+export function createFpsMeter(onFpsUpdate) {
+    if (typeof window === "undefined" || typeof onFpsUpdate !== "function") return () => {};
+    let frames = 0;
+    let lastTime = performance.now();
+    let animId = 0;
+    const loop = (now) => {
+        frames++;
+        if (now - lastTime >= 1000) {
+            onFpsUpdate(Math.round((frames * 1000) / (now - lastTime)));
+            frames = 0;
+            lastTime = now;
+        }
+        animId = requestAnimationFrame(loop);
+    };
+    animId = requestAnimationFrame(loop);
+    const teardown = () => cancelAnimationFrame(animId);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createFocusTrapContainer(containerSelector) {
+    if (typeof document === "undefined" || !containerSelector) return () => {};
+    const container = document.querySelector(containerSelector);
+    if (!container) return () => {};
+    const focusableSelectors = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const handler = (e) => {
+        if (e.key !== "Tab") return;
+        const focusables = Array.from(container.querySelectorAll(focusableSelectors));
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+        }
+    };
+    container.addEventListener("keydown", handler);
+    const teardown = () => container.removeEventListener("keydown", handler);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createSmoothScrollTop(smooth) {
+    if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: smooth ? "smooth" : "auto" });
+    }
+}
+
+export function createSmoothScrollBottom(smooth) {
+    if (typeof window !== "undefined" && typeof document !== "undefined") {
+        window.scrollTo({
+            top: Math.max(document.body.scrollHeight, document.documentElement.scrollHeight),
+            behavior: smooth ? "smooth" : "auto"
+        });
+    }
+}
+
+export function createDynamicFavicon(emojiOrUrl) {
+    if (typeof document === "undefined" || !emojiOrUrl) return;
+    let link = document.querySelector("link[rel*='icon']");
+    if (!link) {
+        link = document.createElement("link");
+        link.rel = "shortcut icon";
+        document.head.appendChild(link);
+    }
+    const val = String(emojiOrUrl);
+    if (val.startsWith("http") || val.startsWith("data:") || val.startsWith("/")) {
+        link.href = val;
+    } else {
+        const canvas = document.createElement("canvas");
+        canvas.width = 32;
+        canvas.height = 32;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+            ctx.font = "28px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(val, 16, 18);
+            link.href = canvas.toDataURL("image/png");
+        }
+    }
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -6218,6 +6624,31 @@ export const __tyrus_web_create_network_bandwidth_sampler = createNetworkBandwid
 export const __tyrus_web_create_url_search_params = createUrlSearchParams;
 export const __tyrus_web_create_scroll_to_offset = createScrollToOffset;
 export const __tyrus_web_create_highlight_search = createHighlightSearch;
+export const __tyrus_web_create_intersection_observer_ratio = createIntersectionObserverRatio;
+export const __tyrus_web_create_clipboard_listener = createClipboardListener;
+export const __tyrus_web_create_file_drop_reader = createFileDropReader;
+export const __tyrus_web_create_before_unload_prompt = createBeforeUnloadPrompt;
+export const __tyrus_web_is_online_connection = isOnlineConnection;
+export const __tyrus_web_create_font_loader = createFontLoader;
+export const __tyrus_web_is_font_available = isFontAvailable;
+export const __tyrus_web_create_cookie_store = createCookieStore;
+export const __tyrus_web_create_dom_mutation_watcher = createDomMutationWatcher;
+export const __tyrus_web_get_device_cpu_cores = getDeviceCpuCores;
+export const __tyrus_web_create_worker_task_queue = createWorkerTaskQueue;
+export const __tyrus_web_create_page_visibility_tracker = createPageVisibilityTracker;
+export const __tyrus_web_create_screen_orientation_lock = createScreenOrientationLock;
+export const __tyrus_web_unlock_screen_orientation_lock = unlockScreenOrientationLock;
+export const __tyrus_web_create_css_class_toggle = createCssClassToggle;
+export const __tyrus_web_create_hover_card = createHoverCard;
+export const __tyrus_web_create_long_press_listener = createLongPressListener;
+export const __tyrus_web_create_click_away_listener = createClickAwayListener;
+export const __tyrus_web_create_session_storage_store = createSessionStorageStore;
+export const __tyrus_web_create_local_storage_store = createLocalStorageStore;
+export const __tyrus_web_create_fps_meter = createFpsMeter;
+export const __tyrus_web_create_focus_trap_container = createFocusTrapContainer;
+export const __tyrus_web_create_smooth_scroll_top = createSmoothScrollTop;
+export const __tyrus_web_create_smooth_scroll_bottom = createSmoothScrollBottom;
+export const __tyrus_web_create_dynamic_favicon = createDynamicFavicon;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

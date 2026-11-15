@@ -1095,6 +1095,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "isWebShareSupported"
                 | "isTouchScreenDevice"
                 | "isPointerLockActive"
+                | "isOnlineConnection"
+                | "isFontAvailable"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -1136,6 +1138,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IS_WEB_SHARE_SUPPORTED_TARGET
                 | tyrus_core::web::IS_TOUCH_SCREEN_DEVICE_TARGET
                 | tyrus_core::web::IS_POINTER_LOCK_ACTIVE_TARGET
+                | tyrus_core::web::IS_ONLINE_CONNECTION_TARGET
+                | tyrus_core::web::IS_FONT_AVAILABLE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -1177,6 +1181,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "isWebShareSupported"
                 | "isTouchScreenDevice"
                 | "isPointerLockActive"
+                | "isOnlineConnection"
+                | "isFontAvailable"
         );
         if is_browser_bool {
             for arg in args {
@@ -1246,6 +1252,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "scrollIntoViewSmooth"
                 | "setDocumentCssVariable"
                 | "createScrollToOffset"
+                | "unlockScreenOrientationLock"
+                | "createCssClassToggle"
+                | "createSmoothScrollTop"
+                | "createSmoothScrollBottom"
+                | "createDynamicFavicon"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -1307,6 +1318,11 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SCROLL_INTO_VIEW_SMOOTH_TARGET
                 | tyrus_core::web::SET_DOCUMENT_CSS_VARIABLE_TARGET
                 | tyrus_core::web::CREATE_SCROLL_TO_OFFSET_TARGET
+                | tyrus_core::web::UNLOCK_SCREEN_ORIENTATION_LOCK_TARGET
+                | tyrus_core::web::CREATE_CSS_CLASS_TOGGLE_TARGET
+                | tyrus_core::web::CREATE_SMOOTH_SCROLL_TOP_TARGET
+                | tyrus_core::web::CREATE_SMOOTH_SCROLL_BOTTOM_TARGET
+                | tyrus_core::web::CREATE_DYNAMIC_FAVICON_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -1368,6 +1384,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "scrollIntoViewSmooth"
                 | "setDocumentCssVariable"
                 | "createScrollToOffset"
+                | "unlockScreenOrientationLock"
+                | "createCssClassToggle"
+                | "createSmoothScrollTop"
+                | "createSmoothScrollBottom"
+                | "createDynamicFavicon"
         );
         if is_browser_void {
             for arg in args {
@@ -1432,6 +1453,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "keepScreenAwake"
                 | "createSystemNotification"
                 | "createWebShareTarget"
+                | "createFontLoader"
+                | "createScreenOrientationLock"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -1488,6 +1511,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::KEEP_SCREEN_AWAKE_TARGET
                 | tyrus_core::web::CREATE_SYSTEM_NOTIFICATION_TARGET
                 | tyrus_core::web::CREATE_WEB_SHARE_TARGET_TARGET
+                | tyrus_core::web::CREATE_FONT_LOADER_TARGET
+                | tyrus_core::web::CREATE_SCREEN_ORIENTATION_LOCK_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -1544,6 +1569,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "keepScreenAwake"
                 | "createSystemNotification"
                 | "createWebShareTarget"
+                | "createFontLoader"
+                | "createScreenOrientationLock"
         );
         if is_browser_async {
             for arg in args {
@@ -1628,6 +1655,21 @@ impl<'ctx> Codegen<'ctx> {
                 | "createNetworkBandwidthSampler"
                 | "createUrlSearchParams"
                 | "createHighlightSearch"
+                | "createIntersectionObserverRatio"
+                | "createClipboardListener"
+                | "createFileDropReader"
+                | "createBeforeUnloadPrompt"
+                | "createCookieStore"
+                | "createDomMutationWatcher"
+                | "createWorkerTaskQueue"
+                | "createPageVisibilityTracker"
+                | "createHoverCard"
+                | "createLongPressListener"
+                | "createClickAwayListener"
+                | "createSessionStorageStore"
+                | "createLocalStorageStore"
+                | "createFpsMeter"
+                | "createFocusTrapContainer"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -1703,6 +1745,21 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CREATE_NETWORK_BANDWIDTH_SAMPLER_TARGET
                 | tyrus_core::web::CREATE_URL_SEARCH_PARAMS_TARGET
                 | tyrus_core::web::CREATE_HIGHLIGHT_SEARCH_TARGET
+                | tyrus_core::web::CREATE_INTERSECTION_OBSERVER_RATIO_TARGET
+                | tyrus_core::web::CREATE_CLIPBOARD_LISTENER_TARGET
+                | tyrus_core::web::CREATE_FILE_DROP_READER_TARGET
+                | tyrus_core::web::CREATE_BEFORE_UNLOAD_PROMPT_TARGET
+                | tyrus_core::web::CREATE_COOKIE_STORE_TARGET
+                | tyrus_core::web::CREATE_DOM_MUTATION_WATCHER_TARGET
+                | tyrus_core::web::CREATE_WORKER_TASK_QUEUE_TARGET
+                | tyrus_core::web::CREATE_PAGE_VISIBILITY_TRACKER_TARGET
+                | tyrus_core::web::CREATE_HOVER_CARD_TARGET
+                | tyrus_core::web::CREATE_LONG_PRESS_LISTENER_TARGET
+                | tyrus_core::web::CREATE_CLICK_AWAY_LISTENER_TARGET
+                | tyrus_core::web::CREATE_SESSION_STORAGE_STORE_TARGET
+                | tyrus_core::web::CREATE_LOCAL_STORAGE_STORE_TARGET
+                | tyrus_core::web::CREATE_FPS_METER_TARGET
+                | tyrus_core::web::CREATE_FOCUS_TRAP_CONTAINER_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -1778,6 +1835,21 @@ impl<'ctx> Codegen<'ctx> {
                 | "createNetworkBandwidthSampler"
                 | "createUrlSearchParams"
                 | "createHighlightSearch"
+                | "createIntersectionObserverRatio"
+                | "createClipboardListener"
+                | "createFileDropReader"
+                | "createBeforeUnloadPrompt"
+                | "createCookieStore"
+                | "createDomMutationWatcher"
+                | "createWorkerTaskQueue"
+                | "createPageVisibilityTracker"
+                | "createHoverCard"
+                | "createLongPressListener"
+                | "createClickAwayListener"
+                | "createSessionStorageStore"
+                | "createLocalStorageStore"
+                | "createFpsMeter"
+                | "createFocusTrapContainer"
         );
         if is_browser_closure {
             for arg in args {
@@ -1833,6 +1905,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "getHardwareConcurrency"
                 | "getGamepadCount"
                 | "getRoundTripTime"
+                | "getDeviceCpuCores"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_IDLE_CALLBACK_TARGET
@@ -1844,6 +1917,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::GET_HARDWARE_CONCURRENCY_TARGET
                 | tyrus_core::web::GET_GAMEPAD_COUNT_TARGET
                 | tyrus_core::web::GET_ROUND_TRIP_TIME_TARGET
+                | tyrus_core::web::GET_DEVICE_CPU_CORES_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestIdleCallback"
@@ -1855,6 +1929,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "getHardwareConcurrency"
                 | "getGamepadCount"
                 | "getRoundTripTime"
+                | "getDeviceCpuCores"
         );
         if is_browser_i32 {
             for arg in args {

@@ -423,3 +423,28 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createUrlSearchParams` | `(queryString: string) => (action: string, key?: string, value?: string) => string` | Modifica parametros de consulta URL admitiendo get, set, has, delete y serializacion. |
 | `createScrollToOffset` | `(selector: string, top: i32, left?: i32, smooth?: boolean) => void` | Desplaza contenedor o documento a coordenadas de pixel exactas con animacion suave opcional. |
 | `createHighlightSearch` | `(selector: string, term: string, highlightClass?: string) => () => void` | Resalta coincidencias de texto buscado dentro de elemento del DOM con limpieza automatica. |
+| `createIntersectionObserverRatio` | `(selector: string, onRatio: (ratio: f64) => void) => () => void` | Observa cambios en la tasa de interseccion del elemento llamando callback con visibilidad normalizada. |
+| `createClipboardListener` | `(onPaste: (text: string) => void) => () => void` | Escucha eventos globales de pegar y extrae el texto del portapapeles con limpieza. |
+| `createFileDropReader` | `(selector: string, onRead: (fileName: string, content: string) => void) => () => void` | Gestiona arrastrar y soltar archivos leyendo archivos de texto arrastrados de forma asincrona. |
+| `createBeforeUnloadPrompt` | `(message: string, isDirty: () => boolean) => () => void` | Intercepta beforeunload de la ventana solicitando confirmacion si existen cambios no guardados. |
+| `isOnlineConnection` | `() => boolean` | Devuelve booleano indicando si el navegador tiene conectividad activa a internet. |
+| `createFontLoader` | `(fontFamily: string, fontUrl: string) => Promise<boolean>` | Carga y registra fuente web dinamicamente en el gestor de fuentes del documento. |
+| `isFontAvailable` | `(fontFamily: string) => boolean` | Comprueba si la familia de fuentes especificada esta disponible y cargada en el documento. |
+| `createCookieStore` | `(cookieName: string) => (action: string, value?: string, maxAgeSecs?: i32) => string` | Proporciona descriptor de acceso a cookies con soporte para acciones get, set, delete y has. |
+| `createDomMutationWatcher` | `(selector: string, onMutation: (mutatedCount: i32) => void) => () => void` | Observa mutaciones de hijos y atributos en el DOM del elemento notificando conteo de mutaciones. |
+| `getDeviceCpuCores` | `() => i32` | Devuelve conteo de nucleos logicos del procesador mediante navigator.hardwareConcurrency. |
+| `createWorkerTaskQueue` | `(workerUrl: string, concurrency?: i32) => (taskPayload: string) => Promise<string>` | Despacha tareas paralelas a pool de Web Workers devolviendo resultado en promesa. |
+| `createPageVisibilityTracker` | `(onVisible: () => void, onHidden: () => void) => () => void` | Rastrea visibilidad de pagina ejecutando callbacks cuando la pestana pasa a visible u oculta. |
+| `createScreenOrientationLock` | `(orientation: string) => Promise<boolean>` | Bloquea orientacion de pantalla a vertical u horizontal en dispositivos moviles compatibles. |
+| `unlockScreenOrientationLock` | `() => void` | Desbloquea orientacion de pantalla devolviendo el control a la rotacion automatica del sistema. |
+| `createCssClassToggle` | `(selector: string, className: string, when: boolean) => void` | Alterna condicionalmente clase CSS en elemento DOM correspondiente segun booleano. |
+| `createHoverCard` | `(targetSelector: string, cardSelector: string, delayMs?: i32) => () => void` | Controla visibilidad de tarjeta emergente al pasar el cursor con retraso configurable. |
+| `createLongPressListener` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detecta gesto de toque o pulsacion larga en elemento objetivo ejecutando callback. |
+| `createClickAwayListener` | `(targetSelector: string, onClickAway: () => void) => () => void` | Ejecuta callback cuando el usuario hace clic fuera de los limites del elemento objetivo. |
+| `createSessionStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Crea descriptor de acceso reactivo a session storage con acciones get, set, delete y clear. |
+| `createLocalStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Crea descriptor de acceso reactivo a local storage con acciones get, set, delete y clear. |
+| `createFpsMeter` | `(onFpsUpdate: (fps: i32) => void) => () => void` | Mide tasa de fotogramas de renderizado mediante requestAnimationFrame emitiendo fotogramas por segundo. |
+| `createFocusTrapContainer` | `(containerSelector: string) => () => void` | Atrapa el foco de teclado tab dentro del contenedor ciclando por elementos enfocables. |
+| `createSmoothScrollTop` | `(smooth?: boolean) => void` | Desplaza ventana o documento principal suave o instantaneamente hacia la parte superior. |
+| `createSmoothScrollBottom` | `(smooth?: boolean) => void` | Desplaza ventana o documento principal suave o instantaneamente hacia la parte inferior. |
+| `createDynamicFavicon` | `(emojiOrUrl: string) => void` | Actualiza dinamicamente el favicon del documento con URL de imagen o emoji renderizado en canvas. |

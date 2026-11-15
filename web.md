@@ -1050,6 +1050,36 @@ Conjunto avançado de primitivas para experiências multimídia, controle de flu
 - `createScrollToOffset(selector: string, top: i32, left?: i32, smooth?: bool): void`: Posicionamento imediato ou suave de rolagem em coordenadas de pixel exatas.
 - `createHighlightSearch(selector: string, term: string, highlightClass?: string): () => void`: Realce dinâmico de termos pesquisados no texto com função de restauração automática.
 
+### 10.20. Observação Proporcional, Workers em Fila, Fontes Dinâmicas, Orientação e Acessibilidade Fina
+
+Primitivas de nível industrial para observação contínua de renderização, filas de processamento concorrente em background, gerenciamento de fontes, travas de tela e armazenamento atômico:
+
+- `createIntersectionObserverRatio(selector: string, onRatio: (ratio: f64) => void): () => void`: Observação contínua da taxa de interseção do elemento com descarte e notificação da visibilidade normalizada de 0.0 a 1.0.
+- `createClipboardListener(onPaste: (text: string) => void): () => void`: Monitoramento global de colagem de texto na área de transferência com retorno de manipulador de limpeza.
+- `createFileDropReader(selector: string, onRead: (fileName: string, content: string) => void): () => void`: Manipulação direta de arrastar e soltar arquivos de texto no elemento DOM.
+- `createBeforeUnloadPrompt(message: string, isDirty: () => bool): () => void`: Interceptação de fechamento ou recarregamento da janela quando houver dados não salvos.
+- `isOnlineConnection(): bool`: Detecção instantânea do status de conexão ativa com a internet.
+- `createFontLoader(fontFamily: string, fontUrl: string): Promise<bool>`: Carregamento assíncrono e injeção dinâmica de fontes web no gerenciador de fontes do navegador.
+- `isFontAvailable(fontFamily: string): bool`: Verificação imediata se uma família tipográfica está carregada e disponível para renderização.
+- `createCookieStore(cookieName: string): (action: string, value?: string, maxAgeSecs?: i32) => string`: Manipulador reativo de cookies com escopo e suporte a get, set, delete e has.
+- `createDomMutationWatcher(selector: string, onMutation: (mutatedCount: i32) => void): () => void`: Observador de mutações de filhos e atributos no nó DOM selecionado.
+- `getDeviceCpuCores(): i32`: Consulta direta ao número de núcleos lógicos de processamento do hardware.
+- `createWorkerTaskQueue(workerUrl: string, concurrency?: i32): (taskPayload: string) => Promise<string>`: Fila de despacho paralelo com controle de concorrência e retorno assíncrono sobre Web Workers.
+- `createPageVisibilityTracker(onVisible: () => void, onHidden: () => void): () => void`: Rastreamento inteligente de visibilidade da aba com gatilhos de ativação e suspensão.
+- `createScreenOrientationLock(orientation: string): Promise<bool>`: Travamento programmatico da orientação da tela em modo retrato ou paisagem.
+- `unlockScreenOrientationLock(): void`: Liberação da trava de orientação de tela retornando à rotação automática do dispositivo.
+- `createCssClassToggle(selector: string, className: string, when: bool): void`: Ativação ou desativação declarativa de classe CSS baseada em condição booleana.
+- `createHoverCard(targetSelector: string, cardSelector: string, delayMs?: i32): () => void`: Gestão automatizada de hover cards com atraso configurável de abertura e fechamento.
+- `createLongPressListener(selector: string, delayMs: i32, onLongPress: () => void): () => void`: Detecção precisa de cliques ou toques prolongados no elemento com cancelamento ao soltar.
+- `createClickAwayListener(targetSelector: string, onClickAway: () => void): () => void`: Notificação reativa quando o usuário clica em qualquer região externa ao elemento especificado.
+- `createSessionStorageStore(key: string, initialValue: string): (action: string, val?: string) => string`: Armazenamento isolado de sessão com ações get, set, delete e clear.
+- `createLocalStorageStore(key: string, initialValue: string): (action: string, val?: string) => string`: Armazenamento persistente local com ações get, set, delete e clear.
+- `createFpsMeter(onFpsUpdate: (fps: i32) => void): () => void`: Medidor de taxa de quadros por segundo em tempo real via requestAnimationFrame.
+- `createFocusTrapContainer(containerSelector: string): () => void`: Aprisionamento estrito da navegação por foco de teclado dentro de contêineres e modais.
+- `createSmoothScrollTop(smooth?: bool): void`: Rolagem imediata ou suave até o topo absoluto do documento.
+- `createSmoothScrollBottom(smooth?: bool): void`: Rolagem imediata ou suave até a base absoluta do documento.
+- `createDynamicFavicon(emojiOrUrl: string): void`: Alteração dinâmica do favicon da aba com ícone de imagem ou emoji renderizado em canvas.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos

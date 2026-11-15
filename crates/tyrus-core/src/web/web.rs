@@ -363,6 +363,35 @@ pub const CREATE_NETWORK_BANDWIDTH_SAMPLER_TARGET: &str =
 pub const CREATE_URL_SEARCH_PARAMS_TARGET: &str = "__tyrus_web_create_url_search_params";
 pub const CREATE_SCROLL_TO_OFFSET_TARGET: &str = "__tyrus_web_create_scroll_to_offset";
 pub const CREATE_HIGHLIGHT_SEARCH_TARGET: &str = "__tyrus_web_create_highlight_search";
+pub const CREATE_INTERSECTION_OBSERVER_RATIO_TARGET: &str =
+    "__tyrus_web_create_intersection_observer_ratio";
+pub const CREATE_CLIPBOARD_LISTENER_TARGET: &str = "__tyrus_web_create_clipboard_listener";
+pub const CREATE_FILE_DROP_READER_TARGET: &str = "__tyrus_web_create_file_drop_reader";
+pub const CREATE_BEFORE_UNLOAD_PROMPT_TARGET: &str = "__tyrus_web_create_before_unload_prompt";
+pub const IS_ONLINE_CONNECTION_TARGET: &str = "__tyrus_web_is_online_connection";
+pub const CREATE_FONT_LOADER_TARGET: &str = "__tyrus_web_create_font_loader";
+pub const IS_FONT_AVAILABLE_TARGET: &str = "__tyrus_web_is_font_available";
+pub const CREATE_COOKIE_STORE_TARGET: &str = "__tyrus_web_create_cookie_store";
+pub const CREATE_DOM_MUTATION_WATCHER_TARGET: &str = "__tyrus_web_create_dom_mutation_watcher";
+pub const GET_DEVICE_CPU_CORES_TARGET: &str = "__tyrus_web_get_device_cpu_cores";
+pub const CREATE_WORKER_TASK_QUEUE_TARGET: &str = "__tyrus_web_create_worker_task_queue";
+pub const CREATE_PAGE_VISIBILITY_TRACKER_TARGET: &str =
+    "__tyrus_web_create_page_visibility_tracker";
+pub const CREATE_SCREEN_ORIENTATION_LOCK_TARGET: &str =
+    "__tyrus_web_create_screen_orientation_lock";
+pub const UNLOCK_SCREEN_ORIENTATION_LOCK_TARGET: &str =
+    "__tyrus_web_unlock_screen_orientation_lock";
+pub const CREATE_CSS_CLASS_TOGGLE_TARGET: &str = "__tyrus_web_create_css_class_toggle";
+pub const CREATE_HOVER_CARD_TARGET: &str = "__tyrus_web_create_hover_card";
+pub const CREATE_LONG_PRESS_LISTENER_TARGET: &str = "__tyrus_web_create_long_press_listener";
+pub const CREATE_CLICK_AWAY_LISTENER_TARGET: &str = "__tyrus_web_create_click_away_listener";
+pub const CREATE_SESSION_STORAGE_STORE_TARGET: &str = "__tyrus_web_create_session_storage_store";
+pub const CREATE_LOCAL_STORAGE_STORE_TARGET: &str = "__tyrus_web_create_local_storage_store";
+pub const CREATE_FPS_METER_TARGET: &str = "__tyrus_web_create_fps_meter";
+pub const CREATE_FOCUS_TRAP_CONTAINER_TARGET: &str = "__tyrus_web_create_focus_trap_container";
+pub const CREATE_SMOOTH_SCROLL_TOP_TARGET: &str = "__tyrus_web_create_smooth_scroll_top";
+pub const CREATE_SMOOTH_SCROLL_BOTTOM_TARGET: &str = "__tyrus_web_create_smooth_scroll_bottom";
+pub const CREATE_DYNAMIC_FAVICON_TARGET: &str = "__tyrus_web_create_dynamic_favicon";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -3306,6 +3335,193 @@ fn create_scroll_to_offset_type() -> Type {
     }
 }
 
+/// Helper for `(string, (f64) => void) -> () => void`.
+fn create_str_f64_to_void_closure_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `((string) => void) -> () => void`.
+fn create_str_closure_to_void_closure_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(string, (string, string) => void) -> () => void`.
+fn create_file_drop_reader_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str, Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(string, () => bool) -> () => void`.
+fn create_before_unload_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Bool),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(string) -> (action: string, value?: string, maxAgeSecs?: i32) => string`.
+fn create_cookie_store_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Optional(Box::new(Type::Str)),
+                Type::Optional(Box::new(Type::I32)),
+            ],
+            ret: Box::new(Type::Str),
+        }),
+    }
+}
+
+/// Helper for `(string, (i32) => void) -> () => void`.
+fn create_dom_mutation_watcher_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::I32],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(() => void, () => void) -> () => void`.
+fn create_page_visibility_tracker_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(string, string, bool) -> void`.
+fn two_str_bool_to_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Bool],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `(string, string, i32?) -> () => void`.
+fn two_str_opt_i32_to_void_closure_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Optional(Box::new(Type::I32))],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(string, i32, () => void) -> () => void`.
+fn str_i32_closure_to_void_closure_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::I32,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(string, string) -> (action: string, val?: string) => string`.
+fn storage_store_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+            ret: Box::new(Type::Str),
+        }),
+    }
+}
+
+/// Helper for `((i32) => void) -> () => void`.
+fn create_fps_meter_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: vec![Type::I32],
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(bool?) -> void`.
+fn opt_bool_to_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::Optional(Box::new(Type::Bool))],
+        ret: Box::new(Type::Void),
+    }
+}
+
 /// Export table for the `tyrus:web` module.
 ///
 /// Public API:
@@ -3320,7 +3536,18 @@ fn create_scroll_to_offset_type() -> Type {
 /// Internal (emitted by the compiler, not imported by user code):
 ///   - `createElement`, `createText`, `createFragment`
 pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
-    [
+    let mut map = HashMap::default();
+    populate_web_builtins_core(&mut map);
+    populate_web_builtins_dom(&mut map);
+    populate_web_builtins_components(&mut map);
+    populate_web_builtins_utils(&mut map);
+    populate_web_builtins_listeners(&mut map);
+    populate_web_builtins_advanced(&mut map);
+    map
+}
+
+fn populate_web_builtins_core(map: &mut HashMap<String, ExportInfo>) {
+    map.extend([
         (
             "signal".to_string(),
             ExportInfo {
@@ -4273,6 +4500,11 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 db_model: None,
             },
         ),
+    ]);
+}
+
+fn populate_web_builtins_dom(map: &mut HashMap<String, ExportInfo>) {
+    map.extend([
         (
             "canShare".to_string(),
             ExportInfo {
@@ -5274,6 +5506,11 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 db_model: None,
             },
         ),
+    ]);
+}
+
+fn populate_web_builtins_components(map: &mut HashMap<String, ExportInfo>) {
+    map.extend([
         (
             "Dynamic".to_string(),
             ExportInfo {
@@ -6275,6 +6512,11 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 db_model: None,
             },
         ),
+    ]);
+}
+
+fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>) {
+    map.extend([
         (
             "buildUrl".to_string(),
             ExportInfo {
@@ -7276,6 +7518,11 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 db_model: None,
             },
         ),
+    ]);
+}
+
+fn populate_web_builtins_listeners(map: &mut HashMap<String, ExportInfo>) {
+    map.extend([
         (
             "createIdleTimer".to_string(),
             ExportInfo {
@@ -8069,6 +8316,11 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 db_model: None,
             },
         ),
+    ]);
+}
+
+fn populate_web_builtins_advanced(map: &mut HashMap<String, ExportInfo>) {
+    map.extend([
         (
             "createBroadcastChannel".to_string(),
             ExportInfo {
@@ -8550,7 +8802,330 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
                 db_model: None,
             },
         ),
-    ]
-    .into_iter()
-    .collect()
+        (
+            "createIntersectionObserverRatio".to_string(),
+            ExportInfo {
+                target: CREATE_INTERSECTION_OBSERVER_RATIO_TARGET.to_string(),
+                ty: create_str_f64_to_void_closure_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createClipboardListener".to_string(),
+            ExportInfo {
+                target: CREATE_CLIPBOARD_LISTENER_TARGET.to_string(),
+                ty: create_str_closure_to_void_closure_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFileDropReader".to_string(),
+            ExportInfo {
+                target: CREATE_FILE_DROP_READER_TARGET.to_string(),
+                ty: create_file_drop_reader_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createBeforeUnloadPrompt".to_string(),
+            ExportInfo {
+                target: CREATE_BEFORE_UNLOAD_PROMPT_TARGET.to_string(),
+                ty: create_before_unload_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isOnlineConnection".to_string(),
+            ExportInfo {
+                target: IS_ONLINE_CONNECTION_TARGET.to_string(),
+                ty: is_fullscreen_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFontLoader".to_string(),
+            ExportInfo {
+                target: CREATE_FONT_LOADER_TARGET.to_string(),
+                ty: clipboard_write_blob_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isFontAvailable".to_string(),
+            ExportInfo {
+                target: IS_FONT_AVAILABLE_TARGET.to_string(),
+                ty: str_to_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createCookieStore".to_string(),
+            ExportInfo {
+                target: CREATE_COOKIE_STORE_TARGET.to_string(),
+                ty: create_cookie_store_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createDomMutationWatcher".to_string(),
+            ExportInfo {
+                target: CREATE_DOM_MUTATION_WATCHER_TARGET.to_string(),
+                ty: create_dom_mutation_watcher_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getDeviceCpuCores".to_string(),
+            ExportInfo {
+                target: GET_DEVICE_CPU_CORES_TARGET.to_string(),
+                ty: browser_i32_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createWorkerTaskQueue".to_string(),
+            ExportInfo {
+                target: CREATE_WORKER_TASK_QUEUE_TARGET.to_string(),
+                ty: create_worker_pool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createPageVisibilityTracker".to_string(),
+            ExportInfo {
+                target: CREATE_PAGE_VISIBILITY_TRACKER_TARGET.to_string(),
+                ty: create_page_visibility_tracker_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createScreenOrientationLock".to_string(),
+            ExportInfo {
+                target: CREATE_SCREEN_ORIENTATION_LOCK_TARGET.to_string(),
+                ty: str_to_promise_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "unlockScreenOrientationLock".to_string(),
+            ExportInfo {
+                target: UNLOCK_SCREEN_ORIENTATION_LOCK_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createCssClassToggle".to_string(),
+            ExportInfo {
+                target: CREATE_CSS_CLASS_TOGGLE_TARGET.to_string(),
+                ty: two_str_bool_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createHoverCard".to_string(),
+            ExportInfo {
+                target: CREATE_HOVER_CARD_TARGET.to_string(),
+                ty: two_str_opt_i32_to_void_closure_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createLongPressListener".to_string(),
+            ExportInfo {
+                target: CREATE_LONG_PRESS_LISTENER_TARGET.to_string(),
+                ty: str_i32_closure_to_void_closure_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createClickAwayListener".to_string(),
+            ExportInfo {
+                target: CREATE_CLICK_AWAY_LISTENER_TARGET.to_string(),
+                ty: on_click_outside_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSessionStorageStore".to_string(),
+            ExportInfo {
+                target: CREATE_SESSION_STORAGE_STORE_TARGET.to_string(),
+                ty: storage_store_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createLocalStorageStore".to_string(),
+            ExportInfo {
+                target: CREATE_LOCAL_STORAGE_STORE_TARGET.to_string(),
+                ty: storage_store_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFpsMeter".to_string(),
+            ExportInfo {
+                target: CREATE_FPS_METER_TARGET.to_string(),
+                ty: create_fps_meter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFocusTrapContainer".to_string(),
+            ExportInfo {
+                target: CREATE_FOCUS_TRAP_CONTAINER_TARGET.to_string(),
+                ty: focus_trap_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSmoothScrollTop".to_string(),
+            ExportInfo {
+                target: CREATE_SMOOTH_SCROLL_TOP_TARGET.to_string(),
+                ty: opt_bool_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSmoothScrollBottom".to_string(),
+            ExportInfo {
+                target: CREATE_SMOOTH_SCROLL_BOTTOM_TARGET.to_string(),
+                ty: opt_bool_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createDynamicFavicon".to_string(),
+            ExportInfo {
+                target: CREATE_DYNAMIC_FAVICON_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+    ]);
 }

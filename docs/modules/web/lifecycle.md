@@ -423,3 +423,28 @@ export const WindowTracker = () => {
 | `createUrlSearchParams` | `(queryString: string) => (action: string, key?: string, value?: string) => string` | Manipulates URL query parameters supporting get, set, has, delete, and serialization. |
 | `createScrollToOffset` | `(selector: string, top: i32, left?: i32, smooth?: boolean) => void` | Scrolls container or document to exact pixel coordinate with optional smooth animation. |
 | `createHighlightSearch` | `(selector: string, term: string, highlightClass?: string) => () => void` | Highlights matching text occurrences within DOM element with automatic teardown cleanup. |
+| `createIntersectionObserverRatio` | `(selector: string, onRatio: (ratio: f64) => void) => () => void` | Observes intersection ratio changes on element invoking callback with normalized float visibility. |
+| `createClipboardListener` | `(onPaste: (text: string) => void) => () => void` | Listens for global paste events and extracts clipboard text content with cleanup teardown. |
+| `createFileDropReader` | `(selector: string, onRead: (fileName: string, content: string) => void) => () => void` | Handles drag-and-drop file operations reading dropped text files asynchronously. |
+| `createBeforeUnloadPrompt` | `(message: string, isDirty: () => boolean) => () => void` | Intercepts window beforeunload prompting user confirmation when unsaved changes exist. |
+| `isOnlineConnection` | `() => boolean` | Returns boolean indicating whether browser currently has active internet connectivity. |
+| `createFontLoader` | `(fontFamily: string, fontUrl: string) => Promise<boolean>` | Dynamically loads and registers web font into document fonts collection asynchronously. |
+| `isFontAvailable` | `(fontFamily: string) => boolean` | Checks whether specified font family is available and loaded in document font manager. |
+| `createCookieStore` | `(cookieName: string) => (action: string, value?: string, maxAgeSecs?: i32) => string` | Provides scoped cookie accessor supporting get, set, delete, and has actions. |
+| `createDomMutationWatcher` | `(selector: string, onMutation: (mutatedCount: i32) => void) => () => void` | Observes DOM child list and attribute mutations on element notifying mutation count. |
+| `getDeviceCpuCores` | `() => i32` | Returns logical hardware processor core count via navigator.hardwareConcurrency. |
+| `createWorkerTaskQueue` | `(workerUrl: string, concurrency?: i32) => (taskPayload: string) => Promise<string>` | Dispatches parallel tasks to pool of Web Workers returning resolved promise results. |
+| `createPageVisibilityTracker` | `(onVisible: () => void, onHidden: () => void) => () => void` | Tracks page visibility changes firing callbacks when tab becomes visible or hidden. |
+| `createScreenOrientationLock` | `(orientation: string) => Promise<boolean>` | Locks screen display orientation to portrait or landscape on supported mobile devices. |
+| `unlockScreenOrientationLock` | `() => void` | Unlocks screen display orientation returning control to system auto-rotation. |
+| `createCssClassToggle` | `(selector: string, className: string, when: boolean) => void` | Conditionally toggles CSS class name on matching DOM element based on boolean condition. |
+| `createHoverCard` | `(targetSelector: string, cardSelector: string, delayMs?: i32) => () => void` | Controls popover card visibility on hover with configurable entry and exit delay. |
+| `createLongPressListener` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detects long-press touch or mouse hold gesture on target element triggering callback. |
+| `createClickAwayListener` | `(targetSelector: string, onClickAway: () => void) => () => void` | Invokes callback when user clicks outside specified target element boundary. |
+| `createSessionStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Creates reactive session storage accessor with get, set, delete, and clear actions. |
+| `createLocalStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Creates reactive local storage accessor with get, set, delete, and clear actions. |
+| `createFpsMeter` | `(onFpsUpdate: (fps: i32) => void) => () => void` | Measures rendering frame rate via requestAnimationFrame emitting frames per second. |
+| `createFocusTrapContainer` | `(containerSelector: string) => () => void` | Traps keyboard tab focus inside container cycling through focusable child elements. |
+| `createSmoothScrollTop` | `(smooth?: boolean) => void` | Scrolls window or main document smoothly or instantly to top offset position. |
+| `createSmoothScrollBottom` | `(smooth?: boolean) => void` | Scrolls window or main document smoothly or instantly to bottom offset position. |
+| `createDynamicFavicon` | `(emojiOrUrl: string) => void` | Dynamically updates document favicon link with image URL or rendered canvas emoji. |
