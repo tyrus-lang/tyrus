@@ -204,3 +204,11 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `base64Decode` | `(encoded: string) => string` | Decodifica uma string Base64 para texto simples. |
 | `encodeUri` | `(str: string) => string` | Codifica componente de URI substituindo caracteres especiais por escapes hex. |
 | `decodeUri` | `(str: string) => string` | Decodifica componente de URI de volta para string legivel. |
+| `createBlobUrl` | `(content: string, mimeType?: string) => string` | Cria uma URL de blob exclusiva representando o conteudo fornecido. |
+| `revokeBlobUrl` | `(url: string) => void` | Libera uma URL de blob existente criada no navegador. |
+| `onVisibilityChange` | `(callback: (visible: boolean) => void) => () => void` | Monitora mudancas no estado de visibilidade da pagina com limpeza. |
+| `onOnlineChange` | `(callback: (online: boolean) => void) => () => void` | Monitora mudancas de conectividade de rede com descarte automatico. |
+| `canvasToDataUrl` | `(selector: string, mimeType?: string) => string` | Exporta conteudo de elemento canvas como data URL base64. |
+| `getSelectionText` | `() => string` | Retorna o texto atualmente selecionado pelo usuario no documento. |
+| `clearSelection` | `() => void` | Remove a selecao de texto ativa na janela do navegador. |
+| `resetForm` | `(selector: string) => void` | Restaura valores padrao de formulario correspondente ao seletor. |

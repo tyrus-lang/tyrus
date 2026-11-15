@@ -204,3 +204,11 @@ export const WindowTracker = () => {
 | `base64Decode` | `(encoded: string) => string` | Decodes a Base64 string into plain text. |
 | `encodeUri` | `(str: string) => string` | Encodes URI component replacing special characters with hex escapes. |
 | `decodeUri` | `(str: string) => string` | Decodes encoded URI component back to normal string. |
+| `createBlobUrl` | `(content: string, mimeType?: string) => string` | Creates a unique blob URL representing the string content. |
+| `revokeBlobUrl` | `(url: string) => void` | Releases an existing blob object URL. |
+| `onVisibilityChange` | `(callback: (visible: boolean) => void) => () => void` | Listens to page visibility state changes with cleanup. |
+| `onOnlineChange` | `(callback: (online: boolean) => void) => () => void` | Listens to browser online/offline connectivity changes with cleanup. |
+| `canvasToDataUrl` | `(selector: string, mimeType?: string) => string` | Exports canvas element content as a base64 data URL. |
+| `getSelectionText` | `() => string` | Returns currently selected text in the document. |
+| `clearSelection` | `() => void` | Clears active text selections in the window. |
+| `resetForm` | `(selector: string) => void` | Resets form elements matched by the selector. |

@@ -1585,6 +1585,18 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "base64Decode") => Some("(encoded: string) => string"),
         ("tyrus:web", "encodeUri") => Some("(str: string) => string"),
         ("tyrus:web", "decodeUri") => Some("(str: string) => string"),
+        ("tyrus:web", "createBlobUrl") => Some("(content: string, mimeType?: string) => string"),
+        ("tyrus:web", "revokeBlobUrl") => Some("(url: string) => void"),
+        ("tyrus:web", "onVisibilityChange") => {
+            Some("(callback: (visible: boolean) => void) => () => void")
+        }
+        ("tyrus:web", "onOnlineChange") => {
+            Some("(callback: (online: boolean) => void) => () => void")
+        }
+        ("tyrus:web", "canvasToDataUrl") => Some("(selector: string, mimeType?: string) => string"),
+        ("tyrus:web", "getSelectionText") => Some("() => string"),
+        ("tyrus:web", "clearSelection") => Some("() => void"),
+        ("tyrus:web", "resetForm") => Some("(selector: string) => void"),
         _ => None,
     }
 }

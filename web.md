@@ -700,6 +700,8 @@ Acesso a capacidades físicas do hardware do cliente:
 - `queryPermission(name: string): Promise<string>`: Consulta permissões de recursos do sistema (`"granted" | "denied" | "prompt"` via `navigator.permissions.query`).
 - `deviceOrientation(callback: (alpha: f64, beta: f64, gamma: f64) => void): () => void`: Monitora giroscópio e orientação física do dispositivo.
 - `deviceMotion(callback: (accelX: f64, accelY: f64, accelZ: f64) => void): () => void`: Monitora acelerômetro e vetores de movimento tridimensionais.
+- `onVisibilityChange(callback: (visible: boolean) => void): () => void`: Monitora alterações no estado de visibilidade da aba com descarte automático.
+- `onOnlineChange(callback: (online: boolean) => void): () => void`: Monitora transições de conectividade online e offline no navegador.
 
 ### 10.5. Armazenamento Avançado, Cache e Suporte Offline (PWA)
 
@@ -721,6 +723,8 @@ Gestão de dados volumosos no cliente e suporte a aplicações operando sem cone
 - `base64Decode(encoded: string): string`: Decodifica uma string Base64 para texto simples (`atob`).
 - `encodeUri(str: string): string`: Codifica componentes de URI (`encodeURIComponent`).
 - `decodeUri(str: string): string`: Decodifica componentes de URI (`decodeURIComponent`).
+- `createBlobUrl(content: string, mimeType?: string): string`: Cria uma URL de blob em memória (`URL.createObjectURL`).
+- `revokeBlobUrl(url: string): void`: Libera a URL de blob após o consumo (`URL.revokeObjectURL`).
 
 ### 10.6. Comunicação em Tempo Real e Concorrência
 
@@ -764,6 +768,10 @@ Sincronização de taxa de quadros, histórico de navegação e impressão:
 - `setSearchParam(name: string, value: string): void`: Grava parâmetros de busca na URL sem recarregar a página.
 - `getHash(): string`: Lê o hash fragment da URL.
 - `setHash(hash: string): void`: Grava o hash fragment da URL.
+- `canvasToDataUrl(selector: string, mimeType?: string): string`: Exporta o conteúdo visual de um elemento canvas para Data URL.
+- `getSelectionText(): string`: Obtém o texto atualmente destacado pelo usuário no documento.
+- `clearSelection(): void`: Remove a seleção de texto ativa no documento.
+- `resetForm(selector: string): void`: Limpa e redefine os campos de um formulário HTML.
 
 ### 10.9. Preferências do Sistema, Acessibilidade e Estilo Dinâmico
 

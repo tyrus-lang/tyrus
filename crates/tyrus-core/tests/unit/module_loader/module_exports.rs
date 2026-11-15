@@ -735,6 +735,14 @@ fn web_browser_utilities_exports() {
         "base64Decode",
         "encodeUri",
         "decodeUri",
+        "createBlobUrl",
+        "revokeBlobUrl",
+        "onVisibilityChange",
+        "onOnlineChange",
+        "canvasToDataUrl",
+        "getSelectionText",
+        "clearSelection",
+        "resetForm",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));

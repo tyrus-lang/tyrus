@@ -1249,6 +1249,83 @@ export function decodeUri(str) {
     return decodeURIComponent(str);
 }
 
+export function createBlobUrl(content, mimeType) {
+    if (typeof URL !== "undefined" && typeof Blob !== "undefined") {
+        const blob = new Blob([content], { type: mimeType || "text/plain" });
+        return URL.createObjectURL(blob);
+    }
+    return "";
+}
+
+export function revokeBlobUrl(url) {
+    if (typeof URL !== "undefined" && URL.revokeObjectURL) {
+        URL.revokeObjectURL(url);
+    }
+}
+
+export function onVisibilityChange(callback) {
+    if (typeof document === "undefined") return () => {};
+    const handler = () => {
+        if (typeof callback === "function") {
+            callback(document.visibilityState === "visible");
+        }
+    };
+    document.addEventListener("visibilitychange", handler);
+    return () => document.removeEventListener("visibilitychange", handler);
+}
+
+export function onOnlineChange(callback) {
+    if (typeof window === "undefined") return () => {};
+    const onlineHandler = () => {
+        if (typeof callback === "function") callback(true);
+    };
+    const offlineHandler = () => {
+        if (typeof callback === "function") callback(false);
+    };
+    window.addEventListener("online", onlineHandler);
+    window.addEventListener("offline", offlineHandler);
+    return () => {
+        window.removeEventListener("online", onlineHandler);
+        window.removeEventListener("offline", offlineHandler);
+    };
+}
+
+export function canvasToDataUrl(selector, mimeType) {
+    if (typeof document !== "undefined") {
+        const el = document.querySelector(selector);
+        if (el && typeof el.toDataURL === "function") {
+            return el.toDataURL(mimeType || "image/png");
+        }
+    }
+    return "";
+}
+
+export function getSelectionText() {
+    if (typeof window !== "undefined" && window.getSelection) {
+        const sel = window.getSelection();
+        return sel ? sel.toString() : "";
+    }
+    return "";
+}
+
+export function clearSelection() {
+    if (typeof window !== "undefined" && window.getSelection) {
+        const sel = window.getSelection();
+        if (sel && sel.removeAllRanges) {
+            sel.removeAllRanges();
+        }
+    }
+}
+
+export function resetForm(selector) {
+    if (typeof document !== "undefined") {
+        const el = document.querySelector(selector);
+        if (el && typeof el.reset === "function") {
+            el.reset();
+        }
+    }
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -2393,6 +2470,14 @@ export const __tyrus_web_base64_encode = base64Encode;
 export const __tyrus_web_base64_decode = base64Decode;
 export const __tyrus_web_encode_uri = encodeUri;
 export const __tyrus_web_decode_uri = decodeUri;
+export const __tyrus_web_create_blob_url = createBlobUrl;
+export const __tyrus_web_revoke_blob_url = revokeBlobUrl;
+export const __tyrus_web_on_visibility_change = onVisibilityChange;
+export const __tyrus_web_on_online_change = onOnlineChange;
+export const __tyrus_web_canvas_to_data_url = canvasToDataUrl;
+export const __tyrus_web_get_selection_text = getSelectionText;
+export const __tyrus_web_clear_selection = clearSelection;
+export const __tyrus_web_reset_form = resetForm;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

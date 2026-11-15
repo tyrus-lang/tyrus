@@ -721,6 +721,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "base64Decode"
                 | "encodeUri"
                 | "decodeUri"
+                | "createBlobUrl"
+                | "canvasToDataUrl"
+                | "getSelectionText"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -734,6 +737,9 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::BASE64_DECODE_TARGET
                 | tyrus_core::web::ENCODE_URI_TARGET
                 | tyrus_core::web::DECODE_URI_TARGET
+                | tyrus_core::web::CREATE_BLOB_URL_TARGET
+                | tyrus_core::web::CANVAS_TO_DATA_URL_TARGET
+                | tyrus_core::web::GET_SELECTION_TEXT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -747,6 +753,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "base64Decode"
                 | "encodeUri"
                 | "decodeUri"
+                | "createBlobUrl"
+                | "canvasToDataUrl"
+                | "getSelectionText"
         );
         if is_browser_string {
             for arg in args {
@@ -806,6 +815,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "scrollIntoView"
                 | "setSearchParam"
                 | "setHash"
+                | "revokeBlobUrl"
+                | "resetForm"
+                | "clearSelection"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -828,6 +840,9 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SCROLL_INTO_VIEW_TARGET
                 | tyrus_core::web::SET_SEARCH_PARAM_TARGET
                 | tyrus_core::web::SET_HASH_TARGET
+                | tyrus_core::web::REVOKE_BLOB_URL_TARGET
+                | tyrus_core::web::RESET_FORM_TARGET
+                | tyrus_core::web::CLEAR_SELECTION_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -850,6 +865,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "scrollIntoView"
                 | "setSearchParam"
                 | "setHash"
+                | "revokeBlobUrl"
+                | "resetForm"
+                | "clearSelection"
         );
         if is_browser_void {
             for arg in args {
@@ -964,6 +982,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "inViewport"
                 | "deviceOrientation"
                 | "deviceMotion"
+                | "onVisibilityChange"
+                | "onOnlineChange"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -977,6 +997,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IN_VIEWPORT_TARGET
                 | tyrus_core::web::DEVICE_ORIENTATION_TARGET
                 | tyrus_core::web::DEVICE_MOTION_TARGET
+                | tyrus_core::web::ON_VISIBILITY_CHANGE_TARGET
+                | tyrus_core::web::ON_ONLINE_CHANGE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -990,6 +1012,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "inViewport"
                 | "deviceOrientation"
                 | "deviceMotion"
+                | "onVisibilityChange"
+                | "onOnlineChange"
         );
         if is_browser_closure {
             for arg in args {

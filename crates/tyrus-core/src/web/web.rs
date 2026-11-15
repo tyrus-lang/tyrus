@@ -142,6 +142,14 @@ pub const BASE64_ENCODE_TARGET: &str = "__tyrus_web_base64_encode";
 pub const BASE64_DECODE_TARGET: &str = "__tyrus_web_base64_decode";
 pub const ENCODE_URI_TARGET: &str = "__tyrus_web_encode_uri";
 pub const DECODE_URI_TARGET: &str = "__tyrus_web_decode_uri";
+pub const CREATE_BLOB_URL_TARGET: &str = "__tyrus_web_create_blob_url";
+pub const REVOKE_BLOB_URL_TARGET: &str = "__tyrus_web_revoke_blob_url";
+pub const ON_VISIBILITY_CHANGE_TARGET: &str = "__tyrus_web_on_visibility_change";
+pub const ON_ONLINE_CHANGE_TARGET: &str = "__tyrus_web_on_online_change";
+pub const CANVAS_TO_DATA_URL_TARGET: &str = "__tyrus_web_canvas_to_data_url";
+pub const GET_SELECTION_TEXT_TARGET: &str = "__tyrus_web_get_selection_text";
+pub const CLEAR_SELECTION_TARGET: &str = "__tyrus_web_clear_selection";
+pub const RESET_FORM_TARGET: &str = "__tyrus_web_reset_form";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -1574,6 +1582,52 @@ fn string_transform_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
         ret: Box::new(Type::Str),
+    }
+}
+
+/// The `createBlobUrl` and `canvasToDataUrl` function type: `(first: string, mimeType?: string) -> string`.
+fn str_opt_str_to_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `revokeBlobUrl` and `resetForm` function type: `(str: string) -> void`.
+fn str_to_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `onVisibilityChange` and `onOnlineChange` function type: `(callback: (status: bool) => void) -> () => void`.
+fn on_bool_change_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: vec![Type::Bool],
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `getSelectionText` function type: `() -> string`.
+fn get_selection_text_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `clearSelection` function type: `() -> void`.
+fn clear_selection_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Void),
     }
 }
 
@@ -3966,6 +4020,110 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: DECODE_URI_TARGET.to_string(),
                 ty: string_transform_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createBlobUrl".to_string(),
+            ExportInfo {
+                target: CREATE_BLOB_URL_TARGET.to_string(),
+                ty: str_opt_str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "revokeBlobUrl".to_string(),
+            ExportInfo {
+                target: REVOKE_BLOB_URL_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "onVisibilityChange".to_string(),
+            ExportInfo {
+                target: ON_VISIBILITY_CHANGE_TARGET.to_string(),
+                ty: on_bool_change_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "onOnlineChange".to_string(),
+            ExportInfo {
+                target: ON_ONLINE_CHANGE_TARGET.to_string(),
+                ty: on_bool_change_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "canvasToDataUrl".to_string(),
+            ExportInfo {
+                target: CANVAS_TO_DATA_URL_TARGET.to_string(),
+                ty: str_opt_str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getSelectionText".to_string(),
+            ExportInfo {
+                target: GET_SELECTION_TEXT_TARGET.to_string(),
+                ty: get_selection_text_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearSelection".to_string(),
+            ExportInfo {
+                target: CLEAR_SELECTION_TARGET.to_string(),
+                ty: clear_selection_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "resetForm".to_string(),
+            ExportInfo {
+                target: RESET_FORM_TARGET.to_string(),
+                ty: str_to_void_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
