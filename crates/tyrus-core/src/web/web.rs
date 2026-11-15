@@ -286,6 +286,32 @@ pub const CREATE_SYNCED_STORE_TARGET: &str = "__tyrus_web_create_synced_store";
 pub const SERIALIZE_SIGNAL_SNAPSHOT_TARGET: &str = "__tyrus_web_serialize_signal_snapshot";
 pub const RESTORE_SIGNAL_SNAPSHOT_TARGET: &str = "__tyrus_web_restore_signal_snapshot";
 pub const CREATE_SCROLL_PROGRESS_TARGET: &str = "__tyrus_web_create_scroll_progress";
+pub const CREATE_MACHINE_TARGET: &str = "__tyrus_web_create_machine";
+pub const CREATE_FORM_TARGET: &str = "__tyrus_web_create_form";
+pub const CREATE_FIELD_VALIDATOR_TARGET: &str = "__tyrus_web_create_field_validator";
+pub const CREATE_SORTABLE_LIST_TARGET: &str = "__tyrus_web_create_sortable_list";
+pub const CREATE_KEYFRAME_ANIMATION_TARGET: &str = "__tyrus_web_create_keyframe_animation";
+pub const CREATE_PAN_ZOOM_TARGET: &str = "__tyrus_web_create_pan_zoom";
+pub const CREATE_PEER_CONNECTION_TARGET: &str = "__tyrus_web_create_peer_connection";
+pub const GET_DEVICE_HEADING_TARGET: &str = "__tyrus_web_get_device_heading";
+pub const CALCULATE_GEO_DISTANCE_TARGET: &str = "__tyrus_web_calculate_geo_distance";
+pub const CREATE_FILE_DROP_ZONE_TARGET: &str = "__tyrus_web_create_file_drop_zone";
+pub const CLIPBOARD_WRITE_BLOB_TARGET: &str = "__tyrus_web_clipboard_write_blob";
+pub const TAKE_PHOTO_TARGET: &str = "__tyrus_web_take_photo";
+pub const GET_AUDIO_INPUT_VOLUME_TARGET: &str = "__tyrus_web_get_audio_input_volume";
+pub const IS_FOLDABLE_DEVICE_TARGET: &str = "__tyrus_web_is_foldable_device";
+pub const IS_HDR_SUPPORTED_TARGET: &str = "__tyrus_web_is_hdr_supported";
+pub const GET_DISPLAY_REFRESH_RATE_TARGET: &str = "__tyrus_web_get_display_refresh_rate";
+pub const RESIZE_IMAGE_TARGET: &str = "__tyrus_web_resize_image";
+pub const CROP_IMAGE_TARGET: &str = "__tyrus_web_crop_image";
+pub const GET_VISUAL_VIEWPORT_HEIGHT_TARGET: &str = "__tyrus_web_get_visual_viewport_height";
+pub const IS_VIRTUAL_KEYBOARD_OPEN_TARGET: &str = "__tyrus_web_is_virtual_keyboard_open";
+pub const OBSERVE_ELEMENT_SIZE_TARGET: &str = "__tyrus_web_observe_element_size";
+pub const OBSERVE_ELEMENT_VISIBILITY_TARGET: &str = "__tyrus_web_observe_element_visibility";
+pub const GET_MEMORY_USAGE_INFO_TARGET: &str = "__tyrus_web_get_memory_usage_info";
+pub const SHOW_MODAL_DIALOG_TARGET: &str = "__tyrus_web_show_modal_dialog";
+pub const CLOSE_MODAL_DIALOG_TARGET: &str = "__tyrus_web_close_modal_dialog";
+pub const IS_MODAL_DIALOG_OPEN_TARGET: &str = "__tyrus_web_is_modal_dialog_open";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -2644,6 +2670,234 @@ fn scroll_progress_type() -> Type {
                 ret: Box::new(Type::Void),
             },
             Type::Optional(Box::new(Type::Str)),
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(configJson: string) -> (event: string) => string`.
+fn create_machine_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+    }
+}
+
+/// Helper for `(initialValuesJson: string) -> (action: string, payload?: string) => string`.
+fn create_form_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+            ret: Box::new(Type::Str),
+        }),
+    }
+}
+
+/// Helper for `(ruleName: string, param?: string) -> (val: string) => string`.
+fn create_field_validator_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+    }
+}
+
+/// Helper for `(containerSelector: string, onReorder: (from: i32, to: i32) => void) -> () => void`.
+fn create_sortable_list_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::I32, Type::I32],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string, keyframesJson: string, optionsJson?: string) -> (cmd: string) => void`.
+fn create_keyframe_animation_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(containerSelector: string, optionsJson?: string) -> () => void`.
+fn create_pan_zoom_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void) -> (action: string, payload?: string) => Promise<string>`.
+fn create_peer_connection_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+            ret: Box::new(Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Str],
+            }),
+        }),
+    }
+}
+
+/// Helper for `() -> f64`.
+fn browser_f64_getter_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::F64),
+    }
+}
+
+/// Helper for `(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64`.
+fn calculate_geo_distance_type() -> Type {
+    Type::Function {
+        params: vec![Type::F64, Type::F64, Type::F64, Type::F64],
+        ret: Box::new(Type::F64),
+    }
+}
+
+/// Helper for `(selector: string, onFiles: (manifestJson: string) => void) -> () => void`.
+fn create_file_drop_zone_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(blobData: string, mimeType: string) -> Promise<bool>`.
+fn clipboard_write_blob_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// Helper for `(videoSelector: string) -> string`.
+fn take_photo_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `(streamSelector?: string) -> f64`.
+fn get_audio_input_volume_type() -> Type {
+    Type::Function {
+        params: vec![Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::F64),
+    }
+}
+
+/// Helper for `() -> Promise<i32>`.
+fn get_display_refresh_rate_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::I32],
+        }),
+    }
+}
+
+/// Helper for `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) -> Promise<string>`.
+fn resize_image_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::I32,
+            Type::I32,
+            Type::Optional(Box::new(Type::F64)),
+        ],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// Helper for `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) -> Promise<string>`.
+fn crop_image_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::I32, Type::I32, Type::I32, Type::I32],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// Helper for `(selector: string, onResize: (w: f64, h: f64) => void) -> () => void`.
+fn observe_element_size_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string, onVisibility: (visible: bool) => void) -> () => void`.
+fn observe_element_visibility_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Bool],
+                ret: Box::new(Type::Void),
+            },
         ],
         ret: Box::new(Type::Function {
             params: Vec::new(),
@@ -6900,6 +7154,344 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: CREATE_SCROLL_PROGRESS_TARGET.to_string(),
                 ty: scroll_progress_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createMachine".to_string(),
+            ExportInfo {
+                target: CREATE_MACHINE_TARGET.to_string(),
+                ty: create_machine_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createForm".to_string(),
+            ExportInfo {
+                target: CREATE_FORM_TARGET.to_string(),
+                ty: create_form_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFieldValidator".to_string(),
+            ExportInfo {
+                target: CREATE_FIELD_VALIDATOR_TARGET.to_string(),
+                ty: create_field_validator_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSortableList".to_string(),
+            ExportInfo {
+                target: CREATE_SORTABLE_LIST_TARGET.to_string(),
+                ty: create_sortable_list_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createKeyframeAnimation".to_string(),
+            ExportInfo {
+                target: CREATE_KEYFRAME_ANIMATION_TARGET.to_string(),
+                ty: create_keyframe_animation_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createPanZoom".to_string(),
+            ExportInfo {
+                target: CREATE_PAN_ZOOM_TARGET.to_string(),
+                ty: create_pan_zoom_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createPeerConnection".to_string(),
+            ExportInfo {
+                target: CREATE_PEER_CONNECTION_TARGET.to_string(),
+                ty: create_peer_connection_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getDeviceHeading".to_string(),
+            ExportInfo {
+                target: GET_DEVICE_HEADING_TARGET.to_string(),
+                ty: browser_f64_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "calculateGeoDistance".to_string(),
+            ExportInfo {
+                target: CALCULATE_GEO_DISTANCE_TARGET.to_string(),
+                ty: calculate_geo_distance_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFileDropZone".to_string(),
+            ExportInfo {
+                target: CREATE_FILE_DROP_ZONE_TARGET.to_string(),
+                ty: create_file_drop_zone_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clipboardWriteBlob".to_string(),
+            ExportInfo {
+                target: CLIPBOARD_WRITE_BLOB_TARGET.to_string(),
+                ty: clipboard_write_blob_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "takePhoto".to_string(),
+            ExportInfo {
+                target: TAKE_PHOTO_TARGET.to_string(),
+                ty: take_photo_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getAudioInputVolume".to_string(),
+            ExportInfo {
+                target: GET_AUDIO_INPUT_VOLUME_TARGET.to_string(),
+                ty: get_audio_input_volume_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isFoldableDevice".to_string(),
+            ExportInfo {
+                target: IS_FOLDABLE_DEVICE_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isHdrSupported".to_string(),
+            ExportInfo {
+                target: IS_HDR_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getDisplayRefreshRate".to_string(),
+            ExportInfo {
+                target: GET_DISPLAY_REFRESH_RATE_TARGET.to_string(),
+                ty: get_display_refresh_rate_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "resizeImage".to_string(),
+            ExportInfo {
+                target: RESIZE_IMAGE_TARGET.to_string(),
+                ty: resize_image_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cropImage".to_string(),
+            ExportInfo {
+                target: CROP_IMAGE_TARGET.to_string(),
+                ty: crop_image_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getVisualViewportHeight".to_string(),
+            ExportInfo {
+                target: GET_VISUAL_VIEWPORT_HEIGHT_TARGET.to_string(),
+                ty: browser_f64_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isVirtualKeyboardOpen".to_string(),
+            ExportInfo {
+                target: IS_VIRTUAL_KEYBOARD_OPEN_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "observeElementSize".to_string(),
+            ExportInfo {
+                target: OBSERVE_ELEMENT_SIZE_TARGET.to_string(),
+                ty: observe_element_size_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "observeElementVisibility".to_string(),
+            ExportInfo {
+                target: OBSERVE_ELEMENT_VISIBILITY_TARGET.to_string(),
+                ty: observe_element_visibility_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getMemoryUsageInfo".to_string(),
+            ExportInfo {
+                target: GET_MEMORY_USAGE_INFO_TARGET.to_string(),
+                ty: browser_str_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "showModalDialog".to_string(),
+            ExportInfo {
+                target: SHOW_MODAL_DIALOG_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "closeModalDialog".to_string(),
+            ExportInfo {
+                target: CLOSE_MODAL_DIALOG_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isModalDialogOpen".to_string(),
+            ExportInfo {
+                target: IS_MODAL_DIALOG_OPEN_TARGET.to_string(),
+                ty: str_to_bool_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

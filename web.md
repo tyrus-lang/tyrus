@@ -959,6 +959,37 @@ Recursos avançados exclusivos do Tyrus Web para diferenciação e experiências
 - `restoreSignalSnapshot(snapshotJson: string): void`: Restaura valores dos sinais reativos a partir de snapshot em uma única transação atômica.
 - `createScrollProgress(onProgress: (percent: f64) => void, selector?: string): () => void`: Leitura contínua da porcentagem de rolagem do documento ou contêiner específico.
 
+### 10.17. Máquinas de Estado Finitas, Formulários Reativos, WebRTC P2P e Visão Computacional
+
+Conjunto massivo de primitivas revolucionárias de arquitetura, formulários, animações declarativas e integração com hardware avançado:
+
+- `createMachine(configJson: string): (event: string) => string`: Máquina de estados finitos reativa com estados, transições declarativas e despacho de eventos.
+- `createForm(initialValuesJson: string): (action: string, payload?: string) => string`: Controlador de formulário reativo com rastreamento granular de valores, erros, campos visitados (touched), estado modificado (isDirty) e validação.
+- `createFieldValidator(ruleName: string, param?: string): (val: string) => string`: Construtor de regras de validação client-side combináveis (required, email, minLength, maxLength, min, max, regex).
+- `createSortableList(containerSelector: string, onReorder: (from: i32, to: i32) => void): () => void`: Lista reordenável nativa por arrastar e soltar (drag and drop) com cálculo de índices e limpeza automática.
+- `createKeyframeAnimation(selector: string, keyframesJson: string, optionsJson?: string): (cmd: string) => void`: Controlador de animações WAAPI com comandos play, pause, reverse, finish e cancel.
+- `createPanZoom(containerSelector: string, optionsJson?: string): () => void`: Canvas infinito com suporte a translação interativa por arrasto e zoom por roda do mouse.
+- `createPeerConnection(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void): (action: string, payload?: string) => Promise<string>`: Conexão WebRTC P2P peer-to-peer de áudio, vídeo e canais de dados com negociação SDP e ICE.
+- `getDeviceHeading(): f64`: Bússola magnética com leitura de orientação e rumo em graus de 0.0 a 360.0.
+- `calculateGeoDistance(lat1: f64, lon1: f64, lat2: f64, lon2: f64): f64`: Distância geodésica precisa em metros entre dois pares de coordenadas via fórmula de Haversine.
+- `createFileDropZone(selector: string, onFiles: (manifestJson: string) => void): () => void`: Área de soltar arquivos com manifestos detalhados de nomes, tamanhos e tipos MIME.
+- `clipboardWriteBlob(blobData: string, mimeType: string): Promise<boolean>`: Escrita de conteúdo rico (como imagens PNG e dados estruturados) diretamente na área de transferência.
+- `takePhoto(videoSelector: string): string`: Captura instantânea de snapshot de câmera a partir de elemento de vídeo para PNG data URL.
+- `getAudioInputVolume(streamSelector?: string): f64`: Medidor de volume VU em tempo real da entrada de áudio do microfone de 0.0 a 1.0.
+- `isFoldableDevice(): boolean`: Detecção de hardware dobrável e telas duplas via media queries CSS screen-spanning.
+- `isHdrSupported(): boolean`: Verificação de capacidade de exibição HDR do monitor ou display.
+- `getDisplayRefreshRate(): Promise<i32>`: Amostragem precisa da taxa de atualização do monitor em Hertz (60Hz, 120Hz, 144Hz, 240Hz).
+- `resizeImage(dataUrl: string, maxW: i32, maxH: i32, quality?: f64): Promise<string>`: Redimensionamento de imagens no cliente via canvas preservando proporção de aspecto.
+- `cropImage(dataUrl: string, x: i32, y: i32, w: i32, h: i32): Promise<string>`: Recorte retangular de imagem no lado do cliente gerando PNG data URL.
+- `getVisualViewportHeight(): f64`: Altura exata da viewport visual considerando teclado virtual aberto em navegadores móveis.
+- `isVirtualKeyboardOpen(): boolean`: Detecção imediata de exibição de teclado virtual móvel na tela.
+- `observeElementSize(selector: string, onResize: (w: f64, h: f64) => void): () => void`: Observador reativo de dimensões do elemento via ResizeObserver com função de descarte.
+- `observeElementVisibility(selector: string, onVisibility: (visible: boolean) => void): () => void`: Observador reativo de interseção e visibilidade com a janela via IntersectionObserver.
+- `getMemoryUsageInfo(): string`: Métricas do heap de memória JavaScript (usado, total e limite) em formato JSON.
+- `showModalDialog(selector: string): void`: Abertura de elemento nativo HTML5 dialog com foco restrito e escurecimento de fundo.
+- `closeModalDialog(selector: string): void`: Fechamento de elemento nativo HTML5 dialog.
+- `isModalDialogOpen(selector: string): boolean`: Inspeção do estado de abertura de elemento nativo HTML5 dialog.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos

@@ -830,6 +830,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "getDeviceMemory"
                 | "performanceMeasure"
                 | "getDevicePixelRatio"
+                | "getDeviceHeading"
+                | "calculateGeoDistance"
+                | "getAudioInputVolume"
+                | "getVisualViewportHeight"
         ) || matches!(
             callee,
             tyrus_core::web::PERFORMANCE_NOW_TARGET
@@ -837,6 +841,10 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::GET_DEVICE_MEMORY_TARGET
                 | tyrus_core::web::PERFORMANCE_MEASURE_TARGET
                 | tyrus_core::web::GET_DEVICE_PIXEL_RATIO_TARGET
+                | tyrus_core::web::GET_DEVICE_HEADING_TARGET
+                | tyrus_core::web::CALCULATE_GEO_DISTANCE_TARGET
+                | tyrus_core::web::GET_AUDIO_INPUT_VOLUME_TARGET
+                | tyrus_core::web::GET_VISUAL_VIEWPORT_HEIGHT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "performanceNow"
@@ -844,6 +852,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "getDeviceMemory"
                 | "performanceMeasure"
                 | "getDevicePixelRatio"
+                | "getDeviceHeading"
+                | "calculateGeoDistance"
+                | "getAudioInputVolume"
+                | "getVisualViewportHeight"
         );
         if is_perf_now {
             for arg in args {
@@ -929,6 +941,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "getNetworkType"
                 | "computeMetrics"
                 | "serializeSignalSnapshot"
+                | "takePhoto"
+                | "getMemoryUsageInfo"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -974,6 +988,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::GET_NETWORK_TYPE_TARGET
                 | tyrus_core::web::COMPUTE_METRICS_TARGET
                 | tyrus_core::web::SERIALIZE_SIGNAL_SNAPSHOT_TARGET
+                | tyrus_core::web::TAKE_PHOTO_TARGET
+                | tyrus_core::web::GET_MEMORY_USAGE_INFO_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -1019,6 +1035,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "getNetworkType"
                 | "computeMetrics"
                 | "serializeSignalSnapshot"
+                | "takePhoto"
+                | "getMemoryUsageInfo"
         );
         if is_browser_string {
             for arg in args {
@@ -1056,6 +1074,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "isPictureInPictureActive"
                 | "isPrerender"
                 | "isLowPowerMode"
+                | "isFoldableDevice"
+                | "isHdrSupported"
+                | "isVirtualKeyboardOpen"
+                | "isModalDialogOpen"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -1085,6 +1107,10 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IS_PICTURE_IN_PICTURE_ACTIVE_TARGET
                 | tyrus_core::web::IS_PRERENDER_TARGET
                 | tyrus_core::web::IS_LOW_POWER_MODE_TARGET
+                | tyrus_core::web::IS_FOLDABLE_DEVICE_TARGET
+                | tyrus_core::web::IS_HDR_SUPPORTED_TARGET
+                | tyrus_core::web::IS_VIRTUAL_KEYBOARD_OPEN_TARGET
+                | tyrus_core::web::IS_MODAL_DIALOG_OPEN_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -1114,6 +1140,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "isPictureInPictureActive"
                 | "isPrerender"
                 | "isLowPowerMode"
+                | "isFoldableDevice"
+                | "isHdrSupported"
+                | "isVirtualKeyboardOpen"
+                | "isModalDialogOpen"
         );
         if is_browser_bool {
             for arg in args {
@@ -1177,6 +1207,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "createSound"
                 | "secureErase"
                 | "restoreSignalSnapshot"
+                | "showModalDialog"
+                | "closeModalDialog"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -1232,6 +1264,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CREATE_SOUND_TARGET
                 | tyrus_core::web::SECURE_ERASE_TARGET
                 | tyrus_core::web::RESTORE_SIGNAL_SNAPSHOT_TARGET
+                | tyrus_core::web::SHOW_MODAL_DIALOG_TARGET
+                | tyrus_core::web::CLOSE_MODAL_DIALOG_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -1287,6 +1321,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "createSound"
                 | "secureErase"
                 | "restoreSignalSnapshot"
+                | "showModalDialog"
+                | "closeModalDialog"
         );
         if is_browser_void {
             for arg in args {
@@ -1339,6 +1375,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "playAudio"
                 | "copyElementText"
                 | "cryptoHmacSha256"
+                | "clipboardWriteBlob"
+                | "getDisplayRefreshRate"
+                | "resizeImage"
+                | "cropImage"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -1383,6 +1423,10 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::PLAY_AUDIO_TARGET
                 | tyrus_core::web::COPY_ELEMENT_TEXT_TARGET
                 | tyrus_core::web::CRYPTO_HMAC_SHA256_TARGET
+                | tyrus_core::web::CLIPBOARD_WRITE_BLOB_TARGET
+                | tyrus_core::web::GET_DISPLAY_REFRESH_RATE_TARGET
+                | tyrus_core::web::RESIZE_IMAGE_TARGET
+                | tyrus_core::web::CROP_IMAGE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -1427,6 +1471,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "playAudio"
                 | "copyElementText"
                 | "cryptoHmacSha256"
+                | "clipboardWriteBlob"
+                | "getDisplayRefreshRate"
+                | "resizeImage"
+                | "cropImage"
         );
         if is_browser_async {
             for arg in args {
@@ -1475,6 +1523,16 @@ impl<'ctx> Codegen<'ctx> {
                 | "createAdaptiveRate"
                 | "createSyncedStore"
                 | "createScrollProgress"
+                | "createMachine"
+                | "createForm"
+                | "createFieldValidator"
+                | "createSortableList"
+                | "createKeyframeAnimation"
+                | "createPanZoom"
+                | "createPeerConnection"
+                | "createFileDropZone"
+                | "observeElementSize"
+                | "observeElementVisibility"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -1514,6 +1572,16 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CREATE_ADAPTIVE_RATE_TARGET
                 | tyrus_core::web::CREATE_SYNCED_STORE_TARGET
                 | tyrus_core::web::CREATE_SCROLL_PROGRESS_TARGET
+                | tyrus_core::web::CREATE_MACHINE_TARGET
+                | tyrus_core::web::CREATE_FORM_TARGET
+                | tyrus_core::web::CREATE_FIELD_VALIDATOR_TARGET
+                | tyrus_core::web::CREATE_SORTABLE_LIST_TARGET
+                | tyrus_core::web::CREATE_KEYFRAME_ANIMATION_TARGET
+                | tyrus_core::web::CREATE_PAN_ZOOM_TARGET
+                | tyrus_core::web::CREATE_PEER_CONNECTION_TARGET
+                | tyrus_core::web::CREATE_FILE_DROP_ZONE_TARGET
+                | tyrus_core::web::OBSERVE_ELEMENT_SIZE_TARGET
+                | tyrus_core::web::OBSERVE_ELEMENT_VISIBILITY_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -1553,6 +1621,16 @@ impl<'ctx> Codegen<'ctx> {
                 | "createAdaptiveRate"
                 | "createSyncedStore"
                 | "createScrollProgress"
+                | "createMachine"
+                | "createForm"
+                | "createFieldValidator"
+                | "createSortableList"
+                | "createKeyframeAnimation"
+                | "createPanZoom"
+                | "createPeerConnection"
+                | "createFileDropZone"
+                | "observeElementSize"
+                | "observeElementVisibility"
         );
         if is_browser_closure {
             for arg in args {

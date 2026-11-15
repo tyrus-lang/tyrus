@@ -347,3 +347,29 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `serializeSignalSnapshot` | `() => string` | Serializa o estado de todos os sinais reativos registrados em string JSON portatil. |
 | `restoreSignalSnapshot` | `(snapshotJson: string) => void` | Restaura valores de sinais reativos a partir de snapshot JSON anterior de modo atomico. |
 | `createScrollProgress` | `(onProgress: (percent: f64) => void, selector?: string) => () => void` | Calcula continuamente o percentual de rolagem para barras e indicadores de leitura. |
+| `createMachine` | `(configJson: string) => (event: string) => string` | Cria maquina de estados finitos declarativa com sinais e transicoes. |
+| `createForm` | `(initialValuesJson: string) => (action: string, payload?: string) => string` | Controlador reativo de formulario rastreando valores, erros, toque e estado modificado. |
+| `createFieldValidator` | `(ruleName: string, param?: string) => (val: string) => string` | Regra de validacao componivel que retorna mensagem de erro ou string vazia. |
+| `createSortableList` | `(containerSelector: string, onReorder: (from: i32, to: i32) => void) => () => void` | Reordenacao de lista por arrastar e soltar com callback de novos indices e limpeza. |
+| `createKeyframeAnimation` | `(selector: string, keyframesJson: string, optionsJson?: string) => (cmd: string) => void` | Controlador de reproducao Web Animations API (WAAPI) com play, pause, reverse e cancel. |
+| `createPanZoom` | `(containerSelector: string, optionsJson?: string) => () => void` | Tela interativa de movimentacao e zoom com arrasto de ponteiro e roda do mouse. |
+| `createPeerConnection` | `(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void) => (action: string, payload?: string) => Promise<string>` | Conexao P2P WebRTC em tempo real gerenciando troca de offer, answer e candidatos ICE. |
+| `getDeviceHeading` | `() => f64` | Retorna o rumo da bussola magnetica em graus de 0.0 a 360.0. |
+| `calculateGeoDistance` | `(lat1: f64, lon1: f64, lat2: f64, lon2: f64) => f64` | Calcula distancia geodesica entre duas coordenadas em metros pela formula de Haversine. |
+| `createFileDropZone` | `(selector: string, onFiles: (manifestJson: string) => void) => () => void` | Zona de soltar arquivos extraindo nomes, tamanhos e tipos MIME. |
+| `clipboardWriteBlob` | `(blobData: string, mimeType: string) => Promise<boolean>` | Escreve midia rica ou imagens diretamente na area de transferencia via Async Clipboard API. |
+| `takePhoto` | `(videoSelector: string) => string` | Captura instantanea de quadro de elemento de video de webcam para PNG data URL. |
+| `getAudioInputVolume` | `(streamSelector?: string) => f64` | Retorna nivel de volume VU em tempo real de entrada de microfone de 0.0 a 1.0. |
+| `isFoldableDevice` | `() => boolean` | Detecta dispositivos de tela dupla e dobraveis usando media queries CSS screen-spanning. |
+| `isHdrSupported` | `() => boolean` | Verifica se o display atual suporta conteudo de alta faixa dinamica (HDR). |
+| `getDisplayRefreshRate` | `() => Promise<i32>` | Mede taxa de atualizacao do monitor em Hertz (como 60, 120 ou 144 Hz) por amostragem. |
+| `resizeImage` | `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) => Promise<string>` | Redimensiona imagem no lado do cliente via canvas HTML5 preservando proporcao. |
+| `cropImage` | `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) => Promise<string>` | Recorta regiao retangular de imagem no lado do cliente gerando PNG data URL. |
+| `getVisualViewportHeight` | `() => f64` | Retorna altura exata do visual viewport compensando teclado virtual em dispositivos moveis. |
+| `isVirtualKeyboardOpen` | `() => boolean` | Detecta se o teclado virtual movel na tela esta visivel no momento. |
+| `observeElementSize` | `(selector: string, onResize: (w: f64, h: f64) => void) => () => void` | Observa alteracoes de dimensoes de elemento via ResizeObserver com limpeza automatica. |
+| `observeElementVisibility` | `(selector: string, onVisibility: (visible: boolean) => void) => () => void` | Observa interseccao do elemento com o viewport via IntersectionObserver com descarte. |
+| `getMemoryUsageInfo` | `() => string` | Retorna metricas de heap JS (usado, total e limite de heap) em string JSON. |
+| `showModalDialog` | `(selector: string) => void` | Abre elemento nativo HTML5 dialog como dialogo modal com backdrop. |
+| `closeModalDialog` | `(selector: string) => void` | Fecha elemento nativo HTML5 dialog. |
+| `isModalDialogOpen` | `(selector: string) => boolean` | Verifica se elemento nativo HTML5 dialog esta aberto no momento. |

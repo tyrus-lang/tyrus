@@ -1809,6 +1809,57 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "createScrollProgress") => {
             Some("(onProgress: (percent: f64) => void, selector?: string) => () => void")
         }
+        ("tyrus:web", "createMachine") => Some("(configJson: string) => (event: string) => string"),
+        ("tyrus:web", "createForm") => {
+            Some("(initialValuesJson: string) => (action: string, payload?: string) => string")
+        }
+        ("tyrus:web", "createFieldValidator") => {
+            Some("(ruleName: string, param?: string) => (val: string) => string")
+        }
+        ("tyrus:web", "createSortableList") => Some(
+            "(containerSelector: string, onReorder: (from: i32, to: i32) => void) => () => void",
+        ),
+        ("tyrus:web", "createKeyframeAnimation") => Some(
+            "(selector: string, keyframesJson: string, optionsJson?: string) => (cmd: string) => void",
+        ),
+        ("tyrus:web", "createPanZoom") => {
+            Some("(containerSelector: string, optionsJson?: string) => () => void")
+        }
+        ("tyrus:web", "createPeerConnection") => Some(
+            "(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void) => (action: string, payload?: string) => Promise<string>",
+        ),
+        ("tyrus:web", "getDeviceHeading") => Some("() => f64"),
+        ("tyrus:web", "calculateGeoDistance") => {
+            Some("(lat1: f64, lon1: f64, lat2: f64, lon2: f64) => f64")
+        }
+        ("tyrus:web", "createFileDropZone") => {
+            Some("(selector: string, onFiles: (manifestJson: string) => void) => () => void")
+        }
+        ("tyrus:web", "clipboardWriteBlob") => {
+            Some("(blobData: string, mimeType: string) => Promise<boolean>")
+        }
+        ("tyrus:web", "takePhoto") => Some("(videoSelector: string) => string"),
+        ("tyrus:web", "getAudioInputVolume") => Some("(streamSelector?: string) => f64"),
+        (
+            "tyrus:web",
+            "isFoldableDevice" | "isHdrSupported" | "isVirtualKeyboardOpen" | "isModalDialogOpen",
+        ) => Some("() => boolean"),
+        ("tyrus:web", "getDisplayRefreshRate") => Some("() => Promise<i32>"),
+        ("tyrus:web", "resizeImage") => {
+            Some("(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) => Promise<string>")
+        }
+        ("tyrus:web", "cropImage") => {
+            Some("(dataUrl: string, x: i32, y: i32, w: i32, h: i32) => Promise<string>")
+        }
+        ("tyrus:web", "getVisualViewportHeight") => Some("() => f64"),
+        ("tyrus:web", "observeElementSize") => {
+            Some("(selector: string, onResize: (w: f64, h: f64) => void) => () => void")
+        }
+        ("tyrus:web", "observeElementVisibility") => {
+            Some("(selector: string, onVisibility: (visible: boolean) => void) => () => void")
+        }
+        ("tyrus:web", "getMemoryUsageInfo") => Some("() => string"),
+        ("tyrus:web", "showModalDialog" | "closeModalDialog") => Some("(selector: string) => void"),
         _ => None,
     }
 }

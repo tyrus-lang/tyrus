@@ -347,3 +347,29 @@ export const WindowTracker = () => {
 | `serializeSignalSnapshot` | `() => string` | Serializes state of all registered reactive signals into portable JSON string. |
 | `restoreSignalSnapshot` | `(snapshotJson: string) => void` | Restores values of registered reactive signals from previous JSON snapshot atomically. |
 | `createScrollProgress` | `(onProgress: (percent: f64) => void, selector?: string) => () => void` | Continuously calculates scroll progress percentage for reading indicators. |
+| `createMachine` | `(configJson: string) => (event: string) => string` | Creates a declarative finite-state machine with signals and transitions. |
+| `createForm` | `(initialValuesJson: string) => (action: string, payload?: string) => string` | Reactive form state controller tracking values, errors, touched, and dirty status. |
+| `createFieldValidator` | `(ruleName: string, param?: string) => (val: string) => string` | Composable client validation rule returning an error message or empty string. |
+| `createSortableList` | `(containerSelector: string, onReorder: (from: i32, to: i32) => void) => () => void` | Drag-and-drop sortable list reordering with reorder callback and cleanup. |
+| `createKeyframeAnimation` | `(selector: string, keyframesJson: string, optionsJson?: string) => (cmd: string) => void` | Web Animations API (WAAPI) playback controller with play, pause, reverse, and cancel. |
+| `createPanZoom` | `(containerSelector: string, optionsJson?: string) => () => void` | Interactive pan and zoom canvas with pointer drag and mouse wheel scaling. |
+| `createPeerConnection` | `(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void) => (action: string, payload?: string) => Promise<string>` | WebRTC real-time peer connection managing offer, answer, and ICE candidate exchange. |
+| `getDeviceHeading` | `() => f64` | Returns magnetic compass heading in degrees from 0.0 to 360.0. |
+| `calculateGeoDistance` | `(lat1: f64, lon1: f64, lat2: f64, lon2: f64) => f64` | Calculates geodesic distance between two coordinates in meters using the Haversine formula. |
+| `createFileDropZone` | `(selector: string, onFiles: (manifestJson: string) => void) => () => void` | Drag-and-drop file upload target extracting file names, sizes, and MIME types. |
+| `clipboardWriteBlob` | `(blobData: string, mimeType: string) => Promise<boolean>` | Writes rich media or image blobs directly to the system clipboard via Async Clipboard API. |
+| `takePhoto` | `(videoSelector: string) => string` | Captures an instantaneous snapshot from a webcam video element into a PNG data URL. |
+| `getAudioInputVolume` | `(streamSelector?: string) => f64` | Returns real-time microphone input VU volume level from 0.0 to 1.0. |
+| `isFoldableDevice` | `() => boolean` | Detects dual-screen and foldable devices using CSS screen-spanning media queries. |
+| `isHdrSupported` | `() => boolean` | Checks whether the current display hardware supports High Dynamic Range (HDR) content. |
+| `getDisplayRefreshRate` | `() => Promise<i32>` | Measures display refresh rate in Hertz (such as 60, 120, or 144 Hz) via frame sampling. |
+| `resizeImage` | `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) => Promise<string>` | Resizes an image on the client side using HTML5 canvas while preserving aspect ratio. |
+| `cropImage` | `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) => Promise<string>` | Crops a rectangular sub-region of an image client-side into a PNG data URL. |
+| `getVisualViewportHeight` | `() => f64` | Returns accurate visual viewport height accounting for mobile on-screen keyboards. |
+| `isVirtualKeyboardOpen` | `() => boolean` | Detects whether an on-screen mobile virtual keyboard is currently visible. |
+| `observeElementSize` | `(selector: string, onResize: (w: f64, h: f64) => void) => () => void` | Observes element dimension changes using the ResizeObserver API with automatic cleanup. |
+| `observeElementVisibility` | `(selector: string, onVisibility: (visible: boolean) => void) => () => void` | Observes element viewport intersection changes using IntersectionObserver with teardown. |
+| `getMemoryUsageInfo` | `() => string` | Returns JS heap usage metrics (used, total, and heap limit) as a JSON string. |
+| `showModalDialog` | `(selector: string) => void` | Opens a native HTML5 dialog element as a modal dialog with backdrop. |
+| `closeModalDialog` | `(selector: string) => void` | Closes a native HTML5 dialog element. |
+| `isModalDialogOpen` | `(selector: string) => boolean` | Checks whether a native HTML5 dialog element is currently open. |
