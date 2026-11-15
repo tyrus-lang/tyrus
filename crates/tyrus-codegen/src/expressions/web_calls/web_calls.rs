@@ -88,6 +88,85 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(tuple.into()));
         }
 
+        let is_spring_or_tween = matches!(callee, "createSpring" | "createTween")
+            || matches!(
+                callee,
+                tyrus_core::web::CREATE_SPRING_TARGET | tyrus_core::web::CREATE_TWEEN_TARGET
+            )
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "createSpring" | "createTween"
+            );
+        if is_spring_or_tween {
+            let initial_val = if let Some(first_arg) = args.first() {
+                self.emit_expr(first_arg)?
+            } else {
+                self.context.f64_type().const_zero().into()
+            };
+            for arg in args.iter().skip(1) {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            let noop_fn_name = "__tyrus_web_noop_spring_setter";
+            let fn_val = match self.module.get_function(noop_fn_name) {
+                Some(f) => f,
+                None => {
+                    let fn_type = self
+                        .context
+                        .void_type()
+                        .fn_type(&[ptr_ty.into(), self.context.f64_type().into()], false);
+                    let f = self.module.add_function(noop_fn_name, fn_type, None);
+                    let entry = self.context.append_basic_block(f, "entry");
+                    let current_bb = self.builder.get_insert_block();
+                    self.builder.position_at_end(entry);
+                    self.builder.build_return(None).unwrap();
+                    if let Some(bb) = current_bb {
+                        self.builder.position_at_end(bb);
+                    }
+                    f
+                }
+            };
+            let closure_struct_ty = self
+                .context
+                .struct_type(&[ptr_ty.into(), ptr_ty.into()], false);
+            let mut closure = closure_struct_ty.get_undef();
+            closure = self
+                .builder
+                .build_insert_value(
+                    closure,
+                    fn_val.as_global_value().as_pointer_value(),
+                    0,
+                    "fn_ptr",
+                )
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            closure = self
+                .builder
+                .build_insert_value(closure, ptr_ty.const_null(), 1, "env_ptr")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+
+            let tuple_ty = Type::Tuple(vec![
+                Type::F64,
+                Type::Function {
+                    params: vec![Type::F64],
+                    ret: Box::new(Type::Void),
+                },
+            ]);
+            let mut tuple = self.llvm_type(&tuple_ty).into_struct_type().get_undef();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, initial_val, 0, "spring_val")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, closure, 1, "spring_setter")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            return Ok(Some(tuple.into()));
+        }
+
         let is_context = callee == "createContext"
             || callee == tyrus_core::web::CREATE_CONTEXT_TARGET
             || tyrus_core::module_loader::original_global_name(callee) == "createContext";
@@ -756,6 +835,18 @@ impl<'ctx> Codegen<'ctx> {
                 | "decodeUriComponent"
                 | "getReferrer"
                 | "getConnectionEffectiveType"
+                | "escapeHtml"
+                | "unescapeHtml"
+                | "stripHtml"
+                | "truncate"
+                | "slugify"
+                | "hexToRgb"
+                | "rgbToHex"
+                | "adjustBrightness"
+                | "getElementScroll"
+                | "measureElement"
+                | "getAudioFrequencyData"
+                | "getNetworkType"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -787,6 +878,18 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::DECODE_URI_COMPONENT_TARGET
                 | tyrus_core::web::GET_REFERRER_TARGET
                 | tyrus_core::web::GET_CONNECTION_EFFECTIVE_TYPE_TARGET
+                | tyrus_core::web::ESCAPE_HTML_TARGET
+                | tyrus_core::web::UNESCAPE_HTML_TARGET
+                | tyrus_core::web::STRIP_HTML_TARGET
+                | tyrus_core::web::TRUNCATE_TARGET
+                | tyrus_core::web::SLUGIFY_TARGET
+                | tyrus_core::web::HEX_TO_RGB_TARGET
+                | tyrus_core::web::RGB_TO_HEX_TARGET
+                | tyrus_core::web::ADJUST_BRIGHTNESS_TARGET
+                | tyrus_core::web::GET_ELEMENT_SCROLL_TARGET
+                | tyrus_core::web::MEASURE_ELEMENT_TARGET
+                | tyrus_core::web::GET_AUDIO_FREQUENCY_DATA_TARGET
+                | tyrus_core::web::GET_NETWORK_TYPE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -818,6 +921,18 @@ impl<'ctx> Codegen<'ctx> {
                 | "decodeUriComponent"
                 | "getReferrer"
                 | "getConnectionEffectiveType"
+                | "escapeHtml"
+                | "unescapeHtml"
+                | "stripHtml"
+                | "truncate"
+                | "slugify"
+                | "hexToRgb"
+                | "rgbToHex"
+                | "adjustBrightness"
+                | "getElementScroll"
+                | "measureElement"
+                | "getAudioFrequencyData"
+                | "getNetworkType"
         );
         if is_browser_string {
             for arg in args {
@@ -850,6 +965,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "isSessionStorageSupported"
                 | "isNotificationsSupported"
                 | "isGeolocationSupported"
+                | "isDarkColor"
+                | "isPictureInPictureSupported"
+                | "isPictureInPictureActive"
+                | "isPrerender"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -874,6 +993,10 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IS_SESSION_STORAGE_SUPPORTED_TARGET
                 | tyrus_core::web::IS_NOTIFICATIONS_SUPPORTED_TARGET
                 | tyrus_core::web::IS_GEOLOCATION_SUPPORTED_TARGET
+                | tyrus_core::web::IS_DARK_COLOR_TARGET
+                | tyrus_core::web::IS_PICTURE_IN_PICTURE_SUPPORTED_TARGET
+                | tyrus_core::web::IS_PICTURE_IN_PICTURE_ACTIVE_TARGET
+                | tyrus_core::web::IS_PRERENDER_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -898,6 +1021,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "isSessionStorageSupported"
                 | "isNotificationsSupported"
                 | "isGeolocationSupported"
+                | "isDarkColor"
+                | "isPictureInPictureSupported"
+                | "isPictureInPictureActive"
+                | "isPrerender"
         );
         if is_browser_bool {
             for arg in args {
@@ -950,6 +1077,15 @@ impl<'ctx> Codegen<'ctx> {
                 | "scrollToTop"
                 | "scrollToBottom"
                 | "setDocumentFavicon"
+                | "downloadBlob"
+                | "setElementStyles"
+                | "setElementScroll"
+                | "stopAllAudio"
+                | "createFloating"
+                | "lockScroll"
+                | "unlockScroll"
+                | "createHistoryState"
+                | "createSound"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -994,6 +1130,15 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SCROLL_TO_TOP_TARGET
                 | tyrus_core::web::SCROLL_TO_BOTTOM_TARGET
                 | tyrus_core::web::SET_DOCUMENT_FAVICON_TARGET
+                | tyrus_core::web::DOWNLOAD_BLOB_TARGET
+                | tyrus_core::web::SET_ELEMENT_STYLES_TARGET
+                | tyrus_core::web::SET_ELEMENT_SCROLL_TARGET
+                | tyrus_core::web::STOP_ALL_AUDIO_TARGET
+                | tyrus_core::web::CREATE_FLOATING_TARGET
+                | tyrus_core::web::LOCK_SCROLL_TARGET
+                | tyrus_core::web::UNLOCK_SCROLL_TARGET
+                | tyrus_core::web::CREATE_HISTORY_STATE_TARGET
+                | tyrus_core::web::CREATE_SOUND_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -1038,6 +1183,15 @@ impl<'ctx> Codegen<'ctx> {
                 | "scrollToTop"
                 | "scrollToBottom"
                 | "setDocumentFavicon"
+                | "downloadBlob"
+                | "setElementStyles"
+                | "setElementScroll"
+                | "stopAllAudio"
+                | "createFloating"
+                | "lockScroll"
+                | "unlockScroll"
+                | "createHistoryState"
+                | "createSound"
         );
         if is_browser_void {
             for arg in args {
@@ -1088,6 +1242,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "requestPointerLock"
                 | "sleep"
                 | "playAudio"
+                | "copyElementText"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -1130,6 +1285,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::REQUEST_POINTER_LOCK_TARGET
                 | tyrus_core::web::SLEEP_TARGET
                 | tyrus_core::web::PLAY_AUDIO_TARGET
+                | tyrus_core::web::COPY_ELEMENT_TEXT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -1172,6 +1328,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "requestPointerLock"
                 | "sleep"
                 | "playAudio"
+                | "copyElementText"
         );
         if is_browser_async {
             for arg in args {
@@ -1199,6 +1356,18 @@ impl<'ctx> Codegen<'ctx> {
                 | "animateElement"
                 | "watch"
                 | "createPrevious"
+                | "onClickOutside"
+                | "onHover"
+                | "createInfiniteScroll"
+                | "createDraggable"
+                | "createSwipe"
+                | "createFocusTrap"
+                | "createPinchZoom"
+                | "createHotkeys"
+                | "createFps"
+                | "createIdleTimer"
+                | "createLongPress"
+                | "createPageLeave"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -1217,6 +1386,18 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::ANIMATE_ELEMENT_TARGET
                 | tyrus_core::web::WATCH_TARGET
                 | tyrus_core::web::CREATE_PREVIOUS_TARGET
+                | tyrus_core::web::ON_CLICK_OUTSIDE_TARGET
+                | tyrus_core::web::ON_HOVER_TARGET
+                | tyrus_core::web::CREATE_INFINITE_SCROLL_TARGET
+                | tyrus_core::web::CREATE_DRAGGABLE_TARGET
+                | tyrus_core::web::CREATE_SWIPE_TARGET
+                | tyrus_core::web::CREATE_FOCUS_TRAP_TARGET
+                | tyrus_core::web::CREATE_PINCH_ZOOM_TARGET
+                | tyrus_core::web::CREATE_HOTKEYS_TARGET
+                | tyrus_core::web::CREATE_FPS_TARGET
+                | tyrus_core::web::CREATE_IDLE_TIMER_TARGET
+                | tyrus_core::web::CREATE_LONG_PRESS_TARGET
+                | tyrus_core::web::CREATE_PAGE_LEAVE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -1235,6 +1416,18 @@ impl<'ctx> Codegen<'ctx> {
                 | "animateElement"
                 | "watch"
                 | "createPrevious"
+                | "onClickOutside"
+                | "onHover"
+                | "createInfiniteScroll"
+                | "createDraggable"
+                | "createSwipe"
+                | "createFocusTrap"
+                | "createPinchZoom"
+                | "createHotkeys"
+                | "createFps"
+                | "createIdleTimer"
+                | "createLongPress"
+                | "createPageLeave"
         );
         if is_browser_closure {
             for arg in args {
@@ -1347,9 +1540,16 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(struct_ty.const_zero()));
         }
 
-        let is_browser_string_array = callee == "getSpeechVoices"
-            || callee == tyrus_core::web::GET_SPEECH_VOICES_TARGET
-            || tyrus_core::module_loader::original_global_name(callee) == "getSpeechVoices";
+        let is_browser_string_array = matches!(callee, "getSpeechVoices" | "getPreferredLanguages")
+            || matches!(
+                callee,
+                tyrus_core::web::GET_SPEECH_VOICES_TARGET
+                    | tyrus_core::web::GET_PREFERRED_LANGUAGES_TARGET
+            )
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "getSpeechVoices" | "getPreferredLanguages"
+            );
         if is_browser_string_array {
             for arg in args {
                 let _ = self.emit_expr(arg)?;

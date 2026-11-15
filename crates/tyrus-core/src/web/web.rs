@@ -228,6 +228,48 @@ pub const IS_LOCAL_STORAGE_SUPPORTED_TARGET: &str = "__tyrus_web_is_local_storag
 pub const IS_SESSION_STORAGE_SUPPORTED_TARGET: &str = "__tyrus_web_is_session_storage_supported";
 pub const IS_NOTIFICATIONS_SUPPORTED_TARGET: &str = "__tyrus_web_is_notifications_supported";
 pub const IS_GEOLOCATION_SUPPORTED_TARGET: &str = "__tyrus_web_is_geolocation_supported";
+pub const ON_CLICK_OUTSIDE_TARGET: &str = "__tyrus_web_on_click_outside";
+pub const ON_HOVER_TARGET: &str = "__tyrus_web_on_hover";
+pub const CREATE_INFINITE_SCROLL_TARGET: &str = "__tyrus_web_create_infinite_scroll";
+pub const ESCAPE_HTML_TARGET: &str = "__tyrus_web_escape_html";
+pub const UNESCAPE_HTML_TARGET: &str = "__tyrus_web_unescape_html";
+pub const STRIP_HTML_TARGET: &str = "__tyrus_web_strip_html";
+pub const TRUNCATE_TARGET: &str = "__tyrus_web_truncate";
+pub const SLUGIFY_TARGET: &str = "__tyrus_web_slugify";
+pub const HEX_TO_RGB_TARGET: &str = "__tyrus_web_hex_to_rgb";
+pub const RGB_TO_HEX_TARGET: &str = "__tyrus_web_rgb_to_hex";
+pub const IS_DARK_COLOR_TARGET: &str = "__tyrus_web_is_dark_color";
+pub const ADJUST_BRIGHTNESS_TARGET: &str = "__tyrus_web_adjust_brightness";
+pub const DOWNLOAD_BLOB_TARGET: &str = "__tyrus_web_download_blob";
+pub const SET_ELEMENT_STYLES_TARGET: &str = "__tyrus_web_set_element_styles";
+pub const GET_ELEMENT_SCROLL_TARGET: &str = "__tyrus_web_get_element_scroll";
+pub const SET_ELEMENT_SCROLL_TARGET: &str = "__tyrus_web_set_element_scroll";
+pub const IS_PICTURE_IN_PICTURE_SUPPORTED_TARGET: &str =
+    "__tyrus_web_is_picture_in_picture_supported";
+pub const IS_PICTURE_IN_PICTURE_ACTIVE_TARGET: &str = "__tyrus_web_is_picture_in_picture_active";
+pub const COPY_ELEMENT_TEXT_TARGET: &str = "__tyrus_web_copy_element_text";
+pub const STOP_ALL_AUDIO_TARGET: &str = "__tyrus_web_stop_all_audio";
+pub const CREATE_SPRING_TARGET: &str = "__tyrus_web_create_spring";
+pub const CREATE_TWEEN_TARGET: &str = "__tyrus_web_create_tween";
+pub const CREATE_DRAGGABLE_TARGET: &str = "__tyrus_web_create_draggable";
+pub const CREATE_SWIPE_TARGET: &str = "__tyrus_web_create_swipe";
+pub const CREATE_FOCUS_TRAP_TARGET: &str = "__tyrus_web_create_focus_trap";
+pub const CREATE_FLOATING_TARGET: &str = "__tyrus_web_create_floating";
+pub const LOCK_SCROLL_TARGET: &str = "__tyrus_web_lock_scroll";
+pub const UNLOCK_SCROLL_TARGET: &str = "__tyrus_web_unlock_scroll";
+pub const MEASURE_ELEMENT_TARGET: &str = "__tyrus_web_measure_element";
+pub const GET_AUDIO_FREQUENCY_DATA_TARGET: &str = "__tyrus_web_get_audio_frequency_data";
+pub const GET_NETWORK_TYPE_TARGET: &str = "__tyrus_web_get_network_type";
+pub const CREATE_HISTORY_STATE_TARGET: &str = "__tyrus_web_create_history_state";
+pub const CREATE_PINCH_ZOOM_TARGET: &str = "__tyrus_web_create_pinch_zoom";
+pub const CREATE_HOTKEYS_TARGET: &str = "__tyrus_web_create_hotkeys";
+pub const CREATE_FPS_TARGET: &str = "__tyrus_web_create_fps";
+pub const CREATE_IDLE_TIMER_TARGET: &str = "__tyrus_web_create_idle_timer";
+pub const CREATE_LONG_PRESS_TARGET: &str = "__tyrus_web_create_long_press";
+pub const CREATE_PAGE_LEAVE_TARGET: &str = "__tyrus_web_create_page_leave";
+pub const CREATE_SOUND_TARGET: &str = "__tyrus_web_create_sound";
+pub const IS_PRERENDER_TARGET: &str = "__tyrus_web_is_prerender";
+pub const GET_PREFERRED_LANGUAGES_TARGET: &str = "__tyrus_web_get_preferred_languages";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -2123,6 +2165,310 @@ fn str_to_promise_void_type() -> Type {
             name: "Promise".to_string(),
             args: vec![Type::Void],
         }),
+    }
+}
+
+/// Helper for `(selector: string, handler: () => void) -> () => void`.
+fn on_click_outside_type() -> Type {
+    on_shortcut_type()
+}
+
+/// Helper for `(selector: string, onEnter: () => void, onLeave: () => void) -> () => void`.
+fn on_hover_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string, onLoadMore: () => void, distance?: i32) -> () => void`.
+fn infinite_scroll_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+            Type::Optional(Box::new(Type::I32)),
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(val: string) -> bool`.
+fn str_to_bool_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// Helper for `(val: string, maxLen: i32, suffix?: string) -> string`.
+fn truncate_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::I32, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `(r: i32, g: i32, b: i32) -> string`.
+fn three_i32_to_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32, Type::I32, Type::I32],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `(val: string, percent: i32) -> string`.
+fn str_i32_to_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::I32],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `(content: string, filename: string, mimeType?: string) -> void`.
+fn download_blob_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `(selector: string, x: i32, y: i32, behavior?: string) -> void`.
+fn set_element_scroll_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::I32,
+            Type::I32,
+            Type::Optional(Box::new(Type::Str)),
+        ],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `(initial: f64, stiffness?: f64, damping?: f64) -> [f64, (target: f64) -> void]`.
+fn spring_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::F64,
+            Type::Optional(Box::new(Type::F64)),
+            Type::Optional(Box::new(Type::F64)),
+        ],
+        ret: Box::new(Type::Tuple(vec![
+            Type::F64,
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::Void),
+            },
+        ])),
+    }
+}
+
+/// Helper for `(initial: f64, durationMs?: f64, easing?: string) -> [f64, (target: f64) -> void]`.
+fn tween_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::F64,
+            Type::Optional(Box::new(Type::F64)),
+            Type::Optional(Box::new(Type::Str)),
+        ],
+        ret: Box::new(Type::Tuple(vec![
+            Type::F64,
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::Void),
+            },
+        ])),
+    }
+}
+
+/// Helper for `(selector: string, onDrag: (x: f64, y: f64) -> void) -> () -> void`.
+fn draggable_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string, threshold: f64, onSwipe: (direction: string) -> void) -> () -> void`.
+fn swipe_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::F64,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string) -> () -> void`.
+fn focus_trap_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(refSelector: string, floatSelector: string, placement?: string) -> void`.
+fn floating_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `(fftSize?: i32) -> string`.
+fn audio_frequency_type() -> Type {
+    Type::Function {
+        params: vec![Type::Optional(Box::new(Type::I32))],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `(selector: string, onScale: (scale: f64) -> void) -> () -> void`.
+fn pinch_zoom_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(combo: string, handler: () -> void) -> () -> void`.
+fn hotkeys_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(onFps: (fps: i32) -> void) -> () -> void`.
+fn fps_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: vec![Type::I32],
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(timeoutMs: i32, onIdle: () => void, onActive?: () => void) -> () => void`.
+fn idle_timer_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::I32,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+            Type::Optional(Box::new(Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            })),
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string, delayMs: i32, onLongPress: () => void) -> () => void`.
+fn long_press_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::I32,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(onLeave: () => void) -> () => void`.
+fn page_leave_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(freq: f64, durationMs: f64, waveType?: string) -> void`.
+fn sound_type() -> Type {
+    Type::Function {
+        params: vec![Type::F64, Type::F64, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Void),
     }
 }
 
@@ -5633,6 +5979,539 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: IS_GEOLOCATION_SUPPORTED_TARGET.to_string(),
                 ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "onClickOutside".to_string(),
+            ExportInfo {
+                target: ON_CLICK_OUTSIDE_TARGET.to_string(),
+                ty: on_click_outside_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "onHover".to_string(),
+            ExportInfo {
+                target: ON_HOVER_TARGET.to_string(),
+                ty: on_hover_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createInfiniteScroll".to_string(),
+            ExportInfo {
+                target: CREATE_INFINITE_SCROLL_TARGET.to_string(),
+                ty: infinite_scroll_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "escapeHtml".to_string(),
+            ExportInfo {
+                target: ESCAPE_HTML_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "unescapeHtml".to_string(),
+            ExportInfo {
+                target: UNESCAPE_HTML_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "stripHtml".to_string(),
+            ExportInfo {
+                target: STRIP_HTML_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "truncate".to_string(),
+            ExportInfo {
+                target: TRUNCATE_TARGET.to_string(),
+                ty: truncate_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "slugify".to_string(),
+            ExportInfo {
+                target: SLUGIFY_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "hexToRgb".to_string(),
+            ExportInfo {
+                target: HEX_TO_RGB_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "rgbToHex".to_string(),
+            ExportInfo {
+                target: RGB_TO_HEX_TARGET.to_string(),
+                ty: three_i32_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isDarkColor".to_string(),
+            ExportInfo {
+                target: IS_DARK_COLOR_TARGET.to_string(),
+                ty: str_to_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "adjustBrightness".to_string(),
+            ExportInfo {
+                target: ADJUST_BRIGHTNESS_TARGET.to_string(),
+                ty: str_i32_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "downloadBlob".to_string(),
+            ExportInfo {
+                target: DOWNLOAD_BLOB_TARGET.to_string(),
+                ty: download_blob_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setElementStyles".to_string(),
+            ExportInfo {
+                target: SET_ELEMENT_STYLES_TARGET.to_string(),
+                ty: two_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getElementScroll".to_string(),
+            ExportInfo {
+                target: GET_ELEMENT_SCROLL_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setElementScroll".to_string(),
+            ExportInfo {
+                target: SET_ELEMENT_SCROLL_TARGET.to_string(),
+                ty: set_element_scroll_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isPictureInPictureSupported".to_string(),
+            ExportInfo {
+                target: IS_PICTURE_IN_PICTURE_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isPictureInPictureActive".to_string(),
+            ExportInfo {
+                target: IS_PICTURE_IN_PICTURE_ACTIVE_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "copyElementText".to_string(),
+            ExportInfo {
+                target: COPY_ELEMENT_TEXT_TARGET.to_string(),
+                ty: str_to_promise_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "stopAllAudio".to_string(),
+            ExportInfo {
+                target: STOP_ALL_AUDIO_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSpring".to_string(),
+            ExportInfo {
+                target: CREATE_SPRING_TARGET.to_string(),
+                ty: spring_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createTween".to_string(),
+            ExportInfo {
+                target: CREATE_TWEEN_TARGET.to_string(),
+                ty: tween_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createDraggable".to_string(),
+            ExportInfo {
+                target: CREATE_DRAGGABLE_TARGET.to_string(),
+                ty: draggable_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSwipe".to_string(),
+            ExportInfo {
+                target: CREATE_SWIPE_TARGET.to_string(),
+                ty: swipe_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFocusTrap".to_string(),
+            ExportInfo {
+                target: CREATE_FOCUS_TRAP_TARGET.to_string(),
+                ty: focus_trap_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFloating".to_string(),
+            ExportInfo {
+                target: CREATE_FLOATING_TARGET.to_string(),
+                ty: floating_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "lockScroll".to_string(),
+            ExportInfo {
+                target: LOCK_SCROLL_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "unlockScroll".to_string(),
+            ExportInfo {
+                target: UNLOCK_SCROLL_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "measureElement".to_string(),
+            ExportInfo {
+                target: MEASURE_ELEMENT_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getAudioFrequencyData".to_string(),
+            ExportInfo {
+                target: GET_AUDIO_FREQUENCY_DATA_TARGET.to_string(),
+                ty: audio_frequency_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getNetworkType".to_string(),
+            ExportInfo {
+                target: GET_NETWORK_TYPE_TARGET.to_string(),
+                ty: browser_str_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createHistoryState".to_string(),
+            ExportInfo {
+                target: CREATE_HISTORY_STATE_TARGET.to_string(),
+                ty: two_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createPinchZoom".to_string(),
+            ExportInfo {
+                target: CREATE_PINCH_ZOOM_TARGET.to_string(),
+                ty: pinch_zoom_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createHotkeys".to_string(),
+            ExportInfo {
+                target: CREATE_HOTKEYS_TARGET.to_string(),
+                ty: hotkeys_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createFps".to_string(),
+            ExportInfo {
+                target: CREATE_FPS_TARGET.to_string(),
+                ty: fps_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createIdleTimer".to_string(),
+            ExportInfo {
+                target: CREATE_IDLE_TIMER_TARGET.to_string(),
+                ty: idle_timer_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createLongPress".to_string(),
+            ExportInfo {
+                target: CREATE_LONG_PRESS_TARGET.to_string(),
+                ty: long_press_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createPageLeave".to_string(),
+            ExportInfo {
+                target: CREATE_PAGE_LEAVE_TARGET.to_string(),
+                ty: page_leave_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSound".to_string(),
+            ExportInfo {
+                target: CREATE_SOUND_TARGET.to_string(),
+                ty: sound_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isPrerender".to_string(),
+            ExportInfo {
+                target: IS_PRERENDER_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getPreferredLanguages".to_string(),
+            ExportInfo {
+                target: GET_PREFERRED_LANGUAGES_TARGET.to_string(),
+                ty: get_speech_voices_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

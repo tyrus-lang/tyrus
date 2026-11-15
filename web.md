@@ -887,6 +887,57 @@ Recursos essenciais para aplicações ricas que precisam inspecionar compatibili
 - `isNotificationsSupported(): boolean`: Identifica se o navegador suporta notificações desktop e mobile.
 - `isGeolocationSupported(): boolean`: Verifica se sensores de geolocalização por satélite e rede estão disponíveis.
 
+### 10.14. Interações de Gestos, Sanitização HTML, Cores e Scroll Dinâmico
+
+Utilitários essenciais para UIs interativas, componentes flutuantes, paginação contínua e manipulação de estilos:
+
+- `onClickOutside(selector: string, handler: () => void): () => void`: Ouve cliques fora do elemento correspondente e executa callback de fechamento, retornando função de limpeza.
+- `onHover(selector: string, onEnter: () => void, onLeave: () => void): () => void`: Ouve eventos de entrada e saída do ponteiro do mouse no elemento.
+- `createInfiniteScroll(selector: string, onLoadMore: () => void, distance?: i32): () => void`: Observa a proximidade do rodapé da rolagem para disparar carregamento paginado automático.
+- `escapeHtml(raw: string): string`: Converte caracteres especiais HTML para prevenir vulnerabilidades XSS.
+- `unescapeHtml(escaped: string): string`: Decodifica entidades HTML escapadas de volta ao texto legível.
+- `stripHtml(html: string): string`: Remove todas as tags HTML de uma string, preservando apenas o texto limpo.
+- `truncate(text: string, maxLength: i32, suffix?: string): string`: Trunca strings longas acrescentando reticências configuráveis.
+- `slugify(text: string): string`: Transforma títulos e sentenças em slugs alfanuméricos minúsculos seguros para URLs.
+- `hexToRgb(hex: string): string`: Converte representações de cores em hexadecimal para o formato `rgb(r, g, b)`.
+- `rgbToHex(r: i32, g: i32, b: i32): string`: Converte valores RGB inteiros para código hexadecimal.
+- `isDarkColor(hex: string): boolean`: Avalia a luminância percebida da cor para determinar contraste de legibilidade.
+- `adjustBrightness(hex: string, percent: i32): string`: Altera a intensidade luminosa de uma cor hexadecimal em percentual positivo ou negativo.
+- `downloadBlob(content: string, filename: string, mimeType?: string): void`: Dispara download imediato de arquivo gerado em memória no navegador.
+- `setElementStyles(selector: string, stylesJson: string): void`: Aplica lote de propriedades de estilo CSS no elemento via mapa JSON.
+- `getElementScroll(selector: string): string`: Retorna as coordenadas de rolagem `x` e `y` do elemento em formato JSON.
+- `setElementScroll(selector: string, x: i32, y: i32, behavior?: string): void`: Executa rolagem programada no contêiner com opção de comportamento suave.
+- `isPictureInPictureSupported(): boolean`: Checa suporte do navegador à exibição de vídeos flutuantes em Picture-in-Picture.
+- `isPictureInPictureActive(): boolean`: Verifica se existe algum elemento de vídeo rodando ativamente em Picture-in-Picture.
+- `copyElementText(selector: string): Promise<boolean>`: Lê o texto do elemento correspondente e copia diretamente para a área de transferência.
+- `stopAllAudio(): void`: Pausa e reseta a reprodução de todos os elementos de áudio ativos na página.
+
+### 10.15. Física Reativa, Animações Suaves, Gestos Avançados e Primitivas de UI
+
+Ferramentas avançadas para experiências ricas em UIs modernas, física de molas, atalhos de teclado, contenção de foco e métricas de execução:
+
+- `createSpring(initial: f64, stiffness?: f64, damping?: f64): [f64, (target: f64) => void]`: Cria uma mola física reativa que interpola suavemente em direção ao valor alvo com rigidez e amortecimento configuráveis.
+- `createTween(initial: f64, durationMs?: f64, easing?: string): [f64, (target: f64) => void]`: Interpola valores numéricos com curvas de transição suaves (linear, easeIn, easeOut, easeInOut, bounce).
+- `createDraggable(selector: string, onDrag: (x: f64, y: f64) => void): () => void`: Vincula controle de arrasto por ponteiro com captura de coordenadas relativas e função de cancelamento.
+- `createSwipe(selector: string, threshold: f64, onSwipe: (direction: string) => void): () => void`: Reconhece gestos de deslize na tela em quatro direções com limiar de distância mínimo.
+- `createFocusTrap(selector: string): () => void`: Prende a navegação por teclado (Tab e Shift+Tab) dentro de um elemento modal, restaurando o foco original ao desmontar.
+- `createFloating(refSelector: string, floatSelector: string, placement?: string): void`: Calcula e aplica posicionamento dinâmico para menus, popovers e tooltips com detecção de limites da tela.
+- `lockScroll(): void`: Trava o scroll do body da página para abertura de gavetas e modais, prevenindo saltos de layout causados pela barra de rolagem.
+- `unlockScroll(): void`: Destrava o scroll do body e recupera o espaçamento original do documento.
+- `measureElement(selector: string): string`: Extrai coordenadas e dimensões detalhadas do elemento (x, y, width, height, top, left, bottom, right) em formato JSON.
+- `getAudioFrequencyData(fftSize?: i32): string`: Coleta dados de espectro de frequência em tempo real via AnalyserNode da Web Audio API para visualizadores de áudio.
+- `getNetworkType(): string`: Identifica a tecnologia de conexão de rede em uso (wifi, cellular, ethernet, unknown).
+- `createHistoryState(key: string, value: string): void`: Atualiza chaves no objeto de estado do histórico do navegador via replaceState.
+- `createPinchZoom(selector: string, onScale: (scale: f64) => void): () => void`: Monitora gestos multitouch de pinça e emite o fator de escala proporcional.
+- `createHotkeys(combo: string, handler: () => void): () => void`: Associa atalhos de teclado globais ou locais (ex: Ctrl+K, Cmd+S, Alt+P) com função de desregistro.
+- `createFps(onFps: (fps: i32) => void): () => void`: Mede a taxa real de quadros por segundo da aplicação através de requestAnimationFrame contínuo.
+- `createIdleTimer(timeoutMs: i32, onIdle: () => void, onActive?: () => void): () => void`: Dispara alertas de inatividade do usuário com reinício automático mediante mouse, teclado ou toque.
+- `createLongPress(selector: string, delayMs: i32, onLongPress: () => void): () => void`: Detecta toques ou cliques longos contínuos sobre um elemento alvo.
+- `createPageLeave(onLeave: () => void): () => void`: Monitora a saída do cursor em direção à barra de navegação para detecção de intenção de saída.
+- `createSound(freq: f64, durationMs: f64, waveType?: string): void`: Sintetiza tons sonoros analógicos com frequências e ondas sonoras senoidais, quadradas ou triangulares.
+- `isPrerender(): boolean`: Checa se a página está rodando em segundo plano sob a fase de pré-renderização do navegador.
+- `getPreferredLanguages(): string[]`: Lista todos os idiomas de preferência configurados no navegador do cliente em ordem de prioridade.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos

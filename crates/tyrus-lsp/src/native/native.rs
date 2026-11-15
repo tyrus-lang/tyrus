@@ -1703,6 +1703,78 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             | "isNotificationsSupported"
             | "isGeolocationSupported",
         ) => Some("() => boolean"),
+        ("tyrus:web", "onClickOutside") => {
+            Some("(selector: string, handler: () => void) => () => void")
+        }
+        ("tyrus:web", "onHover") => {
+            Some("(selector: string, onEnter: () => void, onLeave: () => void) => () => void")
+        }
+        ("tyrus:web", "createInfiniteScroll") => {
+            Some("(selector: string, onLoadMore: () => void, distance?: i32) => () => void")
+        }
+        (
+            "tyrus:web",
+            "escapeHtml" | "unescapeHtml" | "stripHtml" | "slugify" | "hexToRgb"
+            | "getElementScroll",
+        ) => Some("(val: string) => string"),
+        ("tyrus:web", "truncate") => {
+            Some("(text: string, maxLength: i32, suffix?: string) => string")
+        }
+        ("tyrus:web", "rgbToHex") => Some("(r: i32, g: i32, b: i32) => string"),
+        ("tyrus:web", "adjustBrightness") => Some("(hex: string, percent: i32) => string"),
+        ("tyrus:web", "downloadBlob") => {
+            Some("(content: string, filename: string, mimeType?: string) => void")
+        }
+        ("tyrus:web", "setElementStyles") => Some("(selector: string, stylesJson: string) => void"),
+        ("tyrus:web", "setElementScroll") => {
+            Some("(selector: string, x: i32, y: i32, behavior?: string) => void")
+        }
+        (
+            "tyrus:web",
+            "isDarkColor" | "isPictureInPictureSupported" | "isPictureInPictureActive",
+        ) => Some("(val?: string) => boolean"),
+        ("tyrus:web", "copyElementText") => Some("(selector: string) => Promise<boolean>"),
+        ("tyrus:web", "stopAllAudio") => Some("() => void"),
+        ("tyrus:web", "createSpring") => {
+            Some("(initial: f64, stiffness?: f64, damping?: f64) => [f64, (target: f64) => void]")
+        }
+        ("tyrus:web", "createTween") => Some(
+            "(initial: f64, durationMs?: f64, easing?: string) => [f64, (target: f64) => void]",
+        ),
+        ("tyrus:web", "createDraggable") => {
+            Some("(selector: string, onDrag: (x: f64, y: f64) => void) => () => void")
+        }
+        ("tyrus:web", "createSwipe") => Some(
+            "(selector: string, threshold: f64, onSwipe: (direction: string) => void) => () => void",
+        ),
+        ("tyrus:web", "createFocusTrap") => Some("(selector: string) => () => void"),
+        ("tyrus:web", "createFloating") => {
+            Some("(refSelector: string, floatSelector: string, placement?: string) => void")
+        }
+        ("tyrus:web", "lockScroll" | "unlockScroll") => Some("() => void"),
+        ("tyrus:web", "measureElement") => Some("(selector: string) => string"),
+        ("tyrus:web", "getAudioFrequencyData") => Some("(fftSize?: i32) => string"),
+        ("tyrus:web", "getNetworkType") => Some("() => string"),
+        ("tyrus:web", "createHistoryState") => Some("(key: string, value: string) => void"),
+        ("tyrus:web", "createPinchZoom") => {
+            Some("(selector: string, onScale: (scale: f64) => void) => () => void")
+        }
+        ("tyrus:web", "createHotkeys") => {
+            Some("(combo: string, handler: () => void) => () => void")
+        }
+        ("tyrus:web", "createFps") => Some("(onFps: (fps: i32) => void) => () => void"),
+        ("tyrus:web", "createIdleTimer") => {
+            Some("(timeoutMs: i32, onIdle: () => void, onActive?: () => void) => () => void")
+        }
+        ("tyrus:web", "createLongPress") => {
+            Some("(selector: string, delayMs: i32, onLongPress: () => void) => () => void")
+        }
+        ("tyrus:web", "createPageLeave") => Some("(onLeave: () => void) => () => void"),
+        ("tyrus:web", "createSound") => {
+            Some("(freq: f64, durationMs: f64, waveType?: string) => void")
+        }
+        ("tyrus:web", "isPrerender") => Some("() => boolean"),
+        ("tyrus:web", "getPreferredLanguages") => Some("() => string[]"),
         _ => None,
     }
 }

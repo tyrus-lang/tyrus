@@ -2119,6 +2119,784 @@ export function isGeolocationSupported() {
     return false;
 }
 
+export function onClickOutside(selector, handler) {
+    if (typeof document === "undefined" || !selector || typeof handler !== "function") return () => {};
+    const listener = (e) => {
+        const el = document.querySelector(selector);
+        if (el && !el.contains(e.target)) {
+            handler();
+        }
+    };
+    document.addEventListener("pointerdown", listener, true);
+    return () => {
+        document.removeEventListener("pointerdown", listener, true);
+    };
+}
+
+export function onHover(selector, onEnter, onLeave) {
+    if (typeof document === "undefined" || !selector) return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const enter = () => { if (typeof onEnter === "function") onEnter(); };
+    const leave = () => { if (typeof onLeave === "function") onLeave(); };
+    el.addEventListener("mouseenter", enter);
+    el.addEventListener("mouseleave", leave);
+    return () => {
+        el.removeEventListener("mouseenter", enter);
+        el.removeEventListener("mouseleave", leave);
+    };
+}
+
+export function createInfiniteScroll(selector, onLoadMore, distance) {
+    if (typeof window === "undefined" || !selector || typeof onLoadMore !== "function") return () => {};
+    const threshold = Number(distance) || 150;
+    const el = document.querySelector(selector);
+    let target = el || window;
+    let loading = false;
+    const checkScroll = () => {
+        if (loading) return;
+        const scrollHeight = el ? el.scrollHeight : document.documentElement.scrollHeight;
+        const scrollTop = el ? el.scrollTop : window.scrollY;
+        const clientHeight = el ? el.clientHeight : window.innerHeight;
+        if (scrollHeight - (scrollTop + clientHeight) <= threshold) {
+            loading = true;
+            try {
+                const res = onLoadMore();
+                if (res instanceof Promise) {
+                    res.finally(() => { loading = false; });
+                } else {
+                    loading = false;
+                }
+            } catch (e) {
+                loading = false;
+            }
+        }
+    };
+    target.addEventListener("scroll", checkScroll, { passive: true });
+    return () => {
+        target.removeEventListener("scroll", checkScroll);
+    };
+}
+
+export function escapeHtml(raw) {
+    const s = String(raw != null ? raw : "");
+    return s.replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
+}
+
+export function unescapeHtml(escaped) {
+    const s = String(escaped != null ? escaped : "");
+    return s.replace(/&amp;/g, "&")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/&quot;/g, '"')
+            .replace(/&#039;/g, "'");
+}
+
+export function stripHtml(html) {
+    const s = String(html != null ? html : "");
+    return s.replace(/<[^>]*>?/gm, "");
+}
+
+export function truncate(text, maxLength, suffix) {
+    const s = String(text != null ? text : "");
+    const limit = Math.max(0, Number(maxLength) || 0);
+    const suf = suffix != null ? String(suffix) : "...";
+    if (s.length <= limit) return s;
+    return s.slice(0, Math.max(0, limit - suf.length)) + suf;
+}
+
+export function slugify(text) {
+    const s = String(text != null ? text : "");
+    return s.toLowerCase()
+            .trim()
+            .replace(/[^\w\s-]/g, "")
+            .replace(/[\s_-]+/g, "-")
+            .replace(/^-+|-+$/g, "");
+}
+
+export function hexToRgb(hex) {
+    let c = String(hex || "").trim().replace(/^#/, "");
+    if (c.length === 3) c = c.split("").map(x => x + x).join("");
+    const num = parseInt(c, 16);
+    if (isNaN(num) || c.length !== 6) return "rgb(0, 0, 0)";
+    return "rgb(" + ((num >> 16) & 255) + ", " + ((num >> 8) & 255) + ", " + (num & 255) + ")";
+}
+
+export function rgbToHex(r, g, b) {
+    const clamp = (v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0)));
+    const toHex = (n) => n.toString(16).padStart(2, "0");
+    return "#" + toHex(clamp(r)) + toHex(clamp(g)) + toHex(clamp(b));
+}
+
+export function isDarkColor(hex) {
+    let c = String(hex || "").trim().replace(/^#/, "");
+    if (c.length === 3) c = c.split("").map(x => x + x).join("");
+    const num = parseInt(c, 16);
+    if (isNaN(num) || c.length !== 6) return false;
+    const r = (num >> 16) & 255;
+    const g = (num >> 8) & 255;
+    const b = num & 255;
+    const luminance = (0.299 * r) + (0.587 * g) + (0.114 * b);
+    return luminance < 128;
+}
+
+export function adjustBrightness(hex, percent) {
+    let c = String(hex || "").trim().replace(/^#/, "");
+    if (c.length === 3) c = c.split("").map(x => x + x).join("");
+    const num = parseInt(c, 16);
+    if (isNaN(num) || c.length !== 6) return "#000000";
+    const factor = 1 + ((Number(percent) || 0) / 100);
+    const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+    const r = clamp(((num >> 16) & 255) * factor);
+    const g = clamp(((num >> 8) & 255) * factor);
+    const b = clamp((num & 255) * factor);
+    const toHex = (n) => n.toString(16).padStart(2, "0");
+    return "#" + toHex(r) + toHex(g) + toHex(b);
+}
+
+export function downloadBlob(content, filename, mimeType) {
+    if (typeof document === "undefined") return;
+    try {
+        const mime = mimeType ? String(mimeType) : "text/plain;charset=utf-8";
+        const blob = new Blob([String(content != null ? content : "")], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = String(filename || "download.txt");
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    } catch (e) {}
+}
+
+export function setElementStyles(selector, stylesJson) {
+    if (typeof document === "undefined" || !selector || !stylesJson) return;
+    try {
+        const el = document.querySelector(selector);
+        if (!el || !el.style) return;
+        const styles = typeof stylesJson === "string" ? JSON.parse(stylesJson) : stylesJson;
+        for (const [k, v] of Object.entries(styles)) {
+            el.style.setProperty(k, String(v != null ? v : ""));
+        }
+    } catch (e) {}
+}
+
+export function getElementScroll(selector) {
+    if (typeof document === "undefined" || !selector) return "{\"x\":0,\"y\":0}";
+    const el = document.querySelector(selector);
+    if (!el) return "{\"x\":0,\"y\":0}";
+    return JSON.stringify({ x: el.scrollLeft, y: el.scrollTop });
+}
+
+export function setElementScroll(selector, x, y, behavior) {
+    if (typeof document === "undefined" || !selector) return;
+    const el = document.querySelector(selector);
+    if (!el || typeof el.scrollTo !== "function") return;
+    el.scrollTo({
+        left: Number(x) || 0,
+        top: Number(y) || 0,
+        behavior: (behavior && String(behavior)) || "smooth"
+    });
+}
+
+export function isPictureInPictureSupported() {
+    if (typeof document !== "undefined") {
+        return Boolean(document.pictureInPictureEnabled);
+    }
+    return false;
+}
+
+export function isPictureInPictureActive() {
+    if (typeof document !== "undefined") {
+        return Boolean(document.pictureInPictureElement);
+    }
+    return false;
+}
+
+export async function copyElementText(selector) {
+    if (typeof document === "undefined" || !selector) return false;
+    const el = document.querySelector(selector);
+    if (!el || typeof navigator === "undefined" || !navigator.clipboard) return false;
+    try {
+        await navigator.clipboard.writeText(el.textContent || "");
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+export function stopAllAudio() {
+    if (typeof document === "undefined") return;
+    const audios = document.querySelectorAll("audio");
+    for (const a of audios) {
+        try {
+            a.pause();
+            a.currentTime = 0;
+        } catch (e) {}
+    }
+}
+
+export function createSpring(initial, stiffness, damping) {
+    const k = stiffness != null ? Number(stiffness) : 100;
+    const c = damping != null ? Number(damping) : 10;
+    let [val, setVal] = signal(Number(initial) || 0);
+    let current = Number(initial) || 0;
+    let target = current;
+    let velocity = 0;
+    let animId = null;
+    let lastTime = null;
+
+    function step(now) {
+        if (!lastTime) lastTime = now;
+        const dt = Math.min((now - lastTime) / 1000, 0.064);
+        lastTime = now;
+        const force = -k * (current - target);
+        const dampingForce = -c * velocity;
+        const accel = force + dampingForce;
+        velocity += accel * dt;
+        current += velocity * dt;
+        setVal(current);
+        if (Math.abs(target - current) > 0.001 || Math.abs(velocity) > 0.001) {
+            if (typeof requestAnimationFrame !== "undefined") {
+                animId = requestAnimationFrame(step);
+            }
+        } else {
+            current = target;
+            velocity = 0;
+            setVal(current);
+            animId = null;
+            lastTime = null;
+        }
+    }
+
+    function setTarget(t) {
+        target = Number(t);
+        if (!animId && typeof requestAnimationFrame !== "undefined") {
+            lastTime = null;
+            animId = requestAnimationFrame(step);
+        }
+    }
+
+    onCleanup(() => {
+        if (animId && typeof cancelAnimationFrame !== "undefined") {
+            cancelAnimationFrame(animId);
+        }
+    });
+
+    return [val, setTarget];
+}
+
+export function createTween(initial, durationMs, easing) {
+    const dur = durationMs != null ? Number(durationMs) : 300;
+    const easeType = (easing && String(easing)) || "easeOut";
+    let [val, setVal] = signal(Number(initial) || 0);
+    let startVal = Number(initial) || 0;
+    let targetVal = startVal;
+    let startTime = null;
+    let animId = null;
+
+    function ease(t) {
+        if (easeType === "linear") return t;
+        if (easeType === "easeIn") return t * t;
+        if (easeType === "easeInOut") return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+        if (easeType === "bounce") {
+            let n1 = 7.5625, d1 = 2.75, cur = t;
+            if (cur < 1 / d1) return n1 * cur * cur;
+            if (cur < 2 / d1) return n1 * (cur -= 1.5 / d1) * cur + 0.75;
+            if (cur < 2.5 / d1) return n1 * (cur -= 2.25 / d1) * cur + 0.9375;
+            return n1 * (cur -= 2.625 / d1) * cur + 0.984375;
+        }
+        return t * (2 - t);
+    }
+
+    function step(now) {
+        if (!startTime) startTime = now;
+        const elapsed = now - startTime;
+        const progress = Math.min(elapsed / dur, 1);
+        const current = startVal + (targetVal - startVal) * ease(progress);
+        setVal(current);
+        if (progress < 1) {
+            if (typeof requestAnimationFrame !== "undefined") {
+                animId = requestAnimationFrame(step);
+            }
+        } else {
+            setVal(targetVal);
+            animId = null;
+        }
+    }
+
+    function setTarget(t) {
+        startVal = typeof val === "function" ? val() : Number(initial) || 0;
+        targetVal = Number(t);
+        startTime = null;
+        if (animId && typeof cancelAnimationFrame !== "undefined") {
+            cancelAnimationFrame(animId);
+        }
+        if (typeof requestAnimationFrame !== "undefined") {
+            animId = requestAnimationFrame(step);
+        } else {
+            setVal(targetVal);
+        }
+    }
+
+    onCleanup(() => {
+        if (animId && typeof cancelAnimationFrame !== "undefined") {
+            cancelAnimationFrame(animId);
+        }
+    });
+
+    return [val, setTarget];
+}
+
+export function createDraggable(selector, onDrag) {
+    if (typeof document === "undefined" || !selector || typeof onDrag !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    let isDragging = false;
+    let startX = 0;
+    let startY = 0;
+
+    function onPointerDown(e) {
+        isDragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        if (typeof el.setPointerCapture === "function") {
+            try { el.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+    }
+
+    function onPointerMove(e) {
+        if (!isDragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        onDrag(dx, dy);
+    }
+
+    function onPointerUp(e) {
+        isDragging = false;
+        if (typeof el.releasePointerCapture === "function") {
+            try { el.releasePointerCapture(e.pointerId); } catch (err) {}
+        }
+    }
+
+    el.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+
+    const teardown = () => {
+        el.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createSwipe(selector, threshold, onSwipe) {
+    if (typeof document === "undefined" || !selector || typeof onSwipe !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const limit = threshold != null ? Number(threshold) : 50;
+    let touchStartX = 0;
+    let touchStartY = 0;
+
+    function onTouchStart(e) {
+        const touch = e.changedTouches ? e.changedTouches[0] : e;
+        touchStartX = touch.screenX;
+        touchStartY = touch.screenY;
+    }
+
+    function onTouchEnd(e) {
+        const touch = e.changedTouches ? e.changedTouches[0] : e;
+        const diffX = touch.screenX - touchStartX;
+        const diffY = touch.screenY - touchStartY;
+        if (Math.abs(diffX) > Math.abs(diffY)) {
+            if (Math.abs(diffX) >= limit) {
+                onSwipe(diffX > 0 ? "right" : "left");
+            }
+        } else {
+            if (Math.abs(diffY) >= limit) {
+                onSwipe(diffY > 0 ? "down" : "up");
+            }
+        }
+    }
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+
+    const teardown = () => {
+        el.removeEventListener("touchstart", onTouchStart);
+        el.removeEventListener("touchend", onTouchEnd);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createFocusTrap(selector) {
+    if (typeof document === "undefined" || !selector) return () => {};
+    const container = document.querySelector(selector);
+    if (!container) return () => {};
+    const prevActive = document.activeElement;
+    const focusableSelector = "a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+    function onKeyDown(e) {
+        if (e.key !== "Tab") return;
+        const nodes = Array.from(container.querySelectorAll(focusableSelector));
+        if (nodes.length === 0) {
+            e.preventDefault();
+            return;
+        }
+        const first = nodes[0];
+        const last = nodes[nodes.length - 1];
+        if (e.shiftKey) {
+            if (document.activeElement === first || !container.contains(document.activeElement)) {
+                last.focus();
+                e.preventDefault();
+            }
+        } else {
+            if (document.activeElement === last || !container.contains(document.activeElement)) {
+                first.focus();
+                e.preventDefault();
+            }
+        }
+    }
+
+    container.addEventListener("keydown", onKeyDown);
+    const teardown = () => {
+        container.removeEventListener("keydown", onKeyDown);
+        if (prevActive && typeof prevActive.focus === "function") {
+            try { prevActive.focus(); } catch (err) {}
+        }
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createFloating(refSelector, floatSelector, placement) {
+    if (typeof document === "undefined" || !refSelector || !floatSelector) return;
+    const ref = document.querySelector(refSelector);
+    const float = document.querySelector(floatSelector);
+    if (!ref || !float) return;
+    const pos = (placement && String(placement)) || "bottom";
+    const refRect = ref.getBoundingClientRect();
+    const floatRect = float.getBoundingClientRect();
+
+    float.style.position = "absolute";
+    let top = 0;
+    let left = 0;
+
+    if (pos === "top") {
+        top = refRect.top + window.scrollY - floatRect.height - 8;
+        left = refRect.left + window.scrollX + (refRect.width - floatRect.width) / 2;
+    } else if (pos === "left") {
+        top = refRect.top + window.scrollY + (refRect.height - floatRect.height) / 2;
+        left = refRect.left + window.scrollX - floatRect.width - 8;
+    } else if (pos === "right") {
+        top = refRect.top + window.scrollY + (refRect.height - floatRect.height) / 2;
+        left = refRect.right + window.scrollX + 8;
+    } else {
+        top = refRect.bottom + window.scrollY + 8;
+        left = refRect.left + window.scrollX + (refRect.width - floatRect.width) / 2;
+    }
+
+    if (top < window.scrollY) top = refRect.bottom + window.scrollY + 8;
+    if (left < 0) left = 8;
+    if (left + floatRect.width > window.innerWidth) left = window.innerWidth - floatRect.width - 8;
+
+    float.style.top = `${Math.round(top)}px`;
+    float.style.left = `${Math.round(left)}px`;
+}
+
+let __tyrus_orig_overflow = "";
+let __tyrus_orig_pad_right = "";
+export function lockScroll() {
+    if (typeof document === "undefined") return;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    __tyrus_orig_overflow = document.body.style.overflow;
+    __tyrus_orig_pad_right = document.body.style.paddingRight;
+    document.body.style.overflow = "hidden";
+    if (scrollbarWidth > 0) {
+        document.body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+}
+
+export function unlockScroll() {
+    if (typeof document === "undefined") return;
+    document.body.style.overflow = __tyrus_orig_overflow || "";
+    document.body.style.paddingRight = __tyrus_orig_pad_right || "";
+}
+
+export function measureElement(selector) {
+    if (typeof document === "undefined" || !selector) return "{}";
+    const el = document.querySelector(selector);
+    if (!el) return "{}";
+    const r = el.getBoundingClientRect();
+    return JSON.stringify({
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        left: r.left
+    });
+}
+
+let __tyrus_analyser = null;
+export function getAudioFrequencyData(fftSize) {
+    if (typeof window === "undefined") return "[]";
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return "[]";
+    if (!__tyrus_audio_ctx) {
+        try {
+            __tyrus_audio_ctx = new AudioContextClass();
+            __tyrus_analyser = __tyrus_audio_ctx.createAnalyser();
+        } catch (e) {
+            return "[]";
+        }
+    }
+    const size = fftSize != null ? Number(fftSize) : 32;
+    __tyrus_analyser.fftSize = Math.max(32, Math.min(2048, size));
+    const buffer = new Uint8Array(__tyrus_analyser.frequencyBinCount);
+    __tyrus_analyser.getByteFrequencyData(buffer);
+    return JSON.stringify(Array.from(buffer.slice(0, 16)));
+}
+
+export function getNetworkType() {
+    if (typeof navigator !== "undefined" && navigator.connection && navigator.connection.type) {
+        return String(navigator.connection.type);
+    }
+    return "unknown";
+}
+
+export function createHistoryState(key, value) {
+    if (typeof window === "undefined" || typeof history === "undefined") return;
+    try {
+        const state = (history.state && typeof history.state === "object") ? { ...history.state } : {};
+        state[String(key)] = String(value);
+        history.replaceState(state, "");
+    } catch (e) {}
+}
+
+export function createPinchZoom(selector, onScale) {
+    if (typeof document === "undefined" || !selector || typeof onScale !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    let initialDist = 0;
+
+    function getDistance(touches) {
+        const dx = touches[0].clientX - touches[1].clientX;
+        const dy = touches[0].clientY - touches[1].clientY;
+        return Math.hypot(dx, dy);
+    }
+
+    function onTouchStart(e) {
+        if (e.touches.length === 2) {
+            initialDist = getDistance(e.touches);
+        }
+    }
+
+    function onTouchMove(e) {
+        if (e.touches.length === 2 && initialDist > 0) {
+            const currentDist = getDistance(e.touches);
+            const scale = currentDist / initialDist;
+            onScale(scale);
+        }
+    }
+
+    function onTouchEnd(e) {
+        if (e.touches.length < 2) {
+            initialDist = 0;
+        }
+    }
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: true });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+
+    const teardown = () => {
+        el.removeEventListener("touchstart", onTouchStart);
+        el.removeEventListener("touchmove", onTouchMove);
+        el.removeEventListener("touchend", onTouchEnd);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createHotkeys(combo, handler) {
+    if (typeof window === "undefined" || !combo || typeof handler !== "function") return () => {};
+    const parts = String(combo).toLowerCase().split("+").map(s => s.trim());
+    const hasCtrl = parts.includes("ctrl");
+    const hasCmd = parts.includes("cmd") || parts.includes("meta");
+    const hasAlt = parts.includes("alt");
+    const hasShift = parts.includes("shift");
+    const key = parts.find(p => !["ctrl", "cmd", "meta", "alt", "shift"].includes(p)) || "";
+
+    function onKeyDown(e) {
+        const ctrlMatch = hasCtrl ? (e.ctrlKey || e.metaKey) : true;
+        const cmdMatch = hasCmd ? e.metaKey : true;
+        const altMatch = hasAlt ? e.altKey : true;
+        const shiftMatch = hasShift ? e.shiftKey : true;
+        const keyMatch = !key || e.key.toLowerCase() === key;
+        if (ctrlMatch && cmdMatch && altMatch && shiftMatch && keyMatch) {
+            e.preventDefault();
+            handler();
+        }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    const teardown = () => window.removeEventListener("keydown", onKeyDown);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createFps(onFps) {
+    if (typeof window === "undefined" || typeof onFps !== "function") return () => {};
+    let frames = 0;
+    let lastTime = performance.now();
+    let animId = null;
+
+    function tick(now) {
+        frames++;
+        if (now >= lastTime + 1000) {
+            const fps = Math.round((frames * 1000) / (now - lastTime));
+            onFps(fps);
+            frames = 0;
+            lastTime = now;
+        }
+        animId = requestAnimationFrame(tick);
+    }
+    animId = requestAnimationFrame(tick);
+
+    const teardown = () => {
+        if (animId) cancelAnimationFrame(animId);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createIdleTimer(timeoutMs, onIdle, onActive) {
+    if (typeof window === "undefined" || typeof onIdle !== "function") return () => {};
+    const limit = timeoutMs != null ? Number(timeoutMs) : 60000;
+    let timerId = null;
+    let isIdle = false;
+
+    function resetTimer() {
+        if (isIdle && typeof onActive === "function") {
+            isIdle = false;
+            onActive();
+        }
+        if (timerId) clearTimeout(timerId);
+        timerId = setTimeout(() => {
+            isIdle = true;
+            onIdle();
+        }, limit);
+    }
+
+    const events = ["mousemove", "keydown", "touchstart", "scroll"];
+    for (const ev of events) {
+        window.addEventListener(ev, resetTimer, { passive: true });
+    }
+    resetTimer();
+
+    const teardown = () => {
+        if (timerId) clearTimeout(timerId);
+        for (const ev of events) {
+            window.removeEventListener(ev, resetTimer);
+        }
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createLongPress(selector, delayMs, onLongPress) {
+    if (typeof document === "undefined" || !selector || typeof onLongPress !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const delay = delayMs != null ? Number(delayMs) : 500;
+    let timerId = null;
+
+    function startPress() {
+        if (timerId) clearTimeout(timerId);
+        timerId = setTimeout(() => {
+            onLongPress();
+        }, delay);
+    }
+
+    function cancelPress() {
+        if (timerId) {
+            clearTimeout(timerId);
+            timerId = null;
+        }
+    }
+
+    el.addEventListener("pointerdown", startPress);
+    el.addEventListener("pointerup", cancelPress);
+    el.addEventListener("pointerleave", cancelPress);
+
+    const teardown = () => {
+        cancelPress();
+        el.removeEventListener("pointerdown", startPress);
+        el.removeEventListener("pointerup", cancelPress);
+        el.removeEventListener("pointerleave", cancelPress);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createPageLeave(onLeave) {
+    if (typeof document === "undefined" || typeof onLeave !== "function") return () => {};
+    function onMouseLeave(e) {
+        if (e.clientY <= 0) {
+            onLeave();
+        }
+    }
+    document.addEventListener("mouseleave", onMouseLeave);
+    const teardown = () => document.removeEventListener("mouseleave", onMouseLeave);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createSound(freq, durationMs, waveType) {
+    if (typeof window === "undefined") return;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    try {
+        const ctx = new AudioContextClass();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = (waveType && String(waveType)) || "sine";
+        osc.frequency.setValueAtTime(Number(freq) || 440, ctx.currentTime);
+        gain.gain.setValueAtTime(0.2, ctx.currentTime);
+        const dur = (Number(durationMs) || 200) / 1000;
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + dur);
+    } catch (e) {}
+}
+
+export function isPrerender() {
+    if (typeof document !== "undefined") {
+        return Boolean(document.prerendering);
+    }
+    return false;
+}
+
+export function getPreferredLanguages() {
+    if (typeof navigator !== "undefined" && Array.isArray(navigator.languages)) {
+        return Array.from(navigator.languages);
+    }
+    return ["en-US"];
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -2283,13 +3061,6 @@ export function transition(fn) {
         }
     };
     return [pending, run];
-}
-
-function escapeHtml(str) {
-    return String(str)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
 }
 
 function escapeAttr(str) {
@@ -3349,6 +4120,47 @@ export const __tyrus_web_is_local_storage_supported = isLocalStorageSupported;
 export const __tyrus_web_is_session_storage_supported = isSessionStorageSupported;
 export const __tyrus_web_is_notifications_supported = isNotificationsSupported;
 export const __tyrus_web_is_geolocation_supported = isGeolocationSupported;
+export const __tyrus_web_on_click_outside = onClickOutside;
+export const __tyrus_web_on_hover = onHover;
+export const __tyrus_web_create_infinite_scroll = createInfiniteScroll;
+export const __tyrus_web_escape_html = escapeHtml;
+export const __tyrus_web_unescape_html = unescapeHtml;
+export const __tyrus_web_strip_html = stripHtml;
+export const __tyrus_web_truncate = truncate;
+export const __tyrus_web_slugify = slugify;
+export const __tyrus_web_hex_to_rgb = hexToRgb;
+export const __tyrus_web_rgb_to_hex = rgbToHex;
+export const __tyrus_web_is_dark_color = isDarkColor;
+export const __tyrus_web_adjust_brightness = adjustBrightness;
+export const __tyrus_web_download_blob = downloadBlob;
+export const __tyrus_web_set_element_styles = setElementStyles;
+export const __tyrus_web_get_element_scroll = getElementScroll;
+export const __tyrus_web_set_element_scroll = setElementScroll;
+export const __tyrus_web_is_picture_in_picture_supported = isPictureInPictureSupported;
+export const __tyrus_web_is_picture_in_picture_active = isPictureInPictureActive;
+export const __tyrus_web_copy_element_text = copyElementText;
+export const __tyrus_web_stop_all_audio = stopAllAudio;
+export const __tyrus_web_create_spring = createSpring;
+export const __tyrus_web_create_tween = createTween;
+export const __tyrus_web_create_draggable = createDraggable;
+export const __tyrus_web_create_swipe = createSwipe;
+export const __tyrus_web_create_focus_trap = createFocusTrap;
+export const __tyrus_web_create_floating = createFloating;
+export const __tyrus_web_lock_scroll = lockScroll;
+export const __tyrus_web_unlock_scroll = unlockScroll;
+export const __tyrus_web_measure_element = measureElement;
+export const __tyrus_web_get_audio_frequency_data = getAudioFrequencyData;
+export const __tyrus_web_get_network_type = getNetworkType;
+export const __tyrus_web_create_history_state = createHistoryState;
+export const __tyrus_web_create_pinch_zoom = createPinchZoom;
+export const __tyrus_web_create_hotkeys = createHotkeys;
+export const __tyrus_web_create_fps = createFps;
+export const __tyrus_web_create_idle_timer = createIdleTimer;
+export const __tyrus_web_create_long_press = createLongPress;
+export const __tyrus_web_create_page_leave = createPageLeave;
+export const __tyrus_web_create_sound = createSound;
+export const __tyrus_web_is_prerender = isPrerender;
+export const __tyrus_web_get_preferred_languages = getPreferredLanguages;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

@@ -290,3 +290,44 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `isSessionStorageSupported` | `() => boolean` | Comprueba si el sessionStorage vinculado a la pestana es accesible. |
 | `isNotificationsSupported` | `() => boolean` | Comprueba si las notificaciones push de escritorio y moviles son compatibles. |
 | `isGeolocationSupported` | `() => boolean` | Comprueba si los sensores de posicionamiento geografico del dispositivo estan disponibles. |
+| `onClickOutside` | `(selector: string, handler: () => void) => () => void` | Escucha clics fuera del elemento coincidente devolviendo funcion de limpieza. |
+| `onHover` | `(selector: string, onEnter: () => void, onLeave: () => void) => () => void` | Escucha eventos de entrada y salida del raton en el elemento coincidente. |
+| `createInfiniteScroll` | `(selector: string, onLoadMore: () => void, distance?: i32) => () => void` | Observa el desplazamiento del contenedor para activar paginacion automatica. |
+| `escapeHtml` | `(raw: string) => string` | Escapa caracteres HTML especiales para evitar ataques de inyeccion XSS. |
+| `unescapeHtml` | `(escaped: string) => string` | Decodifica entidades HTML escapadas de vuelta a texto sin formato. |
+| `stripHtml` | `(html: string) => string` | Elimina todas las etiquetas HTML devolviendo contenido de texto limpio. |
+| `truncate` | `(text: string, maxLength: i32, suffix?: string) => string` | Trunca el texto que excede la longitud maxima anadiendo sufijo configurable. |
+| `slugify` | `(text: string) => string` | Convierte texto arbitrario en un slug alfanumerico apto para URL. |
+| `hexToRgb` | `(hex: string) => string` | Convierte codigo de color hexadecimal al formato CSS rgb. |
+| `rgbToHex` | `(r: i32, g: i32, b: i32) => string` | Convierte componentes enteros rojo, verde y azul a codigo de color hexadecimal. |
+| `isDarkColor` | `(hex: string) => boolean` | Calcula la luminancia percibida para determinar si un color es visualmente oscuro. |
+| `adjustBrightness` | `(hex: string, percent: i32) => string` | Ajusta el porcentaje de brillo de un color en codigo hexadecimal. |
+| `downloadBlob` | `(content: string, filename: string, mimeType?: string) => void` | Activa la descarga de archivos en el navegador a partir de texto. |
+| `setElementStyles` | `(selector: string, stylesJson: string) => void` | Aplica multiples estilos CSS a la vez en el elemento mediante diccionario JSON. |
+| `getElementScroll` | `(selector: string) => string` | Devuelve posiciones de desplazamiento del contenedor como JSON con coordenadas x e y. |
+| `setElementScroll` | `(selector: string, x: i32, y: i32, behavior?: string) => void` | Desplaza un elemento contenedor especifico hasta las coordenadas indicadas. |
+| `isPictureInPictureSupported` | `() => boolean` | Comprueba si el modo Picture-in-Picture de video esta habilitado por el navegador. |
+| `isPictureInPictureActive` | `() => boolean` | Comprueba si algun elemento de video se esta reproduciendo en Picture-in-Picture. |
+| `copyElementText` | `(selector: string) => Promise<boolean>` | Lee el contenido textual del elemento y lo copia al portapapeles del sistema. |
+| `stopAllAudio` | `() => void` | Pausa y reinicia la reproduccion de todos los elementos de audio activos en la pagina. |
+| `createSpring` | `(initial: f64, stiffness?: f64, damping?: f64) => [f64, (target: f64) => void]` | Crea un muelle fisico reactivo que rastrea un valor numerico objetivo. |
+| `createTween` | `(initial: f64, durationMs?: f64, easing?: string) => [f64, (target: f64) => void]` | Crea una senal de interpolacion numerica suave con transicion configurable. |
+| `createDraggable` | `(selector: string, onDrag: (x: f64, y: f64) => void) => () => void` | Vincula oyentes de arrastre con puntero y emite deltas relativos. |
+| `createSwipe` | `(selector: string, threshold: f64, onSwipe: (direction: string) => void) => () => void` | Detecta gestos de deslizamiento tactil emitiendo direccion izquierda, derecha, arriba o abajo. |
+| `createFocusTrap` | `(selector: string) => () => void` | Restringe navegacion por Tab dentro de contenedor modal con restauracion automatica. |
+| `createFloating` | `(refSelector: string, floatSelector: string, placement?: string) => void` | Posiciona menu desplegable o tooltip flotante con deteccion de colisiones. |
+| `lockScroll` | `() => void` | Bloquea desplazamiento del cuerpo del documento compensando el ancho de la barra. |
+| `unlockScroll` | `() => void` | Restaura el desplazamiento del cuerpo del documento y el espaciado original. |
+| `measureElement` | `(selector: string) => string` | Devuelve dimensiones del rectangulo delimitador del elemento como JSON. |
+| `getAudioFrequencyData` | `(fftSize?: i32) => string` | Devuelve bandas de espectro de frecuencia de bytes del analizador de audio como JSON. |
+| `getNetworkType` | `() => string` | Devuelve el tipo de conexion de red activa (wifi, cellular, ethernet, unknown). |
+| `createHistoryState` | `(key: string, value: string) => void` | Actualiza o almacena par clave-valor directamente en el estado del historial. |
+| `createPinchZoom` | `(selector: string, onScale: (scale: f64) => void) => () => void` | Detecta gestos de pellizco multitactil e informa el factor de escala relativo. |
+| `createHotkeys` | `(combo: string, handler: () => void) => () => void` | Registra combinacion de atajo de teclado global con funcion de limpieza. |
+| `createFps` | `(onFps: (fps: i32) => void) => () => void` | Mide la tasa de cuadros de renderizado y reporta FPS cada segundo. |
+| `createIdleTimer` | `(timeoutMs: i32, onIdle: () => void, onActive?: () => void) => () => void` | Activa callback de inactividad tras duracion especificada sin interaccion. |
+| `createLongPress` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detecta gesto de pulsacion prolongada en el elemento objetivo. |
+| `createPageLeave` | `(onLeave: () => void) => () => void` | Activa callback cuando el cursor sale por el limite superior del documento. |
+| `createSound` | `(freq: f64, durationMs: f64, waveType?: string) => void` | Sintetiza tono de oscilador de audio personalizado con frecuencia y onda configurables. |
+| `isPrerender` | `() => boolean` | Comprueba si el documento se esta ejecutando en modo de prerenderizado. |
+| `getPreferredLanguages` | `() => string[]` | Devuelve lista de idiomas preferidos del usuario en orden de prioridad. |

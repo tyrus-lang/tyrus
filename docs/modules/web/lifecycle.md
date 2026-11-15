@@ -290,3 +290,44 @@ export const WindowTracker = () => {
 | `isSessionStorageSupported` | `() => boolean` | Checks whether tab-scoped sessionStorage is accessible. |
 | `isNotificationsSupported` | `() => boolean` | Checks whether desktop/mobile push notifications are supported. |
 | `isGeolocationSupported` | `() => boolean` | Checks whether device geolocation positioning sensors are available. |
+| `onClickOutside` | `(selector: string, handler: () => void) => () => void` | Listens for clicks outside the matched element with cleanup function. |
+| `onHover` | `(selector: string, onEnter: () => void, onLeave: () => void) => () => void` | Listens for mouse enter and leave events on the matched element. |
+| `createInfiniteScroll` | `(selector: string, onLoadMore: () => void, distance?: i32) => () => void` | Observes container scroll to trigger automated content pagination. |
+| `escapeHtml` | `(raw: string) => string` | Escapes special HTML characters to prevent cross-site scripting (XSS). |
+| `unescapeHtml` | `(escaped: string) => string` | Decodes escaped HTML entities back to raw text. |
+| `stripHtml` | `(html: string) => string` | Removes all HTML tags returning clean plain text content. |
+| `truncate` | `(text: string, maxLength: i32, suffix?: string) => string` | Truncates text exceeding max length and appends a customizable suffix. |
+| `slugify` | `(text: string) => string` | Converts arbitrary string into an URL-friendly alphanumeric slug. |
+| `hexToRgb` | `(hex: string) => string` | Converts hex color code string into CSS rgb format. |
+| `rgbToHex` | `(r: i32, g: i32, b: i32) => string` | Converts red, green and blue integer components to hex color code. |
+| `isDarkColor` | `(hex: string) => boolean` | Computes perceived luminance to determine if a color is visually dark. |
+| `adjustBrightness` | `(hex: string, percent: i32) => string` | Adjusts brightness percentage of a hex color code. |
+| `downloadBlob` | `(content: string, filename: string, mimeType?: string) => void` | Triggers client-side browser file download from string content. |
+| `setElementStyles` | `(selector: string, stylesJson: string) => void` | Applies multiple CSS styles at once to the element via JSON dictionary. |
+| `getElementScroll` | `(selector: string) => string` | Returns container scroll positions as JSON string with x and y coordinates. |
+| `setElementScroll` | `(selector: string, x: i32, y: i32, behavior?: string) => void` | Scrolls a specific container element to specified coordinates. |
+| `isPictureInPictureSupported` | `() => boolean` | Checks whether Picture-in-Picture video mode is enabled by the browser. |
+| `isPictureInPictureActive` | `() => boolean` | Checks whether any video element is currently playing in Picture-in-Picture. |
+| `copyElementText` | `(selector: string) => Promise<boolean>` | Reads element text content and writes it directly to system clipboard. |
+| `stopAllAudio` | `() => void` | Pauses and resets playback on all active audio elements on the page. |
+| `createSpring` | `(initial: f64, stiffness?: f64, damping?: f64) => [f64, (target: f64) => void]` | Creates a reactive physics spring tracking numerical target value. |
+| `createTween` | `(initial: f64, durationMs?: f64, easing?: string) => [f64, (target: f64) => void]` | Creates an eased numeric interpolation signal with configurable easing. |
+| `createDraggable` | `(selector: string, onDrag: (x: f64, y: f64) => void) => () => void` | Binds pointer drag listeners and emits relative offset deltas. |
+| `createSwipe` | `(selector: string, threshold: f64, onSwipe: (direction: string) => void) => () => void` | Detects touch swipe gestures emitting left, right, up, or down direction. |
+| `createFocusTrap` | `(selector: string) => () => void` | Restricts Tab keyboard navigation within modal container with auto-restore. |
+| `createFloating` | `(refSelector: string, floatSelector: string, placement?: string) => void` | Positions floating dropdown or tooltip with collision detection. |
+| `lockScroll` | `() => void` | Locks document body scrolling compensating for scrollbar width. |
+| `unlockScroll` | `() => void` | Restores document body scrolling and original padding. |
+| `measureElement` | `(selector: string) => string` | Returns bounding client rectangle dimensions as JSON string. |
+| `getAudioFrequencyData` | `(fftSize?: i32) => string` | Returns Web Audio analyser byte frequency spectrum bins as JSON string. |
+| `getNetworkType` | `() => string` | Returns active network connection type (wifi, cellular, ethernet, unknown). |
+| `createHistoryState` | `(key: string, value: string) => void` | Updates or stores key-value pair directly in window history state. |
+| `createPinchZoom` | `(selector: string, onScale: (scale: f64) => void) => () => void` | Detects multi-touch pinch gestures and reports relative scale factor. |
+| `createHotkeys` | `(combo: string, handler: () => void) => () => void` | Registers global keyboard hotkey shortcut combination with teardown handle. |
+| `createFps` | `(onFps: (fps: i32) => void) => () => void` | Measures rendering frame rate and reports active FPS every second. |
+| `createIdleTimer` | `(timeoutMs: i32, onIdle: () => void, onActive?: () => void) => () => void` | Triggers idle callback after specified duration of user inactivity. |
+| `createLongPress` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detects sustained pointer or touch hold gesture on target element. |
+| `createPageLeave` | `(onLeave: () => void) => () => void` | Triggers callback when cursor moves outside upper document boundary. |
+| `createSound` | `(freq: f64, durationMs: f64, waveType?: string) => void` | Synthesizes custom audio oscillator tone with configurable frequency and waveform. |
+| `isPrerender` | `() => boolean` | Checks whether document is currently executing in prerender mode. |
+| `getPreferredLanguages` | `() => string[]` | Returns array of user preferred language tags in order of priority. |
