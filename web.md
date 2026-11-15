@@ -1092,3 +1092,236 @@ Primitivas de nível industrial para observação contínua de renderização, f
    Coordenação de carregamento assíncrono com fallback de carregamento automático para recursos remotos e módulos WebAssembly pesados.
 4. **Animações e Transições CSS Reativas**:
    Diretivas de entrada e saída automática de elementos com transições CSS fluidas.
+
+## 12. Revisão da implementação
+
+Data da revisão: 2026-11-15. Esta seção revisa a implementação em `crates/tyrus-core/src/web/web.rs`, o runtime JavaScript e o emissor em `src/main/build/web.rs`, a ponte do codegen Web em `crates/tyrus-codegen/src/expressions/web_calls/web_calls.rs` e o projeto de exemplo em `../tyrus-web`.
+
+### Avaliação
+
+`tyrus:web` já tem uma superfície de API útil para o compilador e uma demonstração ampla no navegador, mas o runtime ainda se comporta como um protótipo inicial: propriedade e descarte estão incompletos, várias semânticas anunciadas não correspondem à implementação e não há cobertura visível no repositório que comprove a conformidade de muitas APIs do navegador.
+
+Considere a reatividade granular, o ciclo de vida dos componentes, `Suspense`, `createRoot`, SSR e a completude das APIs do navegador como recursos em andamento. As afirmações deste documento de que o catálogo de APIs está completo e de que `For`/`Show` fazem atualizações cirúrgicas no DOM devem ser removidas até que as correções e evidências abaixo existam.
+
+Esta foi apenas uma revisão do código-fonte. Não compilei o exemplo, não executei testes nem o abri em um navegador; portanto, as observações abaixo sobre comportamento no navegador foram deduzidas da implementação e devem ser confirmadas pelos testes de regressão propostos.
+
+### Achados por prioridade
+
+#### P1: Computações reativas nunca são removidas de suas dependências
+
+`signal` mantém cada assinante em um `Set` por sinal, enquanto `effect` registra sua função `run` e nunca a remove antes de executá-la novamente ou descartá-la (`src/main/build/web.rs:63-138`). Assim, dependências condicionais se acumulam e computações que renderizam DOM removido continuam sendo executadas. O conjunto global `__tyrus_signal_registry` também retém todos os leitores de sinais e só recebe valores (`src/main/build/web.rs:11,90`).
+
+Solução: represente um efeito como uma computação com proprietário e conjunto explícito de dependências; antes de cada execução, remova-o das dependências anteriores e então colete as novas. Adicione uma função de descarte e um escopo proprietário, remova dos sinais as computações descartadas e remova o registro global não utilizado ou dê a ele uma finalidade limitada e documentada.
+
+Adicione testes para alternância de dependências condicionais, descarte de um efeito e remoção de uma subárvore renderizada; verifique que os sinais antigos deixem de disparar trabalho e não continuem retidos.
+
+#### P1: O descarte de componentes e nós do DOM não existe
+
+`mount` substitui `innerHTML` sem descartar efeitos, listeners de eventos, temporizadores, inscrições ou portais criados pela árvore anterior (`src/main/build/web.rs:5933-5944`). `render` cria efeitos para filhos dinâmicos, propriedades e nós de controle de fluxo, mas esses efeitos não têm um escopo proprietário associado à remoção do DOM (`src/main/build/web.rs:5628-5662,5672-5824`).
+
+Solução: associe cada árvore montada a um escopo proprietário raiz; vincule a ele efeitos, manipuladores de eventos, callbacks de limpeza e escopos aninhados. Faça `mount` retornar um descartador, descarte a montagem anterior antes de substituí-la e descarte descendentes quando remover um ramo condicional, item de lista, rota ou portal.
+
+Adicione testes no navegador que montem, atualizem, desmontem e montem novamente uma árvore; confirme que nós removidos parem de mudar, listeners parem de disparar, intervalos sejam encerrados e contêineres de portais sejam removidos.
+
+#### P1: `onMount`, `onCleanup` e `createRoot` não estabelecem propriedade confiável
+
+`onMount` agenda o callback e espera sua conclusão antes de executar a limpeza retornada; nesse momento, o escopo síncrono `currentCleanups` da renderização do componente já terminou, então `onCleanup` recorre a um listener `beforeunload` de execução única (`src/main/build/web.rs:140-163`). `createRoot` coleta apenas callbacks de limpeza registrados enquanto seu callback está executando, e `effect` nunca registra seu próprio descartador no proprietário atual (`src/main/build/web.rs:40-61,104-138`).
+
+Solução: capture o escopo proprietário do componente/raiz quando `onMount` for registrado; associe a limpeza retornada e os registros de limpeza aninhados a esse proprietário, mesmo após trabalho assíncrono; registre cada descartador de efeito no proprietário ativo; torne o descarte de `createRoot` idempotente e recursivo para escopos filhos.
+
+O temporizador em `../tyrus-web/src/pages/LifecyclePage.tyr` é um caso concreto de vazamento: a limpeza ocorre depois do callback assíncrono de `onMount` e não está associada ao descarte da rota. O exemplo de raiz em `../tyrus-web/src/pages/DynamicPage.tyr` cria uma raiz vazia e declara o `effect` fora dela, então descartar a raiz não descarta o efeito demonstrado.
+
+#### P1: Signals que guardam funções não aceitam atribuir uma função como valor
+
+O setter de signal trata qualquer função como uma função de atualização e a chama com o valor atual (`src/main/build/web.rs:72-87`). Portanto, não é possível guardar uma função diretamente pelo setter. `DynamicPage` faz justamente isso: `selectedWidget` é um signal de funções de componente e `setSelectedWidget(SummaryWidget)` deveria guardar o componente, mas o setter chama `SummaryWidget` e guarda o VNode retornado (`../tyrus-web/src/pages/DynamicPage.tyr:69,79-91`).
+
+Solução: separe a atribuição de valor da atualização funcional, por exemplo `set(value)` e `update(fn)`, ou ofereça um wrapper explícito que permita guardar uma função sem ambiguidade. Preserve essa distinção nas assinaturas de tipos e no codegen, e teste valores que sejam funções e callbacks de atualização.
+
+#### P1: `computed` é imediato (eager), não sob demanda (lazy), e não tem contrato de descarte
+
+`computed` cria imediatamente um efeito que avalia o callback e grava o resultado em um signal (`src/main/build/web.rs:94-100`). Por isso, ele recalcula de forma imediata (eager) quando as dependências mudam, ao contrário do comportamento sob demanda (lazy) com cache afirmado em `../tyrus-web/src/pages/ComputedPage.tyr` e descrito antes neste documento. Também herda o vazamento de efeitos e não pode parar de recalcular quando seu proprietário é removido.
+
+Solução: implemente invalidação sob demanda (lazy) com leituras em cache e descarte pelo escopo proprietário, ou especifique e nomeie explicitamente o comportamento imediato (eager). Mantenha a documentação pública e os textos do exemplo alinhados com a decisão.
+
+#### P1: `For`, `Show`, `Switch` e `Dynamic` substituem subárvores inteiras
+
+`For` percorre a coleção completa a cada atualização e passa o array resultante ao renderizador dinâmico; `Show` e `Switch` também renderizam novamente o ramo escolhido (`src/main/build/web.rs:5672-5714`). Isso não é reconciliação de listas por chave nem alternância de visibilidade com preservação dos nós. Nós existentes, foco, seleção, estado local de componentes e manipuladores de eventos podem ser descartados, enquanto efeitos antigos permanecem ativos.
+
+Solução: primeiro defina a semântica desejada. Para listas por chave, aceite uma chave estável e preserve/mova os intervalos dos itens existentes; defina o comportamento para chaves duplicadas e alteradas. Para controles condicionais, documente o descarte e a recriação dos ramos ou implemente a retenção deles. Remova as afirmações atuais sobre atualizações cirúrgicas de listas e ramos até implementar e testar esses comportamentos.
+
+A descrição de `ListPage` chama a renderização de listas de granular (`../tyrus-web/src/pages/ListPage.tyr`), mas o runtime reconstrói a lista inteira. Até existirem atualizações por chave, a demonstração deve descrever o comportamento real.
+
+#### P1: `startTransition` não agenda nem adia trabalho
+
+`startTransition` ativa um signal de pendência, executa a tarefa imediatamente e limpa o estado de pendência de forma síncrona, a menos que a tarefa retorne uma `Promise` (`src/main/build/web.rs:5414-5443`). Portanto, atualizações síncronas não podem ser interrompidas, adiadas, priorizadas nem executadas sem bloquear; o indicador de pendência talvez nem chegue a aparecer. `transition()` apenas mantém um estado local de pendência em torno do mesmo comportamento.
+
+Solução: implemente um agendador com prioridades, suspensão, cancelamento e duração de pendência definidos, ou renomeie/documente isso como indicador de tarefas assíncronas em andamento. Não descreva o recurso como não bloqueante até que um teste mostre que o navegador consegue renderizar e responder a entradas durante o trabalho.
+
+#### P1: `Suspense` e `resource` não representam com segurança operações pendentes ou com falha
+
+`Suspense` renderiza os filhos imediatamente e acompanha apenas as promises registradas durante essa renderização; `resource.refetch` pode ser chamado depois, fora do contexto do boundary. O boundary anexa uma cadeia `.finally()` sem tratamento, que cria outra promise rejeitada que pode ficar sem tratamento, e depois só renderiza novamente com base na contagem de operações pendentes (`src/main/build/web.rs:5321-5400,5744-5782`). O tipo de `resource` expõe dados e uma função de atualização, enquanto o runtime também oferece propriedades de carregamento/erro ausentes desse contrato (`crates/tyrus-core/src/web/web.rs:936-961`). Atualizações concorrentes não têm identidade de requisição nem cancelamento, então resultados antigos podem sobrescrever os novos.
+
+Solução: especifique se os recursos expõem um objeto de estado ou uma tupla com carregamento/erro, e alinhe os tipos declarados. Dê a cada requisição uma geração ou token de cancelamento, encaminhe rejeições para um estado explícito de erro, trate todas as promises rejeitadas e permita que um boundary acompanhe operações iniciadas após a primeira renderização. Garanta que os nós de fallback/conteúdo e seus escopos sejam montados e descartados exatamente uma vez.
+
+Adicione testes para estado inicial pendente, resolução, rejeição, nova busca, requisições sobrepostas, desmontagem durante uma requisição, boundaries aninhados e registro de rejeições não tratadas.
+
+#### P1: `ErrorBoundary` não cobre as falhas prometidas em sua descrição
+
+O boundary captura exceções síncronas durante a renderização e erros informados por efeitos, mas não intercepta promises rejeitadas por manipuladores de eventos nem trabalho assíncrono arbitrário. Falhas de recursos ficam armazenadas separadamente e não são encaminhadas automaticamente ao boundary (`src/main/build/web.rs:5716-5742,5321-5400`). O callback de reset apenas limpa o erro registrado; não reinicia nem executa novamente o escopo proprietário da subárvore que falhou.
+
+Solução: defina precisamente quais falhas o boundary captura, adicione um ciclo de vida `reset` documentado que descarte e reconstrua a subárvore com falha, e exponha uma forma explícita para recursos assíncronos e manipuladores de eventos informarem falhas. Defina um comportamento determinístico para rejeições de manipuladores de eventos e não dê a entender que todas as exceções do runtime são capturadas.
+
+#### P1: `rawHtml` é um ponto de injeção de HTML sem escape
+
+`rawHtml` guarda uma string que `render` atribui diretamente a `innerHTML`, e `renderToString` a emite sem escape (`src/main/build/web.rs:5610-5615,5667-5671,5464-5466`). Isso pode executar marcação ou atributos de evento controlados por um atacante quando a entrada contém conteúdo não confiável.
+
+Solução: torne explícita a fronteira insegura no nome e na documentação da API, ou aceite somente um tipo marcado como HTML sanitizado produzido por um sanitizador. Nunca trate silenciosamente qualquer `string` como HTML confiável. Adicione testes de segurança para elementos `script`, atributos de evento, payloads SVG e payloads em URLs.
+
+#### P1: SSR é apenas um renderizador de strings, não é hidratação
+
+`renderToString` serializa uma árvore de VNodes, mas o runtime revisado não tem integração com requisições do servidor, marcadores de hidratação ou um caminho de hidratação no cliente (`src/main/build/web.rs:5445-5586`). Portanto, não fornece o fluxo de renderização no servidor e hidratação descrito na seção 3.7 e na seção de próximos passos deste documento.
+
+Solução: chame esta API de serialização estática de HTML até existir um renderizador de servidor e um protocolo de hidratação. Se SSR for um objetivo, defina IDs determinísticos, regras de serialização, comportamento de streaming/erros e como o cliente adota o DOM existente sem substituí-lo; teste a paridade entre servidor e cliente.
+
+#### P2: O roteador e os controles de fluxo não têm escopo de rota nem contrato robusto de correspondência
+
+O roteador instala listeners globais `popstate` e `hashchange` uma única vez e não oferece um descartador (`src/main/build/web.rs:5964-5977`). A correspondência de rotas decodifica segmentos diretamente com `decodeURIComponent`, que pode lançar uma exceção diante de escapes malformados; mudanças de rota substituem subárvores sem descartá-las (`src/main/build/web.rs:5990-6027,6036-6110`).
+
+Solução: associe listeners a um escopo proprietário da aplicação, defina a normalização de caminhos e o tratamento de query/hash e de escapes malformados, e descarte a rota anterior antes de montar a próxima. Adicione testes para rotas aninhadas e wildcard, segmentos codificados e malformados, caminhos base, navegação voltar/avançar e descarte de rotas.
+
+#### P2: `createContext` e `createStore` oferecem muito menos do que seus nomes sugerem
+
+`createContext` retorna um getter e setter em torno de uma única closure; seu conjunto `listeners` nunca é preenchido, portanto as atualizações não são reativas e não existe uma árvore de providers/consumers (`src/main/build/web.rs:1045-1054`). `createStore` faz uma cópia e uma junção superficiais do objeto raiz; não é um proxy profundo e mutações aninhadas não são rastreadas (`src/main/build/web.rs:1056-1069`).
+
+Solução: implemente providers/consumers de contexto associados aos escopos proprietários e rastreamento do store por caminho, ou renomeie esses helpers para explicitar sua semântica simples. Remova as afirmações sobre injeção de contexto ou stores profundamente reativos até que funcionem.
+
+#### P2: O escopo de CSS colide com nomes de arquivo iguais e usa um parser parcial
+
+Os estilos dos componentes são indexados pelo nome-base do arquivo, não pelo caminho do módulo; assim, dois componentes chamados `Header` sobrescrevem o CSS um do outro e recebem o mesmo escopo `data-tyr` (`src/main/build/web.rs:7701-7712,6775-6783`). O escopador separa listas de seletores em toda vírgula e trata somente alguns at-rules, o que pode corromper seletores com pseudo-classes funcionais e lidar incorretamente com outros recursos válidos de CSS (`src/main/build/web.rs:7718-7840`).
+
+Solução: derive um ID de escopo estável a partir do caminho normalizado do módulo do componente e use um parser CSS ou uma gramática deliberadamente limitada que informe sintaxes não suportadas em vez de reescrevê-las incorretamente. Adicione testes para nomes-base repetidos, seletores com vírgulas dentro de `:is()`/`:not()`, at-rules aninhados, comentários, keyframes, seletores globais e source maps ou diagnósticos.
+
+#### P2: A API do módulo nativo, o mapeamento de targets e o runtime JavaScript são mantidos em inventários separados
+
+`web.rs` declara 381 constantes de target do runtime e milhares de linhas de tabelas de tipos/exportações, enquanto o runtime gerado exporta separadamente centenas de nomes `__tyrus_web_*` (`crates/tyrus-core/src/web/web.rs`, `src/main/build/web.rs:6267-6411`). Um nome ausente ou divergente pode passar pela checagem de tipos e só falhar no bundle gerado. A árvore visível de testes não contém uma suíte dedicada ao runtime no navegador que valide cada exportação e sua implementação.
+
+Solução: defina um manifesto de API legível por máquina com nomes, assinaturas, targets do runtime, requisitos de capacidade e estabilidade; gere ou valide a tabela de tipos e o mapa de exports do runtime a partir dele. Adicione um teste de conformidade que resolva cada exportação pública, verifique seu target JavaScript e exercite valores representativos em um navegador com DOM real.
+
+#### P2: As APIs do navegador precisam de semântica explícita para capacidades, permissões e falhas
+
+O catálogo inclui câmera, geolocalização, área de transferência, notificações, wake locks, sensores de dispositivos, workers, armazenamento e outros recursos do navegador. Essas APIs variam conforme navegador, contexto seguro, gesto do usuário, permissão e dispositivo, mas as assinaturas frequentemente expõem apenas um valor ou `Promise<T>` (`crates/tyrus-core/src/web/web.rs:3549-9131`).
+
+Solução: documente os requisitos de capacidade e segurança de cada API, retorne valores estruturados `Result` para falhas recuperáveis do navegador, diferencie recurso não suportado, permissão negada e erro transitório, e torne explícitos os handles de limpeza/cancelamento de operações duradouras. Mantenha uma matriz de suporte e teste nos mecanismos de navegador compatíveis.
+
+#### P2: Arquivos centrais da implementação ultrapassam o limite de 3.000 linhas do repositório
+
+`crates/tyrus-core/src/web/web.rs` tem 9.131 linhas e `src/main/build/web.rs` tem 7.861 linhas. Ambos excedem o limite do repositório para arquivos Rust, o que dificulta a revisão da API, o raciocínio sobre propriedade e ciclo de vida, os testes e as mudanças futuras.
+
+Solução: divida as definições de tipos/exports em módulos coesos, como reatividade central, DOM, roteamento, serviços do navegador e helpers avançados; divida o runtime JS e o emissor em módulos testáveis de forma independente. Mantenha inventários gerados como artefatos gerados, sem adicionar mais tabelas manuais.
+
+### Revisão do projeto de exemplo
+
+O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se comprovassem garantias do runtime. Separe páginas de demonstração de testes de conformidade, remova afirmações incompatíveis com o comportamento atual e adicione alguns casos mínimos de regressão para cada contrato suportado.
+
+`../tyrus-web/src/pages/ComputedPage.tyr` diz que valores computed são avaliados sob demanda (lazy), mas o runtime os avalia de forma imediata (eager). Corrija o texto agora ou implemente valores computed sob demanda primeiro.
+
+`../tyrus-web/src/pages/ListPage.tyr` afirma que a renderização de listas é granular e que as transições não bloqueiam, mas as atualizações reconstroem a lista inteira e as transições executam de forma síncrona. Corrija essas descrições até existirem atualizações por chave e um agendador.
+
+`../tyrus-web/src/pages/DynamicPage.tyr` guarda funções de componentes em um signal, o que o setter atual, que interpreta funções como atualizadores, não consegue representar. A seção de `createRoot` descarta uma raiz vazia, enquanto o efeito exibido está fora dela. Corrija o exemplo depois de implementar o contrato de propriedade e ciclo de vida no runtime, para que a demonstração teste o comportamento real.
+
+`../tyrus-web/src/pages/LifecyclePage.tyr` registra a limpeza de um intervalo dentro de um callback assíncrono de `onMount`; no runtime atual, essa limpeza não pertence ao componente e não é chamada quando a rota é removida. O exemplo deve verificar a limpeza depois de navegar para outra página, e não apenas ao fechar a aba.
+
+`../tyrus-web/src/pages/WasmPage.tyr` usa `ErrorBoundary` em torno de uma chamada assíncrona a `loadWasm` feita por um efeito e por um manipulador de eventos. Essas falhas assíncronas não estão cobertas pela captura síncrona atual do boundary; use um `Result` explícito ou um signal de erro até que exista propagação de falhas assíncronas ao boundary.
+
+`../tyrus-web/src/pages/DevicePage.tyr` e `../tyrus-web/src/pages/DomPage.tyr` combinam muitas APIs em demonstrações grandes. Elas devem mostrar os caminhos de recurso não suportado/permissão negada, e operações que registram listeners ou adquirem recursos devem demonstrar a limpeza quando a página for desmontada.
+
+`../tyrus-web/src/components/Counter.tyr` inclui `setCount(count++)`, uma forma pouco clara que esconde o contrato pretendido do setter. Prefira uma única forma canônica de atualização nos exemplos introdutórios e mostre atualizações por função em um exemplo específico que comprove sua semântica.
+
+`../tyrus-web/index.html` aponta para arquivos gerados em `target/web`, enquanto o projeto também contém arquivos `dist` versionados. Documente qual comando gera cada saída, qual diretório o servidor de desenvolvimento serve e se os arquivos em `dist` devem ser versionados; caso contrário, arquivos gerados desatualizados podem dar a impressão de que um build quebrado está funcionando.
+
+### Ordem de implementação recomendada
+
+1. Defina os contratos do runtime para valores de signal versus funções de atualização, rastreamento de dependências, propriedade, descarte e montagem de componentes.
+2. Implemente limpeza de efeitos e propriedade das raízes; depois faça `mount`, renderização condicional, listas, rotas, portais, temporizadores e observadores descartarem seus recursos.
+3. Adicione testes em navegador para reatividade e ciclo de vida antes de implementar ou anunciar agendamento avançado, `Suspense`, error boundaries ou hidratação.
+4. Corrija as assinaturas e a documentação de `tyrus:web` para refletir o comportamento implementado; adicione APIs `Result` estruturadas para falhas recuperáveis do navegador e fronteiras explícitas de segurança para HTML bruto.
+5. Crie um inventário de conformidade de APIs e uma matriz de suporte; depois divida os arquivos de implementação grandes por subsistema.
+6. Atualize os textos do exemplo e adicione exemplos focados que correspondam individualmente aos contratos testados.
+
+### Conclusão da revisão
+
+A branch atual tem um protótipo promissor de frontend integrado ao compilador e uma demonstração ampla, mas as garantias de framework anunciadas neste documento estão à frente do runtime. A prioridade maior é implementar propriedade e descarte de efeitos, pois os vazamentos atuais afetam renderização dinâmica, mudanças de rota, temporizadores e recursos duradouros do navegador. Em seguida, alinhe a semântica dos setters de signals, listas/condicionais, `Suspense` e as afirmações do exemplo ao comportamento testado antes de marcar o catálogo de APIs como completo.
+
+## 13. Plano de implementação
+
+Este plano organiza as correções necessárias e as funcionalidades que podem diferenciar o `tyrus:web`. Todos os itens começam desmarcados; marque cada item somente depois que a implementação estiver concluída e a verificação indicada passar. As fases posteriores dependem dos contratos e da infraestrutura estabelecidos nas fases anteriores.
+
+### Fase 0: Definir contratos e criar a base de validação
+
+- [ ] Definir a semântica do setter de signal para distinguir atribuição de um valor funcional de atualização funcional, e documentar a API escolhida.
+- [ ] Definir como componentes, effects, computeds, recursos assíncronos, listeners e operações do navegador pertencem a escopos de vida.
+- [ ] Escolher e configurar um ambiente de testes em navegador com DOM real para testar o pacote produzido por `tyrus build`.
+- [ ] Criar testes mínimos de conformidade para signal, effect, computed, montagem, desmontagem e navegação de rotas.
+- [ ] Definir as promessas públicas de `For`, `Show`, `Switch`, `Suspense`, `ErrorBoundary` e `transition` para que implementação, tipos e documentação descrevam o mesmo comportamento.
+
+### Fase 1: Propriedade reativa e descarte determinístico
+
+- [ ] Remover assinaturas antigas de cada effect antes de recalculá-lo e coletar novamente as dependências realmente lidas.
+- [ ] Implementar escopos proprietários hierárquicos e descartadores idempotentes para efeitos, valores computed e callbacks de limpeza.
+- [ ] Fazer cada componente renderizado ter um escopo de vida; descartar seus filhos e recursos quando a árvore ou a rota forem removidas.
+- [ ] Fazer `mount` retornar uma função de descarte e descartar a montagem anterior antes de substituí-la.
+- [ ] Associar `onMount` e `onCleanup` ao escopo do componente mesmo quando o callback de montagem for assíncrono.
+- [ ] Garantir que temporizadores, listeners de eventos, observadores, inscrições, workers, sockets e portais registrados por um escopo sejam encerrados ao descartá-lo.
+- [ ] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
+- [ ] Cobrir com testes a mudança de dependências condicionais, descarte de effect, desmontagem de rota, descarte repetido e ausência de atualizações em DOM removido.
+
+### Fase 2: Semântica reativa consistente e controle de fluxo
+
+- [ ] Implementar `computed` sob demanda (lazy) com cache e invalidação, ou alterar explicitamente a promessa da API para computação imediata (eager) e atualizar tipos, documentação e exemplos.
+- [ ] Implementar `For` incremental por chave estável, preservação de nós e regras testadas para chaves duplicadas e alteradas.
+- [ ] Definir e testar se `Show` e `Switch` descartam ramos inativos ou os mantêm montados; garantir limpeza correta em ambos os casos.
+- [ ] Alinhar o contrato de `resource` com os estados de dados, carregamento e erro expostos pelo runtime.
+- [ ] Evitar que respostas antigas de `resource` sobrescrevam resultados mais recentes e permitir cancelamento ao descartar o escopo proprietário.
+- [ ] Fazer `Suspense` acompanhar operações iniciadas depois da renderização inicial, consumir rejeições e descartar fallback e conteúdo sem vazamentos.
+- [ ] Definir os limites de captura e reset de `ErrorBoundary`, incluindo erros assíncronos, falhas de recursos e rejeições de manipuladores de eventos.
+- [ ] Implementar agendamento real para `transition` ou renomear e documentar a API como indicador de trabalho assíncrono pendente.
+- [ ] Definir uma API explícita e segura para HTML bruto, com sanitização ou um tipo que identifique conteúdo confiável.
+
+### Fase 3: Carregamento de rotas sob demanda e divisão em chunks
+
+- [ ] Manter um grafo de módulos web com informação de quais imports são estáticos e quais são pontos de carregamento sob demanda, sem perder a análise semântica compartilhada do compilador.
+- [ ] Definir uma API de rota sob demanda com tipos para carregamento, valor exportado, estado pendente, falha e nova tentativa; não tratar a API como disponível até que o compilador e o build a suportem.
+- [ ] Preservar componentes importados por rota como fronteiras de chunk em vez de achatar todo o programa em `target/web/app.js`.
+- [ ] Emitir chunks JavaScript com nomes versionados e um manifesto que associe rotas e módulos aos arquivos produzidos.
+- [ ] Dividir ou compartilhar o runtime e dependências comuns para que uma rota carregada sob demanda não baixe uma cópia duplicada do runtime.
+- [ ] Emitir CSS por chunk ou por módulo e carregar estilos sob demanda junto da rota correspondente, evitando incluir todo o CSS de páginas na carga inicial.
+- [ ] Exibir fallback durante o download e erro recuperável com ação de nova tentativa se um chunk falhar ou estiver indisponível.
+- [ ] Adicionar pré-carregamento opcional de rota ao passar o cursor, focar um link ou detectar intenção de navegação, sem baixar rotas que o usuário não visitar quando essa opção estiver desativada.
+- [ ] Fazer o servidor de desenvolvimento servir, atualizar e invalidar chunks corretamente durante mudanças de código.
+- [ ] Respeitar caminhos-base, subdiretórios de publicação, cache e atualização de versões do manifesto e dos chunks.
+- [ ] Testar que a carga inicial não inclui chunks de rotas não visitadas, que navegar carrega cada chunk uma vez e que falhas, cache e nova tentativa funcionam.
+- [ ] Atualizar o projeto `../tyrus-web` com páginas de exemplo com carregamento sob demanda e uma forma verificável de observar quais chunks foram carregados.
+
+### Fase 4: Inspetor reativo no navegador para desenvolvimento
+
+- [ ] Expor o inspetor somente em builds de desenvolvimento iniciados por `tyrus dev`; remover seu código e suas conexões de builds de produção.
+- [ ] Implementar o painel como painel flutuante isolado, preferencialmente em Shadow DOM, com atalho para abrir/fechar sem alterar o layout da aplicação.
+- [ ] Mostrar signals, valores computed e efeitos ativos com seus valores formatados, estado e escopo proprietário.
+- [ ] Visualizar o grafo de dependências e indicar quais leituras fizeram um efeito ou valor computed ser reexecutado.
+- [ ] Registrar uma linha do tempo de atualizações com origem, valor anterior, valor novo, duração e localização no código-fonte quando disponível.
+- [ ] Permitir inspecionar o ciclo de vida de componentes e escopos, incluindo criação, descarte e recursos que ainda estão ativos.
+- [ ] Sinalizar leituras dinâmicas, loops reativos, valores computed recalculados sem mudança observável e efeitos que continuam ativos após a remoção do componente.
+- [ ] Adicionar filtros por componente, rota e tipo de nó, além de busca por nome e localização no código.
+- [ ] Transportar eventos de depuração com baixo custo e limites de retenção; não armazenar ou transmitir valores sensíveis por padrão.
+- [ ] Oferecer um modo sem painel flutuante, por exemplo uma página/painel separado do servidor de desenvolvimento, para depurar aplicações que usem a tela inteira.
+- [ ] Testar que o inspetor encontre e explique uma cadeia de atualização conhecida e que não altere a ordem nem a semântica da aplicação observada.
+
+### Fase 5: Documentar e demonstrar os contratos implementados
+
+- [ ] Atualizar `web.md` e os exemplos para remover promessas que ainda não tenham cobertura de teste.
+- [ ] Adicionar ao `../tyrus-web` uma página pequena de depuração que mostre o inspetor, uma computação derivada, uma lista por chave e uma rota carregada sob demanda.
+- [ ] Mostrar visualmente o estado pendente, erro de carregamento e nova tentativa de uma rota carregada sob demanda sem depender de uma falha externa instável.
+- [ ] Documentar o formato de publicação dos chunks, configuração de caminho-base, cache e comportamento offline.
+- [ ] Publicar uma matriz de suporte para APIs de navegador e navegadores testados, incluindo permissões, contexto seguro e gestos de usuário exigidos.
+- [ ] Marcar o catálogo de APIs como concluído somente quando cada exportação pública tiver assinatura, implementação e teste de conformidade correspondentes.
+
