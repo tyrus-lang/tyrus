@@ -666,6 +666,232 @@ export function createResizeObserver(targetSelector, callback) {
     return () => observer.disconnect();
 }
 
+export function getScreenInfo() {
+    if (typeof window !== "undefined" && window.screen) {
+        return {
+            width: window.screen.width | 0,
+            height: window.screen.height | 0,
+            availWidth: window.screen.availWidth | 0,
+            availHeight: window.screen.availHeight | 0,
+            colorDepth: window.screen.colorDepth | 0,
+        };
+    }
+    return { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, colorDepth: 24 };
+}
+
+export function getNetworkInfo() {
+    if (typeof navigator !== "undefined" && navigator.connection) {
+        const c = navigator.connection;
+        return {
+            effectiveType: String(c.effectiveType || "4g"),
+            downlink: Number(c.downlink || 10.0),
+            rtt: (c.rtt || 50) | 0,
+            saveData: Boolean(c.saveData),
+        };
+    }
+    return { effectiveType: "4g", downlink: 10.0, rtt: 50, saveData: false };
+}
+
+export function getUserAgent() {
+    return typeof navigator !== "undefined" ? navigator.userAgent : "TyrusBrowser/1.0";
+}
+
+export function getLanguage() {
+    return typeof navigator !== "undefined" ? (navigator.language || "en") : "en";
+}
+
+export function isDocumentVisible() {
+    return typeof document !== "undefined" ? document.visibilityState === "visible" : true;
+}
+
+export function isDocumentFocused() {
+    return typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+}
+
+export function historyBack() {
+    if (typeof window !== "undefined" && window.history) {
+        window.history.back();
+    }
+}
+
+export function historyForward() {
+    if (typeof window !== "undefined" && window.history) {
+        window.history.forward();
+    }
+}
+
+export function historyGo(delta) {
+    if (typeof window !== "undefined" && window.history) {
+        window.history.go(delta | 0);
+    }
+}
+
+export function reloadPage() {
+    if (typeof window !== "undefined" && window.location) {
+        window.location.reload();
+    }
+}
+
+export function focus(selector) {
+    if (typeof document === "undefined") return;
+    const el = document.querySelector(selector);
+    if (el && typeof el.focus === "function") {
+        el.focus();
+    }
+}
+
+export function blur(selector) {
+    if (typeof document === "undefined") return;
+    const el = document.querySelector(selector);
+    if (el && typeof el.blur === "function") {
+        el.blur();
+    }
+}
+
+export function downloadFile(filename, content, mimeType) {
+    if (typeof document === "undefined") return;
+    const blob = new Blob([content], { type: mimeType || "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+
+export function printPage() {
+    if (typeof window !== "undefined" && typeof window.print === "function") {
+        window.print();
+    }
+}
+
+let __tyrus_audio_ctx = null;
+export function beep(freq, durationMs) {
+    if (typeof window === "undefined") return;
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!__tyrus_audio_ctx) {
+            __tyrus_audio_ctx = new AudioCtx();
+        }
+        if (__tyrus_audio_ctx.state === "suspended") {
+            __tyrus_audio_ctx.resume();
+        }
+        const osc = __tyrus_audio_ctx.createOscillator();
+        const gain = __tyrus_audio_ctx.createGain();
+        osc.connect(gain);
+        gain.connect(__tyrus_audio_ctx.destination);
+        osc.frequency.value = freq > 0 ? freq : 440;
+        gain.gain.setValueAtTime(0.1, __tyrus_audio_ctx.currentTime);
+        const dur = (durationMs > 0 ? durationMs : 200) / 1000;
+        gain.gain.exponentialRampToValueAtTime(0.0001, __tyrus_audio_ctx.currentTime + dur);
+        osc.start();
+        osc.stop(__tyrus_audio_ctx.currentTime + dur);
+    } catch (e) {}
+}
+
+export function onShortcut(keyCombo, handler) {
+    if (typeof window === "undefined" || typeof handler !== "function") {
+        return () => {};
+    }
+    const parts = String(keyCombo).toLowerCase().split("+").map(s => s.trim());
+    const listener = (event) => {
+        const ctrlNeeded = parts.includes("ctrl") || parts.includes("control");
+        const altNeeded = parts.includes("alt");
+        const shiftNeeded = parts.includes("shift");
+        const metaNeeded = parts.includes("meta") || parts.includes("cmd");
+        if (ctrlNeeded && !event.ctrlKey) return;
+        if (altNeeded && !event.altKey) return;
+        if (shiftNeeded && !event.shiftKey) return;
+        if (metaNeeded && !event.metaKey) return;
+        const mainKey = parts.filter(p => !["ctrl", "control", "alt", "shift", "meta", "cmd"].includes(p))[0];
+        if (mainKey && event.key.toLowerCase() === mainKey) {
+            event.preventDefault();
+            handler();
+        }
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+}
+
+const __TYRUS_IDB_NAME = "tyrus_storage_db";
+const __TYRUS_IDB_STORE = "keyval";
+
+function __open_tyrus_idb() {
+    return new Promise((resolve, reject) => {
+        if (typeof window === "undefined" || !window.indexedDB) {
+            return reject(new Error("IndexedDB not supported"));
+        }
+        const req = window.indexedDB.open(__TYRUS_IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(__TYRUS_IDB_STORE)) {
+                db.createObjectStore(__TYRUS_IDB_STORE);
+            }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+}
+
+export async function idbSet(key, value) {
+    try {
+        const db = await __open_tyrus_idb();
+        return new Promise((resolve) => {
+            const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
+            tx.objectStore(__TYRUS_IDB_STORE).put(String(value), String(key));
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+        });
+    } catch (e) {
+        return false;
+    }
+}
+
+export async function idbGet(key) {
+    try {
+        const db = await __open_tyrus_idb();
+        return new Promise((resolve) => {
+            const tx = db.transaction(__TYRUS_IDB_STORE, "readonly");
+            const req = tx.objectStore(__TYRUS_IDB_STORE).get(String(key));
+            req.onsuccess = () => resolve(req.result !== undefined ? String(req.result) : "");
+            req.onerror = () => resolve("");
+        });
+    } catch (e) {
+        return "";
+    }
+}
+
+export async function idbDelete(key) {
+    try {
+        const db = await __open_tyrus_idb();
+        return new Promise((resolve) => {
+            const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
+            tx.objectStore(__TYRUS_IDB_STORE).delete(String(key));
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+        });
+    } catch (e) {
+        return false;
+    }
+}
+
+export async function idbClear() {
+    try {
+        const db = await __open_tyrus_idb();
+        return new Promise((resolve) => {
+            const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
+            tx.objectStore(__TYRUS_IDB_STORE).clear();
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+        });
+    } catch (e) {
+        return false;
+    }
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -1756,6 +1982,26 @@ export const __tyrus_web_unregister_service_worker = unregisterServiceWorker;
 export const __tyrus_web_announce = announce;
 export const __tyrus_web_create_intersection_observer = createIntersectionObserver;
 export const __tyrus_web_create_resize_observer = createResizeObserver;
+export const __tyrus_web_get_screen_info = getScreenInfo;
+export const __tyrus_web_get_network_info = getNetworkInfo;
+export const __tyrus_web_get_user_agent = getUserAgent;
+export const __tyrus_web_get_language = getLanguage;
+export const __tyrus_web_is_document_visible = isDocumentVisible;
+export const __tyrus_web_is_document_focused = isDocumentFocused;
+export const __tyrus_web_history_back = historyBack;
+export const __tyrus_web_history_forward = historyForward;
+export const __tyrus_web_history_go = historyGo;
+export const __tyrus_web_reload_page = reloadPage;
+export const __tyrus_web_focus = focus;
+export const __tyrus_web_blur = blur;
+export const __tyrus_web_download_file = downloadFile;
+export const __tyrus_web_print_page = printPage;
+export const __tyrus_web_beep = beep;
+export const __tyrus_web_on_shortcut = onShortcut;
+export const __tyrus_web_idb_set = idbSet;
+export const __tyrus_web_idb_get = idbGet;
+export const __tyrus_web_idb_delete = idbDelete;
+export const __tyrus_web_idb_clear = idbClear;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

@@ -147,3 +147,23 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `announce` | `(message: string) => void` | Injeta mensagem acessível em uma região viva ARIA. |
 | `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Monitora a visibilidade de um elemento no viewport. |
 | `createResizeObserver` | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Monitora alterações dimensionais de um elemento na tela. |
+| `getScreenInfo` | `() => ScreenInfo` | Retorna dimensões físicas da tela e profundidade de cor. |
+| `getNetworkInfo` | `() => NetworkInfo` | Retorna velocidade da conexão, tipo efetivo e métricas de rede. |
+| `getUserAgent` | `() => string` | Retorna a identificação do user agent do navegador. |
+| `getLanguage` | `() => string` | Retorna o idioma preferencial configurado no navegador. |
+| `isDocumentVisible` | `() => boolean` | Retorna verdadeiro se o documento da página estiver visível. |
+| `isDocumentFocused` | `() => boolean` | Retorna verdadeiro se o documento possui o foco da janela. |
+| `historyBack` | `() => void` | Volta um passo no histórico de navegação da sessão. |
+| `historyForward` | `() => void` | Avança um passo no histórico de navegação da sessão. |
+| `historyGo` | `(delta: i32) => void` | Move passos relativos no histórico da sessão do navegador. |
+| `reloadPage` | `() => void` | Recarrega a página atual no navegador. |
+| `focus` | `(selector: string) => void` | Aplica foco ao primeiro elemento correspondente ao seletor CSS. |
+| `blur` | `(selector: string) => void` | Remove foco do primeiro elemento correspondente ao seletor CSS. |
+| `downloadFile` | `(filename: string, content: string, mimeType?: string) => void` | Dispara download virtual de conteúdo gerado no cliente. |
+| `printPage` | `() => void` | Abre a caixa de diálogo de impressão nativa do navegador. |
+| `beep` | `(freq?: f64, durationMs?: f64) => void` | Sintetiza um sinal sonoro usando a Web Audio API. |
+| `onShortcut` | `(keyCombo: string, handler: () => void) => () => void` | Registra um atalho de teclado global com descarte automático. |
+| `idbSet` | `(key: string, value: string) => Promise<boolean>` | Armazena um par chave-valor no IndexedDB. |
+| `idbGet` | `(key: string) => Promise<string>` | Recupera um registro por chave do IndexedDB. |
+| `idbDelete` | `(key: string) => Promise<boolean>` | Remove uma entrada por chave do IndexedDB. |
+| `idbClear` | `() => Promise<boolean>` | Remove todos os registros armazenados no IndexedDB. |

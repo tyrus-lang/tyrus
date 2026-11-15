@@ -188,3 +188,26 @@ Represents device battery telemetry and charging status returned by `getBattery`
 | `charging` | `boolean` | True if the device battery is currently charging. |
 | `chargingTime` | `f64` | Estimated time remaining until full charge in seconds. |
 
+## ScreenInfo
+
+Represents display physical dimensions and pixel metrics returned by `getScreenInfo`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `width` | `i32` | Total screen display width in pixels. |
+| `height` | `i32` | Total screen display height in pixels. |
+| `availWidth` | `i32` | Available screen width excluding system taskbars in pixels. |
+| `availHeight` | `i32` | Available screen height excluding system taskbars in pixels. |
+| `colorDepth` | `i32` | Bit depth of the color palette of the screen. |
+
+## NetworkInfo
+
+Represents client connection telemetry returned by `getNetworkInfo`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `effectiveType` | `string` | Effective network type (e.g., `"4g"`, `"3g"`). |
+| `downlink` | `f64` | Estimated download bandwidth in megabits per second. |
+| `rtt` | `i32` | Estimated round-trip latency time in milliseconds. |
+| `saveData` | `boolean` | True if the user enabled the data-saver reduction mode. |
+

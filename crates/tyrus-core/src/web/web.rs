@@ -88,6 +88,26 @@ pub const UNREGISTER_SERVICE_WORKER_TARGET: &str = "__tyrus_web_unregister_servi
 pub const ANNOUNCE_TARGET: &str = "__tyrus_web_announce";
 pub const CREATE_INTERSECTION_OBSERVER_TARGET: &str = "__tyrus_web_create_intersection_observer";
 pub const CREATE_RESIZE_OBSERVER_TARGET: &str = "__tyrus_web_create_resize_observer";
+pub const GET_SCREEN_INFO_TARGET: &str = "__tyrus_web_get_screen_info";
+pub const GET_NETWORK_INFO_TARGET: &str = "__tyrus_web_get_network_info";
+pub const GET_USER_AGENT_TARGET: &str = "__tyrus_web_get_user_agent";
+pub const GET_LANGUAGE_TARGET: &str = "__tyrus_web_get_language";
+pub const IS_DOCUMENT_VISIBLE_TARGET: &str = "__tyrus_web_is_document_visible";
+pub const IS_DOCUMENT_FOCUSED_TARGET: &str = "__tyrus_web_is_document_focused";
+pub const HISTORY_BACK_TARGET: &str = "__tyrus_web_history_back";
+pub const HISTORY_FORWARD_TARGET: &str = "__tyrus_web_history_forward";
+pub const HISTORY_GO_TARGET: &str = "__tyrus_web_history_go";
+pub const RELOAD_PAGE_TARGET: &str = "__tyrus_web_reload_page";
+pub const FOCUS_TARGET: &str = "__tyrus_web_focus";
+pub const BLUR_TARGET: &str = "__tyrus_web_blur";
+pub const DOWNLOAD_FILE_TARGET: &str = "__tyrus_web_download_file";
+pub const PRINT_PAGE_TARGET: &str = "__tyrus_web_print_page";
+pub const BEEP_TARGET: &str = "__tyrus_web_beep";
+pub const ON_SHORTCUT_TARGET: &str = "__tyrus_web_on_shortcut";
+pub const IDB_SET_TARGET: &str = "__tyrus_web_idb_set";
+pub const IDB_GET_TARGET: &str = "__tyrus_web_idb_get";
+pub const IDB_DELETE_TARGET: &str = "__tyrus_web_idb_delete";
+pub const IDB_CLEAR_TARGET: &str = "__tyrus_web_idb_clear";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -210,6 +230,27 @@ pub fn battery_info_fields() -> Vec<Field> {
         web_field("level", Type::F64),
         web_field("charging", Type::Bool),
         web_field("chargingTime", Type::F64),
+    ]
+}
+
+/// Fields for the `ScreenInfo` interface: `{ width: i32, height: i32, availWidth: i32, availHeight: i32, colorDepth: i32 }`.
+pub fn screen_info_fields() -> Vec<Field> {
+    vec![
+        web_field("width", Type::I32),
+        web_field("height", Type::I32),
+        web_field("availWidth", Type::I32),
+        web_field("availHeight", Type::I32),
+        web_field("colorDepth", Type::I32),
+    ]
+}
+
+/// Fields for the `NetworkInfo` interface: `{ effectiveType: string, downlink: f64, rtt: i32, saveData: bool }`.
+pub fn network_info_fields() -> Vec<Field> {
+    vec![
+        web_field("effectiveType", Type::Str),
+        web_field("downlink", Type::F64),
+        web_field("rtt", Type::I32),
+        web_field("saveData", Type::Bool),
     ]
 }
 
@@ -1024,6 +1065,139 @@ fn create_resize_observer_type() -> Type {
         ret: Box::new(Type::Function {
             params: Vec::new(),
             ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `getScreenInfo` function type: `() -> ScreenInfo`.
+fn get_screen_info_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Named("ScreenInfo".to_string())),
+    }
+}
+
+/// The `getNetworkInfo` function type: `() -> NetworkInfo`.
+fn get_network_info_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Named("NetworkInfo".to_string())),
+    }
+}
+
+/// The `getUserAgent` and `getLanguage` function type: `() -> string`.
+fn browser_str_getter_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `isDocumentVisible` and `isDocumentFocused` function type: `() -> bool`.
+fn browser_bool_getter_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// The `historyBack`, `historyForward`, `reloadPage`, and `printPage` function type: `() -> void`.
+fn void_no_arg_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `historyGo` function type: `(delta: i32) -> void`.
+fn history_go_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `focus` and `blur` function type: `(selector: string) -> void`.
+fn element_selector_action_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `downloadFile` function type: `(filename: string, content: string, mimeType: string) -> void`.
+fn download_file_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `beep` function type: `(freq: f64, durationMs: f64) -> void`.
+fn beep_type() -> Type {
+    Type::Function {
+        params: vec![Type::F64, Type::F64],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `onShortcut` function type: `(keyCombo: string, handler: () => void) -> () => void`.
+fn on_shortcut_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `idbSet` function type: `(key: string, value: string) -> Promise<bool>`.
+fn idb_set_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `idbGet` function type: `(key: string) -> Promise<string>`.
+fn idb_get_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// The `idbDelete` function type: `(key: string) -> Promise<bool>`.
+fn idb_delete_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `idbClear` function type: `() -> Promise<bool>`.
+fn idb_clear_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
         }),
     }
 }
@@ -2312,6 +2486,292 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: CREATE_RESIZE_OBSERVER_TARGET.to_string(),
                 ty: create_resize_observer_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "ScreenInfo".to_string(),
+            ExportInfo {
+                target: "ScreenInfo".to_string(),
+                ty: Type::Named("ScreenInfo".to_string()),
+                interface_fields: Some(screen_info_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "NetworkInfo".to_string(),
+            ExportInfo {
+                target: "NetworkInfo".to_string(),
+                ty: Type::Named("NetworkInfo".to_string()),
+                interface_fields: Some(network_info_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getScreenInfo".to_string(),
+            ExportInfo {
+                target: GET_SCREEN_INFO_TARGET.to_string(),
+                ty: get_screen_info_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getNetworkInfo".to_string(),
+            ExportInfo {
+                target: GET_NETWORK_INFO_TARGET.to_string(),
+                ty: get_network_info_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getUserAgent".to_string(),
+            ExportInfo {
+                target: GET_USER_AGENT_TARGET.to_string(),
+                ty: browser_str_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getLanguage".to_string(),
+            ExportInfo {
+                target: GET_LANGUAGE_TARGET.to_string(),
+                ty: browser_str_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isDocumentVisible".to_string(),
+            ExportInfo {
+                target: IS_DOCUMENT_VISIBLE_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isDocumentFocused".to_string(),
+            ExportInfo {
+                target: IS_DOCUMENT_FOCUSED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "historyBack".to_string(),
+            ExportInfo {
+                target: HISTORY_BACK_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "historyForward".to_string(),
+            ExportInfo {
+                target: HISTORY_FORWARD_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "historyGo".to_string(),
+            ExportInfo {
+                target: HISTORY_GO_TARGET.to_string(),
+                ty: history_go_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "reloadPage".to_string(),
+            ExportInfo {
+                target: RELOAD_PAGE_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "focus".to_string(),
+            ExportInfo {
+                target: FOCUS_TARGET.to_string(),
+                ty: element_selector_action_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "blur".to_string(),
+            ExportInfo {
+                target: BLUR_TARGET.to_string(),
+                ty: element_selector_action_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "downloadFile".to_string(),
+            ExportInfo {
+                target: DOWNLOAD_FILE_TARGET.to_string(),
+                ty: download_file_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "printPage".to_string(),
+            ExportInfo {
+                target: PRINT_PAGE_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "beep".to_string(),
+            ExportInfo {
+                target: BEEP_TARGET.to_string(),
+                ty: beep_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "onShortcut".to_string(),
+            ExportInfo {
+                target: ON_SHORTCUT_TARGET.to_string(),
+                ty: on_shortcut_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "idbSet".to_string(),
+            ExportInfo {
+                target: IDB_SET_TARGET.to_string(),
+                ty: idb_set_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "idbGet".to_string(),
+            ExportInfo {
+                target: IDB_GET_TARGET.to_string(),
+                ty: idb_get_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "idbDelete".to_string(),
+            ExportInfo {
+                target: IDB_DELETE_TARGET.to_string(),
+                ty: idb_delete_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "idbClear".to_string(),
+            ExportInfo {
+                target: IDB_CLEAR_TARGET.to_string(),
+                ty: idb_clear_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

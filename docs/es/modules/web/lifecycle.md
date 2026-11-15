@@ -147,3 +147,23 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `announce` | `(message: string) => void` | Inyecta un mensaje accesible en una región viva ARIA. |
 | `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa la visibilidad de un elemento en el viewport. |
 | `createResizeObserver` | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observa los cambios dimensionales de un elemento en pantalla. |
+| `getScreenInfo` | `() => ScreenInfo` | Devuelve las dimensiones físicas de la pantalla y la profundidad de color. |
+| `getNetworkInfo` | `() => NetworkInfo` | Devuelve velocidad de conexión, tipo efectivo y métricas de red. |
+| `getUserAgent` | `() => string` | Devuelve la identificación de user agent del navegador. |
+| `getLanguage` | `() => string` | Devuelve el idioma preferido configurado en el navegador. |
+| `isDocumentVisible` | `() => boolean` | Devuelve verdadero si el documento de la página está visible. |
+| `isDocumentFocused` | `() => boolean` | Devuelve verdadero si el documento tiene el foco activo. |
+| `historyBack` | `() => void` | Retrocede un paso en el historial de navegación de la sesión. |
+| `historyForward` | `() => void` | Avanza un paso en el historial de navegación de la sesión. |
+| `historyGo` | `(delta: i32) => void` | Se desplaza pasos relativos en el historial de navegación. |
+| `reloadPage` | `() => void` | Recarga la página actual en el navegador. |
+| `focus` | `(selector: string) => void` | Da foco al primer elemento que coincide con el selector CSS. |
+| `blur` | `(selector: string) => void` | Quita el foco del primer elemento que coincide con el selector CSS. |
+| `downloadFile` | `(filename: string, content: string, mimeType?: string) => void` | Inicia una descarga virtual de contenido generado en el cliente. |
+| `printPage` | `() => void` | Abre el cuadro de diálogo de impresión nativo del navegador. |
+| `beep` | `(freq?: f64, durationMs?: f64) => void` | Sintetiza un tono de audio utilizando la Web Audio API. |
+| `onShortcut` | `(keyCombo: string, handler: () => void) => () => void` | Registra un atajo de teclado global con limpieza automática. |
+| `idbSet` | `(key: string, value: string) => Promise<boolean>` | Almacena un par clave-valor en IndexedDB. |
+| `idbGet` | `(key: string) => Promise<string>` | Recupera un registro por clave desde IndexedDB. |
+| `idbDelete` | `(key: string) => Promise<boolean>` | Elimina una entrada por clave en IndexedDB. |
+| `idbClear` | `() => Promise<boolean>` | Borra todos los registros almacenados en IndexedDB. |

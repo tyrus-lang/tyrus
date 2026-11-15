@@ -1506,6 +1506,28 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "createResizeObserver") => Some(
             "(targetSelector: string, callback: (width: i32, height: i32) => void) => () => void",
         ),
+        ("tyrus:web", "ScreenInfo") => Some("interface ScreenInfo"),
+        ("tyrus:web", "NetworkInfo") => Some("interface NetworkInfo"),
+        ("tyrus:web", "getScreenInfo") => Some("() => ScreenInfo"),
+        ("tyrus:web", "getNetworkInfo") => Some("() => NetworkInfo"),
+        ("tyrus:web", "getUserAgent" | "getLanguage") => Some("() => string"),
+        ("tyrus:web", "isDocumentVisible" | "isDocumentFocused") => Some("() => boolean"),
+        ("tyrus:web", "historyBack" | "historyForward" | "reloadPage" | "printPage") => {
+            Some("() => void")
+        }
+        ("tyrus:web", "historyGo") => Some("(delta: i32) => void"),
+        ("tyrus:web", "focus" | "blur") => Some("(selector: string) => void"),
+        ("tyrus:web", "downloadFile") => {
+            Some("(filename: string, content: string, mimeType?: string) => void")
+        }
+        ("tyrus:web", "beep") => Some("(freq?: f64, durationMs?: f64) => void"),
+        ("tyrus:web", "onShortcut") => {
+            Some("(keyCombo: string, handler: () => void) => () => void")
+        }
+        ("tyrus:web", "idbSet") => Some("(key: string, value: string) => Promise<boolean>"),
+        ("tyrus:web", "idbGet") => Some("(key: string) => Promise<string>"),
+        ("tyrus:web", "idbDelete") => Some("(key: string) => Promise<boolean>"),
+        ("tyrus:web", "idbClear") => Some("() => Promise<boolean>"),
         _ => None,
     }
 }

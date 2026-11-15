@@ -605,16 +605,19 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.bool_type().const_int(1, false).into()));
         }
 
-        let is_browser_string = matches!(callee, "prefersColorScheme" | "getCssVariable")
-            || matches!(
-                callee,
-                tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
-                    | tyrus_core::web::GET_CSS_VARIABLE_TARGET
-            )
-            || matches!(
-                tyrus_core::module_loader::original_global_name(callee),
-                "prefersColorScheme" | "getCssVariable"
-            );
+        let is_browser_string = matches!(
+            callee,
+            "prefersColorScheme" | "getCssVariable" | "getUserAgent" | "getLanguage"
+        ) || matches!(
+            callee,
+            tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
+                | tyrus_core::web::GET_CSS_VARIABLE_TARGET
+                | tyrus_core::web::GET_USER_AGENT_TARGET
+                | tyrus_core::web::GET_LANGUAGE_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "prefersColorScheme" | "getCssVariable" | "getUserAgent" | "getLanguage"
+        );
         if is_browser_string {
             for arg in args {
                 let _ = self.emit_expr(arg)?;
@@ -622,18 +625,28 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.const_string_abi("", "web_str").into()));
         }
 
-        let is_browser_bool =
-            matches!(callee, "prefersReducedMotion" | "isFullscreen" | "canShare")
-                || matches!(
-                    callee,
-                    tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
-                        | tyrus_core::web::IS_FULLSCREEN_TARGET
-                        | tyrus_core::web::CAN_SHARE_TARGET
-                )
-                || matches!(
-                    tyrus_core::module_loader::original_global_name(callee),
-                    "prefersReducedMotion" | "isFullscreen" | "canShare"
-                );
+        let is_browser_bool = matches!(
+            callee,
+            "prefersReducedMotion"
+                | "isFullscreen"
+                | "canShare"
+                | "isDocumentVisible"
+                | "isDocumentFocused"
+        ) || matches!(
+            callee,
+            tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
+                | tyrus_core::web::IS_FULLSCREEN_TARGET
+                | tyrus_core::web::CAN_SHARE_TARGET
+                | tyrus_core::web::IS_DOCUMENT_VISIBLE_TARGET
+                | tyrus_core::web::IS_DOCUMENT_FOCUSED_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "prefersReducedMotion"
+                | "isFullscreen"
+                | "canShare"
+                | "isDocumentVisible"
+                | "isDocumentFocused"
+        );
         if is_browser_bool {
             for arg in args {
                 let _ = self.emit_expr(arg)?;
@@ -650,6 +663,15 @@ impl<'ctx> Codegen<'ctx> {
                 | "showNotification"
                 | "broadcastPost"
                 | "announce"
+                | "historyBack"
+                | "historyForward"
+                | "historyGo"
+                | "reloadPage"
+                | "focus"
+                | "blur"
+                | "downloadFile"
+                | "printPage"
+                | "beep"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -659,6 +681,15 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SHOW_NOTIFICATION_TARGET
                 | tyrus_core::web::BROADCAST_POST_TARGET
                 | tyrus_core::web::ANNOUNCE_TARGET
+                | tyrus_core::web::HISTORY_BACK_TARGET
+                | tyrus_core::web::HISTORY_FORWARD_TARGET
+                | tyrus_core::web::HISTORY_GO_TARGET
+                | tyrus_core::web::RELOAD_PAGE_TARGET
+                | tyrus_core::web::FOCUS_TARGET
+                | tyrus_core::web::BLUR_TARGET
+                | tyrus_core::web::DOWNLOAD_FILE_TARGET
+                | tyrus_core::web::PRINT_PAGE_TARGET
+                | tyrus_core::web::BEEP_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -668,6 +699,15 @@ impl<'ctx> Codegen<'ctx> {
                 | "showNotification"
                 | "broadcastPost"
                 | "announce"
+                | "historyBack"
+                | "historyForward"
+                | "historyGo"
+                | "reloadPage"
+                | "focus"
+                | "blur"
+                | "downloadFile"
+                | "printPage"
+                | "beep"
         );
         if is_browser_void {
             for arg in args {
@@ -690,6 +730,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "releaseWakeLock"
                 | "registerServiceWorker"
                 | "unregisterServiceWorker"
+                | "idbSet"
+                | "idbGet"
+                | "idbDelete"
+                | "idbClear"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -704,6 +748,10 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::RELEASE_WAKE_LOCK_TARGET
                 | tyrus_core::web::REGISTER_SERVICE_WORKER_TARGET
                 | tyrus_core::web::UNREGISTER_SERVICE_WORKER_TARGET
+                | tyrus_core::web::IDB_SET_TARGET
+                | tyrus_core::web::IDB_GET_TARGET
+                | tyrus_core::web::IDB_DELETE_TARGET
+                | tyrus_core::web::IDB_CLEAR_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -718,6 +766,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "releaseWakeLock"
                 | "registerServiceWorker"
                 | "unregisterServiceWorker"
+                | "idbSet"
+                | "idbGet"
+                | "idbDelete"
+                | "idbClear"
         );
         if is_browser_async {
             for arg in args {
@@ -729,15 +781,22 @@ impl<'ctx> Codegen<'ctx> {
 
         let is_browser_closure = matches!(
             callee,
-            "broadcastSubscribe" | "createIntersectionObserver" | "createResizeObserver"
+            "broadcastSubscribe"
+                | "createIntersectionObserver"
+                | "createResizeObserver"
+                | "onShortcut"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
                 | tyrus_core::web::CREATE_INTERSECTION_OBSERVER_TARGET
                 | tyrus_core::web::CREATE_RESIZE_OBSERVER_TARGET
+                | tyrus_core::web::ON_SHORTCUT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
-            "broadcastSubscribe" | "createIntersectionObserver" | "createResizeObserver"
+            "broadcastSubscribe"
+                | "createIntersectionObserver"
+                | "createResizeObserver"
+                | "onShortcut"
         );
         if is_browser_closure {
             for arg in args {
@@ -809,6 +868,28 @@ impl<'ctx> Codegen<'ctx> {
                 let _ = self.emit_expr(arg)?;
             }
             return Ok(Some(self.context.i32_type().const_zero().into()));
+        }
+
+        let is_browser_struct = matches!(callee, "getScreenInfo" | "getNetworkInfo")
+            || matches!(
+                callee,
+                tyrus_core::web::GET_SCREEN_INFO_TARGET | tyrus_core::web::GET_NETWORK_INFO_TARGET
+            )
+            || matches!(
+                tyrus_core::module_loader::original_global_name(callee),
+                "getScreenInfo" | "getNetworkInfo"
+            );
+        if is_browser_struct {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ret_name = if callee.contains("Screen") || callee.contains("screen") {
+                "ScreenInfo"
+            } else {
+                "NetworkInfo"
+            };
+            let struct_ty = self.llvm_type(&Type::Named(ret_name.to_string()));
+            return Ok(Some(struct_ty.const_zero()));
         }
 
         Ok(None)

@@ -661,14 +661,19 @@ Envio de avisos na central de notificações do sistema operacional e contadores
 
 Acesso a capacidades físicas do hardware do cliente:
 
-- `getCurrentPosition(): Promise<{ latitude: f64, longitude: f64, accuracy: f64 }>`: Obtém as coordenadas geográficas atuais via `navigator.geolocation`.
-- `watchPosition(callback: (pos: unknown) => void, options?: unknown): i32`: Monitora o deslocamento contínuo do usuário.
-- `clearWatch(id: i32): void`: Cancela o monitoramento de geolocalização.
-- `getBattery(): Promise<{ level: f64, charging: boolean, chargingTime: f64 }>`: Consulta o status da bateria do dispositivo.
+- `getCurrentPosition(): Promise<GeoPosition>`: Obtém as coordenadas geográficas atuais via `navigator.geolocation` (`latitude`, `longitude`, `accuracy`).
+- `getBattery(): Promise<BatteryInfo>`: Consulta o status da bateria do dispositivo (`level`, `charging`, `chargingTime`).
+- `getScreenInfo(): ScreenInfo`: Consulta dimensões físicas e profundidade de cor da tela do monitor (`width`, `height`, `availWidth`, `availHeight`, `colorDepth`).
+- `getNetworkInfo(): NetworkInfo`: Consulta telemetria e velocidade da conexão de rede do cliente (`effectiveType`, `downlink`, `rtt`, `saveData`).
+- `getUserAgent(): string`: Obtém a string de identificação do navegador do usuário.
+- `getLanguage(): string`: Obtém o idioma preferencial configurado no navegador.
+- `isDocumentVisible(): boolean`: Indica se a aba/janela está visível ou oculta em segundo plano (`document.visibilityState === "visible"`).
+- `isDocumentFocused(): boolean`: Indica se o documento possui o foco ativo da janela (`document.hasFocus()`).
 - `isOnline(): () => boolean`: Sinal reativo indicando o estado de conectividade de rede (`navigator.onLine`).
 - `vibrate(pattern: i32 | i32[]): boolean`: Aciona o motor de vibração de dispositivos compatíveis via `navigator.vibrate`.
-- `requestWakeLock(): Promise<unknown>`: Impede que a tela do dispositivo apague ou entre em repouso durante operações críticas (`navigator.wakeLock`).
-- `requestFullscreen(target?: unknown): Promise<void>`: Coloca a janela ou um contêiner específico em modo de tela cheia.
+- `requestWakeLock(): Promise<boolean>`: Impede que a tela do dispositivo apague ou entre em repouso durante operações críticas (`navigator.wakeLock`).
+- `releaseWakeLock(): Promise<void>`: Libera a trava de tela ativa do dispositivo.
+- `requestFullscreen(): Promise<void>`: Coloca a janela ou contêiner em modo de tela cheia.
 - `exitFullscreen(): Promise<void>`: Sai do modo de tela cheia.
 - `isFullscreen(): () => boolean`: Sinal reativo indicando se a página está atualmente em modo de tela cheia.
 
@@ -678,37 +683,43 @@ Gestão de dados volumosos no cliente e suporte a aplicações operando sem cone
 
 - `localStorage` e `sessionStorage`: `getStorageItem`, `setStorageItem`, `removeStorageItem`, `clearStorage`, `getSessionItem`, `setSessionItem`, `removeSessionItem`, `clearSession`.
 - `document.cookie`: `getCookie`, `setCookie`, `removeCookie`.
-- `openDatabase(name: string, version: i32, upgradeFn?: (db: unknown) => void): Promise<unknown>`: Wrapper tipado e simplificado sobre `IndexedDB` para transações atômicas de registros estruturados.
-- `registerServiceWorker(scriptUrl: string, options?: unknown): Promise<unknown>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
+- `idbSet(key: string, value: string): Promise<boolean>`: Grava um par chave-valor no IndexedDB do navegador.
+- `idbGet(key: string): Promise<string>`: Lê um valor armazenado por chave no IndexedDB.
+- `idbDelete(key: string): Promise<boolean>`: Remove uma chave armazenada no IndexedDB.
+- `idbClear(): Promise<boolean>`: Limpa todos os dados armazenados no repositório IndexedDB.
+- `registerServiceWorker(scriptUrl: string): Promise<boolean>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
 - `unregisterServiceWorker(): Promise<boolean>`: Remove o Service Worker ativo.
-- `openCache(cacheName: string): Promise<unknown>`: Acesso direto à Cache Storage API (`caches.open`) para estratégias Cache-First ou Network-First.
+- `downloadFile(filename: string, content: string, mimeType?: string): void`: Dispara download instantâneo de arquivo no navegador gerado no cliente via Blob virtual.
 
 ### 10.6. Comunicação em Tempo Real e Concorrência
 
 Troca de mensagens assíncronas bidirecionais e processamento pesado fora da thread de UI:
 
-- `createWebSocket(url: string, protocols?: string[]): { send: (data: string) => void, close: () => void, message: () => string?, status: () => string }`: Cliente WebSocket reativo integrado a signals.
-- `createEventSource(url: string): { close: () => void, data: () => string?, error: () => unknown }`: Conexão unidiracional Server-Sent Events (SSE).
-- `createBroadcastChannel(channelName: string): { postMessage: (data: unknown) => void, message: () => unknown, close: () => void }`: Comunicação entre abas, janelas e iframes da mesma origem via `BroadcastChannel`.
-- `createWorker(scriptUrl: string): { postMessage: (data: unknown) => void, onMessage: (fn: (data: unknown) => void) => void, terminate: () => void }`: Instanciação de Web Workers dedicados para cálculo intensivo em segundo plano.
+- `broadcastPost(channel: string, message: string): void`: Publica uma mensagem para todas as abas e janelas da mesma origem via `BroadcastChannel`.
+- `broadcastSubscribe(channel: string, handler: (message: string) => void): () => void`: Inscreve-se em um canal de difusão retornando função de cancelamento automático.
 
 ### 10.7. Mídia, Áudio, Câmera e Síntese de Voz
 
-Captura e reprodução de fluxos multimídia e interação por voz:
+Captura e reprodução de fluxos multimídia e interação sonora:
 
-- `getUserMedia(constraints: { video?: boolean, audio?: boolean }): Promise<unknown>`: Captura fluxos de câmera e microfone (`navigator.mediaDevices.getUserMedia`).
-- `getDisplayMedia(constraints?: unknown): Promise<unknown>`: Captura de tela para compartilhamento de apresentações (`navigator.mediaDevices.getDisplayMedia`).
-- `speak(text: string, options?: { pitch?: f64, rate?: f64, volume?: f64, lang?: string }): void`: Converte texto em áudio vocal através da Web Speech Synthesis API (`window.speechSynthesis`).
+- `beep(freq?: f64, durationMs?: f64): void`: Sintetiza um sinal sonoro em frequência definida usando a Web Audio API diretamente.
+- `speak(text: string): void`: Converte texto em áudio vocal através da Web Speech Synthesis API (`window.speechSynthesis`).
 - `cancelSpeech(): void`: Interrompe qualquer reprodução de fala em andamento.
-- `createAudioContext(): unknown`: Instancia um grafo de nós de síntese sonora e manipulação digital de som (`AudioContext`).
 
-### 10.8. Animação, Desempenho e Agendamento
+### 10.8. Animação, Desempenho e Navegação
 
-Sincronização de taxa de quadros e métricas de telemetria:
+Sincronização de taxa de quadros, histórico de navegação e impressão:
 
-- `requestAnimationFrame(fn: (timestamp: f64) => void): i32`: Agenda uma rotina de renderização antes da próxima repintura do monitor (`requestAnimationFrame`).
+- `historyBack(): void`: Retorna um passo no histórico de navegação do navegador (`history.back()`).
+- `historyForward(): void`: Avança um passo no histórico de navegação do navegador (`history.forward()`).
+- `historyGo(delta: i32): void`: Move passos relativos no histórico do navegador (`history.go(delta)`).
+- `reloadPage(): void`: Recarrega a página atual no navegador (`location.reload()`).
+- `printPage(): void`: Abre a janela nativa de impressão do sistema (`window.print()`).
+- `focus(selector: string): void`: Aplica foco no elemento que satisfizer o seletor CSS.
+- `blur(selector: string): void`: Remove foco do elemento que satisfizer o seletor CSS.
+- `requestAnimationFrame(fn: () => void): i32`: Agenda rotina antes da próxima repintura do monitor.
 - `cancelAnimationFrame(id: i32): void`: Cancela quadro de animação agendado.
-- `requestIdleCallback(fn: (deadline: unknown) => void, options?: { timeout: i32 }): i32`: Executa rotinas de baixa prioridade quando a thread de interface estiver ociosa (`requestIdleCallback`).
+- `requestIdleCallback(fn: () => void): i32`: Executa rotinas de baixa prioridade em momentos de ociosidade da thread.
 - `cancelIdleCallback(id: i32): void`: Cancela tarefa de ociosidade agendada.
 - `performanceNow(): f64`: Retorna o carimbo de alta precisão em milissegundos desde o início da navegação (`performance.now()`).
 
@@ -718,10 +729,10 @@ Adaptação automática ao ambiente do usuário e garantia de conformidade WCAG:
 
 - `prefersColorScheme(): () => string`: Sinal reativo que retorna `"dark"` ou `"light"` acompanhando o tema do sistema operacional (`prefers-color-scheme`).
 - `prefersReducedMotion(): () => boolean`: Sinal reativo que indica se o usuário solicitou redução de movimentos e transições (`prefers-reduced-motion`).
-- `setCssVariable(name: string, value: string, element?: unknown): void`: Grava dinamicamente uma variável CSS customizada (`--var`) no elemento ou na raiz `:root`.
-- `getCssVariable(name: string, element?: unknown): string`: Lê o valor computado de uma variável CSS.
-- `announce(message: string, priority?: string): void`: Injeta texto em uma região viva ARIA (`aria-live="polite"` ou `"assertive"`) para leitura por leitores de tela.
-- `onShortcut(keyCombo: string, handler: (e: KeyboardEvent) => void): () => void`: Registra atalhos de teclado globais (ex: `"ctrl+k"`, `"escape"`, `"shift+alt+d"`) com descarte automático no ciclo de vida.
+- `setCssVariable(name: string, value: string): void`: Grava dinamicamente uma variável CSS customizada (`--var`) na raiz do documento.
+- `getCssVariable(name: string): string`: Lê o valor computado de uma variável CSS.
+- `announce(message: string): void`: Injeta texto em uma região viva ARIA (`aria-live="polite"`) para leitura imediata por leitores de tela.
+- `onShortcut(keyCombo: string, handler: () => void): () => void`: Registra atalhos de teclado globais (ex: `"ctrl+k"`, `"escape"`, `"shift+alt+d"`) com descarte automático no ciclo de vida.
 
 ---
 

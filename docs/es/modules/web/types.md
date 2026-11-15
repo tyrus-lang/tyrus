@@ -188,3 +188,26 @@ Representa la telemetría de batería del dispositivo y el estado de carga devue
 | `charging` | `boolean` | True si la batería del dispositivo está cargándose actualmente. |
 | `chargingTime` | `f64` | Tiempo estimado restante hasta la carga completa en segundos. |
 
+## ScreenInfo
+
+Representa las dimensiones físicas y propiedades de la pantalla devueltas por `getScreenInfo`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `width` | `i32` | Ancho total de la pantalla en píxeles. |
+| `height` | `i32` | Altura total de la pantalla en píxeles. |
+| `availWidth` | `i32` | Ancho disponible de la pantalla excluyendo barras del sistema. |
+| `availHeight` | `i32` | Altura disponible de la pantalla excluyendo barras del sistema. |
+| `colorDepth` | `i32` | Profundidad de color en bits de la pantalla. |
+
+## NetworkInfo
+
+Representa la telemetría de conectividad y red devuelta por `getNetworkInfo`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `effectiveType` | `string` | Tipo de red efectivo (ej. `"4g"`, `"3g"`). |
+| `downlink` | `f64` | Ancho de banda de descarga estimado en megabits por segundo. |
+| `rtt` | `i32` | Tiempo de latencia de ida y vuelta estimado en milisegundos. |
+| `saveData` | `boolean` | Verdadero si el usuario activó el modo de ahorro de datos. |
+

@@ -147,3 +147,23 @@ export const WindowTracker = () => {
 | `announce` | `(message: string) => void` | Injects an accessible message into an ARIA live region. |
 | `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observes element visibility within the viewport. |
 | `createResizeObserver` | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observes element bounding box dimensional changes. |
+| `getScreenInfo` | `() => ScreenInfo` | Returns screen physical dimensions and color depth. |
+| `getNetworkInfo` | `() => NetworkInfo` | Returns network connection speed, effective type, and metrics. |
+| `getUserAgent` | `() => string` | Returns the browser user agent identification string. |
+| `getLanguage` | `() => string` | Returns the preferred language of the browser user. |
+| `isDocumentVisible` | `() => boolean` | Returns true if the page document is currently visible. |
+| `isDocumentFocused` | `() => boolean` | Returns true if the document currently has window focus. |
+| `historyBack` | `() => void` | Navigates back one step in the browser session history. |
+| `historyForward` | `() => void` | Navigates forward one step in the browser session history. |
+| `historyGo` | `(delta: i32) => void` | Moves relative steps in the browser session history. |
+| `reloadPage` | `() => void` | Reloads the current document from the browser. |
+| `focus` | `(selector: string) => void` | Focuses the first element matching the CSS selector. |
+| `blur` | `(selector: string) => void` | Blurs the first element matching the CSS selector. |
+| `downloadFile` | `(filename: string, content: string, mimeType?: string) => void` | Triggers a virtual browser download for client-generated content. |
+| `printPage` | `() => void` | Opens the browser native print dialog. |
+| `beep` | `(freq?: f64, durationMs?: f64) => void` | Synthesizes an audio tone using the Web Audio API. |
+| `onShortcut` | `(keyCombo: string, handler: () => void) => () => void` | Registers a keyboard shortcut with automatic cleanup. |
+| `idbSet` | `(key: string, value: string) => Promise<boolean>` | Stores a key-value pair in IndexedDB. |
+| `idbGet` | `(key: string) => Promise<string>` | Retrieves a value by key from IndexedDB. |
+| `idbDelete` | `(key: string) => Promise<boolean>` | Deletes an entry by key from IndexedDB. |
+| `idbClear` | `() => Promise<boolean>` | Clears all stored key-value records in IndexedDB. |

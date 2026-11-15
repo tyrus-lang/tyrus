@@ -1684,14 +1684,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     );
     interfaces.insert("GeoPosition".to_string(), crate::web::geo_position_fields());
     interfaces.insert("BatteryInfo".to_string(), crate::web::battery_info_fields());
-    interfaces.insert(
-        "GeoPosition".to_string(),
-        crate::web::geo_position_fields(),
-    );
-    interfaces.insert(
-        "BatteryInfo".to_string(),
-        crate::web::battery_info_fields(),
-    );
+    interfaces.insert("ScreenInfo".to_string(), crate::web::screen_info_fields());
+    interfaces.insert("NetworkInfo".to_string(), crate::web::network_info_fields());
     interfaces
 }
 
