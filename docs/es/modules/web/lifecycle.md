@@ -398,3 +398,28 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `getScrollbarWidth` | `() => f64` | Mide anchura de la barra de desplazamiento del sistema en pixeles via elemento invisible. |
 | `scrollIntoViewSmooth` | `(selector: string, block?: string) => void` | Desplaza viewport suavemente para alinear elemento destino al inicio, centro o base. |
 | `createScrollSpy` | `(headingsSelector: string, onActive: (activeId: string) => void) => () => void` | Rastrea desplazamiento de pagina resaltando el identificador de seccion de navegacion activa. |
+| `createVirtualScrollWindow` | `(totalCount: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32) => string` | Calcula offsets e indices de corte para scroll virtual devolviendo inicio, fin y alturas en JSON. |
+| `createMediaQueryList` | `(query: string, onChange: (matches: boolean) => void) => () => void` | Escucha cambios de coincidencia de media queries CSS con disparo inicial y descarte de eventos. |
+| `createEyeDropperPicker` | `() => Promise<string>` | Abre selector de colores EyeDropper del navegador para muestrear pixeles en formato RGB hex. |
+| `isEyeDropperAvailable` | `() => boolean` | Comprueba si la API EyeDropper de captura de color en pantalla esta soportada nativamente. |
+| `createAudioVisualizer` | `(audioSelector: string, canvasSelector: string, mode?: string) => () => void` | Conecta analizador Web Audio con canvas HTML renderizando barras de frecuencia en tiempo real. |
+| `captureElementScreenshot` | `(selector: string) => Promise<string>` | Renderiza el subarbol de un elemento del DOM directamente a PNG data URL en el cliente. |
+| `keepScreenAwake` | `(enable: boolean) => Promise<boolean>` | Solicita o libera Screen Wake Lock impidiendo que la pantalla se apague o reduzca el brillo. |
+| `isScreenWakeLockSupported` | `() => boolean` | Comprueba si la API Screen Wake Lock esta soportada por el sistema operativo y navegador. |
+| `sendBeaconData` | `(url: string, payload: string) => boolean` | Transmite telemetria y analitica de forma asincrona y confiable mediante navigator.sendBeacon. |
+| `createSystemNotification` | `(title: string, body?: string, iconUrl?: string) => Promise<boolean>` | Muestra aviso de notificacion nativa en el sistema gestionando negociacion de permisos. |
+| `createWebShareTarget` | `(title: string, text?: string, url?: string) => Promise<boolean>` | Abre panel nativo de compartir para enviar texto, enlaces y titulos a otras aplicaciones. |
+| `isWebShareSupported` | `() => boolean` | Comprueba si la Web Share API nativa esta disponible en el entorno de ejecucion actual. |
+| `setDocumentCssVariable` | `(name: string, value: string, selector?: string) => void` | Establece variable CSS personalizada dinamicamente en el elemento raiz o selector indicado. |
+| `createDebounceDispatcher` | `(delayMs: i32, onTrigger: (arg: string) => void) => (arg: string) => void` | Pospone ejecucion de eventos de cadena hasta que transcurra periodo de inactividad en milisegundos. |
+| `createThrottleDispatcher` | `(intervalMs: i32, onTrigger: (arg: string) => void) => (arg: string) => void` | Limita tasa de eventos de cadena ejecutando a lo sumo una vez por intervalo de milisegundos. |
+| `createWebSocketClient` | `(url: string, onOpen: () => void, onMessage: (msg: string) => void, onClose: () => void) => (msg: string) => void` | Gestiona conexion bidireccional WebSocket persistente con eventos de ciclo de vida y emision. |
+| `isTouchScreenDevice` | `() => boolean` | Detecta si el dispositivo cuenta con hardware de entrada tactil via navigator.maxTouchPoints. |
+| `createIndexedDbClient` | `(dbName: string, storeName: string) => (action: string, key?: string, value?: string) => Promise<string>` | Interfaz clave-valor asincrona sobre IndexedDB con operaciones get, set, delete y clear. |
+| `createPointerLock` | `(selector: string, onMove: (dx: f64, dy: f64) => void) => () => void` | Bloquea cursor del raton dentro de elemento para movimiento 3D y control preciso de canvas. |
+| `isPointerLockActive` | `() => boolean` | Comprueba si el bloqueo de cursor del raton se encuentra activo en algun elemento. |
+| `createIdleCallback` | `(onIdle: (timeRemaining: f64) => void, timeoutMs?: i32) => () => void` | Pospone tareas de baja prioridad a periodos inactivos del navegador via requestIdleCallback. |
+| `createNetworkBandwidthSampler` | `(onSample: (mbps: f64) => void) => () => void` | Monitoriza cambios en velocidad de bajada de red emitiendo estimaciones en megabits por segundo. |
+| `createUrlSearchParams` | `(queryString: string) => (action: string, key?: string, value?: string) => string` | Modifica parametros de consulta URL admitiendo get, set, has, delete y serializacion. |
+| `createScrollToOffset` | `(selector: string, top: i32, left?: i32, smooth?: boolean) => void` | Desplaza contenedor o documento a coordenadas de pixel exactas con animacion suave opcional. |
+| `createHighlightSearch` | `(selector: string, term: string, highlightClass?: string) => () => void` | Resalta coincidencias de texto buscado dentro de elemento del DOM con limpieza automatica. |

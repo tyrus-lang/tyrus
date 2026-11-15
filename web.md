@@ -1020,6 +1020,36 @@ Conjunto de primitivas para experiências web de altíssimo desempenho, acessibi
 - `scrollIntoViewSmooth(selector: string, block?: string): void`: Rolagem suave e animada para posicionamento de elemento no topo, centro ou base da tela.
 - `createScrollSpy(headingsSelector: string, onActive: (activeId: string) => void): () => void`: Rastreamento inteligente de cabeçalhos durante a rolagem para sincronização de sumários.
 
+### 10.19. Visualizador de Áudio, EyeDropper, Wake Lock, Debounce/Throttle e IndexedDB Reativo
+
+Conjunto avançado de primitivas para experiências multimídia, controle de fluxo e persistência de dados de alta escala:
+
+- `createVirtualScrollWindow(totalCount: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32): string`: Cálculo funcional e rápido de janelas de rolagem virtual com offsets e limites em JSON.
+- `createMediaQueryList(query: string, onChange: (matches: bool) => void): () => void`: Observador reativo de consultas de mídia CSS com descarte automático de eventos.
+- `createEyeDropperPicker(): Promise<string>`: Pipeta digital nativa do navegador para captura de cor de qualquer pixel da tela em formato RGB hexadecimal.
+- `isEyeDropperAvailable(): bool`: Verificação nativa da disponibilidade da EyeDropper API no ambiente atual.
+- `createAudioVisualizer(audioSelector: string, canvasSelector: string, mode?: string): () => void`: Renderizador visual de espectro de áudio e frequências conectado em tempo real a canvas.
+- `captureElementScreenshot(selector: string): Promise<string>`: Captura de tela client-side de qualquer subárvore do DOM gerando imagem PNG data URL.
+- `keepScreenAwake(enable: bool): Promise<bool>`: Ativação ou liberação da Screen Wake Lock API mantendo a tela do dispositivo ligada durante reprodução ou interação.
+- `isScreenWakeLockSupported(): bool`: Detecção de suporte nativo à Screen Wake Lock API.
+- `sendBeaconData(url: string, payload: string): bool`: Transmissão de telemetria assíncrona garantida no descarregamento da página via navigator.sendBeacon.
+- `createSystemNotification(title: string, body?: string, iconUrl?: string): Promise<bool>`: Notificação desktop integrada ao sistema operacional com resolução de permissões.
+- `createWebShareTarget(title: string, text?: string, url?: string): Promise<bool>`: Acionamento da folha nativa de compartilhamento de conteúdo com outros aplicativos.
+- `isWebShareSupported(): bool`: Inspeção de disponibilidade da Web Share API nativa.
+- `setDocumentCssVariable(name: string, value: string, selector?: string): void`: Atribuição dinâmica de variáveis CSS personalizadas no elemento raiz ou nó específico.
+- `createDebounceDispatcher(delayMs: i32, onTrigger: (arg: string) => void): (arg: string) => void`: Limitador de frequência debounce com intervalo configurável para digitação e buscas.
+- `createThrottleDispatcher(intervalMs: i32, onTrigger: (arg: string) => void): (arg: string) => void`: Limitador de taxa throttle assegurando execução com cadência máxima estável.
+- `createWebSocketClient(url: string, onOpen: () => void, onMessage: (msg: string) => void, onClose: () => void): (msg: string) => void`: Cliente WebSocket nativo com ciclo de vida reativo e despachador de mensagens.
+- `isTouchScreenDevice(): bool`: Detecção de hardware touch físico em dispositivos móveis ou híbridos.
+- `createIndexedDbClient(dbName: string, storeName: string): (action: string, key?: string, value?: string) => Promise<string>`: Armazenamento chave-valor assíncrono sobre IndexedDB com ações get, set, delete e clear.
+- `createPointerLock(selector: string, onMove: (dx: f64, dy: f64) => void): () => void`: Travamento do ponteiro do mouse para navegação 3D fluida e controle em tela cheia.
+- `isPointerLockActive(): bool`: Checagem do estado atual de captura do ponteiro do mouse.
+- `createIdleCallback(onIdle: (timeRemaining: f64) => void, timeoutMs?: i32): () => void`: Agendamento de computações secundárias durante períodos ociosos via requestIdleCallback.
+- `createNetworkBandwidthSampler(onSample: (mbps: f64) => void): () => void`: Amostragem contínua de largura de banda de rede em megabits por segundo.
+- `createUrlSearchParams(queryString: string): (action: string, key?: string, value?: string) => string`: Gerenciador completo de parâmetros de busca de URL com manipulação reativa.
+- `createScrollToOffset(selector: string, top: i32, left?: i32, smooth?: bool): void`: Posicionamento imediato ou suave de rolagem em coordenadas de pixel exatas.
+- `createHighlightSearch(selector: string, term: string, highlightClass?: string): () => void`: Realce dinâmico de termos pesquisados no texto com função de restauração automática.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos

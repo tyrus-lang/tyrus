@@ -1910,6 +1910,57 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "createScrollSpy") => {
             Some("(headingsSelector: string, onActive: (activeId: string) => void) => () => void")
         }
+        ("tyrus:web", "createVirtualScrollWindow") => Some(
+            "(totalCount: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32) => string",
+        ),
+        ("tyrus:web", "createMediaQueryList") => {
+            Some("(query: string, onChange: (matches: boolean) => void) => () => void")
+        }
+        ("tyrus:web", "createEyeDropperPicker") => Some("() => Promise<string>"),
+        ("tyrus:web", "isEyeDropperAvailable") => Some("() => boolean"),
+        ("tyrus:web", "createAudioVisualizer") => {
+            Some("(audioSelector: string, canvasSelector: string, mode?: string) => () => void")
+        }
+        ("tyrus:web", "captureElementScreenshot") => Some("(selector: string) => Promise<string>"),
+        ("tyrus:web", "keepScreenAwake") => Some("(enable: boolean) => Promise<boolean>"),
+        ("tyrus:web", "isScreenWakeLockSupported") => Some("() => boolean"),
+        ("tyrus:web", "sendBeaconData") => Some("(url: string, payload: string) => boolean"),
+        ("tyrus:web", "createSystemNotification" | "createWebShareTarget") => {
+            Some("(title: string, textOrBody?: string, iconOrUrl?: string) => Promise<boolean>")
+        }
+        ("tyrus:web", "isWebShareSupported") => Some("() => boolean"),
+        ("tyrus:web", "setDocumentCssVariable") => {
+            Some("(name: string, value: string, selector?: string) => void")
+        }
+        ("tyrus:web", "createDebounceDispatcher" | "createThrottleDispatcher") => {
+            Some("(ms: i32, onTrigger: (arg: string) => void) => (arg: string) => void")
+        }
+        ("tyrus:web", "createWebSocketClient") => Some(
+            "(url: string, onOpen: () => void, onMessage: (msg: string) => void, onClose: () => void) => (msg: string) => void",
+        ),
+        ("tyrus:web", "isTouchScreenDevice") => Some("() => boolean"),
+        ("tyrus:web", "createIndexedDbClient") => Some(
+            "(dbName: string, storeName: string) => (action: string, key?: string, value?: string) => Promise<string>",
+        ),
+        ("tyrus:web", "createPointerLock") => {
+            Some("(selector: string, onMove: (dx: f64, dy: f64) => void) => () => void")
+        }
+        ("tyrus:web", "isPointerLockActive") => Some("() => boolean"),
+        ("tyrus:web", "createIdleCallback") => {
+            Some("(onIdle: (timeRemaining: f64) => void, timeoutMs?: i32) => () => void")
+        }
+        ("tyrus:web", "createNetworkBandwidthSampler") => {
+            Some("(onSample: (mbps: f64) => void) => () => void")
+        }
+        ("tyrus:web", "createUrlSearchParams") => Some(
+            "(queryString: string) => (action: string, key?: string, value?: string) => string",
+        ),
+        ("tyrus:web", "createScrollToOffset") => {
+            Some("(selector: string, top: i32, left?: i32, smooth?: boolean) => void")
+        }
+        ("tyrus:web", "createHighlightSearch") => {
+            Some("(selector: string, term: string, highlightClass?: string) => () => void")
+        }
         _ => None,
     }
 }

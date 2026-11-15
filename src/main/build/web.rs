@@ -4441,6 +4441,427 @@ export function createScrollSpy(headingsSelector, onActive) {
     return teardown;
 }
 
+export function createVirtualScrollWindow(totalCount, itemHeight, viewportHeight, scrollTop) {
+    const total = Math.max(0, Number(totalCount) || 0);
+    const itemH = Math.max(1, Number(itemHeight) || 1);
+    const viewH = Math.max(0, Number(viewportHeight) || 0);
+    const scroll = Math.max(0, Number(scrollTop) || 0);
+    const startIndex = Math.max(0, Math.floor(scroll / itemH));
+    const visibleCount = Math.ceil(viewH / itemH) + 2;
+    const endIndex = Math.min(total, startIndex + visibleCount);
+    const offsetY = startIndex * itemH;
+    const totalHeight = total * itemH;
+    return JSON.stringify({ startIndex, endIndex, offsetY, totalHeight });
+}
+
+export function createMediaQueryList(query, onChange) {
+    if (typeof window === "undefined" || !window.matchMedia || !query || typeof onChange !== "function") return () => {};
+    const mql = window.matchMedia(String(query));
+    onChange(Boolean(mql.matches));
+    const listener = (e) => onChange(Boolean(e.matches));
+    if (typeof mql.addEventListener === "function") {
+        mql.addEventListener("change", listener);
+    } else if (typeof mql.addListener === "function") {
+        mql.addListener(listener);
+    }
+    const teardown = () => {
+        if (typeof mql.removeEventListener === "function") {
+            mql.removeEventListener("change", listener);
+        } else if (typeof mql.removeListener === "function") {
+            mql.removeListener(listener);
+        }
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export async function createEyeDropperPicker() {
+    if (typeof window === "undefined" || !window.EyeDropper) return "";
+    try {
+        const eyeDropper = new window.EyeDropper();
+        const result = await eyeDropper.open();
+        return result && result.sRGBHex ? String(result.sRGBHex) : "";
+    } catch {
+        return "";
+    }
+}
+
+export function isEyeDropperAvailable() {
+    return typeof window !== "undefined" && Boolean(window.EyeDropper);
+}
+
+export function createAudioVisualizer(audioSelector, canvasSelector, mode) {
+    if (typeof document === "undefined" || !audioSelector || !canvasSelector) return () => {};
+    const audioEl = document.querySelector(audioSelector);
+    const canvasEl = document.querySelector(canvasSelector);
+    if (!audioEl || !canvasEl) return () => {};
+    const ctx = canvasEl.getContext("2d");
+    if (!ctx) return () => {};
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return () => {};
+    const actx = new AudioCtx();
+    const analyser = actx.createAnalyser();
+    analyser.fftSize = 64;
+    let source;
+    try {
+        source = actx.createMediaElementSource(audioEl);
+        source.connect(analyser);
+        analyser.connect(actx.destination);
+    } catch {
+        return () => {};
+    }
+    const bufferLength = analyser.frequencyBinCount;
+    const dataArray = new Uint8Array(bufferLength);
+    let animId = 0;
+    const render = () => {
+        animId = requestAnimationFrame(render);
+        analyser.getByteFrequencyData(dataArray);
+        ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+        const barWidth = (canvasEl.width / bufferLength) * 2.5;
+        let x = 0;
+        for (let i = 0; i < bufferLength; i++) {
+            const barHeight = (dataArray[i] / 255) * canvasEl.height;
+            ctx.fillStyle = mode === "line" ? "#10b981" : "#6366f1";
+            ctx.fillRect(x, canvasEl.height - barHeight, barWidth, barHeight);
+            x += barWidth + 1;
+        }
+    };
+    render();
+    const teardown = () => {
+        cancelAnimationFrame(animId);
+        try { actx.close(); } catch {}
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export async function captureElementScreenshot(selector) {
+    if (typeof document === "undefined" || !selector) return "";
+    const el = document.querySelector(selector);
+    if (!el) return "";
+    const rect = el.getBoundingClientRect();
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(rect.width));
+    canvas.height = Math.max(1, Math.round(rect.height));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    const clone = el.cloneNode(true);
+    const xml = new XMLSerializer().serializeToString(clone);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}"><foreignObject width="100%" height="100%">${xml}</foreignObject></svg>`;
+    const img = new Image();
+    return new Promise((resolve) => {
+        img.onload = () => {
+            ctx.drawImage(img, 0, 0);
+            resolve(canvas.toDataURL("image/png"));
+        };
+        img.onerror = () => resolve("");
+        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    });
+}
+
+let __tyrus_screen_wake_sentinel = null;
+export async function keepScreenAwake(enable) {
+    if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return false;
+    try {
+        if (enable) {
+            if (!__tyrus_screen_wake_sentinel) {
+                __tyrus_screen_wake_sentinel = await navigator.wakeLock.request("screen");
+            }
+            return true;
+        } else {
+            if (__tyrus_screen_wake_sentinel) {
+                await __tyrus_screen_wake_sentinel.release();
+                __tyrus_screen_wake_sentinel = null;
+            }
+            return false;
+        }
+    } catch {
+        return false;
+    }
+}
+
+export function isScreenWakeLockSupported() {
+    return typeof navigator !== "undefined" && "wakeLock" in navigator;
+}
+
+export function sendBeaconData(url, payload) {
+    if (typeof navigator === "undefined" || !navigator.sendBeacon || !url) return false;
+    return navigator.sendBeacon(String(url), String(payload || ""));
+}
+
+export async function createSystemNotification(title, body, iconUrl) {
+    if (typeof window === "undefined" || !("Notification" in window) || !title) return false;
+    try {
+        let perm = Notification.permission;
+        if (perm === "default") {
+            perm = await Notification.requestPermission();
+        }
+        if (perm === "granted") {
+            new Notification(String(title), {
+                body: body ? String(body) : undefined,
+                icon: iconUrl ? String(iconUrl) : undefined
+            });
+            return true;
+        }
+        return false;
+    } catch {
+        return false;
+    }
+}
+
+export async function createWebShareTarget(title, text, url) {
+    if (typeof navigator === "undefined" || !navigator.share) return false;
+    try {
+        await navigator.share({
+            title: title ? String(title) : undefined,
+            text: text ? String(text) : undefined,
+            url: url ? String(url) : undefined
+        });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function isWebShareSupported() {
+    return typeof navigator !== "undefined" && Boolean(navigator.share);
+}
+
+export function setDocumentCssVariable(name, value, selector) {
+    if (typeof document === "undefined" || !name) return;
+    const target = selector ? document.querySelector(selector) : document.documentElement;
+    if (target && target.style) {
+        const varName = name.startsWith("--") ? name : "--" + name;
+        target.style.setProperty(varName, String(value ?? ""));
+    }
+}
+
+export function createDebounceDispatcher(delayMs, onTrigger) {
+    if (typeof onTrigger !== "function") return () => {};
+    let timer = 0;
+    const ms = Math.max(0, Number(delayMs) || 0);
+    const dispatcher = (arg) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => onTrigger(String(arg ?? "")), ms);
+    };
+    onCleanup(() => clearTimeout(timer));
+    return dispatcher;
+}
+
+export function createThrottleDispatcher(intervalMs, onTrigger) {
+    if (typeof onTrigger !== "function") return () => {};
+    let lastTime = 0;
+    let timer = 0;
+    const interval = Math.max(0, Number(intervalMs) || 0);
+    const dispatcher = (arg) => {
+        const now = Date.now();
+        const remaining = interval - (now - lastTime);
+        if (remaining <= 0) {
+            clearTimeout(timer);
+            lastTime = now;
+            onTrigger(String(arg ?? ""));
+        } else {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                lastTime = Date.now();
+                onTrigger(String(arg ?? ""));
+            }, remaining);
+        }
+    };
+    onCleanup(() => clearTimeout(timer));
+    return dispatcher;
+}
+
+export function createWebSocketClient(url, onOpen, onMessage, onClose) {
+    if (typeof WebSocket === "undefined" || !url) return () => {};
+    let ws = null;
+    try {
+        ws = new WebSocket(String(url));
+        if (typeof onOpen === "function") ws.onopen = () => onOpen();
+        if (typeof onMessage === "function") ws.onmessage = (e) => onMessage(String(e.data));
+        if (typeof onClose === "function") ws.onclose = () => onClose();
+    } catch {
+        return () => {};
+    }
+    const send = (msg) => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(String(msg ?? ""));
+        }
+    };
+    onCleanup(() => {
+        if (ws) {
+            try { ws.close(); } catch {}
+        }
+    });
+    return send;
+}
+
+export function isTouchScreenDevice() {
+    if (typeof navigator === "undefined") return false;
+    return Boolean(navigator.maxTouchPoints && navigator.maxTouchPoints > 0);
+}
+
+export function createIndexedDbClient(dbName, storeName) {
+    if (typeof indexedDB === "undefined" || !dbName || !storeName) {
+        return async () => "";
+    }
+    const openDb = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open(String(dbName), 1);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(storeName)) {
+                db.createObjectStore(storeName);
+            }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+
+    return async (action, key, value) => {
+        try {
+            const db = await openDb();
+            const tx = db.transaction(storeName, action === "get" ? "readonly" : "readwrite");
+            const store = tx.objectStore(storeName);
+            return new Promise((resolve) => {
+                let req;
+                if (action === "get") {
+                    req = store.get(String(key || ""));
+                    req.onsuccess = () => resolve(req.result != null ? String(req.result) : "");
+                    req.onerror = () => resolve("");
+                } else if (action === "set") {
+                    req = store.put(String(value ?? ""), String(key || ""));
+                    req.onsuccess = () => resolve("ok");
+                    req.onerror = () => resolve("");
+                } else if (action === "delete") {
+                    req = store.delete(String(key || ""));
+                    req.onsuccess = () => resolve("ok");
+                    req.onerror = () => resolve("");
+                } else if (action === "clear") {
+                    req = store.clear();
+                    req.onsuccess = () => resolve("ok");
+                    req.onerror = () => resolve("");
+                } else {
+                    resolve("");
+                }
+            });
+        } catch {
+            return "";
+        }
+    };
+}
+
+export function createPointerLock(selector, onMove) {
+    if (typeof document === "undefined" || !selector || typeof onMove !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const handleMove = (e) => {
+        if (document.pointerLockElement === el) {
+            onMove(Number(e.movementX) || 0, Number(e.movementY) || 0);
+        }
+    };
+    const handleClick = () => {
+        if (typeof el.requestPointerLock === "function") {
+            el.requestPointerLock();
+        }
+    };
+    el.addEventListener("click", handleClick);
+    document.addEventListener("mousemove", handleMove);
+    const teardown = () => {
+        el.removeEventListener("click", handleClick);
+        document.removeEventListener("mousemove", handleMove);
+        if (document.pointerLockElement === el && typeof document.exitPointerLock === "function") {
+            document.exitPointerLock();
+        }
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function isPointerLockActive() {
+    return typeof document !== "undefined" && Boolean(document.pointerLockElement);
+}
+
+export function createIdleCallback(onIdle, timeoutMs) {
+    if (typeof window === "undefined" || typeof onIdle !== "function") return () => {};
+    let handle = 0;
+    const opts = timeoutMs ? { timeout: Number(timeoutMs) } : undefined;
+    if (typeof window.requestIdleCallback === "function") {
+        handle = window.requestIdleCallback((deadline) => {
+            onIdle(deadline ? deadline.timeRemaining() : 0);
+        }, opts);
+    } else {
+        handle = setTimeout(() => onIdle(16.0), 16);
+    }
+    const teardown = () => {
+        if (typeof window.cancelIdleCallback === "function") {
+            window.cancelIdleCallback(handle);
+        } else {
+            clearTimeout(handle);
+        }
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createNetworkBandwidthSampler(onSample) {
+    if (typeof navigator === "undefined" || typeof onSample !== "function") return () => {};
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (!conn) return () => {};
+    const handler = () => {
+        onSample(Number(conn.downlink) || 0.0);
+    };
+    handler();
+    if (typeof conn.addEventListener === "function") {
+        conn.addEventListener("change", handler);
+    }
+    const teardown = () => {
+        if (typeof conn.removeEventListener === "function") {
+            conn.removeEventListener("change", handler);
+        }
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createUrlSearchParams(queryString) {
+    const params = new URLSearchParams(String(queryString || ""));
+    return (action, key, value) => {
+        if (action === "get") return params.get(String(key || "")) || "";
+        if (action === "set") { params.set(String(key || ""), String(value ?? "")); return params.toString(); }
+        if (action === "has") return params.has(String(key || "")) ? "true" : "false";
+        if (action === "delete") { params.delete(String(key || "")); return params.toString(); }
+        return params.toString();
+    };
+}
+
+export function createScrollToOffset(selector, top, left, smooth) {
+    if (typeof document === "undefined" || !selector) return;
+    const el = document.querySelector(selector);
+    if (el && typeof el.scrollTo === "function") {
+        el.scrollTo({
+            top: Number(top) || 0,
+            left: Number(left) || 0,
+            behavior: smooth ? "smooth" : "auto"
+        });
+    }
+}
+
+export function createHighlightSearch(selector, term, highlightClass) {
+    if (typeof document === "undefined" || !selector || !term) return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const origHtml = el.innerHTML;
+    const cls = highlightClass ? String(highlightClass) : "tyrus-search-highlight";
+    const escaped = String(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`(${escaped})`, "gi");
+    el.innerHTML = origHtml.replace(regex, `<mark class="${cls}">$1</mark>`);
+    const teardown = () => {
+        if (el) el.innerHTML = origHtml;
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -5772,6 +6193,31 @@ export const __tyrus_web_supports_css_selector = supportsCssSelector;
 export const __tyrus_web_get_scrollbar_width = getScrollbarWidth;
 export const __tyrus_web_scroll_into_view_smooth = scrollIntoViewSmooth;
 export const __tyrus_web_create_scroll_spy = createScrollSpy;
+export const __tyrus_web_create_virtual_scroll_window = createVirtualScrollWindow;
+export const __tyrus_web_create_media_query_list = createMediaQueryList;
+export const __tyrus_web_create_eye_dropper_picker = createEyeDropperPicker;
+export const __tyrus_web_is_eye_dropper_available = isEyeDropperAvailable;
+export const __tyrus_web_create_audio_visualizer = createAudioVisualizer;
+export const __tyrus_web_capture_element_screenshot = captureElementScreenshot;
+export const __tyrus_web_keep_screen_awake = keepScreenAwake;
+export const __tyrus_web_is_screen_wake_lock_supported = isScreenWakeLockSupported;
+export const __tyrus_web_send_beacon_data = sendBeaconData;
+export const __tyrus_web_create_system_notification = createSystemNotification;
+export const __tyrus_web_create_web_share_target = createWebShareTarget;
+export const __tyrus_web_is_web_share_supported = isWebShareSupported;
+export const __tyrus_web_set_document_css_variable = setDocumentCssVariable;
+export const __tyrus_web_create_debounce_dispatcher = createDebounceDispatcher;
+export const __tyrus_web_create_throttle_dispatcher = createThrottleDispatcher;
+export const __tyrus_web_create_web_socket_client = createWebSocketClient;
+export const __tyrus_web_is_touch_screen_device = isTouchScreenDevice;
+export const __tyrus_web_create_indexed_db_client = createIndexedDbClient;
+export const __tyrus_web_create_pointer_lock = createPointerLock;
+export const __tyrus_web_is_pointer_lock_active = isPointerLockActive;
+export const __tyrus_web_create_idle_callback = createIdleCallback;
+export const __tyrus_web_create_network_bandwidth_sampler = createNetworkBandwidthSampler;
+export const __tyrus_web_create_url_search_params = createUrlSearchParams;
+export const __tyrus_web_create_scroll_to_offset = createScrollToOffset;
+export const __tyrus_web_create_highlight_search = createHighlightSearch;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

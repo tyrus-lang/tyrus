@@ -949,6 +949,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "serializeSignalSnapshot"
                 | "takePhoto"
                 | "getMemoryUsageInfo"
+                | "createVirtualScrollWindow"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -996,6 +997,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SERIALIZE_SIGNAL_SNAPSHOT_TARGET
                 | tyrus_core::web::TAKE_PHOTO_TARGET
                 | tyrus_core::web::GET_MEMORY_USAGE_INFO_TARGET
+                | tyrus_core::web::CREATE_VIRTUAL_SCROLL_WINDOW_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -1043,6 +1045,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "serializeSignalSnapshot"
                 | "takePhoto"
                 | "getMemoryUsageInfo"
+                | "createVirtualScrollWindow"
         );
         if is_browser_string {
             for arg in args {
@@ -1086,6 +1089,12 @@ impl<'ctx> Codegen<'ctx> {
                 | "isModalDialogOpen"
                 | "vibrateDevicePattern"
                 | "supportsCssSelector"
+                | "isEyeDropperAvailable"
+                | "isScreenWakeLockSupported"
+                | "sendBeaconData"
+                | "isWebShareSupported"
+                | "isTouchScreenDevice"
+                | "isPointerLockActive"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -1121,6 +1130,12 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IS_MODAL_DIALOG_OPEN_TARGET
                 | tyrus_core::web::VIBRATE_DEVICE_PATTERN_TARGET
                 | tyrus_core::web::SUPPORTS_CSS_SELECTOR_TARGET
+                | tyrus_core::web::IS_EYE_DROPPER_AVAILABLE_TARGET
+                | tyrus_core::web::IS_SCREEN_WAKE_LOCK_SUPPORTED_TARGET
+                | tyrus_core::web::SEND_BEACON_DATA_TARGET
+                | tyrus_core::web::IS_WEB_SHARE_SUPPORTED_TARGET
+                | tyrus_core::web::IS_TOUCH_SCREEN_DEVICE_TARGET
+                | tyrus_core::web::IS_POINTER_LOCK_ACTIVE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -1156,6 +1171,12 @@ impl<'ctx> Codegen<'ctx> {
                 | "isModalDialogOpen"
                 | "vibrateDevicePattern"
                 | "supportsCssSelector"
+                | "isEyeDropperAvailable"
+                | "isScreenWakeLockSupported"
+                | "sendBeaconData"
+                | "isWebShareSupported"
+                | "isTouchScreenDevice"
+                | "isPointerLockActive"
         );
         if is_browser_bool {
             for arg in args {
@@ -1223,6 +1244,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "closeModalDialog"
                 | "speakText"
                 | "scrollIntoViewSmooth"
+                | "setDocumentCssVariable"
+                | "createScrollToOffset"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -1282,6 +1305,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CLOSE_MODAL_DIALOG_TARGET
                 | tyrus_core::web::SPEAK_TEXT_TARGET
                 | tyrus_core::web::SCROLL_INTO_VIEW_SMOOTH_TARGET
+                | tyrus_core::web::SET_DOCUMENT_CSS_VARIABLE_TARGET
+                | tyrus_core::web::CREATE_SCROLL_TO_OFFSET_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -1341,6 +1366,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "closeModalDialog"
                 | "speakText"
                 | "scrollIntoViewSmooth"
+                | "setDocumentCssVariable"
+                | "createScrollToOffset"
         );
         if is_browser_void {
             for arg in args {
@@ -1400,6 +1427,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "runWorkerTask"
                 | "extractDominantColor"
                 | "getBatteryStatus"
+                | "createEyeDropperPicker"
+                | "captureElementScreenshot"
+                | "keepScreenAwake"
+                | "createSystemNotification"
+                | "createWebShareTarget"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -1451,6 +1483,11 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::RUN_WORKER_TASK_TARGET
                 | tyrus_core::web::EXTRACT_DOMINANT_COLOR_TARGET
                 | tyrus_core::web::GET_BATTERY_STATUS_TARGET
+                | tyrus_core::web::CREATE_EYE_DROPPER_PICKER_TARGET
+                | tyrus_core::web::CAPTURE_ELEMENT_SCREENSHOT_TARGET
+                | tyrus_core::web::KEEP_SCREEN_AWAKE_TARGET
+                | tyrus_core::web::CREATE_SYSTEM_NOTIFICATION_TARGET
+                | tyrus_core::web::CREATE_WEB_SHARE_TARGET_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -1502,6 +1539,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "runWorkerTask"
                 | "extractDominantColor"
                 | "getBatteryStatus"
+                | "createEyeDropperPicker"
+                | "captureElementScreenshot"
+                | "keepScreenAwake"
+                | "createSystemNotification"
+                | "createWebShareTarget"
         );
         if is_browser_async {
             for arg in args {
@@ -1575,6 +1617,17 @@ impl<'ctx> Codegen<'ctx> {
                 | "trapFocusWithin"
                 | "createClickRipple"
                 | "createScrollSpy"
+                | "createMediaQueryList"
+                | "createAudioVisualizer"
+                | "createDebounceDispatcher"
+                | "createThrottleDispatcher"
+                | "createWebSocketClient"
+                | "createIndexedDbClient"
+                | "createPointerLock"
+                | "createIdleCallback"
+                | "createNetworkBandwidthSampler"
+                | "createUrlSearchParams"
+                | "createHighlightSearch"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -1639,6 +1692,17 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::TRAP_FOCUS_WITHIN_TARGET
                 | tyrus_core::web::CREATE_CLICK_RIPPLE_TARGET
                 | tyrus_core::web::CREATE_SCROLL_SPY_TARGET
+                | tyrus_core::web::CREATE_MEDIA_QUERY_LIST_TARGET
+                | tyrus_core::web::CREATE_AUDIO_VISUALIZER_TARGET
+                | tyrus_core::web::CREATE_DEBOUNCE_DISPATCHER_TARGET
+                | tyrus_core::web::CREATE_THROTTLE_DISPATCHER_TARGET
+                | tyrus_core::web::CREATE_WEB_SOCKET_CLIENT_TARGET
+                | tyrus_core::web::CREATE_INDEXED_DB_CLIENT_TARGET
+                | tyrus_core::web::CREATE_POINTER_LOCK_TARGET
+                | tyrus_core::web::CREATE_IDLE_CALLBACK_TARGET
+                | tyrus_core::web::CREATE_NETWORK_BANDWIDTH_SAMPLER_TARGET
+                | tyrus_core::web::CREATE_URL_SEARCH_PARAMS_TARGET
+                | tyrus_core::web::CREATE_HIGHLIGHT_SEARCH_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -1703,6 +1767,17 @@ impl<'ctx> Codegen<'ctx> {
                 | "trapFocusWithin"
                 | "createClickRipple"
                 | "createScrollSpy"
+                | "createMediaQueryList"
+                | "createAudioVisualizer"
+                | "createDebounceDispatcher"
+                | "createThrottleDispatcher"
+                | "createWebSocketClient"
+                | "createIndexedDbClient"
+                | "createPointerLock"
+                | "createIdleCallback"
+                | "createNetworkBandwidthSampler"
+                | "createUrlSearchParams"
+                | "createHighlightSearch"
         );
         if is_browser_closure {
             for arg in args {

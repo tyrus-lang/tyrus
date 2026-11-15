@@ -398,3 +398,28 @@ export const WindowTracker = () => {
 | `getScrollbarWidth` | `() => f64` | Measures current system scrollbar width in pixels dynamically via off-screen element. |
 | `scrollIntoViewSmooth` | `(selector: string, block?: string) => void` | Smoothly scrolls viewport to align target element with top, center, or bottom position. |
 | `createScrollSpy` | `(headingsSelector: string, onActive: (activeId: string) => void) => () => void` | Tracks page scroll position highlighting active navigation section heading identifier. |
+| `createVirtualScrollWindow` | `(totalCount: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32) => string` | Computes virtual scroll slicing offsets and indexes returning start, end, and heights in JSON. |
+| `createMediaQueryList` | `(query: string, onChange: (matches: boolean) => void) => () => void` | Listens to CSS media query matching state with immediate invocation and change teardown. |
+| `createEyeDropperPicker` | `() => Promise<string>` | Opens browser EyeDropper color picker tool to sample screen pixels into RGB hex format. |
+| `isEyeDropperAvailable` | `() => boolean` | Checks whether EyeDropper screen color sampling API is natively supported. |
+| `createAudioVisualizer` | `(audioSelector: string, canvasSelector: string, mode?: string) => () => void` | Connects Web Audio analyser node to HTML canvas rendering real-time frequency spectrum bars. |
+| `captureElementScreenshot` | `(selector: string) => Promise<string>` | Renders target DOM element subtree directly into a PNG image data URL client-side. |
+| `keepScreenAwake` | `(enable: boolean) => Promise<boolean>` | Requests or releases Screen Wake Lock preventing device display from sleeping or dimming. |
+| `isScreenWakeLockSupported` | `() => boolean` | Checks whether Screen Wake Lock API is supported by host operating system and browser. |
+| `sendBeaconData` | `(url: string, payload: string) => boolean` | Asynchronously transmits telemetry or analytics data to server via navigator.sendBeacon. |
+| `createSystemNotification` | `(title: string, body?: string, iconUrl?: string) => Promise<boolean>` | Displays operating system desktop notification banner handling permission negotiation. |
+| `createWebShareTarget` | `(title: string, text?: string, url?: string) => Promise<boolean>` | Invokes native system sharing sheet to broadcast text, URLs, and titles to external apps. |
+| `isWebShareSupported` | `() => boolean` | Checks whether native Web Share API is available in the current browsing environment. |
+| `setDocumentCssVariable` | `(name: string, value: string, selector?: string) => void` | Sets CSS custom property value dynamically on root element or specified CSS selector. |
+| `createDebounceDispatcher` | `(delayMs: i32, onTrigger: (arg: string) => void) => (arg: string) => void` | Debounces string event dispatching until specified quiet period elapses in milliseconds. |
+| `createThrottleDispatcher` | `(intervalMs: i32, onTrigger: (arg: string) => void) => (arg: string) => void` | Throttles string event dispatching ensuring execution at most once every interval milliseconds. |
+| `createWebSocketClient` | `(url: string, onOpen: () => void, onMessage: (msg: string) => void, onClose: () => void) => (msg: string) => void` | Manages persistent bidirectional WebSocket connection with lifecycle events and message dispatcher. |
+| `isTouchScreenDevice` | `() => boolean` | Detects whether device possesses physical touch input hardware via navigator.maxTouchPoints. |
+| `createIndexedDbClient` | `(dbName: string, storeName: string) => (action: string, key?: string, value?: string) => Promise<string>` | Asynchronous key-value store interface wrapping IndexedDB with get, set, delete, and clear actions. |
+| `createPointerLock` | `(selector: string, onMove: (dx: f64, dy: f64) => void) => () => void` | Locks pointer cursor within target element for high-precision 3D and canvas movements. |
+| `isPointerLockActive` | `() => boolean` | Checks whether mouse pointer lock is currently active on any document element. |
+| `createIdleCallback` | `(onIdle: (timeRemaining: f64) => void, timeoutMs?: i32) => () => void` | Defers low-priority background execution to browser idle periods via requestIdleCallback. |
+| `createNetworkBandwidthSampler` | `(onSample: (mbps: f64) => void) => () => void` | Monitors network downlink speed changes in real-time emitting megabits per second estimates. |
+| `createUrlSearchParams` | `(queryString: string) => (action: string, key?: string, value?: string) => string` | Manipulates URL query parameters supporting get, set, has, delete, and serialization. |
+| `createScrollToOffset` | `(selector: string, top: i32, left?: i32, smooth?: boolean) => void` | Scrolls container or document to exact pixel coordinate with optional smooth animation. |
+| `createHighlightSearch` | `(selector: string, term: string, highlightClass?: string) => () => void` | Highlights matching text occurrences within DOM element with automatic teardown cleanup. |
