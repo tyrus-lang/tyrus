@@ -8,8 +8,11 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         let is_signal = callee == "signal"
+            || callee == "createStore"
             || callee == tyrus_core::web::SIGNAL_NEW_TARGET
-            || tyrus_core::module_loader::original_global_name(callee) == "signal";
+            || callee == tyrus_core::web::CREATE_STORE_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "signal"
+            || tyrus_core::module_loader::original_global_name(callee) == "createStore";
         if is_signal {
             let elem_ty = type_args
                 .first()
@@ -78,6 +81,44 @@ impl<'ctx> Codegen<'ctx> {
             tuple = self
                 .builder
                 .build_insert_value(tuple, closure, 1, "signal_setter")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            return Ok(Some(tuple.into()));
+        }
+
+        let is_context = callee == "createContext"
+            || callee == tyrus_core::web::CREATE_CONTEXT_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "createContext";
+        if is_context {
+            let elem_ty = type_args
+                .first()
+                .cloned()
+                .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                .unwrap_or(Type::I32);
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            let closure_struct_ty = self
+                .context
+                .struct_type(&[ptr_ty.into(), ptr_ty.into()], false);
+            let noop_closure = closure_struct_ty.const_zero();
+            let tuple_ty = Type::Tuple(vec![
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(elem_ty.clone()),
+                },
+                Type::Function {
+                    params: vec![elem_ty],
+                    ret: Box::new(Type::Void),
+                },
+            ]);
+            let mut tuple = self.llvm_type(&tuple_ty).into_struct_type().get_undef();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, noop_closure, 0, "ctx_getter")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, noop_closure, 1, "ctx_setter")
                 .map_err(|e| e.to_string())?
                 .into_struct_value();
             return Ok(Some(tuple.into()));
@@ -672,6 +713,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "downloadFile"
                 | "printPage"
                 | "beep"
+                | "clearWatch"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -690,6 +732,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::DOWNLOAD_FILE_TARGET
                 | tyrus_core::web::PRINT_PAGE_TARGET
                 | tyrus_core::web::BEEP_TARGET
+                | tyrus_core::web::CLEAR_WATCH_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -708,6 +751,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "downloadFile"
                 | "printPage"
                 | "beep"
+                | "clearWatch"
         );
         if is_browser_void {
             for arg in args {
@@ -734,6 +778,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "idbGet"
                 | "idbDelete"
                 | "idbClear"
+                | "getUserMedia"
+                | "getDisplayMedia"
+                | "cachePut"
+                | "cacheMatch"
+                | "cacheDelete"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -752,6 +801,11 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IDB_GET_TARGET
                 | tyrus_core::web::IDB_DELETE_TARGET
                 | tyrus_core::web::IDB_CLEAR_TARGET
+                | tyrus_core::web::GET_USER_MEDIA_TARGET
+                | tyrus_core::web::GET_DISPLAY_MEDIA_TARGET
+                | tyrus_core::web::CACHE_PUT_TARGET
+                | tyrus_core::web::CACHE_MATCH_TARGET
+                | tyrus_core::web::CACHE_DELETE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -770,6 +824,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "idbGet"
                 | "idbDelete"
                 | "idbClear"
+                | "getUserMedia"
+                | "getDisplayMedia"
+                | "cachePut"
+                | "cacheMatch"
+                | "cacheDelete"
         );
         if is_browser_async {
             for arg in args {
@@ -785,18 +844,30 @@ impl<'ctx> Codegen<'ctx> {
                 | "createIntersectionObserver"
                 | "createResizeObserver"
                 | "onShortcut"
+                | "createWebSocket"
+                | "createEventSource"
+                | "createWorker"
+                | "createMutationObserver"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
                 | tyrus_core::web::CREATE_INTERSECTION_OBSERVER_TARGET
                 | tyrus_core::web::CREATE_RESIZE_OBSERVER_TARGET
                 | tyrus_core::web::ON_SHORTCUT_TARGET
+                | tyrus_core::web::CREATE_WEBSOCKET_TARGET
+                | tyrus_core::web::CREATE_EVENT_SOURCE_TARGET
+                | tyrus_core::web::CREATE_WORKER_TARGET
+                | tyrus_core::web::CREATE_MUTATION_OBSERVER_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
                 | "createIntersectionObserver"
                 | "createResizeObserver"
                 | "onShortcut"
+                | "createWebSocket"
+                | "createEventSource"
+                | "createWorker"
+                | "createMutationObserver"
         );
         if is_browser_closure {
             for arg in args {
@@ -848,6 +919,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "windowHeight"
                 | "windowScrollX"
                 | "windowScrollY"
+                | "watchPosition"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_IDLE_CALLBACK_TARGET
@@ -855,6 +927,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::WINDOW_HEIGHT_TARGET
                 | tyrus_core::web::WINDOW_SCROLL_X_TARGET
                 | tyrus_core::web::WINDOW_SCROLL_Y_TARGET
+                | tyrus_core::web::WATCH_POSITION_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestIdleCallback"
@@ -862,6 +935,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "windowHeight"
                 | "windowScrollX"
                 | "windowScrollY"
+                | "watchPosition"
         );
         if is_browser_i32 {
             for arg in args {

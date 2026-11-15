@@ -706,10 +706,27 @@ fn web_browser_utilities_exports() {
         "idbGet",
         "idbDelete",
         "idbClear",
+        "watchPosition",
+        "clearWatch",
+        "createWebSocket",
+        "createEventSource",
+        "createWorker",
+        "createMutationObserver",
+        "getUserMedia",
+        "getDisplayMedia",
+        "cachePut",
+        "cacheMatch",
+        "cacheDelete",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));
         assert!(matches!(info.ty, Type::Function { .. }));
+    }
+
+    for op in ["createContext", "createStore"] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
+            .unwrap_or_else(|| panic!("{op} must be exported"));
+        assert!(matches!(info.ty, Type::GenericFunction { .. }));
     }
 
     for interface_name in ["GeoPosition", "BatteryInfo", "ScreenInfo", "NetworkInfo"] {

@@ -89,6 +89,52 @@ impl Codegen<'_> {
                     }
                 })
                 .or_else(|| {
+                    let is_create_store = callee == "createStore"
+                        || callee == tyrus_core::web::CREATE_STORE_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "createStore";
+                    if is_create_store {
+                        let elem_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                            .unwrap_or(Type::Unknown);
+                        Some(Type::Tuple(vec![
+                            elem_ty.clone(),
+                            Type::Function {
+                                params: vec![elem_ty],
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_create_context = callee == "createContext"
+                        || callee == tyrus_core::web::CREATE_CONTEXT_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "createContext";
+                    if is_create_context {
+                        let elem_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                            .unwrap_or(Type::Unknown);
+                        Some(Type::Tuple(vec![
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(elem_ty.clone()),
+                            },
+                            Type::Function {
+                                params: vec![elem_ty],
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
                     let is_render_to_string = callee == "renderToString"
                         || callee == tyrus_core::web::RENDER_TO_STRING_TARGET
                         || tyrus_core::module_loader::original_global_name(callee)

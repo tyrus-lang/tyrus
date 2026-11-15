@@ -167,3 +167,16 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `idbGet` | `(key: string) => Promise<string>` | Recupera um registro por chave do IndexedDB. |
 | `idbDelete` | `(key: string) => Promise<boolean>` | Remove uma entrada por chave do IndexedDB. |
 | `idbClear` | `() => Promise<boolean>` | Remove todos os registros armazenados no IndexedDB. |
+| `watchPosition` | `(callback: (pos: GeoPosition) => void) => i32` | Monitora continuamente a posicao geografica do dispositivo. |
+| `clearWatch` | `(watchId: i32) => void` | Cancela o monitoramento de posicao geografica. |
+| `createWebSocket` | `(url: string, onMessage: (msg: string) => void) => (data: string) => void` | Abre uma conexao WebSocket e retorna a funcao para envio de dados. |
+| `createEventSource` | `(url: string, onMessage: (msg: string) => void) => () => void` | Estabelece conexao Server-Sent Events (SSE) e retorna rotina de fechamento. |
+| `createWorker` | `(scriptUrl: string, onMessage: (msg: string) => void) => (data: string) => void` | Cria uma thread dedicada de Web Worker e retorna a funcao postMessage. |
+| `createMutationObserver` | `(selector: string, callback: () => void) => () => void` | Observa mutacoes na arvore DOM no seletor e retorna funcao de limpeza. |
+| `getUserMedia` | `() => Promise<boolean>` | Solicita acesso a dispositivos de midia do usuario (camera e microfone). |
+| `getDisplayMedia` | `() => Promise<boolean>` | Solicita ao usuario a captura de tela ou janela do sistema. |
+| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Armazena uma resposta na Cache Storage API do navegador. |
+| `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Recupera conteudo armazenado na Cache Storage API. |
+| `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Remove uma entrada da Cache Storage API. |
+| `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Cria par de provedor e consumidor de contexto para injecao na arvore. |
+| `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Cria uma store reativa com proxy para estruturas complexas de estado. |

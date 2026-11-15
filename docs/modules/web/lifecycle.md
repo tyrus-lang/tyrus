@@ -167,3 +167,16 @@ export const WindowTracker = () => {
 | `idbGet` | `(key: string) => Promise<string>` | Retrieves a value by key from IndexedDB. |
 | `idbDelete` | `(key: string) => Promise<boolean>` | Deletes an entry by key from IndexedDB. |
 | `idbClear` | `() => Promise<boolean>` | Clears all stored key-value records in IndexedDB. |
+| `watchPosition` | `(callback: (pos: GeoPosition) => void) => i32` | Continuously monitors the device geographic position. |
+| `clearWatch` | `(watchId: i32) => void` | Cancels a geographic location watch action. |
+| `createWebSocket` | `(url: string, onMessage: (msg: string) => void) => (data: string) => void` | Opens a WebSocket connection and returns a message sender function. |
+| `createEventSource` | `(url: string, onMessage: (msg: string) => void) => () => void` | Establishes a Server-Sent Events (SSE) connection and returns a close callback. |
+| `createWorker` | `(scriptUrl: string, onMessage: (msg: string) => void) => (data: string) => void` | Spawns a dedicated Web Worker thread and returns a postMessage sender. |
+| `createMutationObserver` | `(selector: string, callback: () => void) => () => void` | Observes DOM tree mutations on elements matching selector and returns cleanup callback. |
+| `getUserMedia` | `() => Promise<boolean>` | Requests access to user media input devices (camera/microphone). |
+| `getDisplayMedia` | `() => Promise<boolean>` | Prompts user to select a display surface or window for screen capture. |
+| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Stores a response in the browser Cache Storage API. |
+| `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Retrieves cached response content from Cache Storage. |
+| `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Deletes an entry from Cache Storage. |
+| `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Creates a context provider and consumer accessor pair for tree dependency injection. |
+| `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Creates a deeply reactive proxy store for complex state structures. |

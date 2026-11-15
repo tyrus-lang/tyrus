@@ -108,6 +108,19 @@ pub const IDB_SET_TARGET: &str = "__tyrus_web_idb_set";
 pub const IDB_GET_TARGET: &str = "__tyrus_web_idb_get";
 pub const IDB_DELETE_TARGET: &str = "__tyrus_web_idb_delete";
 pub const IDB_CLEAR_TARGET: &str = "__tyrus_web_idb_clear";
+pub const WATCH_POSITION_TARGET: &str = "__tyrus_web_watch_position";
+pub const CLEAR_WATCH_TARGET: &str = "__tyrus_web_clear_watch";
+pub const CREATE_WEBSOCKET_TARGET: &str = "__tyrus_web_create_websocket";
+pub const CREATE_EVENT_SOURCE_TARGET: &str = "__tyrus_web_create_event_source";
+pub const CREATE_WORKER_TARGET: &str = "__tyrus_web_create_worker";
+pub const CREATE_MUTATION_OBSERVER_TARGET: &str = "__tyrus_web_create_mutation_observer";
+pub const GET_USER_MEDIA_TARGET: &str = "__tyrus_web_get_user_media";
+pub const GET_DISPLAY_MEDIA_TARGET: &str = "__tyrus_web_get_display_media";
+pub const CACHE_PUT_TARGET: &str = "__tyrus_web_cache_put";
+pub const CACHE_MATCH_TARGET: &str = "__tyrus_web_cache_match";
+pub const CACHE_DELETE_TARGET: &str = "__tyrus_web_cache_delete";
+pub const CREATE_CONTEXT_TARGET: &str = "__tyrus_web_create_context";
+pub const CREATE_STORE_TARGET: &str = "__tyrus_web_create_store";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -1199,6 +1212,187 @@ fn idb_clear_type() -> Type {
             name: "Promise".to_string(),
             args: vec![Type::Bool],
         }),
+    }
+}
+
+/// The `watchPosition` function type: `(callback: (pos: GeoPosition) => void) -> i32`.
+fn watch_position_type() -> Type {
+    Type::Function {
+        params: vec![Type::Function {
+            params: vec![Type::Named("GeoPosition".to_string())],
+            ret: Box::new(Type::Void),
+        }],
+        ret: Box::new(Type::I32),
+    }
+}
+
+/// The `clearWatch` function type: `(id: i32) -> void`.
+fn clear_watch_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `createWebSocket` function type: `(url: string, onMessage: (msg: string) => void) -> (data: string) => void`.
+fn create_websocket_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `createEventSource` function type: `(url: string, onMessage: (msg: string) => void) -> () => void`.
+fn create_event_source_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `createWorker` function type: `(scriptUrl: string, onMessage: (msg: string) => void) -> (msg: string) => void`.
+fn create_worker_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `createMutationObserver` function type: `(selector: string, callback: () => void) -> () => void`.
+fn create_mutation_observer_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `getUserMedia` function type: `(video: bool, audio: bool) -> Promise<bool>`.
+fn get_user_media_type() -> Type {
+    Type::Function {
+        params: vec![Type::Bool, Type::Bool],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `getDisplayMedia` function type: `() -> Promise<bool>`.
+fn get_display_media_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `cachePut` function type: `(cacheName: string, url: string, content: string) -> Promise<bool>`.
+fn cache_put_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `cacheMatch` function type: `(cacheName: string, url: string) -> Promise<string>`.
+fn cache_match_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// The `cacheDelete` function type: `(cacheName: string, url: string) -> Promise<bool>`.
+fn cache_delete_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `createContext` function type: `<T>(defaultValue: T) -> [() => T, (value: T) => void]`.
+fn create_context_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Generic("T".to_string())],
+        ret: Box::new(Type::Tuple(vec![
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Generic("T".to_string())),
+            },
+            Type::Function {
+                params: vec![Type::Generic("T".to_string())],
+                ret: Box::new(Type::Void),
+            },
+        ])),
+    }
+}
+
+/// The `createStore` function type: `<T>(initial: T) -> [T, (value: T) => void]`.
+fn create_store_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Generic("T".to_string())],
+        ret: Box::new(Type::Tuple(vec![
+            Type::Generic("T".to_string()),
+            Type::Function {
+                params: vec![Type::Generic("T".to_string())],
+                ret: Box::new(Type::Void),
+            },
+        ])),
     }
 }
 
@@ -2772,6 +2966,175 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: IDB_CLEAR_TARGET.to_string(),
                 ty: idb_clear_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "watchPosition".to_string(),
+            ExportInfo {
+                target: WATCH_POSITION_TARGET.to_string(),
+                ty: watch_position_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearWatch".to_string(),
+            ExportInfo {
+                target: CLEAR_WATCH_TARGET.to_string(),
+                ty: clear_watch_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createWebSocket".to_string(),
+            ExportInfo {
+                target: CREATE_WEBSOCKET_TARGET.to_string(),
+                ty: create_websocket_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createEventSource".to_string(),
+            ExportInfo {
+                target: CREATE_EVENT_SOURCE_TARGET.to_string(),
+                ty: create_event_source_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createWorker".to_string(),
+            ExportInfo {
+                target: CREATE_WORKER_TARGET.to_string(),
+                ty: create_worker_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createMutationObserver".to_string(),
+            ExportInfo {
+                target: CREATE_MUTATION_OBSERVER_TARGET.to_string(),
+                ty: create_mutation_observer_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getUserMedia".to_string(),
+            ExportInfo {
+                target: GET_USER_MEDIA_TARGET.to_string(),
+                ty: get_user_media_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getDisplayMedia".to_string(),
+            ExportInfo {
+                target: GET_DISPLAY_MEDIA_TARGET.to_string(),
+                ty: get_display_media_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cachePut".to_string(),
+            ExportInfo {
+                target: CACHE_PUT_TARGET.to_string(),
+                ty: cache_put_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cacheMatch".to_string(),
+            ExportInfo {
+                target: CACHE_MATCH_TARGET.to_string(),
+                ty: cache_match_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cacheDelete".to_string(),
+            ExportInfo {
+                target: CACHE_DELETE_TARGET.to_string(),
+                ty: cache_delete_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createContext".to_string(),
+            ExportInfo {
+                target: CREATE_CONTEXT_TARGET.to_string(),
+                ty: create_context_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createStore".to_string(),
+            ExportInfo {
+                target: CREATE_STORE_TARGET.to_string(),
+                ty: create_store_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

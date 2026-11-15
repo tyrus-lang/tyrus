@@ -167,3 +167,16 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `idbGet` | `(key: string) => Promise<string>` | Recupera un registro por clave desde IndexedDB. |
 | `idbDelete` | `(key: string) => Promise<boolean>` | Elimina una entrada por clave en IndexedDB. |
 | `idbClear` | `() => Promise<boolean>` | Borra todos los registros almacenados en IndexedDB. |
+| `watchPosition` | `(callback: (pos: GeoPosition) => void) => i32` | Monitorea continuamente la posicion geografica del dispositivo. |
+| `clearWatch` | `(watchId: i32) => void` | Cancela el monitoreo de posicion geografica. |
+| `createWebSocket` | `(url: string, onMessage: (msg: string) => void) => (data: string) => void` | Abre una conexion WebSocket y devuelve una funcion emisora de mensajes. |
+| `createEventSource` | `(url: string, onMessage: (msg: string) => void) => () => void` | Establece conexion Server-Sent Events (SSE) y devuelve callback de cierre. |
+| `createWorker` | `(scriptUrl: string, onMessage: (msg: string) => void) => (data: string) => void` | Crea un hilo dedicado de Web Worker y devuelve la funcion postMessage. |
+| `createMutationObserver` | `(selector: string, callback: () => void) => () => void` | Observa mutaciones en el arbol DOM en el selector y devuelve limpieza. |
+| `getUserMedia` | `() => Promise<boolean>` | Solicita acceso a dispositivos multimedia (camara y microfono). |
+| `getDisplayMedia` | `() => Promise<boolean>` | Solicita al usuario la captura de pantalla o ventana del sistema. |
+| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Almacena una respuesta en la Cache Storage API del navegador. |
+| `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Recupera contenido almacenado en la Cache Storage API. |
+| `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Elimina una entrada de la Cache Storage API. |
+| `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Crea un par de proveedor y consumidor de contexto para inyeccion en el arbol. |
+| `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Crea un store reactivo con proxy para estructuras de estado complejas. |

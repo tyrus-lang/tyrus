@@ -662,6 +662,8 @@ Envio de avisos na central de notificações do sistema operacional e contadores
 Acesso a capacidades físicas do hardware do cliente:
 
 - `getCurrentPosition(): Promise<GeoPosition>`: Obtém as coordenadas geográficas atuais via `navigator.geolocation` (`latitude`, `longitude`, `accuracy`).
+- `watchPosition(callback: (pos: GeoPosition) => void): i32`: Monitora continuamente a localização geográfica do dispositivo e retorna um identificador de monitoramento.
+- `clearWatch(id: i32): void`: Cancela o monitoramento de geolocalização ativo.
 - `getBattery(): Promise<BatteryInfo>`: Consulta o status da bateria do dispositivo (`level`, `charging`, `chargingTime`).
 - `getScreenInfo(): ScreenInfo`: Consulta dimensões físicas e profundidade de cor da tela do monitor (`width`, `height`, `availWidth`, `availHeight`, `colorDepth`).
 - `getNetworkInfo(): NetworkInfo`: Consulta telemetria e velocidade da conexão de rede do cliente (`effectiveType`, `downlink`, `rtt`, `saveData`).
@@ -687,6 +689,9 @@ Gestão de dados volumosos no cliente e suporte a aplicações operando sem cone
 - `idbGet(key: string): Promise<string>`: Lê um valor armazenado por chave no IndexedDB.
 - `idbDelete(key: string): Promise<boolean>`: Remove uma chave armazenada no IndexedDB.
 - `idbClear(): Promise<boolean>`: Limpa todos os dados armazenados no repositório IndexedDB.
+- `cachePut(cacheName: string, url: string, content: string): Promise<boolean>`: Armazena respostas na Cache Storage API (`caches.open`).
+- `cacheMatch(cacheName: string, url: string): Promise<string>`: Recupera conteúdo textual armazenado na Cache Storage API.
+- `cacheDelete(cacheName: string, url: string): Promise<boolean>`: Remove uma resposta específica do repositório Cache Storage.
 - `registerServiceWorker(scriptUrl: string): Promise<boolean>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
 - `unregisterServiceWorker(): Promise<boolean>`: Remove o Service Worker ativo.
 - `downloadFile(filename: string, content: string, mimeType?: string): void`: Dispara download instantâneo de arquivo no navegador gerado no cliente via Blob virtual.
@@ -697,11 +702,16 @@ Troca de mensagens assíncronas bidirecionais e processamento pesado fora da thr
 
 - `broadcastPost(channel: string, message: string): void`: Publica uma mensagem para todas as abas e janelas da mesma origem via `BroadcastChannel`.
 - `broadcastSubscribe(channel: string, handler: (message: string) => void): () => void`: Inscreve-se em um canal de difusão retornando função de cancelamento automático.
+- `createWebSocket(url: string, onMessage: (msg: string) => void): (data: string) => void`: Inicia uma conexão persistente WebSocket e retorna função de emissão direta de mensagens.
+- `createEventSource(url: string, onMessage: (msg: string) => void): () => void`: Conecta-se a um fluxo Server-Sent Events (SSE) e retorna rotina para encerramento do canal.
+- `createWorker(scriptUrl: string, onMessage: (msg: string) => void): (data: string) => void`: Cria uma thread de processamento em segundo plano (Web Worker) e retorna função postMessage.
 
 ### 10.7. Mídia, Áudio, Câmera e Síntese de Voz
 
 Captura e reprodução de fluxos multimídia e interação sonora:
 
+- `getUserMedia(): Promise<boolean>`: Solicita permissão e ativa dispositivos de captura de mídia do usuário (câmera e microfone via `navigator.mediaDevices.getUserMedia`).
+- `getDisplayMedia(): Promise<boolean>`: Abre o seletor do sistema operacional para gravação ou compartilhamento de tela (`navigator.mediaDevices.getDisplayMedia`).
 - `beep(freq?: f64, durationMs?: f64): void`: Sintetiza um sinal sonoro em frequência definida usando a Web Audio API diretamente.
 - `speak(text: string): void`: Converte texto em áudio vocal através da Web Speech Synthesis API (`window.speechSynthesis`).
 - `cancelSpeech(): void`: Interrompe qualquer reprodução de fala em andamento.
@@ -734,15 +744,22 @@ Adaptação automática ao ambiente do usuário e garantia de conformidade WCAG:
 - `announce(message: string): void`: Injeta texto em uma região viva ARIA (`aria-live="polite"`) para leitura imediata por leitores de tela.
 - `onShortcut(keyCombo: string, handler: () => void): () => void`: Registra atalhos de teclado globais (ex: `"ctrl+k"`, `"escape"`, `"shift+alt+d"`) com descarte automático no ciclo de vida.
 
+### 10.10. Gerenciamento de Estado Profundo e Injeção de Dependências
+
+Compartilhamento hierárquico e gerenciamento de modelos de dados complexos com reatividade pura:
+
+- `createContext<T>(defaultValue: T): [() => T, (value: T) => void]`: Cria um par de leitor e gravador de contexto, permitindo injeção de dependências através da árvore de componentes sem prop drilling.
+- `createStore<T>(initialValue: T): [T, (updater: (prev: T) => T) => void]`: Cria um repositório reativo profundo com proxy reativo, viabilizando mutações granulares em árvores de objetos sem reconstruir o estado inteiro.
+
 ---
 
-## 11. Próximos Passos de Evolução
+## 11. Status de Conclusão e Próximos Passos
 
-1. **Hydration e Server-Side Rendering (SSR)**:
+1. **APIs e Capacidades Nativas de Navegador Concluídas**:
+   Todas as primitivas de ciclo de vida, observadores, geolocalização contínua, websockets, workers, captura de tela e câmera, armazenamento seguro em cache e indexedDB estão 100% integradas, tipadas no compilador e executáveis em tempo de execução.
+2. **Hydration e Server-Side Rendering (SSR)**:
    Renderização antecipada de nós HTML em tempo de compilação ou no backend `tyrus:http` com hidratação de reatividade fina no navegador.
-2. **Suspense e Transições Assíncronas**:
+3. **Suspense e Transições Assíncronas**:
    Coordenação de carregamento assíncrono com fallback de carregamento automático para recursos remotos e módulos WebAssembly pesados.
-3. **Animações e Transições CSS Reativas**:
+4. **Animações e Transições CSS Reativas**:
    Diretivas de entrada e saída automática de elementos com transições CSS fluidas.
-4. **Implementação Progressiva das APIs de Navegador**:
-   Lowering progressivo das assinaturas de hardware, observadores, mídia e comunicação para o runtime JS e binários WebAssembly nativos.

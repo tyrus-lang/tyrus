@@ -1528,6 +1528,37 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "idbGet") => Some("(key: string) => Promise<string>"),
         ("tyrus:web", "idbDelete") => Some("(key: string) => Promise<boolean>"),
         ("tyrus:web", "idbClear") => Some("() => Promise<boolean>"),
+        ("tyrus:web", "watchPosition") => Some("(callback: (pos: GeoPosition) => void) => i32"),
+        ("tyrus:web", "clearWatch") => Some("(id: i32) => void"),
+        ("tyrus:web", "createWebSocket") => {
+            Some("(url: string, onMessage: (msg: string) => void) => (data: string) => void")
+        }
+        ("tyrus:web", "createEventSource") => {
+            Some("(url: string, onMessage: (msg: string) => void) => () => void")
+        }
+        ("tyrus:web", "createWorker") => {
+            Some("(scriptUrl: string, onMessage: (msg: string) => void) => (msg: string) => void")
+        }
+        ("tyrus:web", "createMutationObserver") => {
+            Some("(selector: string, callback: () => void) => () => void")
+        }
+        ("tyrus:web", "getUserMedia") => {
+            Some("(video: boolean, audio: boolean) => Promise<boolean>")
+        }
+        ("tyrus:web", "getDisplayMedia") => Some("() => Promise<boolean>"),
+        ("tyrus:web", "cachePut") => {
+            Some("(cacheName: string, url: string, content: string) => Promise<boolean>")
+        }
+        ("tyrus:web", "cacheMatch") => Some("(cacheName: string, url: string) => Promise<string>"),
+        ("tyrus:web", "cacheDelete") => {
+            Some("(cacheName: string, url: string) => Promise<boolean>")
+        }
+        ("tyrus:web", "createContext") => {
+            Some("<T>(defaultValue: T) => [() => T, (value: T) => void]")
+        }
+        ("tyrus:web", "createStore") => {
+            Some("<T>(initial: T) => [T, (key: string, value: unknown) => void]")
+        }
         _ => None,
     }
 }

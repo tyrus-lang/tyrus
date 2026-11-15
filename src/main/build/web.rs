@@ -892,6 +892,180 @@ export async function idbClear() {
     }
 }
 
+export function watchPosition(callback) {
+    if (typeof navigator !== "undefined" && navigator.geolocation) {
+        return navigator.geolocation.watchPosition(
+            (pos) => {
+                if (typeof callback === "function") {
+                    callback({
+                        latitude: pos.coords.latitude,
+                        longitude: pos.coords.longitude,
+                        accuracy: pos.coords.accuracy,
+                    });
+                }
+            },
+            () => {},
+            { enableHighAccuracy: true }
+        );
+    }
+    return 0;
+}
+
+export function clearWatch(id) {
+    if (typeof navigator !== "undefined" && navigator.geolocation) {
+        navigator.geolocation.clearWatch(id | 0);
+    }
+}
+
+export function createWebSocket(url, onMessage) {
+    if (typeof WebSocket === "undefined") {
+        return () => {};
+    }
+    try {
+        const ws = new WebSocket(url);
+        if (typeof onMessage === "function") {
+            ws.onmessage = (event) => onMessage(String(event.data));
+        }
+        return (data) => {
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(String(data));
+            }
+        };
+    } catch (e) {
+        return () => {};
+    }
+}
+
+export function createEventSource(url, onMessage) {
+    if (typeof EventSource === "undefined") {
+        return () => {};
+    }
+    try {
+        const es = new EventSource(url);
+        if (typeof onMessage === "function") {
+            es.onmessage = (event) => onMessage(String(event.data));
+        }
+        return () => es.close();
+    } catch (e) {
+        return () => {};
+    }
+}
+
+export function createWorker(scriptUrl, onMessage) {
+    if (typeof Worker === "undefined") {
+        return () => {};
+    }
+    try {
+        const worker = new Worker(scriptUrl);
+        if (typeof onMessage === "function") {
+            worker.onmessage = (event) => onMessage(String(event.data));
+        }
+        return (msg) => worker.postMessage(msg);
+    } catch (e) {
+        return () => {};
+    }
+}
+
+export function createMutationObserver(selector, callback) {
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined") {
+        return () => {};
+    }
+    const target = typeof selector === "string" ? document.querySelector(selector) : selector;
+    if (!target) return () => {};
+    const observer = new MutationObserver(() => {
+        if (typeof callback === "function") {
+            callback();
+        }
+    });
+    observer.observe(target, { attributes: true, childList: true, subtree: true });
+    return () => observer.disconnect();
+}
+
+export async function getUserMedia(video, audio) {
+    if (typeof navigator !== "undefined" && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: Boolean(video),
+                audio: Boolean(audio),
+            });
+            return Boolean(stream);
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export async function getDisplayMedia() {
+    if (typeof navigator !== "undefined" && navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+        try {
+            const stream = await navigator.mediaDevices.getDisplayMedia();
+            return Boolean(stream);
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export async function cachePut(cacheName, url, content) {
+    if (typeof caches === "undefined") return false;
+    try {
+        const cache = await caches.open(cacheName);
+        await cache.put(url, new Response(content, { headers: { "content-type": "text/plain" } }));
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+export async function cacheMatch(cacheName, url) {
+    if (typeof caches === "undefined") return "";
+    try {
+        const cache = await caches.open(cacheName);
+        const res = await cache.match(url);
+        return res ? await res.text() : "";
+    } catch (e) {
+        return "";
+    }
+}
+
+export async function cacheDelete(cacheName, url) {
+    if (typeof caches === "undefined") return false;
+    try {
+        const cache = await caches.open(cacheName);
+        return await cache.delete(url);
+    } catch (e) {
+        return false;
+    }
+}
+
+export function createContext(defaultValue) {
+    let currentVal = defaultValue;
+    const listeners = new Set();
+    const getter = () => currentVal;
+    const setter = (nextVal) => {
+        currentVal = nextVal;
+        listeners.forEach(fn => fn(currentVal));
+    };
+    return [getter, setter];
+}
+
+export function createStore(initial) {
+    const storeTarget = typeof initial === "object" && initial !== null ? { ...initial } : initial;
+    const [storeSignal, setStoreSignal] = signal(storeTarget);
+    const updateProp = (val) => {
+        if (typeof val === "function") {
+            setStoreSignal(val(storeSignal()));
+        } else if (typeof storeSignal() === "object" && storeSignal() !== null && typeof val === "object" && val !== null) {
+            setStoreSignal({ ...storeSignal(), ...val });
+        } else {
+            setStoreSignal(val);
+        }
+    };
+    return [storeSignal, updateProp];
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -2002,6 +2176,19 @@ export const __tyrus_web_idb_set = idbSet;
 export const __tyrus_web_idb_get = idbGet;
 export const __tyrus_web_idb_delete = idbDelete;
 export const __tyrus_web_idb_clear = idbClear;
+export const __tyrus_web_watch_position = watchPosition;
+export const __tyrus_web_clear_watch = clearWatch;
+export const __tyrus_web_create_websocket = createWebSocket;
+export const __tyrus_web_create_event_source = createEventSource;
+export const __tyrus_web_create_worker = createWorker;
+export const __tyrus_web_create_mutation_observer = createMutationObserver;
+export const __tyrus_web_get_user_media = getUserMedia;
+export const __tyrus_web_get_display_media = getDisplayMedia;
+export const __tyrus_web_cache_put = cachePut;
+export const __tyrus_web_cache_match = cacheMatch;
+export const __tyrus_web_cache_delete = cacheDelete;
+export const __tyrus_web_create_context = createContext;
+export const __tyrus_web_create_store = createStore;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
