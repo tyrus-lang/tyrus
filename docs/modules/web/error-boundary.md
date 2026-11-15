@@ -14,12 +14,12 @@ description: Catch runtime errors in component subtrees and display fallback UI 
 Pass a JSX element or a callback receiving the error and a reset function to the `fallback` prop:
 
 ```tyrus
-import { ErrorBoundary, WebError, VNode } from "tyrus:web";
+import { ErrorBoundary, WebError } from "tyrus:web";
 
-export const SafeSection = (): VNode => {
+export const SafeSection = () => {
     return (
         <ErrorBoundary
-            fallback={(err: WebError, reset: () => void): VNode => (
+            fallback={(err: WebError, reset: () => void) => (
                 <div class="error-banner">
                     <p>Failed to render section: {err.message}</p>
                     <button class="btn btn-secondary" onClick={reset}>

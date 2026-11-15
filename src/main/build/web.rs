@@ -4,6 +4,7 @@ use tyrus_core::ast::*;
 
 const WEB_RUNTIME_PREAMBLE: &str = r##"// --- Tyrus Web Reactive Runtime ---
 let currentEffect = null;
+let currentOwner = null;
 let currentErrorBoundary = null;
 let currentSuspense = null;
 let isBatching = false;
@@ -37,26 +38,32 @@ export function untrack(fn) {
     }
 }
 
+function createOwner(parent = currentOwner) {
+    const owner = { parent, children: new Set(), cleanups: [], disposed: false };
+    if (parent && !parent.disposed) parent.children.add(owner);
+    return owner;
+}
+
+function disposeOwner(owner) {
+    if (!owner || owner.disposed) return;
+    owner.disposed = true;
+    for (const child of Array.from(owner.children)) disposeOwner(child);
+    owner.children.clear();
+    for (const cleanup of owner.cleanups.splice(0).reverse()) {
+        try { cleanup(); } catch (e) { console.error("Cleanup error:", e); }
+    }
+    if (owner.parent) owner.parent.children.delete(owner);
+}
+
 export function createRoot(fn) {
-    const prevCleanups = currentCleanups;
-    const cleanups = [];
-    currentCleanups = cleanups;
-    const dispose = () => {
-        for (const cleanup of cleanups) {
-            if (typeof cleanup === "function") {
-                try {
-                    cleanup();
-                } catch (e) {
-                    console.error("Cleanup error:", e);
-                }
-            }
-        }
-        cleanups.length = 0;
-    };
+    const parent = currentOwner;
+    const owner = createOwner(parent);
+    const prevOwner = currentOwner;
+    currentOwner = owner;
     try {
-        return fn(dispose);
+        return fn(() => disposeOwner(owner));
     } finally {
-        currentCleanups = prevCleanups;
+        currentOwner = prevOwner;
     }
 }
 
@@ -66,29 +73,35 @@ export function signal(initial) {
     const read = () => {
         if (currentEffect) {
             subscribers.add(currentEffect);
+            currentEffect.dependencies.add(subscribers);
+        }
+        return value;
+    };
+    const writeValue = (nextVal) => {
+        if (nextVal !== value) {
+            value = nextVal;
+            if (isBatching) {
+                for (const sub of subscribers) batchedSubscribers.add(sub);
+            } else {
+                for (const sub of Array.from(subscribers)) sub();
+            }
         }
         return value;
     };
     const write = (next) => {
         const nextVal = typeof next === "function" ? next(value) : next;
-        if (nextVal !== value) {
-            value = nextVal;
-            if (isBatching) {
-                for (const sub of subscribers) {
-                    batchedSubscribers.add(sub);
-                }
-            } else {
-                const toRun = Array.from(subscribers);
-                for (const sub of toRun) {
-                    sub();
-                }
-            }
-        }
-        return value;
+        return writeValue(nextVal);
     };
     read.set = write;
+    read.setValue = writeValue;
+    write.setValue = writeValue;
     __tyrus_signal_registry.add(read);
     return [read, write];
+}
+
+export function setSignalValue(setter, value) {
+    if (typeof setter?.setValue === "function") setter.setValue(value);
+    else setter(value);
 }
 
 export function computed(fn) {
@@ -99,30 +112,30 @@ export function computed(fn) {
     return val;
 }
 
-let currentCleanups = null;
-
 export function effect(fn) {
-    let cleanups = [];
+    const parent = currentOwner;
+    const lifetime = createOwner(parent);
+    const computation = { dependencies: new Set(), owner: null, run: null, disposed: false };
+    const dispose = () => {
+        if (computation.disposed) return;
+        computation.disposed = true;
+        for (const subscribers of computation.dependencies) subscribers.delete(computation);
+        computation.dependencies.clear();
+        disposeOwner(computation.owner);
+    };
+    lifetime.cleanups.push(dispose);
     const run = () => {
-        for (const cleanup of cleanups) {
-            if (typeof cleanup === "function") {
-                try {
-                    cleanup();
-                } catch (e) {
-                    console.error("Cleanup error:", e);
-                }
-            }
-        }
-        cleanups = [];
+        if (computation.disposed) return;
+        for (const subscribers of computation.dependencies) subscribers.delete(computation);
+        computation.dependencies.clear();
+        disposeOwner(computation.owner);
+        computation.owner = createOwner(lifetime);
         const prevEffect = currentEffect;
-        const prevCleanups = currentCleanups;
-        currentEffect = run;
-        currentCleanups = cleanups;
+        const prevOwner = currentOwner;
+        currentEffect = computation;
+        currentOwner = computation.owner;
         try {
-            const res = fn();
-            if (typeof res === "function") {
-                cleanups.push(res);
-            }
+            fn();
         } catch (err) {
             if (currentErrorBoundary) {
                 currentErrorBoundary(err);
@@ -131,19 +144,34 @@ export function effect(fn) {
             }
         } finally {
             currentEffect = prevEffect;
-            currentCleanups = prevCleanups;
+            currentOwner = prevOwner;
         }
     };
+    computation.run = run;
     run();
+    return dispose;
 }
 
 export function onMount(fn) {
+    const owner = currentOwner;
     if (typeof window !== "undefined") {
         queueMicrotask(async () => {
+            if (!owner || owner.disposed) return;
+            const prevOwner = currentOwner;
+            currentOwner = owner;
+            let result;
             try {
-                const res = await fn();
-                if (typeof res === "function") {
-                    onCleanup(res);
+                result = fn();
+            } catch (err) {
+                console.error("onMount error:", err);
+            } finally {
+                currentOwner = prevOwner;
+            }
+            try {
+                const cleanup = await result;
+                if (typeof cleanup === "function") {
+                    if (owner.disposed) cleanup();
+                    else owner.cleanups.push(cleanup);
                 }
             } catch (err) {
                 console.error("onMount error:", err);
@@ -153,13 +181,7 @@ export function onMount(fn) {
 }
 
 export function onCleanup(fn) {
-    if (typeof fn === "function") {
-        if (currentCleanups) {
-            currentCleanups.push(fn);
-        } else if (typeof window !== "undefined") {
-            window.addEventListener("beforeunload", fn, { once: true });
-        }
-    }
+    if (typeof fn === "function" && currentOwner && !currentOwner.disposed) currentOwner.cleanups.push(fn);
 }
 
 export function setInterval(fn, ms) {
@@ -5930,6 +5952,8 @@ export function render(vnode) {
     return dom;
 }
 
+const __tyrus_mounted_roots = new WeakMap();
+
 export function mount(selector, vnode) {
     if (typeof document === "undefined") {
         return;
@@ -5939,8 +5963,13 @@ export function mount(selector, vnode) {
         console.error(`Tyrus Web: container '${selector}' not found`);
         return;
     }
-    container.innerHTML = "";
-    container.appendChild(render(vnode));
+    const previousDispose = __tyrus_mounted_roots.get(container);
+    if (previousDispose) previousDispose();
+    const dispose = createRoot((disposeRoot) => {
+        container.replaceChildren(render(vnode));
+        return disposeRoot;
+    });
+    __tyrus_mounted_roots.set(container, dispose);
 }
 
 // --- Tyrus Web Router Primitives ---
@@ -6267,6 +6296,7 @@ export async function loadWasm(url, customImports = {}) {
 export const __tyrus_web_signal_new = signal;
 export const __tyrus_web_signal_get = (s) => (typeof s === "function" ? s() : s);
 export const __tyrus_web_signal_set = (s, v) => (typeof s.set === "function" ? s.set(v) : (typeof s === "function" ? s(v) : v));
+export const __tyrus_web_set_signal_value = setSignalValue;
 export const __tyrus_web_mount = mount;
 export const __tyrus_web_effect = effect;
 export const __tyrus_web_on_mount = onMount;
@@ -7858,4 +7888,68 @@ fn scope_component_css(raw_css: &str, component_name: &str) -> String {
     }
 
     result
+}
+
+#[cfg(test)]
+mod reactive_runtime_tests {
+    use super::WEB_RUNTIME_PREAMBLE;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn effects_refresh_dependencies_and_dispose_owned_cleanups() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"{WEB_RUNTIME_PREAMBLE}
+const [chooseLeft, setChooseLeft] = signal(true);
+const [left, setLeft] = signal(1);
+const [right, setRight] = signal(10);
+const [callback, setCallback] = signal(() => "initial");
+const seen = [];
+const cleaned = [];
+const dispose = createRoot((dispose) => {{
+    effect(() => {{
+        const value = chooseLeft() ? left() : right();
+        seen.push(value);
+        onCleanup(() => cleaned.push(value));
+    }});
+    return dispose;
+}});
+setLeft(2);
+setChooseLeft(false);
+setLeft(3);
+setRight(11);
+dispose();
+setRight(12);
+setSignalValue(setCallback, () => "stored");
+console.log(JSON.stringify({{ seen, cleaned, callback: callback()() }}));
+"#
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"seen":[1,2,10,11],"cleaned":[1,2,10,11],"callback":"stored"}"#
+        );
+    }
 }

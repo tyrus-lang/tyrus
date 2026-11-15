@@ -9,13 +9,14 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 
 ## Imports
 
-<SignatureBlock label="Imports">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Imports">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, signal, startTransition, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
 
 ## Exported Items
 
 | Item | Signature | Purpose |
 |------|-----------|---------|
 | [`signal`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Creates a fine-grained reactive state container. |
+| [`setSignalValue`](./signal.md#storing-function-values) | `<T>(setter: (value: T) => void, value: T) => void` | Stores a value directly when it is a function, bypassing updater interpretation. |
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Creates a derived reactive value with automatic dependency tracking. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Runs a side-effect function that tracks signals and re-runs on changes. |
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suppresses intermediate notifications and commits state changes at once. |

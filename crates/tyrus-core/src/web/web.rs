@@ -7,6 +7,7 @@ use crate::span::Span;
 pub const SIGNAL_NEW_TARGET: &str = "__tyrus_web_signal_new";
 pub const SIGNAL_GET_TARGET: &str = "__tyrus_web_signal_get";
 pub const SIGNAL_SET_TARGET: &str = "__tyrus_web_signal_set";
+pub const SET_SIGNAL_VALUE_TARGET: &str = "__tyrus_web_set_signal_value";
 pub const COMPUTED_TARGET: &str = "__tyrus_web_computed";
 pub const EFFECT_TARGET: &str = "__tyrus_web_effect";
 pub const ON_MOUNT_TARGET: &str = "__tyrus_web_on_mount";
@@ -627,6 +628,24 @@ fn signal_type() -> Type {
                 ret: Box::new(Type::Void),
             },
         ])),
+    }
+}
+
+/// The `setSignalValue` function type: `<T>(setter: (T) -> void, value: T) -> void`.
+fn set_signal_value_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![
+            Type::Function {
+                params: vec![Type::Generic("T".to_string())],
+                ret: Box::new(Type::Void),
+            },
+            Type::Generic("T".to_string()),
+        ],
+        ret: Box::new(Type::Void),
     }
 }
 
@@ -3553,6 +3572,19 @@ fn populate_web_builtins_core(map: &mut HashMap<String, ExportInfo>) {
             ExportInfo {
                 target: SIGNAL_NEW_TARGET.to_string(),
                 ty: signal_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setSignalValue".to_string(),
+            ExportInfo {
+                target: SET_SIGNAL_VALUE_TARGET.to_string(),
+                ty: set_signal_value_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

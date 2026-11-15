@@ -14,12 +14,12 @@ description: Capture errores de runtime en subárboles de componentes y muestre 
 Pase un elemento JSX o una función que recibe el error y una devolución de llamada de reinicio a la propiedad `fallback`:
 
 ```tyrus
-import { ErrorBoundary, WebError, VNode } from "tyrus:web";
+import { ErrorBoundary, WebError } from "tyrus:web";
 
-export const SafeSection = (): VNode => {
+export const SafeSection = () => {
     return (
         <ErrorBoundary
-            fallback={(err: WebError, reset: () => void): VNode => (
+            fallback={(err: WebError, reset: () => void) => (
                 <div class="error-banner">
                     <p>Failed to render section: {err.message}</p>
                     <button class="btn btn-secondary" onClick={reset}>

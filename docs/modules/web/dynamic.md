@@ -14,17 +14,17 @@ description: Render components or HTML tags dynamically at runtime in tyrus:web.
 Pass a component function or a signal holding a component to the `component` prop:
 
 ```tyrus
-import { Dynamic, signal, VNode } from "tyrus:web";
+import { Dynamic, signal } from "tyrus:web";
 
-export const Overview = (): VNode => {
+export const Overview = () => {
     return <section>Overview view content</section>;
 };
 
-export const Details = (): VNode => {
+export const Details = () => {
     return <section>Detailed metrics and logs</section>;
 };
 
-export const DynamicPanel = (): VNode => {
+export const DynamicPanel = () => {
     let [activeTab, setActiveTab] = signal<unknown>(Overview);
 
     return (
@@ -44,9 +44,9 @@ export const DynamicPanel = (): VNode => {
 `<Dynamic>` also accepts string tag names, switching elements reactively:
 
 ```tyrus
-import { Dynamic, signal, VNode } from "tyrus:web";
+import { Dynamic, signal } from "tyrus:web";
 
-export const HeadingSwitcher = (): VNode => {
+export const HeadingSwitcher = () => {
     let [headingLevel, setHeadingLevel] = signal<string>("h1");
 
     return (
@@ -65,18 +65,18 @@ export const HeadingSwitcher = (): VNode => {
 Any additional props passed to `<Dynamic>` are automatically forwarded to the target component or tag:
 
 ```tyrus
-import { Dynamic, VNode } from "tyrus:web";
+import { Dynamic } from "tyrus:web";
 
 interface CustomButtonProps {
     label: string;
     onClick: () => void;
 }
 
-export const CustomButton = (props: CustomButtonProps): VNode => {
+export const CustomButton = (props: CustomButtonProps) => {
     return <button onClick={props.onClick}>{props.label}</button>;
 };
 
-export const View = (): VNode => {
+export const View = () => {
     return (
         <Dynamic
             component={CustomButton}

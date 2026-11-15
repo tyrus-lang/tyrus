@@ -9,13 +9,14 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Importações
 
-<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, VNode, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, signal, startTransition, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, EventTarget, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, signal, startTransition, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
 
 ## Itens Exportados
 
 | Item | Assinatura | Finalidade |
 |------|------------|------------|
 | [`signal`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Cria um contêiner de estado reativo granular. |
+| [`setSignalValue`](./signal.md#armazenar-funções-como-valores) | `<T>(setter: (value: T) => void, value: T) => void` | Armazena diretamente um valor que seja função, sem interpretá-lo como atualizador. |
 | [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Cria um valor reativo derivado com rastreamento automático de dependências. |
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Executa um efeito colateral que reage a alterações de sinais. |
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suprime notificações intermediárias e aplica atualizações de sinais em lote. |

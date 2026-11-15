@@ -14,14 +14,14 @@ description: Coordene recursos assíncronos e exiba interface de fallback durant
 Envolva subárvores assíncronas dentro de `<Suspense>` e forneça um elemento `fallback` para exibição enquanto os dados são carregados:
 
 ```tyrus
-import { Suspense, resource, fetchJson, VNode } from "tyrus:web";
+import { Suspense, resource, fetchJson } from "tyrus:web";
 
 interface UserProfileData {
     name: string;
     role: string;
 }
 
-export const UserCard = (): VNode => {
+export const UserCard = () => {
     const [user] = resource((): Promise<UserProfileData> => {
         return fetchJson<UserProfileData>("/api/user");
     });

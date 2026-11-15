@@ -14,13 +14,13 @@ description: Render virtual DOM component trees to static HTML strings with rend
 Pass any VNode or component tree directly to `renderToString`:
 
 ```tyrus
-import { renderToString, VNode } from "tyrus:web";
+import { renderToString } from "tyrus:web";
 
 interface HeaderProps {
     title: string;
 }
 
-export const PageHeader = (props: HeaderProps): VNode => {
+export const PageHeader = (props: HeaderProps) => {
     return (
         <header class="app-header">
             <h1>{props.title}</h1>

@@ -14,9 +14,9 @@ description: Renderize elementos filhos em um elemento DOM externo ou no body no
 Por padrão, o `<Portal>` insere seus filhos diretamente no `document.body`:
 
 ```tyrus
-import { Portal, Show, signal, VNode } from "tyrus:web";
+import { Portal, Show, signal } from "tyrus:web";
 
-export const ModalDialog = (): VNode => {
+export const ModalDialog = () => {
     let [isOpen, setIsOpen] = signal<boolean>(false);
 
     return (
@@ -43,9 +43,9 @@ export const ModalDialog = (): VNode => {
 Especifique um contêiner de destino com a propriedade `mount` utilizando um seletor CSS ou referência de elemento:
 
 ```tyrus
-import { Portal, VNode } from "tyrus:web";
+import { Portal } from "tyrus:web";
 
-export const NotificationToast = (): VNode => {
+export const NotificationToast = () => {
     return (
         <Portal mount="#toast-container">
             <div class="toast">Operation completed successfully</div>

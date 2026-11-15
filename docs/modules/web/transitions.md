@@ -14,9 +14,9 @@ Transitions allow updating state without blocking the user interface. By deferri
 Use `transition` to access a pending state signal alongside a transition dispatcher:
 
 ```tyrus
-import { transition, signal, Show, VNode } from "tyrus:web";
+import { transition, signal, Show } from "tyrus:web";
 
-export const NavigationTabs = (): VNode => {
+export const NavigationTabs = () => {
     let [activeTab, setActiveTab] = signal<string>("overview");
     const [isPending, startTransition] = transition();
 

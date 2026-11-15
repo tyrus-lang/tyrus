@@ -13,6 +13,8 @@ description: Execute side effects that automatically track reactive dependencies
 
 ## Usage
 
+Every rerun replaces the effect's dependency set with the signals read during that run. `onCleanup` callbacks and effects created inside the current run are disposed before the next run. Effects created under `createRoot` or `mount` are also disposed when that owner is disposed.
+
 ```tyrus
 import { signal, effect } from "tyrus:web";
 

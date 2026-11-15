@@ -59,9 +59,9 @@ export const ListItems = () => {
 Quando for necessário injetar HTML sem escape na árvore do Virtual DOM, utilize `rawHtml`:
 
 ```tyrus
-import { rawHtml, VNode } from "tyrus:web";
+import { rawHtml } from "tyrus:web";
 
-const markup: VNode = rawHtml("<p>Trusted <strong>HTML</strong></p>");
+const markup = rawHtml("<p>Trusted <strong>HTML</strong></p>");
 ```
 
 ## Exemplo

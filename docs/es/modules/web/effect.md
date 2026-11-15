@@ -13,6 +13,8 @@ description: Ejecuta efectos secundarios que rastrean dependencias reactivas aut
 
 ## Uso
 
+En cada reejecución, el efecto reemplaza su conjunto de dependencias por las señales leídas durante esa ejecución. Los callbacks `onCleanup` y los efectos creados en la ejecución actual se eliminan antes de la siguiente. Los efectos creados dentro de `createRoot` o `mount` también se eliminan cuando se descarta su owner.
+
 ```tyrus
 import { signal, effect } from "tyrus:web";
 

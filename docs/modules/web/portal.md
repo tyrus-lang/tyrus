@@ -14,9 +14,9 @@ description: Render children into an external DOM element or document body in ty
 By default, `<Portal>` appends its rendered children directly to `document.body`:
 
 ```tyrus
-import { Portal, Show, signal, VNode } from "tyrus:web";
+import { Portal, Show, signal } from "tyrus:web";
 
-export const ModalDialog = (): VNode => {
+export const ModalDialog = () => {
     let [isOpen, setIsOpen] = signal<boolean>(false);
 
     return (
@@ -43,9 +43,9 @@ export const ModalDialog = (): VNode => {
 Specify a custom container with the `mount` prop using a CSS selector or an element reference:
 
 ```tyrus
-import { Portal, VNode } from "tyrus:web";
+import { Portal } from "tyrus:web";
 
-export const NotificationToast = (): VNode => {
+export const NotificationToast = () => {
     return (
         <Portal mount="#toast-container">
             <div class="toast">Operation completed successfully</div>

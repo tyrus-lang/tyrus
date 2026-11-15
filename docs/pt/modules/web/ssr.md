@@ -14,13 +14,13 @@ description: Renderize árvores de componentes do virtual DOM para strings HTML 
 Passe qualquer VNode ou árvore de componentes diretamente para `renderToString`:
 
 ```tyrus
-import { renderToString, VNode } from "tyrus:web";
+import { renderToString } from "tyrus:web";
 
 interface HeaderProps {
     title: string;
 }
 
-export const PageHeader = (props: HeaderProps): VNode => {
+export const PageHeader = (props: HeaderProps) => {
     return (
         <header class="app-header">
             <h1>{props.title}</h1>

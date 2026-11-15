@@ -46,6 +46,17 @@ El setter también acepta una función transformadora que recibe el valor anteri
 setCount((prev: i32) => prev + 1);
 ```
 
+## Almacenar Funciones como Valores
+
+El setter interpreta una función recibida como actualizador. Usa `setSignalValue` cuando la propia función sea el valor que se debe almacenar:
+
+```tyrus
+import { setSignalValue, signal } from "tyrus:web";
+
+let [callback, setCallback] = signal<() => string>(() => "initial");
+setSignalValue(setCallback, () => "stored");
+```
+
 ## untrack
 
 La función de ayuda `untrack` ejecuta un callback sin registrar las lecturas de señales como dependencias reactivas:

@@ -14,9 +14,9 @@ Transições permitem atualizar o estado da aplicação sem bloquear a interface
 Utilize `transition` para obter um sinal de pendência junto com o disparador de transição:
 
 ```tyrus
-import { transition, signal, Show, VNode } from "tyrus:web";
+import { transition, signal, Show } from "tyrus:web";
 
-export const NavigationTabs = (): VNode => {
+export const NavigationTabs = () => {
     let [activeTab, setActiveTab] = signal<string>("overview");
     const [isPending, startTransition] = transition();
 

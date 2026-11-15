@@ -14,17 +14,17 @@ description: Renderizado de componentes o etiquetas HTML dinamicamente en tiempo
 Pase una funcion de componente o una senal que contenga un componente a la propiedad `component`:
 
 ```tyrus
-import { Dynamic, signal, VNode } from "tyrus:web";
+import { Dynamic, signal } from "tyrus:web";
 
-export const Overview = (): VNode => {
+export const Overview = () => {
     return <section>Overview view content</section>;
 };
 
-export const Details = (): VNode => {
+export const Details = () => {
     return <section>Detailed metrics and logs</section>;
 };
 
-export const DynamicPanel = (): VNode => {
+export const DynamicPanel = () => {
     let [activeTab, setActiveTab] = signal<unknown>(Overview);
 
     return (
@@ -44,9 +44,9 @@ export const DynamicPanel = (): VNode => {
 `<Dynamic>` tambien acepta nombres de etiquetas como string, alternando elementos de forma reactiva:
 
 ```tyrus
-import { Dynamic, signal, VNode } from "tyrus:web";
+import { Dynamic, signal } from "tyrus:web";
 
-export const HeadingSwitcher = (): VNode => {
+export const HeadingSwitcher = () => {
     let [headingLevel, setHeadingLevel] = signal<string>("h1");
 
     return (
@@ -65,18 +65,18 @@ export const HeadingSwitcher = (): VNode => {
 Cualquier propiedad adicional pasada a `<Dynamic>` se reenvia automaticamente al componente o elemento de destino:
 
 ```tyrus
-import { Dynamic, VNode } from "tyrus:web";
+import { Dynamic } from "tyrus:web";
 
 interface CustomButtonProps {
     label: string;
     onClick: () => void;
 }
 
-export const CustomButton = (props: CustomButtonProps): VNode => {
+export const CustomButton = (props: CustomButtonProps) => {
     return <button onClick={props.onClick}>{props.label}</button>;
 };
 
-export const View = (): VNode => {
+export const View = () => {
     return (
         <Dynamic
             component={CustomButton}

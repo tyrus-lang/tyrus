@@ -59,9 +59,9 @@ export const ListItems = () => {
 When unescaped HTML must be injected into the virtual DOM tree, use `rawHtml`:
 
 ```tyrus
-import { rawHtml, VNode } from "tyrus:web";
+import { rawHtml } from "tyrus:web";
 
-const markup: VNode = rawHtml("<p>Trusted <strong>HTML</strong></p>");
+const markup = rawHtml("<p>Trusted <strong>HTML</strong></p>");
 ```
 
 ## Example
