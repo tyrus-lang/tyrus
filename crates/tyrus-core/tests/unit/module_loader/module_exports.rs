@@ -757,6 +757,28 @@ fn web_browser_utilities_exports() {
         "unlockScreenOrientation",
         "copyToClipboard",
         "readFromClipboard",
+        "addClass",
+        "removeClass",
+        "toggleClass",
+        "hasClass",
+        "getElementText",
+        "setElementText",
+        "getElementValue",
+        "setElementValue",
+        "getElementAttribute",
+        "setElementAttribute",
+        "removeElementAttribute",
+        "hasElementAttribute",
+        "getFormData",
+        "serializeForm",
+        "playTone",
+        "performanceMark",
+        "performanceMeasure",
+        "clearPerformanceMarks",
+        "clearPerformanceMeasures",
+        "calculateVirtualWindow",
+        "buildUrl",
+        "matchRoute",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));
@@ -772,6 +794,8 @@ fn web_browser_utilities_exports() {
         "putJson",
         "patchJson",
         "deleteJson",
+        "watch",
+        "createPrevious",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));
@@ -788,6 +812,7 @@ fn web_browser_utilities_exports() {
         "FocusEvent",
         "StorageEstimate",
         "DomRect",
+        "VirtualWindow",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", interface_name)
             .unwrap_or_else(|| panic!("{interface_name} must be exported"));

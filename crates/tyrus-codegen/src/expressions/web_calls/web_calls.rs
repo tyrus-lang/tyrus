@@ -602,6 +602,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SET_COOKIE_TARGET
                 | tyrus_core::web::REMOVE_COOKIE_TARGET
                 | tyrus_core::web::SET_META_TARGET
+                | tyrus_core::web::GET_ELEMENT_ATTRIBUTE_TARGET
+                | tyrus_core::web::MATCH_ROUTE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "getStorageItem"
@@ -616,6 +618,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "setCookie"
                 | "removeCookie"
                 | "setMeta"
+                | "getElementAttribute"
+                | "matchRoute"
         );
         if is_storage {
             for arg in args {
@@ -660,17 +664,19 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(ptr_ty.const_null().into()));
         }
 
-        let is_perf_now = matches!(callee, "performanceNow" | "measureText" | "getDeviceMemory")
-            || matches!(
-                callee,
-                tyrus_core::web::PERFORMANCE_NOW_TARGET
-                    | tyrus_core::web::MEASURE_TEXT_TARGET
-                    | tyrus_core::web::GET_DEVICE_MEMORY_TARGET
-            )
-            || matches!(
-                tyrus_core::module_loader::original_global_name(callee),
-                "performanceNow" | "measureText" | "getDeviceMemory"
-            );
+        let is_perf_now = matches!(
+            callee,
+            "performanceNow" | "measureText" | "getDeviceMemory" | "performanceMeasure"
+        ) || matches!(
+            callee,
+            tyrus_core::web::PERFORMANCE_NOW_TARGET
+                | tyrus_core::web::MEASURE_TEXT_TARGET
+                | tyrus_core::web::GET_DEVICE_MEMORY_TARGET
+                | tyrus_core::web::PERFORMANCE_MEASURE_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "performanceNow" | "measureText" | "getDeviceMemory" | "performanceMeasure"
+        );
         if is_perf_now {
             for arg in args {
                 let _ = self.emit_expr(arg)?;
@@ -727,6 +733,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "canvasToDataUrl"
                 | "getSelectionText"
                 | "getScreenOrientation"
+                | "getElementText"
+                | "getElementValue"
+                | "getFormData"
+                | "serializeForm"
+                | "buildUrl"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -744,6 +755,11 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CANVAS_TO_DATA_URL_TARGET
                 | tyrus_core::web::GET_SELECTION_TEXT_TARGET
                 | tyrus_core::web::GET_SCREEN_ORIENTATION_TARGET
+                | tyrus_core::web::GET_ELEMENT_TEXT_TARGET
+                | tyrus_core::web::GET_ELEMENT_VALUE_TARGET
+                | tyrus_core::web::GET_FORM_DATA_TARGET
+                | tyrus_core::web::SERIALIZE_FORM_TARGET
+                | tyrus_core::web::BUILD_URL_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -761,6 +777,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "canvasToDataUrl"
                 | "getSelectionText"
                 | "getScreenOrientation"
+                | "getElementText"
+                | "getElementValue"
+                | "getFormData"
+                | "serializeForm"
+                | "buildUrl"
         );
         if is_browser_string {
             for arg in args {
@@ -777,6 +798,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "isDocumentVisible"
                 | "isDocumentFocused"
                 | "supportsCss"
+                | "toggleClass"
+                | "hasClass"
+                | "hasElementAttribute"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -785,6 +809,9 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IS_DOCUMENT_VISIBLE_TARGET
                 | tyrus_core::web::IS_DOCUMENT_FOCUSED_TARGET
                 | tyrus_core::web::SUPPORTS_CSS_TARGET
+                | tyrus_core::web::TOGGLE_CLASS_TARGET
+                | tyrus_core::web::HAS_CLASS_TARGET
+                | tyrus_core::web::HAS_ELEMENT_ATTRIBUTE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -793,6 +820,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "isDocumentVisible"
                 | "isDocumentFocused"
                 | "supportsCss"
+                | "toggleClass"
+                | "hasClass"
+                | "hasElementAttribute"
         );
         if is_browser_bool {
             for arg in args {
@@ -827,6 +857,16 @@ impl<'ctx> Codegen<'ctx> {
                 | "resetForm"
                 | "clearSelection"
                 | "unlockScreenOrientation"
+                | "addClass"
+                | "removeClass"
+                | "setElementText"
+                | "setElementValue"
+                | "setElementAttribute"
+                | "removeElementAttribute"
+                | "playTone"
+                | "performanceMark"
+                | "clearPerformanceMarks"
+                | "clearPerformanceMeasures"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -853,6 +893,16 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::RESET_FORM_TARGET
                 | tyrus_core::web::CLEAR_SELECTION_TARGET
                 | tyrus_core::web::UNLOCK_SCREEN_ORIENTATION_TARGET
+                | tyrus_core::web::ADD_CLASS_TARGET
+                | tyrus_core::web::REMOVE_CLASS_TARGET
+                | tyrus_core::web::SET_ELEMENT_TEXT_TARGET
+                | tyrus_core::web::SET_ELEMENT_VALUE_TARGET
+                | tyrus_core::web::SET_ELEMENT_ATTRIBUTE_TARGET
+                | tyrus_core::web::REMOVE_ELEMENT_ATTRIBUTE_TARGET
+                | tyrus_core::web::PLAY_TONE_TARGET
+                | tyrus_core::web::PERFORMANCE_MARK_TARGET
+                | tyrus_core::web::CLEAR_PERFORMANCE_MARKS_TARGET
+                | tyrus_core::web::CLEAR_PERFORMANCE_MEASURES_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -879,6 +929,16 @@ impl<'ctx> Codegen<'ctx> {
                 | "resetForm"
                 | "clearSelection"
                 | "unlockScreenOrientation"
+                | "addClass"
+                | "removeClass"
+                | "setElementText"
+                | "setElementValue"
+                | "setElementAttribute"
+                | "removeElementAttribute"
+                | "playTone"
+                | "performanceMark"
+                | "clearPerformanceMarks"
+                | "clearPerformanceMeasures"
         );
         if is_browser_void {
             for arg in args {
@@ -1014,6 +1074,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "onVisibilityChange"
                 | "onOnlineChange"
                 | "animateElement"
+                | "watch"
+                | "createPrevious"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -1030,6 +1092,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::ON_VISIBILITY_CHANGE_TARGET
                 | tyrus_core::web::ON_ONLINE_CHANGE_TARGET
                 | tyrus_core::web::ANIMATE_ELEMENT_TARGET
+                | tyrus_core::web::WATCH_TARGET
+                | tyrus_core::web::CREATE_PREVIOUS_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -1046,6 +1110,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "onVisibilityChange"
                 | "onOnlineChange"
                 | "animateElement"
+                | "watch"
+                | "createPrevious"
         );
         if is_browser_closure {
             for arg in args {
@@ -1127,15 +1193,16 @@ impl<'ctx> Codegen<'ctx> {
 
         let is_browser_struct = matches!(
             callee,
-            "getScreenInfo" | "getNetworkInfo" | "getElementRect"
+            "getScreenInfo" | "getNetworkInfo" | "getElementRect" | "calculateVirtualWindow"
         ) || matches!(
             callee,
             tyrus_core::web::GET_SCREEN_INFO_TARGET
                 | tyrus_core::web::GET_NETWORK_INFO_TARGET
                 | tyrus_core::web::GET_ELEMENT_RECT_TARGET
+                | tyrus_core::web::CALCULATE_VIRTUAL_WINDOW_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
-            "getScreenInfo" | "getNetworkInfo" | "getElementRect"
+            "getScreenInfo" | "getNetworkInfo" | "getElementRect" | "calculateVirtualWindow"
         );
         if is_browser_struct {
             for arg in args {
@@ -1145,6 +1212,8 @@ impl<'ctx> Codegen<'ctx> {
                 "ScreenInfo"
             } else if callee.contains("Rect") || callee.contains("rect") {
                 "DomRect"
+            } else if callee.contains("Virtual") || callee.contains("virtual") {
+                "VirtualWindow"
             } else {
                 "NetworkInfo"
             };

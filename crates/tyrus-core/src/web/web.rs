@@ -164,6 +164,30 @@ pub const LOCK_SCREEN_ORIENTATION_TARGET: &str = "__tyrus_web_lock_screen_orient
 pub const UNLOCK_SCREEN_ORIENTATION_TARGET: &str = "__tyrus_web_unlock_screen_orientation";
 pub const COPY_TO_CLIPBOARD_TARGET: &str = "__tyrus_web_copy_to_clipboard";
 pub const READ_FROM_CLIPBOARD_TARGET: &str = "__tyrus_web_read_from_clipboard";
+pub const WATCH_TARGET: &str = "__tyrus_web_watch";
+pub const CREATE_PREVIOUS_TARGET: &str = "__tyrus_web_create_previous";
+pub const ADD_CLASS_TARGET: &str = "__tyrus_web_add_class";
+pub const REMOVE_CLASS_TARGET: &str = "__tyrus_web_remove_class";
+pub const TOGGLE_CLASS_TARGET: &str = "__tyrus_web_toggle_class";
+pub const HAS_CLASS_TARGET: &str = "__tyrus_web_has_class";
+pub const GET_ELEMENT_TEXT_TARGET: &str = "__tyrus_web_get_element_text";
+pub const SET_ELEMENT_TEXT_TARGET: &str = "__tyrus_web_set_element_text";
+pub const GET_ELEMENT_VALUE_TARGET: &str = "__tyrus_web_get_element_value";
+pub const SET_ELEMENT_VALUE_TARGET: &str = "__tyrus_web_set_element_value";
+pub const GET_ELEMENT_ATTRIBUTE_TARGET: &str = "__tyrus_web_get_element_attribute";
+pub const SET_ELEMENT_ATTRIBUTE_TARGET: &str = "__tyrus_web_set_element_attribute";
+pub const REMOVE_ELEMENT_ATTRIBUTE_TARGET: &str = "__tyrus_web_remove_element_attribute";
+pub const HAS_ELEMENT_ATTRIBUTE_TARGET: &str = "__tyrus_web_has_element_attribute";
+pub const GET_FORM_DATA_TARGET: &str = "__tyrus_web_get_form_data";
+pub const SERIALIZE_FORM_TARGET: &str = "__tyrus_web_serialize_form";
+pub const PLAY_TONE_TARGET: &str = "__tyrus_web_play_tone";
+pub const PERFORMANCE_MARK_TARGET: &str = "__tyrus_web_performance_mark";
+pub const PERFORMANCE_MEASURE_TARGET: &str = "__tyrus_web_performance_measure";
+pub const CLEAR_PERFORMANCE_MARKS_TARGET: &str = "__tyrus_web_clear_performance_marks";
+pub const CLEAR_PERFORMANCE_MEASURES_TARGET: &str = "__tyrus_web_clear_performance_measures";
+pub const CALCULATE_VIRTUAL_WINDOW_TARGET: &str = "__tyrus_web_calculate_virtual_window";
+pub const BUILD_URL_TARGET: &str = "__tyrus_web_build_url";
+pub const MATCH_ROUTE_TARGET: &str = "__tyrus_web_match_route";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -344,6 +368,16 @@ pub fn dom_rect_fields() -> Vec<Field> {
         web_field("right", Type::F64),
         web_field("bottom", Type::F64),
         web_field("left", Type::F64),
+    ]
+}
+
+/// Fields for the `VirtualWindow` interface: `{ startIndex: i32, endIndex: i32, offsetY: i32, totalHeight: i32 }`.
+pub fn virtual_window_fields() -> Vec<Field> {
+    vec![
+        web_field("startIndex", Type::I32),
+        web_field("endIndex", Type::I32),
+        web_field("offsetY", Type::I32),
+        web_field("totalHeight", Type::I32),
     ]
 }
 
@@ -1811,6 +1845,142 @@ fn render_to_string_type() -> Type {
     Type::Function {
         params: vec![Type::Named("VNode".to_string())],
         ret: Box::new(Type::Str),
+    }
+}
+
+/// The `watch` function type: `<T>(accessor: () => T, callback: (current: T, prev: T) => void) -> () => void`.
+fn watch_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Generic("T".to_string())),
+            },
+            Type::Function {
+                params: vec![
+                    Type::Generic("T".to_string()),
+                    Type::Generic("T".to_string()),
+                ],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `createPrevious` function type: `<T>(accessor: () => T) -> () => T?`.
+fn create_previous_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Generic("T".to_string())),
+        }],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Generic("T".to_string())))),
+        }),
+    }
+}
+
+/// Helper for `(s1: string, s2: string) -> void`.
+fn two_str_to_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `(s1: string, s2: string) -> bool`.
+fn two_str_to_bool_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// Helper for `(s: string) -> string`.
+fn str_to_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// Helper for `(s1: string, s2: string) -> string?`.
+fn two_str_to_opt_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Optional(Box::new(Type::Str))),
+    }
+}
+
+/// Helper for `(s1: string, s2: string, s3: string) -> void`.
+fn three_str_to_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Str],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `(s1: string, s2: string) -> string`.
+fn two_str_to_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `playTone` function type: `(freq: f64, durationMs: f64, typeName?: string) -> void`.
+fn play_tone_type() -> Type {
+    Type::Function {
+        params: vec![Type::F64, Type::F64, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `performanceMeasure` function type: `(measureName: string, startMark?: string, endMark?: string) -> f64`.
+fn perf_measure_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Optional(Box::new(Type::Str)),
+            Type::Optional(Box::new(Type::Str)),
+        ],
+        ret: Box::new(Type::F64),
+    }
+}
+
+/// Helper for `(name?: string) -> void`.
+fn opt_str_to_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `calculateVirtualWindow` function type:
+/// `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) -> VirtualWindow`.
+fn calculate_virtual_window_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::I32,
+            Type::I32,
+            Type::I32,
+            Type::I32,
+            Type::Optional(Box::new(Type::I32)),
+        ],
+        ret: Box::new(Type::Named("VirtualWindow".to_string())),
     }
 }
 
@@ -4476,6 +4646,331 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: READ_FROM_CLIPBOARD_TARGET.to_string(),
                 ty: read_from_clipboard_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "VirtualWindow".to_string(),
+            ExportInfo {
+                target: "VirtualWindow".to_string(),
+                ty: Type::Named("VirtualWindow".to_string()),
+                interface_fields: Some(virtual_window_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "watch".to_string(),
+            ExportInfo {
+                target: WATCH_TARGET.to_string(),
+                ty: watch_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createPrevious".to_string(),
+            ExportInfo {
+                target: CREATE_PREVIOUS_TARGET.to_string(),
+                ty: create_previous_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "addClass".to_string(),
+            ExportInfo {
+                target: ADD_CLASS_TARGET.to_string(),
+                ty: two_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "removeClass".to_string(),
+            ExportInfo {
+                target: REMOVE_CLASS_TARGET.to_string(),
+                ty: two_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "toggleClass".to_string(),
+            ExportInfo {
+                target: TOGGLE_CLASS_TARGET.to_string(),
+                ty: two_str_to_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "hasClass".to_string(),
+            ExportInfo {
+                target: HAS_CLASS_TARGET.to_string(),
+                ty: two_str_to_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getElementText".to_string(),
+            ExportInfo {
+                target: GET_ELEMENT_TEXT_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setElementText".to_string(),
+            ExportInfo {
+                target: SET_ELEMENT_TEXT_TARGET.to_string(),
+                ty: two_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getElementValue".to_string(),
+            ExportInfo {
+                target: GET_ELEMENT_VALUE_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setElementValue".to_string(),
+            ExportInfo {
+                target: SET_ELEMENT_VALUE_TARGET.to_string(),
+                ty: two_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getElementAttribute".to_string(),
+            ExportInfo {
+                target: GET_ELEMENT_ATTRIBUTE_TARGET.to_string(),
+                ty: two_str_to_opt_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setElementAttribute".to_string(),
+            ExportInfo {
+                target: SET_ELEMENT_ATTRIBUTE_TARGET.to_string(),
+                ty: three_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "removeElementAttribute".to_string(),
+            ExportInfo {
+                target: REMOVE_ELEMENT_ATTRIBUTE_TARGET.to_string(),
+                ty: two_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "hasElementAttribute".to_string(),
+            ExportInfo {
+                target: HAS_ELEMENT_ATTRIBUTE_TARGET.to_string(),
+                ty: two_str_to_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getFormData".to_string(),
+            ExportInfo {
+                target: GET_FORM_DATA_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "serializeForm".to_string(),
+            ExportInfo {
+                target: SERIALIZE_FORM_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "playTone".to_string(),
+            ExportInfo {
+                target: PLAY_TONE_TARGET.to_string(),
+                ty: play_tone_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "performanceMark".to_string(),
+            ExportInfo {
+                target: PERFORMANCE_MARK_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "performanceMeasure".to_string(),
+            ExportInfo {
+                target: PERFORMANCE_MEASURE_TARGET.to_string(),
+                ty: perf_measure_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearPerformanceMarks".to_string(),
+            ExportInfo {
+                target: CLEAR_PERFORMANCE_MARKS_TARGET.to_string(),
+                ty: opt_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearPerformanceMeasures".to_string(),
+            ExportInfo {
+                target: CLEAR_PERFORMANCE_MEASURES_TARGET.to_string(),
+                ty: opt_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "calculateVirtualWindow".to_string(),
+            ExportInfo {
+                target: CALCULATE_VIRTUAL_WINDOW_TARGET.to_string(),
+                ty: calculate_virtual_window_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "buildUrl".to_string(),
+            ExportInfo {
+                target: BUILD_URL_TARGET.to_string(),
+                ty: two_str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "matchRoute".to_string(),
+            ExportInfo {
+                target: MATCH_ROUTE_TARGET.to_string(),
+                ty: two_str_to_opt_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

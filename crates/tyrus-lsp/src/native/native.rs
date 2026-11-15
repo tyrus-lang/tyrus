@@ -1617,6 +1617,41 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "unlockScreenOrientation") => Some("() => void"),
         ("tyrus:web", "copyToClipboard") => Some("(text: string) => Promise<boolean>"),
         ("tyrus:web", "readFromClipboard") => Some("() => Promise<string>"),
+        ("tyrus:web", "VirtualWindow") => Some("interface VirtualWindow"),
+        ("tyrus:web", "watch") => {
+            Some("<T>(accessor: () => T, callback: (current: T, prev: T) => void) => () => void")
+        }
+        ("tyrus:web", "createPrevious") => Some("<T>(accessor: () => T) => () => T?"),
+        ("tyrus:web", "addClass" | "removeClass" | "setElementText" | "setElementValue") => {
+            Some("(selector: string, value: string) => void")
+        }
+        ("tyrus:web", "toggleClass" | "hasClass") => {
+            Some("(selector: string, className: string) => boolean")
+        }
+        ("tyrus:web", "getElementText" | "getElementValue" | "getFormData" | "serializeForm") => {
+            Some("(selector: string) => string")
+        }
+        ("tyrus:web", "getElementAttribute") => Some("(selector: string, name: string) => string?"),
+        ("tyrus:web", "setElementAttribute") => {
+            Some("(selector: string, name: string, value: string) => void")
+        }
+        ("tyrus:web", "removeElementAttribute") => Some("(selector: string, name: string) => void"),
+        ("tyrus:web", "hasElementAttribute") => Some("(selector: string, name: string) => boolean"),
+        ("tyrus:web", "playTone") => {
+            Some("(freq: f64, durationMs: f64, typeName?: string) => void")
+        }
+        ("tyrus:web", "performanceMark") => Some("(markName: string) => void"),
+        ("tyrus:web", "performanceMeasure") => {
+            Some("(measureName: string, startMark?: string, endMark?: string) => f64")
+        }
+        ("tyrus:web", "clearPerformanceMarks" | "clearPerformanceMeasures") => {
+            Some("(name?: string) => void")
+        }
+        ("tyrus:web", "calculateVirtualWindow") => Some(
+            "(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow",
+        ),
+        ("tyrus:web", "buildUrl") => Some("(base: string, paramsJson: string) => string"),
+        ("tyrus:web", "matchRoute") => Some("(pattern: string, path: string) => string?"),
         _ => None,
     }
 }
@@ -3131,7 +3166,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
                 | "SwitchProps" | "MatchProps" | "ErrorBoundaryProps" | "SuspenseProps"
                 | "PortalProps" | "DynamicProps" | "GeoPosition" | "BatteryInfo"
-                | "StorageEstimate" | "DomRect",
+                | "StorageEstimate" | "DomRect" | "VirtualWindow",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",

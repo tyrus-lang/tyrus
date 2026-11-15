@@ -1694,6 +1694,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         crate::web::storage_estimate_fields(),
     );
     interfaces.insert("DomRect".to_string(), crate::web::dom_rect_fields());
+    interfaces.insert(
+        "VirtualWindow".to_string(),
+        crate::web::virtual_window_fields(),
+    );
     interfaces
 }
 

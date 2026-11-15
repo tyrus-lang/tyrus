@@ -226,3 +226,27 @@ export const WindowTracker = () => {
 | `unlockScreenOrientation` | `() => void` | Releases display orientation locks. |
 | `copyToClipboard` | `(text: string) => Promise<boolean>` | Writes string data to the system clipboard via Async Clipboard API. |
 | `readFromClipboard` | `() => Promise<string>` | Reads plain text from the system clipboard via Async Clipboard API. |
+| `watch` | `<T>(accessor: () => T, callback: (current: T, prev: T) => void) => () => void` | Observes a reactive computation and fires a callback with previous and current values. |
+| `createPrevious` | `<T>(accessor: () => T) => () => T?` | Creates a reactive accessor returning the previous value of a signal or computation. |
+| `addClass` | `(selector: string, className: string) => void` | Adds a CSS class name to the element matching the selector. |
+| `removeClass` | `(selector: string, className: string) => void` | Removes a CSS class name from the element matching the selector. |
+| `toggleClass` | `(selector: string, className: string) => boolean` | Toggles a CSS class on the element matching selector and returns presence. |
+| `hasClass` | `(selector: string, className: string) => boolean` | Checks whether the element matching selector contains a given class name. |
+| `getElementText` | `(selector: string) => string` | Returns textContent of the first element matching selector. |
+| `setElementText` | `(selector: string, text: string) => void` | Updates textContent of the first element matching selector. |
+| `getElementValue` | `(selector: string) => string` | Reads current input or textarea value of the element matching selector. |
+| `setElementValue` | `(selector: string, value: string) => void` | Updates current input or textarea value of the element matching selector. |
+| `getElementAttribute` | `(selector: string, name: string) => string?` | Reads the attribute value of an element matching selector. |
+| `setElementAttribute` | `(selector: string, name: string, value: string) => void` | Sets the attribute value of an element matching selector. |
+| `removeElementAttribute` | `(selector: string, name: string) => void` | Removes the attribute from an element matching selector. |
+| `hasElementAttribute` | `(selector: string, name: string) => boolean` | Checks whether an element matching selector has the given attribute. |
+| `getFormData` | `(selector: string) => string` | Collects form entries into a JSON object string representation. |
+| `serializeForm` | `(selector: string) => string` | Serializes form fields into a URL-encoded query string format. |
+| `playTone` | `(freq: f64, durationMs: f64, typeName?: string) => void` | Synthesizes an audio oscillator tone via the Web Audio API. |
+| `performanceMark` | `(markName: string) => void` | Creates a timestamp mark in the browser performance timeline. |
+| `performanceMeasure` | `(measureName: string, startMark?: string, endMark?: string) => f64` | Measures elapsed duration between performance marks in milliseconds. |
+| `clearPerformanceMarks` | `(name?: string) => void` | Clears stored performance marks from browser memory. |
+| `clearPerformanceMeasures` | `(name?: string) => void` | Clears stored performance measures from browser memory. |
+| `calculateVirtualWindow` | `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow` | Calculates visible item range and scroll offset for virtualized list rendering. |
+| `buildUrl` | `(base: string, paramsJson: string) => string` | Formats a URL string with serialized search query parameters. |
+| `matchRoute` | `(pattern: string, path: string) => string?` | Matches a route template pattern against a path and returns parameters JSON string. |

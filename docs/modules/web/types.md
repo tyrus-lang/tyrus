@@ -235,3 +235,14 @@ Represents element bounding rectangle coordinates and dimensions returned by `ge
 | `bottom` | `f64` | Bottom edge coordinate relative to the viewport. |
 | `left` | `f64` | Left edge coordinate relative to the viewport. |
 
+## VirtualWindow
+
+Represents calculated virtualization slice metrics returned by `calculateVirtualWindow`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `startIndex` | `i32` | Zero-based index of the first item to render in the virtual window. |
+| `endIndex` | `i32` | Exclusive upper bound index of items to render in the virtual window. |
+| `offsetY` | `i32` | Vertical top translation offset in pixels for spacer positioning. |
+| `totalHeight` | `i32` | Total computed height in pixels of all items combined. |
+

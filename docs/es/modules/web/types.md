@@ -235,3 +235,14 @@ Representa coordenadas y dimensiones rectangulares de un elemento devueltas por 
 | `bottom` | `f64` | Borde inferior respecto a la ventana gráfica. |
 | `left` | `f64` | Borde izquierdo respecto a la ventana gráfica. |
 
+## VirtualWindow
+
+Representa métricas de porción de virtualización calculadas devueltas por `calculateVirtualWindow`:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `startIndex` | `i32` | Índice base cero del primer elemento a renderizar en la ventana virtual. |
+| `endIndex` | `i32` | Índice límite superior exclusivo de elementos a renderizar en la ventana virtual. |
+| `offsetY` | `i32` | Desplazamiento vertical superior en píxeles para posicionar espaciador. |
+| `totalHeight` | `i32` | Altura total calculada en píxeles combinando todos los elementos. |
+

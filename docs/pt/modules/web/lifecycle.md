@@ -226,3 +226,27 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `unlockScreenOrientation` | `() => void` | Libera bloqueios de orientacao da tela. |
 | `copyToClipboard` | `(text: string) => Promise<boolean>` | Grava texto na area de transferencia via Async Clipboard API. |
 | `readFromClipboard` | `() => Promise<string>` | Le texto da area de transferencia via Async Clipboard API. |
+| `watch` | `<T>(accessor: () => T, callback: (current: T, prev: T) => void) => () => void` | Observa uma computacao reativa e dispara um callback com valores anterior e atual. |
+| `createPrevious` | `<T>(accessor: () => T) => () => T?` | Cria um acessor reativo que retorna o valor anterior de um sinal ou computacao. |
+| `addClass` | `(selector: string, className: string) => void` | Adiciona uma classe CSS ao elemento correspondente ao seletor. |
+| `removeClass` | `(selector: string, className: string) => void` | Remove uma classe CSS do elemento correspondente ao seletor. |
+| `toggleClass` | `(selector: string, className: string) => boolean` | Alterna uma classe CSS no elemento correspondente ao seletor e retorna sua presenca. |
+| `hasClass` | `(selector: string, className: string) => boolean` | Verifica se o elemento correspondente ao seletor contem uma determinada classe. |
+| `getElementText` | `(selector: string) => string` | Retorna o textContent do primeiro elemento correspondente ao seletor. |
+| `setElementText` | `(selector: string, text: string) => void` | Atualiza o textContent do primeiro elemento correspondente ao seletor. |
+| `getElementValue` | `(selector: string) => string` | Le o valor atual de input ou textarea do elemento correspondente ao seletor. |
+| `setElementValue` | `(selector: string, value: string) => void` | Atualiza o valor atual de input ou textarea do elemento correspondente ao seletor. |
+| `getElementAttribute` | `(selector: string, name: string) => string?` | Le o valor do atributo de um elemento correspondente ao seletor. |
+| `setElementAttribute` | `(selector: string, name: string, value: string) => void` | Define o valor do atributo de um elemento correspondente ao seletor. |
+| `removeElementAttribute` | `(selector: string, name: string) => void` | Remove o atributo de um elemento correspondente ao seletor. |
+| `hasElementAttribute` | `(selector: string, name: string) => boolean` | Verifica se um elemento correspondente ao seletor possui o atributo especificado. |
+| `getFormData` | `(selector: string) => string` | Coleta entradas de formulario em uma representacao JSON de objeto. |
+| `serializeForm` | `(selector: string) => string` | Serializa campos de formulario no formato de query string codificada para URL. |
+| `playTone` | `(freq: f64, durationMs: f64, typeName?: string) => void` | Sintetiza um tom oscilador de audio atraves da Web Audio API. |
+| `performanceMark` | `(markName: string) => void` | Cria uma marca temporal na linha do tempo de desempenho do navegador. |
+| `performanceMeasure` | `(measureName: string, startMark?: string, endMark?: string) => f64` | Mede a duracao decorrida entre marcas de desempenho em milissegundos. |
+| `clearPerformanceMarks` | `(name?: string) => void` | Limpa marcas de desempenho armazenadas da memoria do navegador. |
+| `clearPerformanceMeasures` | `(name?: string) => void` | Limpa medicoes de desempenho armazenadas da memoria do navegador. |
+| `calculateVirtualWindow` | `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow` | Calcula intervalo de itens visiveis e deslocamento de rolagem para renderizacao virtualizada. |
+| `buildUrl` | `(base: string, paramsJson: string) => string` | Formata uma string de URL com parametros de consulta de busca serializados. |
+| `matchRoute` | `(pattern: string, path: string) => string?` | Compara um padrao de rota com um caminho e retorna parametros como string JSON. |

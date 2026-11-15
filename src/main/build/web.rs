@@ -1476,6 +1476,261 @@ export async function readFromClipboard() {
     return "";
 }
 
+export function watch(accessor, callback) {
+    if (typeof accessor !== "function" || typeof callback !== "function") return () => {};
+    let prev;
+    let initialized = false;
+    return effect(() => {
+        const current = accessor();
+        if (initialized) {
+            untrack(() => callback(current, prev));
+        } else {
+            initialized = true;
+        }
+        prev = current;
+    });
+}
+
+export function createPrevious(accessor) {
+    if (typeof accessor !== "function") return () => null;
+    let prev = null;
+    let curr = accessor();
+    effect(() => {
+        const next = accessor();
+        prev = curr;
+        curr = next;
+    });
+    return () => prev;
+}
+
+export function addClass(selector, className) {
+    if (typeof document !== "undefined" && selector && className) {
+        const el = document.querySelector(selector);
+        if (el) el.classList.add(className);
+    }
+}
+
+export function removeClass(selector, className) {
+    if (typeof document !== "undefined" && selector && className) {
+        const el = document.querySelector(selector);
+        if (el) el.classList.remove(className);
+    }
+}
+
+export function toggleClass(selector, className) {
+    if (typeof document !== "undefined" && selector && className) {
+        const el = document.querySelector(selector);
+        if (el) return el.classList.toggle(className);
+    }
+    return false;
+}
+
+export function hasClass(selector, className) {
+    if (typeof document !== "undefined" && selector && className) {
+        const el = document.querySelector(selector);
+        if (el) return el.classList.contains(className);
+    }
+    return false;
+}
+
+export function getElementText(selector) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el) return el.textContent || "";
+    }
+    return "";
+}
+
+export function setElementText(selector, text) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el) el.textContent = String(text != null ? text : "");
+    }
+}
+
+export function getElementValue(selector) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el && "value" in el) return String(el.value || "");
+    }
+    return "";
+}
+
+export function setElementValue(selector, value) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el && "value" in el) el.value = String(value != null ? value : "");
+    }
+}
+
+export function getElementAttribute(selector, name) {
+    if (typeof document !== "undefined" && selector && name) {
+        const el = document.querySelector(selector);
+        if (el) return el.getAttribute(name);
+    }
+    return null;
+}
+
+export function setElementAttribute(selector, name, value) {
+    if (typeof document !== "undefined" && selector && name) {
+        const el = document.querySelector(selector);
+        if (el) el.setAttribute(name, String(value != null ? value : ""));
+    }
+}
+
+export function removeElementAttribute(selector, name) {
+    if (typeof document !== "undefined" && selector && name) {
+        const el = document.querySelector(selector);
+        if (el) el.removeAttribute(name);
+    }
+}
+
+export function hasElementAttribute(selector, name) {
+    if (typeof document !== "undefined" && selector && name) {
+        const el = document.querySelector(selector);
+        if (el) return el.hasAttribute(name);
+    }
+    return false;
+}
+
+export function getFormData(selector) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el && el instanceof HTMLFormElement) {
+            const fd = new FormData(el);
+            const obj = {};
+            fd.forEach((val, key) => { obj[key] = String(val); });
+            return JSON.stringify(obj);
+        }
+    }
+    return "{}";
+}
+
+export function serializeForm(selector) {
+    if (typeof document !== "undefined" && selector) {
+        const el = document.querySelector(selector);
+        if (el && el instanceof HTMLFormElement) {
+            const fd = new FormData(el);
+            const params = new URLSearchParams();
+            fd.forEach((val, key) => { params.append(key, String(val)); });
+            return params.toString();
+        }
+    }
+    return "";
+}
+
+export function playTone(freq, durationMs, typeName) {
+    if (typeof window !== "undefined") {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+            try {
+                const ctx = new AudioCtx();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = (typeName && String(typeName)) || "sine";
+                osc.frequency.setValueAtTime(Number(freq) || 440, ctx.currentTime);
+                gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (Number(durationMs) || 200) / 1000);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + (Number(durationMs) || 200) / 1000);
+            } catch (e) {}
+        }
+    }
+}
+
+export function performanceMark(markName) {
+    if (typeof performance !== "undefined" && typeof performance.mark === "function" && markName) {
+        try {
+            performance.mark(String(markName));
+        } catch (e) {}
+    }
+}
+
+export function performanceMeasure(measureName, startMark, endMark) {
+    if (typeof performance !== "undefined" && typeof performance.measure === "function" && measureName) {
+        try {
+            const entry = startMark
+                ? (endMark ? performance.measure(measureName, startMark, endMark) : performance.measure(measureName, startMark))
+                : performance.measure(measureName);
+            if (entry && typeof entry.duration === "number") return entry.duration;
+            const entries = performance.getEntriesByName(measureName, "measure");
+            if (entries.length > 0) return entries[entries.length - 1].duration;
+        } catch (e) {}
+    }
+    return 0.0;
+}
+
+export function clearPerformanceMarks(name) {
+    if (typeof performance !== "undefined" && typeof performance.clearMarks === "function") {
+        try {
+            if (name) performance.clearMarks(String(name));
+            else performance.clearMarks();
+        } catch (e) {}
+    }
+}
+
+export function clearPerformanceMeasures(name) {
+    if (typeof performance !== "undefined" && typeof performance.clearMeasures === "function") {
+        try {
+            if (name) performance.clearMeasures(String(name));
+            else performance.clearMeasures();
+        } catch (e) {}
+    }
+}
+
+export function calculateVirtualWindow(totalItems, itemHeight, viewportHeight, scrollTop, overscan) {
+    const total = Math.max(0, Number(totalItems) || 0);
+    const itemH = Math.max(1, Number(itemHeight) || 1);
+    const viewH = Math.max(0, Number(viewportHeight) || 0);
+    const scroll = Math.max(0, Number(scrollTop) || 0);
+    const pad = Math.max(0, Number(overscan != null ? overscan : 3));
+
+    const totalHeight = total * itemH;
+    const startIndex = Math.max(0, Math.floor(scroll / itemH) - pad);
+    const visibleCount = Math.ceil(viewH / itemH);
+    const endIndex = Math.min(total, startIndex + visibleCount + pad * 2);
+    const offsetY = startIndex * itemH;
+
+    return {
+        startIndex,
+        endIndex,
+        offsetY,
+        totalHeight,
+    };
+}
+
+export function buildUrl(base, paramsJson) {
+    const urlStr = String(base || "");
+    if (!paramsJson) return urlStr;
+    try {
+        const params = JSON.parse(paramsJson);
+        const url = new URL(urlStr, typeof window !== "undefined" ? window.location.href : "http://localhost");
+        for (const k of Object.keys(params)) {
+            url.searchParams.set(k, String(params[k]));
+        }
+        return urlStr.startsWith("/") ? url.pathname + url.search : url.toString();
+    } catch (e) {
+        return urlStr;
+    }
+}
+
+export function matchRoute(pattern, path) {
+    const patParts = String(pattern || "").split("/").filter(Boolean);
+    const pathParts = String(path || "").split("/").filter(Boolean);
+    if (patParts.length !== pathParts.length) return null;
+    const params = {};
+    for (let i = 0; i < patParts.length; i++) {
+        if (patParts[i].startsWith(":")) {
+            params[patParts[i].slice(1)] = decodeURIComponent(pathParts[i]);
+        } else if (patParts[i] !== pathParts[i]) {
+            return null;
+        }
+    }
+    return JSON.stringify(params);
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -2642,6 +2897,30 @@ export const __tyrus_web_lock_screen_orientation = lockScreenOrientation;
 export const __tyrus_web_unlock_screen_orientation = unlockScreenOrientation;
 export const __tyrus_web_copy_to_clipboard = copyToClipboard;
 export const __tyrus_web_read_from_clipboard = readFromClipboard;
+export const __tyrus_web_watch = watch;
+export const __tyrus_web_create_previous = createPrevious;
+export const __tyrus_web_add_class = addClass;
+export const __tyrus_web_remove_class = removeClass;
+export const __tyrus_web_toggle_class = toggleClass;
+export const __tyrus_web_has_class = hasClass;
+export const __tyrus_web_get_element_text = getElementText;
+export const __tyrus_web_set_element_text = setElementText;
+export const __tyrus_web_get_element_value = getElementValue;
+export const __tyrus_web_set_element_value = setElementValue;
+export const __tyrus_web_get_element_attribute = getElementAttribute;
+export const __tyrus_web_set_element_attribute = setElementAttribute;
+export const __tyrus_web_remove_element_attribute = removeElementAttribute;
+export const __tyrus_web_has_element_attribute = hasElementAttribute;
+export const __tyrus_web_get_form_data = getFormData;
+export const __tyrus_web_serialize_form = serializeForm;
+export const __tyrus_web_play_tone = playTone;
+export const __tyrus_web_performance_mark = performanceMark;
+export const __tyrus_web_performance_measure = performanceMeasure;
+export const __tyrus_web_clear_performance_marks = clearPerformanceMarks;
+export const __tyrus_web_clear_performance_measures = clearPerformanceMeasures;
+export const __tyrus_web_calculate_virtual_window = calculateVirtualWindow;
+export const __tyrus_web_build_url = buildUrl;
+export const __tyrus_web_match_route = matchRoute;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

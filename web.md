@@ -808,6 +808,35 @@ Compartilhamento hierárquico e gerenciamento de modelos de dados complexos com 
 - `createEffect(fn: () => void): void`: Alias canônico compatível para efeitos reativos.
 - `createMemo<T>(fn: () => T): Signal<T>`: Alias canônico compatível para sinais derivados computados.
 
+### 10.11. Manipulação do DOM, Formulários, Síntese de Áudio, Profiling e Virtualização
+
+APIs complementares de produtividade para manipulação direta e segura do DOM, formulários, métricas de performance e listas virtualizadas de alto volume:
+
+- `watch<T>(accessor: () => T, callback: (current: T, prev: T) => void): () => void`: Observa a mudança de um sinal ou computação reativa e aciona o callback fornecendo o valor atual e o anterior.
+- `createPrevious<T>(accessor: () => T): () => T?`: Cria um sinal derivado contendo o valor do ciclo anterior do acessor monitorado.
+- `addClass(selector: string, className: string): void`: Adiciona uma classe CSS ao elemento correspondente ao seletor.
+- `removeClass(selector: string, className: string): void`: Remove uma classe CSS do elemento correspondente ao seletor.
+- `toggleClass(selector: string, className: string): boolean`: Alterna uma classe CSS no elemento correspondente e retorna se ela está presente.
+- `hasClass(selector: string, className: string): boolean`: Verifica se o elemento correspondente possui a classe CSS informada.
+- `getElementText(selector: string): string`: Obtém o conteúdo textual (`textContent`) do primeiro elemento que coincide com o seletor.
+- `setElementText(selector: string, text: string): void`: Altera o conteúdo textual (`textContent`) do primeiro elemento que coincide com o seletor.
+- `getElementValue(selector: string): string`: Lê o valor do campo de formulário (`value`) do elemento indicado.
+- `setElementValue(selector: string, value: string): void`: Define o valor do campo de formulário (`value`) do elemento indicado.
+- `getElementAttribute(selector: string, name: string): string?`: Obtém o valor de um atributo HTML do elemento correspondente ao seletor.
+- `setElementAttribute(selector: string, name: string, value: string): void`: Define o valor de um atributo HTML no elemento correspondente ao seletor.
+- `removeElementAttribute(selector: string, name: string): void`: Remove o atributo HTML indicado do elemento.
+- `hasElementAttribute(selector: string, name: string): boolean`: Verifica se o elemento possui o atributo HTML indicado.
+- `getFormData(selector: string): string`: Serializa todos os campos de um elemento `<form>` em formato de objeto JSON em string.
+- `serializeForm(selector: string): string`: Serializa os campos de um `<form>` como query string codificada para URL (`URLSearchParams`).
+- `playTone(freq: f64, durationMs: f64, typeName?: string): void`: Sintetiza um tom de áudio customizado no navegador via Web Audio API (`OscillatorNode`).
+- `performanceMark(markName: string): void`: Insere uma marca de tempo nomeada na timeline de desempenho do navegador.
+- `performanceMeasure(measureName: string, startMark?: string, endMark?: string): f64`: Calcula a duração precisa em milissegundos entre duas marcas de tempo da Performance API.
+- `clearPerformanceMarks(name?: string): void`: Remove marcas de medição de desempenho registradas na timeline.
+- `clearPerformanceMeasures(name?: string): void`: Remove medidas de medição de desempenho calculadas na timeline.
+- `calculateVirtualWindow(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32): VirtualWindow`: Computa os índices da janela visível (`startIndex`, `endIndex`, `offsetY`, `totalHeight`) para renderização eficiente de listas de milhares de itens com virtualização.
+- `buildUrl(base: string, paramsJson: string): string`: Constrói dinamicamente uma URL contendo os parâmetros informados em formato JSON.
+- `matchRoute(pattern: string, path: string): string?`: Testa um padrão de rota com parâmetros nomeados (ex: `"/users/:id"`) contra um caminho real e extrai os parâmetros em formato JSON.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos
