@@ -208,6 +208,26 @@ pub const EXIT_POINTER_LOCK_TARGET: &str = "__tyrus_web_exit_pointer_lock";
 pub const IS_POINTER_LOCKED_TARGET: &str = "__tyrus_web_is_pointer_locked";
 pub const GET_GAMEPAD_COUNT_TARGET: &str = "__tyrus_web_get_gamepad_count";
 pub const SCROLL_TO_ELEMENT_TARGET: &str = "__tyrus_web_scroll_to_element";
+pub const ENCODE_URI_COMPONENT_TARGET: &str = "__tyrus_web_encode_uri_component";
+pub const DECODE_URI_COMPONENT_TARGET: &str = "__tyrus_web_decode_uri_component";
+pub const GET_REFERRER_TARGET: &str = "__tyrus_web_get_referrer";
+pub const SLEEP_TARGET: &str = "__tyrus_web_sleep";
+pub const PLAY_AUDIO_TARGET: &str = "__tyrus_web_play_audio";
+pub const SCROLL_TO_TOP_TARGET: &str = "__tyrus_web_scroll_to_top";
+pub const SCROLL_TO_BOTTOM_TARGET: &str = "__tyrus_web_scroll_to_bottom";
+pub const SET_DOCUMENT_FAVICON_TARGET: &str = "__tyrus_web_set_document_favicon";
+pub const GET_CONNECTION_EFFECTIVE_TYPE_TARGET: &str = "__tyrus_web_get_connection_effective_type";
+pub const GET_CONNECTION_SAVE_DATA_TARGET: &str = "__tyrus_web_get_connection_save_data";
+pub const IS_WEBGL_SUPPORTED_TARGET: &str = "__tyrus_web_is_webgl_supported";
+pub const IS_WEBGPU_SUPPORTED_TARGET: &str = "__tyrus_web_is_webgpu_supported";
+pub const IS_WASM_SUPPORTED_TARGET: &str = "__tyrus_web_is_wasm_supported";
+pub const IS_SERVICE_WORKER_SUPPORTED_TARGET: &str = "__tyrus_web_is_service_worker_supported";
+pub const IS_WEB_AUDIO_SUPPORTED_TARGET: &str = "__tyrus_web_is_web_audio_supported";
+pub const IS_INDEXED_DB_SUPPORTED_TARGET: &str = "__tyrus_web_is_indexed_db_supported";
+pub const IS_LOCAL_STORAGE_SUPPORTED_TARGET: &str = "__tyrus_web_is_local_storage_supported";
+pub const IS_SESSION_STORAGE_SUPPORTED_TARGET: &str = "__tyrus_web_is_session_storage_supported";
+pub const IS_NOTIFICATIONS_SUPPORTED_TARGET: &str = "__tyrus_web_is_notifications_supported";
+pub const IS_GEOLOCATION_SUPPORTED_TARGET: &str = "__tyrus_web_is_geolocation_supported";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -2081,6 +2101,28 @@ fn str_opt_str_to_void_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
         ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `(ms: i32) -> Promise<void>`.
+fn i32_to_promise_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
+    }
+}
+
+/// Helper for `(url: string) -> Promise<void>`.
+fn str_to_promise_void_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
     }
 }
 
@@ -5331,6 +5373,266 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: SCROLL_TO_ELEMENT_TARGET.to_string(),
                 ty: str_opt_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "encodeUriComponent".to_string(),
+            ExportInfo {
+                target: ENCODE_URI_COMPONENT_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "decodeUriComponent".to_string(),
+            ExportInfo {
+                target: DECODE_URI_COMPONENT_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getReferrer".to_string(),
+            ExportInfo {
+                target: GET_REFERRER_TARGET.to_string(),
+                ty: browser_str_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "sleep".to_string(),
+            ExportInfo {
+                target: SLEEP_TARGET.to_string(),
+                ty: i32_to_promise_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "playAudio".to_string(),
+            ExportInfo {
+                target: PLAY_AUDIO_TARGET.to_string(),
+                ty: str_to_promise_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "scrollToTop".to_string(),
+            ExportInfo {
+                target: SCROLL_TO_TOP_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "scrollToBottom".to_string(),
+            ExportInfo {
+                target: SCROLL_TO_BOTTOM_TARGET.to_string(),
+                ty: void_no_arg_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setDocumentFavicon".to_string(),
+            ExportInfo {
+                target: SET_DOCUMENT_FAVICON_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getConnectionEffectiveType".to_string(),
+            ExportInfo {
+                target: GET_CONNECTION_EFFECTIVE_TYPE_TARGET.to_string(),
+                ty: browser_str_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getConnectionSaveData".to_string(),
+            ExportInfo {
+                target: GET_CONNECTION_SAVE_DATA_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isWebGlSupported".to_string(),
+            ExportInfo {
+                target: IS_WEBGL_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isWebGpuSupported".to_string(),
+            ExportInfo {
+                target: IS_WEBGPU_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isWasmSupported".to_string(),
+            ExportInfo {
+                target: IS_WASM_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isServiceWorkerSupported".to_string(),
+            ExportInfo {
+                target: IS_SERVICE_WORKER_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isWebAudioSupported".to_string(),
+            ExportInfo {
+                target: IS_WEB_AUDIO_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isIndexedDbSupported".to_string(),
+            ExportInfo {
+                target: IS_INDEXED_DB_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isLocalStorageSupported".to_string(),
+            ExportInfo {
+                target: IS_LOCAL_STORAGE_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isSessionStorageSupported".to_string(),
+            ExportInfo {
+                target: IS_SESSION_STORAGE_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isNotificationsSupported".to_string(),
+            ExportInfo {
+                target: IS_NOTIFICATIONS_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isGeolocationSupported".to_string(),
+            ExportInfo {
+                target: IS_GEOLOCATION_SUPPORTED_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

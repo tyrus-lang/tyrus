@@ -1681,6 +1681,28 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "exitPointerLock") => Some("() => void"),
         ("tyrus:web", "getGamepadCount") => Some("() => i32"),
         ("tyrus:web", "scrollToElement") => Some("(selector: string, behavior?: string) => void"),
+        ("tyrus:web", "encodeUriComponent" | "decodeUriComponent") => {
+            Some("(val: string) => string")
+        }
+        ("tyrus:web", "getReferrer" | "getConnectionEffectiveType") => Some("() => string"),
+        ("tyrus:web", "sleep") => Some("(ms: i32) => Promise<void>"),
+        ("tyrus:web", "playAudio") => Some("(url: string) => Promise<void>"),
+        ("tyrus:web", "scrollToTop" | "scrollToBottom") => Some("() => void"),
+        ("tyrus:web", "setDocumentFavicon") => Some("(url: string) => void"),
+        (
+            "tyrus:web",
+            "getConnectionSaveData"
+            | "isWebGlSupported"
+            | "isWebGpuSupported"
+            | "isWasmSupported"
+            | "isServiceWorkerSupported"
+            | "isWebAudioSupported"
+            | "isIndexedDbSupported"
+            | "isLocalStorageSupported"
+            | "isSessionStorageSupported"
+            | "isNotificationsSupported"
+            | "isGeolocationSupported",
+        ) => Some("() => boolean"),
         _ => None,
     }
 }

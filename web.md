@@ -862,6 +862,31 @@ Primitivas de baixo nível e alta performance para aplicações web modernas, jo
 - `getGamepadCount(): i32`: Retorna o número de controles/gamepads conectados ao navegador.
 - `scrollToElement(selector: string, behavior?: string): void`: Rola a página suavemente até o elemento selecionado.
 
+### 10.13. Detecção de Recursos do Navegador, Áudio, Delays e Conexão de Rede
+
+Recursos essenciais para aplicações ricas que precisam inspecionar compatibilidade de hardware e engine web sem dependências externas:
+
+- `encodeUriComponent(val: string): string`: Codifica um componente de URI tratando todos os caracteres especiais de escape.
+- `decodeUriComponent(val: string): string`: Decodifica uma cadeia de caracteres previamente codificada como componente de URI.
+- `getReferrer(): string`: Obtém a URL do documento de referência (`document.referrer`) que direcionou o usuário à página.
+- `sleep(ms: i32): Promise<void>`: Pausa a execução assíncrona por um período de tempo em milissegundos via Promise.
+- `playAudio(url: string): Promise<void>`: Reproduz um arquivo de áudio diretamente a partir de sua URL através da API de Áudio HTML.
+- `scrollToTop(): void`: Desloca suavemente a janela do navegador até o topo absoluto (`scrollY: 0`).
+- `scrollToBottom(): void`: Desloca suavemente a janela do navegador até o rodapé da página.
+- `setDocumentFavicon(url: string): void`: Define ou atualiza dinamicamente o ícone de atalho (`favicon`) do documento no cabeçalho.
+- `getConnectionEffectiveType(): string`: Retorna a velocidade estimada da conexão de rede (`"4g"`, `"3g"`, `"2g"`, `"slow-2g"`).
+- `getConnectionSaveData(): boolean`: Indica se o usuário habilitou o modo de economia de dados em sua conexão de rede.
+- `isWebGlSupported(): boolean`: Verifica se o navegador possui suporte ativo para renderização gráfica com WebGL.
+- `isWebGpuSupported(): boolean`: Identifica suporte para a moderna API de computação e gráficos WebGPU.
+- `isWasmSupported(): boolean`: Verifica se o runtime possui suporte nativo à execução de binários WebAssembly.
+- `isServiceWorkerSupported(): boolean`: Indica disponibilidade de Service Workers para suporte a PWAs e cache offline.
+- `isWebAudioSupported(): boolean`: Verifica suporte ao contexto de áudio em tempo real via Web Audio API.
+- `isIndexedDbSupported(): boolean`: Identifica se o banco de dados cliente IndexedDB está disponível.
+- `isLocalStorageSupported(): boolean`: Verifica se o armazenamento local persistente está acessível.
+- `isSessionStorageSupported(): boolean`: Verifica se o armazenamento de sessão por aba está acessível.
+- `isNotificationsSupported(): boolean`: Identifica se o navegador suporta notificações desktop e mobile.
+- `isGeolocationSupported(): boolean`: Verifica se sensores de geolocalização por satélite e rede estão disponíveis.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos

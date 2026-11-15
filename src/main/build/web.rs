@@ -1957,6 +1957,168 @@ export function scrollToElement(selector, behavior) {
     }
 }
 
+export function encodeUriComponent(val) {
+    try {
+        return encodeURIComponent(String(val != null ? val : ""));
+    } catch (e) {
+        return String(val != null ? val : "");
+    }
+}
+
+export function decodeUriComponent(val) {
+    try {
+        return decodeURIComponent(String(val != null ? val : ""));
+    } catch (e) {
+        return String(val != null ? val : "");
+    }
+}
+
+export function getReferrer() {
+    if (typeof document !== "undefined" && document.referrer) {
+        return String(document.referrer);
+    }
+    return "";
+}
+
+export async function sleep(ms) {
+    const delay = Math.max(0, Number(ms) || 0);
+    return new Promise(resolve => setTimeout(resolve, delay));
+}
+
+export async function playAudio(url) {
+    if (typeof Audio !== "undefined" && url) {
+        try {
+            const audio = new Audio(String(url));
+            await audio.play();
+        } catch (e) {
+            // Audio autoplay policy or network error handled gracefully
+        }
+    }
+}
+
+export function scrollToTop() {
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+}
+
+export function scrollToBottom() {
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+        const height = typeof document !== "undefined" && document.body ? document.body.scrollHeight : 999999;
+        window.scrollTo({ top: height, behavior: "smooth" });
+    }
+}
+
+export function setDocumentFavicon(url) {
+    if (typeof document !== "undefined" && url) {
+        let link = document.querySelector("link[rel*='icon']");
+        if (!link) {
+            link = document.createElement("link");
+            link.type = "image/x-icon";
+            link.rel = "shortcut icon";
+            document.getElementsByTagName("head")[0].appendChild(link);
+        }
+        link.href = String(url);
+    }
+}
+
+export function getConnectionEffectiveType() {
+    if (typeof navigator !== "undefined" && navigator.connection && navigator.connection.effectiveType) {
+        return String(navigator.connection.effectiveType);
+    }
+    return "unknown";
+}
+
+export function getConnectionSaveData() {
+    if (typeof navigator !== "undefined" && navigator.connection) {
+        return Boolean(navigator.connection.saveData);
+    }
+    return false;
+}
+
+export function isWebGlSupported() {
+    if (typeof window !== "undefined") {
+        try {
+            const canvas = document.createElement("canvas");
+            return Boolean(window.WebGLRenderingContext && (canvas.getContext("webgl") || canvas.getContext("experimental-webgl")));
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function isWebGpuSupported() {
+    if (typeof navigator !== "undefined") {
+        return Boolean(navigator.gpu);
+    }
+    return false;
+}
+
+export function isWasmSupported() {
+    if (typeof WebAssembly !== "undefined") {
+        return typeof WebAssembly.instantiate === "function";
+    }
+    return false;
+}
+
+export function isServiceWorkerSupported() {
+    if (typeof navigator !== "undefined") {
+        return "serviceWorker" in navigator;
+    }
+    return false;
+}
+
+export function isWebAudioSupported() {
+    if (typeof window !== "undefined") {
+        return Boolean(window.AudioContext || window.webkitAudioContext);
+    }
+    return false;
+}
+
+export function isIndexedDbSupported() {
+    if (typeof window !== "undefined") {
+        return Boolean(window.indexedDB);
+    }
+    return false;
+}
+
+export function isLocalStorageSupported() {
+    if (typeof window !== "undefined") {
+        try {
+            return Boolean(window.localStorage);
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function isSessionStorageSupported() {
+    if (typeof window !== "undefined") {
+        try {
+            return Boolean(window.sessionStorage);
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function isNotificationsSupported() {
+    if (typeof window !== "undefined") {
+        return Boolean(window.Notification);
+    }
+    return false;
+}
+
+export function isGeolocationSupported() {
+    if (typeof navigator !== "undefined") {
+        return "geolocation" in navigator;
+    }
+    return false;
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -3167,6 +3329,26 @@ export const __tyrus_web_exit_pointer_lock = exitPointerLock;
 export const __tyrus_web_is_pointer_locked = isPointerLocked;
 export const __tyrus_web_get_gamepad_count = getGamepadCount;
 export const __tyrus_web_scroll_to_element = scrollToElement;
+export const __tyrus_web_encode_uri_component = encodeUriComponent;
+export const __tyrus_web_decode_uri_component = decodeUriComponent;
+export const __tyrus_web_get_referrer = getReferrer;
+export const __tyrus_web_sleep = sleep;
+export const __tyrus_web_play_audio = playAudio;
+export const __tyrus_web_scroll_to_top = scrollToTop;
+export const __tyrus_web_scroll_to_bottom = scrollToBottom;
+export const __tyrus_web_set_document_favicon = setDocumentFavicon;
+export const __tyrus_web_get_connection_effective_type = getConnectionEffectiveType;
+export const __tyrus_web_get_connection_save_data = getConnectionSaveData;
+export const __tyrus_web_is_webgl_supported = isWebGlSupported;
+export const __tyrus_web_is_webgpu_supported = isWebGpuSupported;
+export const __tyrus_web_is_wasm_supported = isWasmSupported;
+export const __tyrus_web_is_service_worker_supported = isServiceWorkerSupported;
+export const __tyrus_web_is_web_audio_supported = isWebAudioSupported;
+export const __tyrus_web_is_indexed_db_supported = isIndexedDbSupported;
+export const __tyrus_web_is_local_storage_supported = isLocalStorageSupported;
+export const __tyrus_web_is_session_storage_supported = isSessionStorageSupported;
+export const __tyrus_web_is_notifications_supported = isNotificationsSupported;
+export const __tyrus_web_is_geolocation_supported = isGeolocationSupported;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

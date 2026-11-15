@@ -752,6 +752,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "formatNumber"
                 | "formatDateTime"
                 | "formatRelativeTime"
+                | "encodeUriComponent"
+                | "decodeUriComponent"
+                | "getReferrer"
+                | "getConnectionEffectiveType"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -779,6 +783,10 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::FORMAT_NUMBER_TARGET
                 | tyrus_core::web::FORMAT_DATE_TIME_TARGET
                 | tyrus_core::web::FORMAT_RELATIVE_TIME_TARGET
+                | tyrus_core::web::ENCODE_URI_COMPONENT_TARGET
+                | tyrus_core::web::DECODE_URI_COMPONENT_TARGET
+                | tyrus_core::web::GET_REFERRER_TARGET
+                | tyrus_core::web::GET_CONNECTION_EFFECTIVE_TYPE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -806,6 +814,10 @@ impl<'ctx> Codegen<'ctx> {
                 | "formatNumber"
                 | "formatDateTime"
                 | "formatRelativeTime"
+                | "encodeUriComponent"
+                | "decodeUriComponent"
+                | "getReferrer"
+                | "getConnectionEffectiveType"
         );
         if is_browser_string {
             for arg in args {
@@ -827,6 +839,17 @@ impl<'ctx> Codegen<'ctx> {
                 | "hasElementAttribute"
                 | "isTouchDevice"
                 | "isPointerLocked"
+                | "getConnectionSaveData"
+                | "isWebGlSupported"
+                | "isWebGpuSupported"
+                | "isWasmSupported"
+                | "isServiceWorkerSupported"
+                | "isWebAudioSupported"
+                | "isIndexedDbSupported"
+                | "isLocalStorageSupported"
+                | "isSessionStorageSupported"
+                | "isNotificationsSupported"
+                | "isGeolocationSupported"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -840,6 +863,17 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::HAS_ELEMENT_ATTRIBUTE_TARGET
                 | tyrus_core::web::IS_TOUCH_DEVICE_TARGET
                 | tyrus_core::web::IS_POINTER_LOCKED_TARGET
+                | tyrus_core::web::GET_CONNECTION_SAVE_DATA_TARGET
+                | tyrus_core::web::IS_WEBGL_SUPPORTED_TARGET
+                | tyrus_core::web::IS_WEBGPU_SUPPORTED_TARGET
+                | tyrus_core::web::IS_WASM_SUPPORTED_TARGET
+                | tyrus_core::web::IS_SERVICE_WORKER_SUPPORTED_TARGET
+                | tyrus_core::web::IS_WEB_AUDIO_SUPPORTED_TARGET
+                | tyrus_core::web::IS_INDEXED_DB_SUPPORTED_TARGET
+                | tyrus_core::web::IS_LOCAL_STORAGE_SUPPORTED_TARGET
+                | tyrus_core::web::IS_SESSION_STORAGE_SUPPORTED_TARGET
+                | tyrus_core::web::IS_NOTIFICATIONS_SUPPORTED_TARGET
+                | tyrus_core::web::IS_GEOLOCATION_SUPPORTED_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -853,6 +887,17 @@ impl<'ctx> Codegen<'ctx> {
                 | "hasElementAttribute"
                 | "isTouchDevice"
                 | "isPointerLocked"
+                | "getConnectionSaveData"
+                | "isWebGlSupported"
+                | "isWebGpuSupported"
+                | "isWasmSupported"
+                | "isServiceWorkerSupported"
+                | "isWebAudioSupported"
+                | "isIndexedDbSupported"
+                | "isLocalStorageSupported"
+                | "isSessionStorageSupported"
+                | "isNotificationsSupported"
+                | "isGeolocationSupported"
         );
         if is_browser_bool {
             for arg in args {
@@ -902,6 +947,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "removeElement"
                 | "exitPointerLock"
                 | "scrollToElement"
+                | "scrollToTop"
+                | "scrollToBottom"
+                | "setDocumentFavicon"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -943,6 +991,9 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::REMOVE_ELEMENT_TARGET
                 | tyrus_core::web::EXIT_POINTER_LOCK_TARGET
                 | tyrus_core::web::SCROLL_TO_ELEMENT_TARGET
+                | tyrus_core::web::SCROLL_TO_TOP_TARGET
+                | tyrus_core::web::SCROLL_TO_BOTTOM_TARGET
+                | tyrus_core::web::SET_DOCUMENT_FAVICON_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -984,6 +1035,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "removeElement"
                 | "exitPointerLock"
                 | "scrollToElement"
+                | "scrollToTop"
+                | "scrollToBottom"
+                | "setDocumentFavicon"
         );
         if is_browser_void {
             for arg in args {
@@ -1032,6 +1086,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "compressString"
                 | "decompressString"
                 | "requestPointerLock"
+                | "sleep"
+                | "playAudio"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -1072,6 +1128,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::COMPRESS_STRING_TARGET
                 | tyrus_core::web::DECOMPRESS_STRING_TARGET
                 | tyrus_core::web::REQUEST_POINTER_LOCK_TARGET
+                | tyrus_core::web::SLEEP_TARGET
+                | tyrus_core::web::PLAY_AUDIO_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -1112,6 +1170,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "compressString"
                 | "decompressString"
                 | "requestPointerLock"
+                | "sleep"
+                | "playAudio"
         );
         if is_browser_async {
             for arg in args {
