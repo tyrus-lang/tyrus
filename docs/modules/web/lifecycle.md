@@ -373,3 +373,28 @@ export const WindowTracker = () => {
 | `showModalDialog` | `(selector: string) => void` | Opens a native HTML5 dialog element as a modal dialog with backdrop. |
 | `closeModalDialog` | `(selector: string) => void` | Closes a native HTML5 dialog element. |
 | `isModalDialogOpen` | `(selector: string) => boolean` | Checks whether a native HTML5 dialog element is currently open. |
+| `createVirtualList` | `(containerSelector: string, totalCount: i32, itemHeight: i32, onRangeChange: (start: i32, end: i32) => void) => () => void` | Virtualizes large lists rendering only visible window items based on scroll offset. |
+| `createLazyImage` | `(selector: string, placeholderUrl?: string) => () => void` | Defer loads images until visible within viewport with optional blurred placeholder. |
+| `createSkeleton` | `(selector: string, animationType?: string) => () => void` | Injects shimmer or pulse skeleton loading animation placeholder into element. |
+| `runWorkerTask` | `(workerScriptUrl: string, payloadJson: string) => Promise<string>` | Dispatches one-off computation task to dedicated Web Worker and returns JSON result. |
+| `createWorkerPool` | `(workerScriptUrl: string, poolSize?: i32) => (taskPayload: string) => Promise<string>` | Manages round-robin pool of reusable Web Workers executing parallel asynchronous jobs. |
+| `createSpeechRecognizer` | `(lang: string, onResult: (text: string, isFinal: boolean) => void) => (cmd: string) => void` | Controls Web Speech API speech-to-text recognition with start, stop, and abort commands. |
+| `speakText` | `(text: string, lang?: string, pitch?: f64, rate?: f64) => void` | Synthesizes voice speech from text string using Web Speech SpeechSynthesis API. |
+| `createSpatialAudio` | `(audioSelector: string, x: f64, y: f64, z: f64) => (newX: f64, newY: f64, newZ: f64) => void` | Configures 3D spatialized audio panner positioning sound sources in virtual space. |
+| `createBarcodeScanner` | `(videoSelector: string, onDetected: (code: string) => void) => () => void` | Continuously scans QR codes and barcodes from video stream using BarcodeDetector API. |
+| `extractDominantColor` | `(dataUrl: string) => Promise<string>` | Samples pixel data from image data URL and extracts dominant RGB hex color code. |
+| `createGamepad` | `(gamepadIndex?: i32) => () => string` | Polls connected hardware gamepad axis positions and button press states as JSON. |
+| `vibrateDevicePattern` | `(patternCsv: string) => boolean` | Triggers complex multi-pulse vibration pattern on supported mobile devices. |
+| `createWheelZoom` | `(selector: string, onZoom: (factor: f64) => void) => () => void` | Captures wheel events on target element calculating smoothed zoom delta factor. |
+| `createBroadcastChannel` | `(channelName: string, onMessage: (msg: string) => void) => (msg: string) => void` | Establishes cross-tab communication channel broadcasting messages to same-origin contexts. |
+| `createSharedWorker` | `(scriptUrl: string, onMessage: (msg: string) => void) => (msg: string) => void` | Connects to shared background worker thread accessible across multiple tabs or windows. |
+| `getBatteryStatus` | `() => Promise<string>` | Retrieves device battery charging status, level percentage, and charge times as JSON. |
+| `getEffectiveBandwidth` | `() => f64` | Returns estimated network downlink speed in megabits per second (Mbps). |
+| `getRoundTripTime` | `() => i32` | Returns estimated network round-trip time latency in milliseconds. |
+| `createA11yAnnouncer` | `() => (message: string, politeness?: string) => void` | Creates screen reader accessibility live region announcing dynamic text updates. |
+| `trapFocusWithin` | `(selector: string) => () => void` | Traps keyboard focus cycling strictly within modal container with cleanup handle. |
+| `createClickRipple` | `(selector: string) => () => void` | Attaches material design ripple click feedback animation to interactive element. |
+| `supportsCssSelector` | `(selector: string) => boolean` | Validates whether browser CSS engine natively supports given CSS query selector. |
+| `getScrollbarWidth` | `() => f64` | Measures current system scrollbar width in pixels dynamically via off-screen element. |
+| `scrollIntoViewSmooth` | `(selector: string, block?: string) => void` | Smoothly scrolls viewport to align target element with top, center, or bottom position. |
+| `createScrollSpy` | `(headingsSelector: string, onActive: (activeId: string) => void) => () => void` | Tracks page scroll position highlighting active navigation section heading identifier. |

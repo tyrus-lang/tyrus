@@ -834,6 +834,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "calculateGeoDistance"
                 | "getAudioInputVolume"
                 | "getVisualViewportHeight"
+                | "getEffectiveBandwidth"
+                | "getScrollbarWidth"
         ) || matches!(
             callee,
             tyrus_core::web::PERFORMANCE_NOW_TARGET
@@ -845,6 +847,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CALCULATE_GEO_DISTANCE_TARGET
                 | tyrus_core::web::GET_AUDIO_INPUT_VOLUME_TARGET
                 | tyrus_core::web::GET_VISUAL_VIEWPORT_HEIGHT_TARGET
+                | tyrus_core::web::GET_EFFECTIVE_BANDWIDTH_TARGET
+                | tyrus_core::web::GET_SCROLLBAR_WIDTH_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "performanceNow"
@@ -856,6 +860,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "calculateGeoDistance"
                 | "getAudioInputVolume"
                 | "getVisualViewportHeight"
+                | "getEffectiveBandwidth"
+                | "getScrollbarWidth"
         );
         if is_perf_now {
             for arg in args {
@@ -1078,6 +1084,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "isHdrSupported"
                 | "isVirtualKeyboardOpen"
                 | "isModalDialogOpen"
+                | "vibrateDevicePattern"
+                | "supportsCssSelector"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -1111,6 +1119,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IS_HDR_SUPPORTED_TARGET
                 | tyrus_core::web::IS_VIRTUAL_KEYBOARD_OPEN_TARGET
                 | tyrus_core::web::IS_MODAL_DIALOG_OPEN_TARGET
+                | tyrus_core::web::VIBRATE_DEVICE_PATTERN_TARGET
+                | tyrus_core::web::SUPPORTS_CSS_SELECTOR_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -1144,6 +1154,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "isHdrSupported"
                 | "isVirtualKeyboardOpen"
                 | "isModalDialogOpen"
+                | "vibrateDevicePattern"
+                | "supportsCssSelector"
         );
         if is_browser_bool {
             for arg in args {
@@ -1209,6 +1221,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "restoreSignalSnapshot"
                 | "showModalDialog"
                 | "closeModalDialog"
+                | "speakText"
+                | "scrollIntoViewSmooth"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -1266,6 +1280,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::RESTORE_SIGNAL_SNAPSHOT_TARGET
                 | tyrus_core::web::SHOW_MODAL_DIALOG_TARGET
                 | tyrus_core::web::CLOSE_MODAL_DIALOG_TARGET
+                | tyrus_core::web::SPEAK_TEXT_TARGET
+                | tyrus_core::web::SCROLL_INTO_VIEW_SMOOTH_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -1323,6 +1339,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "restoreSignalSnapshot"
                 | "showModalDialog"
                 | "closeModalDialog"
+                | "speakText"
+                | "scrollIntoViewSmooth"
         );
         if is_browser_void {
             for arg in args {
@@ -1379,6 +1397,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "getDisplayRefreshRate"
                 | "resizeImage"
                 | "cropImage"
+                | "runWorkerTask"
+                | "extractDominantColor"
+                | "getBatteryStatus"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -1427,6 +1448,9 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::GET_DISPLAY_REFRESH_RATE_TARGET
                 | tyrus_core::web::RESIZE_IMAGE_TARGET
                 | tyrus_core::web::CROP_IMAGE_TARGET
+                | tyrus_core::web::RUN_WORKER_TASK_TARGET
+                | tyrus_core::web::EXTRACT_DOMINANT_COLOR_TARGET
+                | tyrus_core::web::GET_BATTERY_STATUS_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -1475,6 +1499,9 @@ impl<'ctx> Codegen<'ctx> {
                 | "getDisplayRefreshRate"
                 | "resizeImage"
                 | "cropImage"
+                | "runWorkerTask"
+                | "extractDominantColor"
+                | "getBatteryStatus"
         );
         if is_browser_async {
             for arg in args {
@@ -1533,6 +1560,21 @@ impl<'ctx> Codegen<'ctx> {
                 | "createFileDropZone"
                 | "observeElementSize"
                 | "observeElementVisibility"
+                | "createVirtualList"
+                | "createLazyImage"
+                | "createSkeleton"
+                | "createWorkerPool"
+                | "createSpeechRecognizer"
+                | "createSpatialAudio"
+                | "createBarcodeScanner"
+                | "createGamepad"
+                | "createWheelZoom"
+                | "createBroadcastChannel"
+                | "createSharedWorker"
+                | "createA11yAnnouncer"
+                | "trapFocusWithin"
+                | "createClickRipple"
+                | "createScrollSpy"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -1582,6 +1624,21 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CREATE_FILE_DROP_ZONE_TARGET
                 | tyrus_core::web::OBSERVE_ELEMENT_SIZE_TARGET
                 | tyrus_core::web::OBSERVE_ELEMENT_VISIBILITY_TARGET
+                | tyrus_core::web::CREATE_VIRTUAL_LIST_TARGET
+                | tyrus_core::web::CREATE_LAZY_IMAGE_TARGET
+                | tyrus_core::web::CREATE_SKELETON_TARGET
+                | tyrus_core::web::CREATE_WORKER_POOL_TARGET
+                | tyrus_core::web::CREATE_SPEECH_RECOGNIZER_TARGET
+                | tyrus_core::web::CREATE_SPATIAL_AUDIO_TARGET
+                | tyrus_core::web::CREATE_BARCODE_SCANNER_TARGET
+                | tyrus_core::web::CREATE_GAMEPAD_TARGET
+                | tyrus_core::web::CREATE_WHEEL_ZOOM_TARGET
+                | tyrus_core::web::CREATE_BROADCAST_CHANNEL_TARGET
+                | tyrus_core::web::CREATE_SHARED_WORKER_TARGET
+                | tyrus_core::web::CREATE_A11Y_ANNOUNCER_TARGET
+                | tyrus_core::web::TRAP_FOCUS_WITHIN_TARGET
+                | tyrus_core::web::CREATE_CLICK_RIPPLE_TARGET
+                | tyrus_core::web::CREATE_SCROLL_SPY_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -1631,6 +1688,21 @@ impl<'ctx> Codegen<'ctx> {
                 | "createFileDropZone"
                 | "observeElementSize"
                 | "observeElementVisibility"
+                | "createVirtualList"
+                | "createLazyImage"
+                | "createSkeleton"
+                | "createWorkerPool"
+                | "createSpeechRecognizer"
+                | "createSpatialAudio"
+                | "createBarcodeScanner"
+                | "createGamepad"
+                | "createWheelZoom"
+                | "createBroadcastChannel"
+                | "createSharedWorker"
+                | "createA11yAnnouncer"
+                | "trapFocusWithin"
+                | "createClickRipple"
+                | "createScrollSpy"
         );
         if is_browser_closure {
             for arg in args {
@@ -1685,6 +1757,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "watchPosition"
                 | "getHardwareConcurrency"
                 | "getGamepadCount"
+                | "getRoundTripTime"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_IDLE_CALLBACK_TARGET
@@ -1695,6 +1768,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::WATCH_POSITION_TARGET
                 | tyrus_core::web::GET_HARDWARE_CONCURRENCY_TARGET
                 | tyrus_core::web::GET_GAMEPAD_COUNT_TARGET
+                | tyrus_core::web::GET_ROUND_TRIP_TIME_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestIdleCallback"
@@ -1705,6 +1779,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "watchPosition"
                 | "getHardwareConcurrency"
                 | "getGamepadCount"
+                | "getRoundTripTime"
         );
         if is_browser_i32 {
             for arg in args {

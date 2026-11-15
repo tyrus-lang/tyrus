@@ -1860,6 +1860,56 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         }
         ("tyrus:web", "getMemoryUsageInfo") => Some("() => string"),
         ("tyrus:web", "showModalDialog" | "closeModalDialog") => Some("(selector: string) => void"),
+        ("tyrus:web", "createVirtualList") => Some(
+            "(containerSelector: string, totalCount: i32, itemHeight: i32, onRangeChange: (start: i32, end: i32) => void) => () => void",
+        ),
+        ("tyrus:web", "createLazyImage" | "createSkeleton") => {
+            Some("(selector: string, option?: string) => () => void")
+        }
+        ("tyrus:web", "runWorkerTask") => {
+            Some("(workerScriptUrl: string, payloadJson: string) => Promise<string>")
+        }
+        ("tyrus:web", "createWorkerPool") => Some(
+            "(workerScriptUrl: string, poolSize?: i32) => (taskPayload: string) => Promise<string>",
+        ),
+        ("tyrus:web", "createSpeechRecognizer") => Some(
+            "(lang: string, onResult: (text: string, isFinal: boolean) => void) => (cmd: string) => void",
+        ),
+        ("tyrus:web", "speakText") => {
+            Some("(text: string, lang?: string, pitch?: f64, rate?: f64) => void")
+        }
+        ("tyrus:web", "createSpatialAudio") => Some(
+            "(audioSelector: string, x: f64, y: f64, z: f64) => (newX: f64, newY: f64, newZ: f64) => void",
+        ),
+        ("tyrus:web", "createBarcodeScanner") => {
+            Some("(videoSelector: string, onDetected: (code: string) => void) => () => void")
+        }
+        ("tyrus:web", "extractDominantColor") => {
+            Some("(dataUrl: string, format?: string) => Promise<string>")
+        }
+        ("tyrus:web", "createGamepad") => Some("(gamepadIndex?: i32) => () => string"),
+        ("tyrus:web", "vibrateDevicePattern" | "supportsCssSelector") => {
+            Some("(val: string) => boolean")
+        }
+        ("tyrus:web", "createWheelZoom") => {
+            Some("(selector: string, onZoom: (factor: f64) => void) => () => void")
+        }
+        ("tyrus:web", "createBroadcastChannel" | "createSharedWorker") => Some(
+            "(channelOrScript: string, onMessage: (msg: string) => void) => (msg: string) => void",
+        ),
+        ("tyrus:web", "getBatteryStatus") => Some("() => Promise<string>"),
+        ("tyrus:web", "getEffectiveBandwidth" | "getScrollbarWidth") => Some("() => f64"),
+        ("tyrus:web", "getRoundTripTime") => Some("() => i32"),
+        ("tyrus:web", "createA11yAnnouncer") => {
+            Some("() => (message: string, politeness?: string) => void")
+        }
+        ("tyrus:web", "trapFocusWithin" | "createClickRipple") => {
+            Some("(selector: string) => () => void")
+        }
+        ("tyrus:web", "scrollIntoViewSmooth") => Some("(selector: string, block?: string) => void"),
+        ("tyrus:web", "createScrollSpy") => {
+            Some("(headingsSelector: string, onActive: (activeId: string) => void) => () => void")
+        }
         _ => None,
     }
 }

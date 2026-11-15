@@ -312,6 +312,31 @@ pub const GET_MEMORY_USAGE_INFO_TARGET: &str = "__tyrus_web_get_memory_usage_inf
 pub const SHOW_MODAL_DIALOG_TARGET: &str = "__tyrus_web_show_modal_dialog";
 pub const CLOSE_MODAL_DIALOG_TARGET: &str = "__tyrus_web_close_modal_dialog";
 pub const IS_MODAL_DIALOG_OPEN_TARGET: &str = "__tyrus_web_is_modal_dialog_open";
+pub const CREATE_VIRTUAL_LIST_TARGET: &str = "__tyrus_web_create_virtual_list";
+pub const CREATE_LAZY_IMAGE_TARGET: &str = "__tyrus_web_create_lazy_image";
+pub const CREATE_SKELETON_TARGET: &str = "__tyrus_web_create_skeleton";
+pub const RUN_WORKER_TASK_TARGET: &str = "__tyrus_web_run_worker_task";
+pub const CREATE_WORKER_POOL_TARGET: &str = "__tyrus_web_create_worker_pool";
+pub const CREATE_SPEECH_RECOGNIZER_TARGET: &str = "__tyrus_web_create_speech_recognizer";
+pub const SPEAK_TEXT_TARGET: &str = "__tyrus_web_speak_text";
+pub const CREATE_SPATIAL_AUDIO_TARGET: &str = "__tyrus_web_create_spatial_audio";
+pub const CREATE_BARCODE_SCANNER_TARGET: &str = "__tyrus_web_create_barcode_scanner";
+pub const EXTRACT_DOMINANT_COLOR_TARGET: &str = "__tyrus_web_extract_dominant_color";
+pub const CREATE_GAMEPAD_TARGET: &str = "__tyrus_web_create_gamepad";
+pub const VIBRATE_DEVICE_PATTERN_TARGET: &str = "__tyrus_web_vibrate_device_pattern";
+pub const CREATE_WHEEL_ZOOM_TARGET: &str = "__tyrus_web_create_wheel_zoom";
+pub const CREATE_BROADCAST_CHANNEL_TARGET: &str = "__tyrus_web_create_broadcast_channel";
+pub const CREATE_SHARED_WORKER_TARGET: &str = "__tyrus_web_create_shared_worker";
+pub const GET_BATTERY_STATUS_TARGET: &str = "__tyrus_web_get_battery_status";
+pub const GET_EFFECTIVE_BANDWIDTH_TARGET: &str = "__tyrus_web_get_effective_bandwidth";
+pub const GET_ROUND_TRIP_TIME_TARGET: &str = "__tyrus_web_get_round_trip_time";
+pub const CREATE_A11Y_ANNOUNCER_TARGET: &str = "__tyrus_web_create_a11y_announcer";
+pub const TRAP_FOCUS_WITHIN_TARGET: &str = "__tyrus_web_trap_focus_within";
+pub const CREATE_CLICK_RIPPLE_TARGET: &str = "__tyrus_web_create_click_ripple";
+pub const SUPPORTS_CSS_SELECTOR_TARGET: &str = "__tyrus_web_supports_css_selector";
+pub const GET_SCROLLBAR_WIDTH_TARGET: &str = "__tyrus_web_get_scrollbar_width";
+pub const SCROLL_INTO_VIEW_SMOOTH_TARGET: &str = "__tyrus_web_scroll_into_view_smooth";
+pub const CREATE_SCROLL_SPY_TARGET: &str = "__tyrus_web_create_scroll_spy";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -2901,6 +2926,149 @@ fn observe_element_visibility_type() -> Type {
         ],
         ret: Box::new(Type::Function {
             params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(containerSelector: string, totalCount: i32, itemHeight: i32, onRangeChange: (start: i32, end: i32) => void) -> () => void`.
+fn create_virtual_list_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::I32,
+            Type::I32,
+            Type::Function {
+                params: vec![Type::I32, Type::I32],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string, placeholderUrl?: string) -> () => void`.
+fn create_lazy_image_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(workerScriptUrl: string, poolSize?: i32) -> (taskPayload: string) => Promise<string>`.
+fn create_worker_pool_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::I32))],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Str],
+            }),
+        }),
+    }
+}
+
+/// Helper for `(lang: string, onResult: (text: string, isFinal: bool) => void) -> (cmd: string) => void`.
+fn create_speech_recognizer_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str, Type::Bool],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(text: string, lang?: string, pitch?: f64, rate?: f64) -> void`.
+fn speak_text_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Optional(Box::new(Type::Str)),
+            Type::Optional(Box::new(Type::F64)),
+            Type::Optional(Box::new(Type::F64)),
+        ],
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `(audioSelector: string, x: f64, y: f64, z: f64) -> (newX: f64, newY: f64, newZ: f64) => void`.
+fn create_spatial_audio_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::F64, Type::F64, Type::F64],
+        ret: Box::new(Type::Function {
+            params: vec![Type::F64, Type::F64, Type::F64],
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(gamepadIndex?: i32) -> () => string`.
+fn create_gamepad_type() -> Type {
+    Type::Function {
+        params: vec![Type::Optional(Box::new(Type::I32))],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Str),
+        }),
+    }
+}
+
+/// Helper for `(channelName: string, onMessage: (msg: string) => void) -> (msg: string) => void`.
+fn create_broadcast_channel_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `() -> Promise<string>`.
+fn get_battery_status_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
+    }
+}
+
+/// Helper for `() -> i32`.
+fn browser_i32_getter_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::I32),
+    }
+}
+
+/// Helper for `() -> (message: string, politeness?: string) => void`.
+fn create_a11y_announcer_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
             ret: Box::new(Type::Void),
         }),
     }
@@ -7492,6 +7660,331 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: IS_MODAL_DIALOG_OPEN_TARGET.to_string(),
                 ty: str_to_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createVirtualList".to_string(),
+            ExportInfo {
+                target: CREATE_VIRTUAL_LIST_TARGET.to_string(),
+                ty: create_virtual_list_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createLazyImage".to_string(),
+            ExportInfo {
+                target: CREATE_LAZY_IMAGE_TARGET.to_string(),
+                ty: create_lazy_image_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSkeleton".to_string(),
+            ExportInfo {
+                target: CREATE_SKELETON_TARGET.to_string(),
+                ty: create_lazy_image_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "runWorkerTask".to_string(),
+            ExportInfo {
+                target: RUN_WORKER_TASK_TARGET.to_string(),
+                ty: two_str_to_promise_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createWorkerPool".to_string(),
+            ExportInfo {
+                target: CREATE_WORKER_POOL_TARGET.to_string(),
+                ty: create_worker_pool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSpeechRecognizer".to_string(),
+            ExportInfo {
+                target: CREATE_SPEECH_RECOGNIZER_TARGET.to_string(),
+                ty: create_speech_recognizer_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "speakText".to_string(),
+            ExportInfo {
+                target: SPEAK_TEXT_TARGET.to_string(),
+                ty: speak_text_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSpatialAudio".to_string(),
+            ExportInfo {
+                target: CREATE_SPATIAL_AUDIO_TARGET.to_string(),
+                ty: create_spatial_audio_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createBarcodeScanner".to_string(),
+            ExportInfo {
+                target: CREATE_BARCODE_SCANNER_TARGET.to_string(),
+                ty: create_file_drop_zone_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "extractDominantColor".to_string(),
+            ExportInfo {
+                target: EXTRACT_DOMINANT_COLOR_TARGET.to_string(),
+                ty: str_opt_str_to_promise_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createGamepad".to_string(),
+            ExportInfo {
+                target: CREATE_GAMEPAD_TARGET.to_string(),
+                ty: create_gamepad_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "vibrateDevicePattern".to_string(),
+            ExportInfo {
+                target: VIBRATE_DEVICE_PATTERN_TARGET.to_string(),
+                ty: str_to_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createWheelZoom".to_string(),
+            ExportInfo {
+                target: CREATE_WHEEL_ZOOM_TARGET.to_string(),
+                ty: pinch_zoom_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createBroadcastChannel".to_string(),
+            ExportInfo {
+                target: CREATE_BROADCAST_CHANNEL_TARGET.to_string(),
+                ty: create_broadcast_channel_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSharedWorker".to_string(),
+            ExportInfo {
+                target: CREATE_SHARED_WORKER_TARGET.to_string(),
+                ty: create_broadcast_channel_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getBatteryStatus".to_string(),
+            ExportInfo {
+                target: GET_BATTERY_STATUS_TARGET.to_string(),
+                ty: get_battery_status_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getEffectiveBandwidth".to_string(),
+            ExportInfo {
+                target: GET_EFFECTIVE_BANDWIDTH_TARGET.to_string(),
+                ty: browser_f64_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getRoundTripTime".to_string(),
+            ExportInfo {
+                target: GET_ROUND_TRIP_TIME_TARGET.to_string(),
+                ty: browser_i32_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createA11yAnnouncer".to_string(),
+            ExportInfo {
+                target: CREATE_A11Y_ANNOUNCER_TARGET.to_string(),
+                ty: create_a11y_announcer_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "trapFocusWithin".to_string(),
+            ExportInfo {
+                target: TRAP_FOCUS_WITHIN_TARGET.to_string(),
+                ty: focus_trap_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createClickRipple".to_string(),
+            ExportInfo {
+                target: CREATE_CLICK_RIPPLE_TARGET.to_string(),
+                ty: focus_trap_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "supportsCssSelector".to_string(),
+            ExportInfo {
+                target: SUPPORTS_CSS_SELECTOR_TARGET.to_string(),
+                ty: str_to_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getScrollbarWidth".to_string(),
+            ExportInfo {
+                target: GET_SCROLLBAR_WIDTH_TARGET.to_string(),
+                ty: browser_f64_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "scrollIntoViewSmooth".to_string(),
+            ExportInfo {
+                target: SCROLL_INTO_VIEW_SMOOTH_TARGET.to_string(),
+                ty: str_opt_str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createScrollSpy".to_string(),
+            ExportInfo {
+                target: CREATE_SCROLL_SPY_TARGET.to_string(),
+                ty: create_file_drop_zone_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

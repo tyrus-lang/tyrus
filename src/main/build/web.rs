@@ -3894,6 +3894,553 @@ export function isModalDialogOpen(selector) {
     return Boolean(dialog && dialog.open);
 }
 
+export function createVirtualList(containerSelector, totalCount, itemHeight, onRangeChange) {
+    if (typeof document === "undefined" || !containerSelector || typeof onRangeChange !== "function") return () => {};
+    const container = document.querySelector(containerSelector);
+    if (!container) return () => {};
+
+    const total = Math.max(0, Number(totalCount) || 0);
+    const h = Math.max(1, Number(itemHeight) || 30);
+
+    function onScroll() {
+        const scrollTop = container.scrollTop;
+        const vh = container.clientHeight;
+        const start = Math.max(0, Math.floor(scrollTop / h) - 2);
+        const visibleCount = Math.ceil(vh / h) + 4;
+        const end = Math.min(total, start + visibleCount);
+        onRangeChange(start, end);
+    }
+
+    container.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    const teardown = () => container.removeEventListener("scroll", onScroll);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createLazyImage(selector, placeholderUrl) {
+    if (typeof document === "undefined" || !selector || typeof IntersectionObserver === "undefined") return () => {};
+    const images = document.querySelectorAll(selector);
+
+    const observer = new IntersectionObserver((entries, obs) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) {
+                const img = entry.target;
+                const src = img.getAttribute("data-src");
+                if (src) {
+                    img.src = src;
+                    img.removeAttribute("data-src");
+                }
+                obs.unobserve(img);
+            }
+        }
+    });
+
+    for (const img of images) {
+        if (placeholderUrl && !img.src) img.src = placeholderUrl;
+        observer.observe(img);
+    }
+
+    const teardown = () => observer.disconnect();
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createSkeleton(selector, animationType) {
+    if (typeof document === "undefined" || !selector) return () => {};
+    const els = document.querySelectorAll(selector);
+    const anim = animationType || "shimmer";
+    for (const el of els) {
+        el.classList.add("tyrus-skeleton");
+        if (anim === "pulse") el.classList.add("tyrus-skeleton-pulse");
+        else el.classList.add("tyrus-skeleton-shimmer");
+    }
+    const teardown = () => {
+        for (const el of els) {
+            el.classList.remove("tyrus-skeleton", "tyrus-skeleton-pulse", "tyrus-skeleton-shimmer");
+        }
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export async function runWorkerTask(workerScriptUrl, payloadJson) {
+    if (typeof Worker === "undefined") return "";
+    return new Promise((resolve, reject) => {
+        try {
+            const worker = new Worker(String(workerScriptUrl));
+            worker.onmessage = (e) => {
+                resolve(typeof e.data === "string" ? e.data : JSON.stringify(e.data));
+                worker.terminate();
+            };
+            worker.onerror = (err) => {
+                reject(err);
+                worker.terminate();
+            };
+            worker.postMessage(payloadJson);
+        } catch (e) {
+            reject(e);
+        }
+    });
+}
+
+export function createWorkerPool(workerScriptUrl, poolSize) {
+    if (typeof Worker === "undefined") return async () => "";
+    const size = Math.max(1, Number(poolSize) || 4);
+    const workers = [];
+    const queue = [];
+
+    for (let i = 0; i < size; i++) {
+        try {
+            const w = new Worker(String(workerScriptUrl));
+            workers.push(w);
+        } catch (e) {}
+    }
+
+    function dispatchNext() {
+        if (queue.length === 0 || workers.length === 0) return;
+        const w = workers.pop();
+        const task = queue.shift();
+        w.onmessage = (e) => {
+            task.resolve(typeof e.data === "string" ? e.data : JSON.stringify(e.data));
+            workers.push(w);
+            dispatchNext();
+        };
+        w.onerror = (err) => {
+            task.reject(err);
+            workers.push(w);
+            dispatchNext();
+        };
+        w.postMessage(task.payload);
+    }
+
+    onCleanup(() => {
+        for (const w of workers) {
+            try { w.terminate(); } catch (e) {}
+        }
+    });
+
+    return (payload) => {
+        return new Promise((resolve, reject) => {
+            const task = { payload, resolve, reject };
+            queue.push(task);
+            dispatchNext();
+        });
+    };
+}
+
+export function createSpeechRecognizer(lang, onResult) {
+    if (typeof window === "undefined") return () => {};
+    const SpeechClass = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechClass || typeof onResult !== "function") return () => {};
+
+    let rec = null;
+    try {
+        rec = new SpeechClass();
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.lang = String(lang || "en-US");
+        rec.onresult = (e) => {
+            for (let i = e.resultIndex; i < e.results.length; i++) {
+                const text = e.results[i][0].transcript;
+                const isFinal = e.results[i].isFinal;
+                onResult(text, isFinal);
+            }
+        };
+    } catch (e) {}
+
+    const controller = (cmd) => {
+        if (!rec) return;
+        const c = String(cmd).toLowerCase();
+        if (c === "start") try { rec.start(); } catch (e) {}
+        else if (c === "stop") try { rec.stop(); } catch (e) {}
+        else if (c === "abort") try { rec.abort(); } catch (e) {}
+    };
+
+    onCleanup(() => {
+        if (rec) try { rec.abort(); } catch (e) {}
+    });
+
+    return controller;
+}
+
+export function speakText(text, lang, pitch, rate) {
+    if (typeof window === "undefined" || !window.speechSynthesis) return;
+    try {
+        const u = new SpeechSynthesisUtterance(String(text));
+        if (lang) u.lang = String(lang);
+        if (pitch != null) u.pitch = Number(pitch);
+        if (rate != null) u.rate = Number(rate);
+        window.speechSynthesis.speak(u);
+    } catch (e) {}
+}
+
+export function createSpatialAudio(audioSelector, x, y, z) {
+    if (typeof document === "undefined" || !audioSelector) return () => {};
+    const audioEl = document.querySelector(audioSelector);
+    if (!audioEl) return () => {};
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return () => {};
+
+    let panner = null;
+    try {
+        const ctx = new AudioContextClass();
+        const source = ctx.createMediaElementSource(audioEl);
+        panner = ctx.createPanner();
+        panner.panningModel = "HRTF";
+        panner.distanceModel = "inverse";
+        panner.positionX.value = Number(x) || 0;
+        panner.positionY.value = Number(y) || 0;
+        panner.positionZ.value = Number(z) || 0;
+        source.connect(panner);
+        panner.connect(ctx.destination);
+    } catch (e) {}
+
+    return (newX, newY, newZ) => {
+        if (panner) {
+            panner.positionX.value = Number(newX);
+            panner.positionY.value = Number(newY);
+            panner.positionZ.value = Number(newZ);
+        }
+    };
+}
+
+export function createBarcodeScanner(videoSelector, onDetected) {
+    if (typeof document === "undefined" || !videoSelector || typeof onDetected !== "function") return () => {};
+    const video = document.querySelector(videoSelector);
+    if (!video) return () => {};
+
+    let active = true;
+    let detector = null;
+    if (typeof window !== "undefined" && "BarcodeDetector" in window) {
+        try {
+            detector = new window.BarcodeDetector();
+        } catch (e) {}
+    }
+
+    async function scan() {
+        if (!active) return;
+        if (detector && video.readyState >= 2) {
+            try {
+                const barcodes = await detector.detect(video);
+                for (const bc of barcodes) {
+                    onDetected(bc.rawValue);
+                }
+            } catch (e) {}
+        }
+        if (active) {
+            requestAnimationFrame(scan);
+        }
+    }
+
+    requestAnimationFrame(scan);
+    const teardown = () => { active = false; };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export async function extractDominantColor(dataUrl) {
+    if (typeof document === "undefined" || typeof Image === "undefined") return "#000000";
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = 10;
+            canvas.height = 10;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, 10, 10);
+            const data = ctx.getImageData(0, 0, 10, 10).data;
+            let r = 0, g = 0, b = 0;
+            for (let i = 0; i < data.length; i += 4) {
+                r += data[i];
+                g += data[i + 1];
+                b += data[i + 2];
+            }
+            const count = data.length / 4;
+            const hex = "#" + [r / count, g / count, b / count]
+                .map(v => Math.round(v).toString(16).padStart(2, "0"))
+                .join("");
+            resolve(hex);
+        };
+        img.onerror = () => resolve("#000000");
+        img.src = dataUrl;
+    });
+}
+
+export function createGamepad(gamepadIndex) {
+    const idx = gamepadIndex != null ? Number(gamepadIndex) : 0;
+    return () => {
+        if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return "{}";
+        const gamepads = navigator.getGamepads();
+        const gp = gamepads && gamepads[idx];
+        if (!gp) return "{}";
+        return JSON.stringify({
+            id: gp.id,
+            connected: gp.connected,
+            axes: Array.from(gp.axes),
+            buttons: gp.buttons.map(b => ({ pressed: b.pressed, value: b.value }))
+        });
+    };
+}
+
+export function vibrateDevicePattern(patternCsv) {
+    if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return false;
+    try {
+        const pattern = String(patternCsv).split(",").map(Number).filter(n => !isNaN(n));
+        return navigator.vibrate(pattern);
+    } catch (e) {
+        return false;
+    }
+}
+
+export function createWheelZoom(selector, onZoom) {
+    if (typeof document === "undefined" || !selector || typeof onZoom !== "function") return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+
+    function onWheel(e) {
+        if (e.ctrlKey) {
+            e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.05 : 0.95;
+            onZoom(factor);
+        }
+    }
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    const teardown = () => el.removeEventListener("wheel", onWheel);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createBroadcastChannel(channelName, onMessage) {
+    if (typeof window === "undefined" || typeof BroadcastChannel === "undefined" || !channelName) return () => {};
+    let bc = null;
+    try {
+        bc = new BroadcastChannel(String(channelName));
+        if (typeof onMessage === "function") {
+            bc.onmessage = (e) => onMessage(String(e.data));
+        }
+    } catch (e) {}
+
+    const sender = (msg) => {
+        if (bc) try { bc.postMessage(String(msg)); } catch (e) {}
+    };
+
+    onCleanup(() => {
+        if (bc) try { bc.close(); } catch (e) {}
+    });
+
+    return sender;
+}
+
+export function createSharedWorker(scriptUrl, onMessage) {
+    if (typeof SharedWorker === "undefined") return () => {};
+    let sw = null;
+    try {
+        sw = new SharedWorker(String(scriptUrl));
+        sw.port.start();
+        if (typeof onMessage === "function") {
+            sw.port.onmessage = (e) => onMessage(String(e.data));
+        }
+    } catch (e) {}
+
+    const sender = (msg) => {
+        if (sw) try { sw.port.postMessage(String(msg)); } catch (e) {}
+    };
+
+    onCleanup(() => {
+        if (sw) try { sw.port.close(); } catch (e) {}
+    });
+
+    return sender;
+}
+
+export async function getBatteryStatus() {
+    if (typeof navigator === "undefined" || typeof navigator.getBattery !== "function") return "{}";
+    try {
+        const b = await navigator.getBattery();
+        return JSON.stringify({
+            charging: b.charging,
+            level: b.level,
+            chargingTime: b.chargingTime,
+            dischargingTime: b.dischargingTime
+        });
+    } catch (e) {
+        return "{}";
+    }
+}
+
+export function getEffectiveBandwidth() {
+    if (typeof navigator !== "undefined" && navigator.connection && navigator.connection.downlink != null) {
+        return Number(navigator.connection.downlink) || 0.0;
+    }
+    return 0.0;
+}
+
+export function getRoundTripTime() {
+    if (typeof navigator !== "undefined" && navigator.connection && navigator.connection.rtt != null) {
+        return Math.round(Number(navigator.connection.rtt)) || 0;
+    }
+    return 0;
+}
+
+export function createA11yAnnouncer() {
+    if (typeof document === "undefined") return () => {};
+    let liveRegion = document.getElementById("tyrus-a11y-live");
+    if (!liveRegion) {
+        liveRegion = document.createElement("div");
+        liveRegion.id = "tyrus-a11y-live";
+        liveRegion.setAttribute("aria-live", "polite");
+        liveRegion.setAttribute("aria-atomic", "true");
+        liveRegion.style.position = "absolute";
+        liveRegion.style.width = "1px";
+        liveRegion.style.height = "1px";
+        liveRegion.style.margin = "-1px";
+        liveRegion.style.overflow = "hidden";
+        liveRegion.style.clip = "rect(0, 0, 0, 0)";
+        document.body.appendChild(liveRegion);
+    }
+
+    return (message, politeness) => {
+        if (!liveRegion) return;
+        if (politeness === "assertive") {
+            liveRegion.setAttribute("aria-live", "assertive");
+        } else {
+            liveRegion.setAttribute("aria-live", "polite");
+        }
+        liveRegion.textContent = "";
+        setTimeout(() => { liveRegion.textContent = String(message); }, 50);
+    };
+}
+
+export function trapFocusWithin(selector) {
+    if (typeof document === "undefined" || !selector) return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+
+    const focusableSelectors = 'a[href], button, textarea, input, select, [tabindex]:not([tabindex="-1"])';
+
+    function onKeyDown(e) {
+        if (e.key !== "Tab") return;
+        const focusables = Array.from(el.querySelectorAll(focusableSelectors));
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey) {
+            if (document.activeElement === first) {
+                last.focus();
+                e.preventDefault();
+            }
+        } else {
+            if (document.activeElement === last) {
+                first.focus();
+                e.preventDefault();
+            }
+        }
+    }
+
+    el.addEventListener("keydown", onKeyDown);
+    const teardown = () => el.removeEventListener("keydown", onKeyDown);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createClickRipple(selector) {
+    if (typeof document === "undefined" || !selector) return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+
+    el.style.position = "relative";
+    el.style.overflow = "hidden";
+
+    function onClick(e) {
+        const circle = document.createElement("span");
+        const diameter = Math.max(el.clientWidth, el.clientHeight);
+        const radius = diameter / 2;
+        const rect = el.getBoundingClientRect();
+        circle.style.width = circle.style.height = `${diameter}px`;
+        circle.style.left = `${e.clientX - rect.left - radius}px`;
+        circle.style.top = `${e.clientY - rect.top - radius}px`;
+        circle.classList.add("tyrus-ripple-effect");
+        circle.style.position = "absolute";
+        circle.style.borderRadius = "50%";
+        circle.style.transform = "scale(0)";
+        circle.style.animation = "tyrusRipple 600ms linear";
+        circle.style.backgroundColor = "rgba(255, 255, 255, 0.4)";
+        circle.style.pointerEvents = "none";
+
+        const existing = el.querySelector(".tyrus-ripple-effect");
+        if (existing) existing.remove();
+        el.appendChild(circle);
+        setTimeout(() => circle.remove(), 600);
+    }
+
+    el.addEventListener("pointerdown", onClick);
+    const teardown = () => el.removeEventListener("pointerdown", onClick);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function supportsCssSelector(selector) {
+    if (typeof CSS !== "undefined" && typeof CSS.supports === "function") {
+        try {
+            return CSS.supports(`selector(${selector})`);
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function getScrollbarWidth() {
+    if (typeof document === "undefined") return 0.0;
+    const outer = document.createElement("div");
+    outer.style.visibility = "hidden";
+    outer.style.overflow = "scroll";
+    document.body.appendChild(outer);
+    const inner = document.createElement("div");
+    outer.appendChild(inner);
+    const width = outer.offsetWidth - inner.offsetWidth;
+    outer.remove();
+    return Number(width) || 0.0;
+}
+
+export function scrollIntoViewSmooth(selector, block) {
+    if (typeof document === "undefined" || !selector) return;
+    const el = document.querySelector(selector);
+    if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({
+            behavior: "smooth",
+            block: block ? String(block) : "start"
+        });
+    }
+}
+
+export function createScrollSpy(headingsSelector, onActive) {
+    if (typeof document === "undefined" || !headingsSelector || typeof onActive !== "function") return () => {};
+    const headings = Array.from(document.querySelectorAll(headingsSelector));
+    if (headings.length === 0) return () => {};
+
+    const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting && entry.target.id) {
+                onActive(entry.target.id);
+            }
+        }
+    }, { rootMargin: "0px 0px -70% 0px" });
+
+    for (const h of headings) {
+        observer.observe(h);
+    }
+
+    const teardown = () => observer.disconnect();
+    onCleanup(teardown);
+    return teardown;
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -5200,6 +5747,31 @@ export const __tyrus_web_get_memory_usage_info = getMemoryUsageInfo;
 export const __tyrus_web_show_modal_dialog = showModalDialog;
 export const __tyrus_web_close_modal_dialog = closeModalDialog;
 export const __tyrus_web_is_modal_dialog_open = isModalDialogOpen;
+export const __tyrus_web_create_virtual_list = createVirtualList;
+export const __tyrus_web_create_lazy_image = createLazyImage;
+export const __tyrus_web_create_skeleton = createSkeleton;
+export const __tyrus_web_run_worker_task = runWorkerTask;
+export const __tyrus_web_create_worker_pool = createWorkerPool;
+export const __tyrus_web_create_speech_recognizer = createSpeechRecognizer;
+export const __tyrus_web_speak_text = speakText;
+export const __tyrus_web_create_spatial_audio = createSpatialAudio;
+export const __tyrus_web_create_barcode_scanner = createBarcodeScanner;
+export const __tyrus_web_extract_dominant_color = extractDominantColor;
+export const __tyrus_web_create_gamepad = createGamepad;
+export const __tyrus_web_vibrate_device_pattern = vibrateDevicePattern;
+export const __tyrus_web_create_wheel_zoom = createWheelZoom;
+export const __tyrus_web_create_broadcast_channel = createBroadcastChannel;
+export const __tyrus_web_create_shared_worker = createSharedWorker;
+export const __tyrus_web_get_battery_status = getBatteryStatus;
+export const __tyrus_web_get_effective_bandwidth = getEffectiveBandwidth;
+export const __tyrus_web_get_round_trip_time = getRoundTripTime;
+export const __tyrus_web_create_a11y_announcer = createA11yAnnouncer;
+export const __tyrus_web_trap_focus_within = trapFocusWithin;
+export const __tyrus_web_create_click_ripple = createClickRipple;
+export const __tyrus_web_supports_css_selector = supportsCssSelector;
+export const __tyrus_web_get_scrollbar_width = getScrollbarWidth;
+export const __tyrus_web_scroll_into_view_smooth = scrollIntoViewSmooth;
+export const __tyrus_web_create_scroll_spy = createScrollSpy;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

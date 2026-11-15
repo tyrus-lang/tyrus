@@ -373,3 +373,28 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `showModalDialog` | `(selector: string) => void` | Abre elemento nativo HTML5 dialog como dialogo modal com backdrop. |
 | `closeModalDialog` | `(selector: string) => void` | Fecha elemento nativo HTML5 dialog. |
 | `isModalDialogOpen` | `(selector: string) => boolean` | Verifica se elemento nativo HTML5 dialog esta aberto no momento. |
+| `createVirtualList` | `(containerSelector: string, totalCount: i32, itemHeight: i32, onRangeChange: (start: i32, end: i32) => void) => () => void` | Virtualiza listas grandes renderizando apenas elementos da janela visivel por rolagem. |
+| `createLazyImage` | `(selector: string, placeholderUrl?: string) => () => void` | Carrega imagens sob demanda quando visiveis no viewport com placeholder desfocado opcional. |
+| `createSkeleton` | `(selector: string, animationType?: string) => () => void` | Injeta animacao de carregamento de esqueleto (shimmer ou pulse) no elemento alvo. |
+| `runWorkerTask` | `(workerScriptUrl: string, payloadJson: string) => Promise<string>` | Despacha computacao pontual para Web Worker dedicado e retorna resultado em JSON. |
+| `createWorkerPool` | `(workerScriptUrl: string, poolSize?: i32) => (taskPayload: string) => Promise<string>` | Gerencia pool round-robin de Web Workers reutilizaveis para tarefas assincronas paralelas. |
+| `createSpeechRecognizer` | `(lang: string, onResult: (text: string, isFinal: boolean) => void) => (cmd: string) => void` | Controla reconhecimento de voz Web Speech API com comandos start, stop e abort. |
+| `speakText` | `(text: string, lang?: string, pitch?: f64, rate?: f64) => void` | Sintetiza voz falada a partir de texto usando a API Web Speech SpeechSynthesis. |
+| `createSpatialAudio` | `(audioSelector: string, x: f64, y: f64, z: f64) => (newX: f64, newY: f64, newZ: f64) => void` | Configura panner de audio 3D espacializado posicionando fontes sonoras no espaco virtual. |
+| `createBarcodeScanner` | `(videoSelector: string, onDetected: (code: string) => void) => () => void` | Escaneia continuamente codigos QR e de barras de stream de video via BarcodeDetector API. |
+| `extractDominantColor` | `(dataUrl: string) => Promise<string>` | Amostra dados de pixels de data URL de imagem e extrai codigo hex da cor RGB dominante. |
+| `createGamepad` | `(gamepadIndex?: i32) => () => string` | Consulta posicoes de eixos e botoes de gamepad conectado como string JSON. |
+| `vibrateDevicePattern` | `(patternCsv: string) => boolean` | Dispara padrao complexo de pulsos de vibracao em dispositivos moveis compativeis. |
+| `createWheelZoom` | `(selector: string, onZoom: (factor: f64) => void) => () => void` | Captura eventos de rolagem da roda do mouse calculando fator de zoom suavizado. |
+| `createBroadcastChannel` | `(channelName: string, onMessage: (msg: string) => void) => (msg: string) => void` | Estabelece canal de comunicacao entre abas transmitindo mensagens na mesma origem. |
+| `createSharedWorker` | `(scriptUrl: string, onMessage: (msg: string) => void) => (msg: string) => void` | Conecta a thread de worker compartilhado acessivel entre multiplas abas ou janelas. |
+| `getBatteryStatus` | `() => Promise<string>` | Consulta status de carregamento, nivel de bateria e tempos de carga em JSON. |
+| `getEffectiveBandwidth` | `() => f64` | Retorna estimativa de velocidade de downlink da rede em megabits por segundo (Mbps). |
+| `getRoundTripTime` | `() => i32` | Retorna tempo estimado de ida e volta (RTT) de latencia de rede em milissegundos. |
+| `createA11yAnnouncer` | `() => (message: string, politeness?: string) => void` | Cria regiao live de acessibilidade para leitores de tela com atualizacoes dinamicas de texto. |
+| `trapFocusWithin` | `(selector: string) => () => void` | Aprisiona navegacao por foco do teclado estritamente dentro de container modal. |
+| `createClickRipple` | `(selector: string) => () => void` | Anexa animacao de ondulacao ripple ao elemento interativo em resposta ao clique. |
+| `supportsCssSelector` | `(selector: string) => boolean` | Valida se o motor CSS do navegador suporta nativamente o seletor informado. |
+| `getScrollbarWidth` | `() => f64` | Mede largura da barra de rolagem do sistema em pixels via elemento invisivel. |
+| `scrollIntoViewSmooth` | `(selector: string, block?: string) => void` | Rola viewport suavemente para alinhar elemento alvo no topo, centro ou base. |
+| `createScrollSpy` | `(headingsSelector: string, onActive: (activeId: string) => void) => () => void` | Rastreia rolagem da pagina destacando o identificador da secao de navegacao ativa. |

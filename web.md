@@ -990,6 +990,36 @@ Conjunto massivo de primitivas revolucionárias de arquitetura, formulários, an
 - `closeModalDialog(selector: string): void`: Fechamento de elemento nativo HTML5 dialog.
 - `isModalDialogOpen(selector: string): boolean`: Inspeção do estado de abertura de elemento nativo HTML5 dialog.
 
+### 10.18. Virtualização de Listas, Síntese de Voz, Web Workers em Pool e Áudio Espacial
+
+Conjunto de primitivas para experiências web de altíssimo desempenho, acessibilidade e computação concorrente:
+
+- `createVirtualList(containerSelector: string, totalCount: i32, itemHeight: i32, onRangeChange: (start: i32, end: i32) => void): () => void`: Virtualização de alta performance para listas extensas renderizando apenas os nós visíveis na janela de rolagem.
+- `createLazyImage(selector: string, placeholderUrl?: string): () => void`: Carregamento postergado de imagens visíveis no viewport com suporte a placeholder desfocado.
+- `createSkeleton(selector: string, animationType?: string): () => void`: Injeção de esqueletos de carregamento visual com animação shimmer ou pulse.
+- `runWorkerTask(workerScriptUrl: string, payloadJson: string): Promise<string>`: Execução pontual e assíncrona de computação em thread Web Worker isolada com retorno em JSON.
+- `createWorkerPool(workerScriptUrl: string, poolSize?: i32): (taskPayload: string) => Promise<string>`: Pool de múltiplos Web Workers com distribuição de tarefas em round-robin e balanceamento de carga.
+- `createSpeechRecognizer(lang: string, onResult: (text: string, isFinal: bool) => void): (cmd: string) => void`: Reconhecimento de fala contínuo speech-to-text com comandos de start, stop e abort via Web Speech API.
+- `speakText(text: string, lang?: string, pitch?: f64, rate?: f64): void`: Síntese de voz falada text-to-speech com controle fino de tom e velocidade de reprodução.
+- `createSpatialAudio(audioSelector: string, x: f64, y: f64, z: f64): (newX: f64, newY: f64, newZ: f64) => void`: Posicionamento tridimensional de áudio espacializado em coordenadas cartesianas virtuais.
+- `createBarcodeScanner(videoSelector: string, onDetected: (code: string) => void): () => void`: Leitor automático e contínuo de QR codes e códigos de barras em transmissões de vídeo.
+- `extractDominantColor(dataUrl: string): Promise<string>`: Análise de pixels em canvas para extração da cor RGB dominante em formato hexadecimal.
+- `createGamepad(gamepadIndex?: i32): () => string`: Leitura contínua dos eixos analógicos e botões de gamepads conectados via Gamepad API.
+- `vibrateDevicePattern(patternCsv: string): bool`: Vibração tátil com padrões rítmicos complexos em dispositivos móveis compatíveis.
+- `createWheelZoom(selector: string, onZoom: (factor: f64) => void): () => void`: Controle de zoom por roda do mouse com fator multiplicativo suavizado.
+- `createBroadcastChannel(channelName: string, onMessage: (msg: string) => void): (msg: string) => void`: Canal de transmissão e recepção de mensagens entre abas e janelas de mesma origem.
+- `createSharedWorker(scriptUrl: string, onMessage: (msg: string) => void): (msg: string) => void`: Comunicação com thread SharedWorker única compartilhada entre múltiplas abas do navegador.
+- `getBatteryStatus(): Promise<string>`: Informações sobre nível de bateria, status de carregamento e tempo restante em formato JSON.
+- `getEffectiveBandwidth(): f64`: Estimativa da largura de banda de downlink da conexão de rede em megabits por segundo (Mbps).
+- `getRoundTripTime(): i32`: Latência estimada de ida e volta (RTT) da conexão de rede em milissegundos.
+- `createA11yAnnouncer(): (message: string, politeness?: string) => void`: Região aria-live dedicada para anúncios dinâmicos a leitores de tela e tecnologias assistivas.
+- `trapFocusWithin(selector: string): () => void`: Confinamento estrito de navegação por foco de teclado dentro de contêineres modais.
+- `createClickRipple(selector: string): () => void`: Efeito de ondulação de clique estilo Material Design com animação expansiva.
+- `supportsCssSelector(selector: string): bool`: Verificação nativa da compatibilidade do motor CSS do navegador com o seletor informado.
+- `getScrollbarWidth(): f64`: Medição precisa da largura da barra de rolagem do sistema operacional em pixels.
+- `scrollIntoViewSmooth(selector: string, block?: string): void`: Rolagem suave e animada para posicionamento de elemento no topo, centro ou base da tela.
+- `createScrollSpy(headingsSelector: string, onActive: (activeId: string) => void): () => void`: Rastreamento inteligente de cabeçalhos durante a rolagem para sincronização de sumários.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos
