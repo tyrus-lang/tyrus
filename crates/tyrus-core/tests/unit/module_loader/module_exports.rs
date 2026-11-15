@@ -860,6 +860,21 @@ fn web_browser_utilities_exports() {
         "createSound",
         "isPrerender",
         "getPreferredLanguages",
+        "createTilt",
+        "createRipple",
+        "createAudioOscillator",
+        "prefetchOnHover",
+        "createInteractionTelemetry",
+        "createCanvasRecorder",
+        "createAdaptiveRate",
+        "isLowPowerMode",
+        "cryptoHmacSha256",
+        "secureErase",
+        "computeMetrics",
+        "createSyncedStore",
+        "serializeSignalSnapshot",
+        "restoreSignalSnapshot",
+        "createScrollProgress",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));
@@ -877,6 +892,7 @@ fn web_browser_utilities_exports() {
         "deleteJson",
         "watch",
         "createPrevious",
+        "createSignalHistory",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));

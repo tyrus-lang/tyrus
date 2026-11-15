@@ -938,6 +938,27 @@ Ferramentas avançadas para experiências ricas em UIs modernas, física de mola
 - `isPrerender(): boolean`: Checa se a página está rodando em segundo plano sob a fase de pré-renderização do navegador.
 - `getPreferredLanguages(): string[]`: Lista todos os idiomas de preferência configurados no navegador do cliente em ordem de prioridade.
 
+### 10.16. Time-Travel Reativo, Microinterações 3D, Gravação e Sincronização
+
+Recursos avançados exclusivos do Tyrus Web para diferenciação e experiências ricas no frontend:
+
+- `createSignalHistory<T>(initial: T, capacity?: i32): [T, (val: T) => void, () => void, () => void, () => boolean, () => boolean]`: Histórico nativo de desfazer (undo) e refazer (redo) embutido no runtime de sinais reativos.
+- `createTilt(selector: string, maxAngle?: f64): () => void`: Efeito paralaxe tridimensional de inclinação de cartões em CSS perspective sincronizado com a posição do mouse.
+- `createRipple(selector: string, color?: string): () => void`: Ondulação de tinta visual (ink ripple) gerada dinamicamente no ponto exato do toque ou clique.
+- `createAudioOscillator(freq: f64, waveType?: string): (newFreq: f64) => void`: Oscilador sintetizador Web Audio com modulação contínua de frequência em tempo real.
+- `prefetchOnHover(selector: string, url: string, delayMs?: i32): () => void`: Pré-carregador preditivo disparado por intenção de clique para zerar latência percebida de navegação.
+- `createInteractionTelemetry(componentName: string, onSample: (metricJson: string) => void): () => void`: Monitoramento RUM de telemetria de interação e tempos de resposta do usuário.
+- `createCanvasRecorder(canvasSelector: string, mimeType?: string): (action: string) => Promise<string>`: Gravação direta de renderizações em canvas para arquivo de vídeo via fluxo MediaRecorder.
+- `createAdaptiveRate(baseIntervalMs: i32, onTick: () => void): () => void`: Agendador adaptativo que atenua a frequência de processamento quando em modo bateria ou alta carga de CPU.
+- `isLowPowerMode(): boolean`: Detecta se o dispositivo está em modo de economia de energia através das preferências de movimento e status de energia.
+- `cryptoHmacSha256(key: string, message: string): Promise<string>`: Geração de assinatura criptográfica HMAC SHA-256 via Web Crypto Subtle API.
+- `secureErase(selector: string): void`: Limpeza e sobreposição de memória para campos de formulários sensíveis prevenindo extrações indevidas.
+- `computeMetrics(numbersJson: string): string`: Computação analítica ultra-rápida de métricas estatísticas (média, variância, desvio padrão, min, max, mediana, percentis 95 e 99).
+- `createSyncedStore(key: string, initialJson: string, onSync: (data: string) => void): (data: string) => void`: Estado sincronizado entre múltiplas abas via BroadcastChannel e persistência local combinados.
+- `serializeSignalSnapshot(): string`: Congela o estado de todos os sinais registrados na aplicação em formato JSON portátil.
+- `restoreSignalSnapshot(snapshotJson: string): void`: Restaura valores dos sinais reativos a partir de snapshot em uma única transação atômica.
+- `createScrollProgress(onProgress: (percent: f64) => void, selector?: string): () => void`: Leitura contínua da porcentagem de rolagem do documento ou contêiner específico.
+
 ---
 
 ## 11. Status de Conclusão e Próximos Passos

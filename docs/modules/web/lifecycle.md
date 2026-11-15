@@ -331,3 +331,19 @@ export const WindowTracker = () => {
 | `createSound` | `(freq: f64, durationMs: f64, waveType?: string) => void` | Synthesizes custom audio oscillator tone with configurable frequency and waveform. |
 | `isPrerender` | `() => boolean` | Checks whether document is currently executing in prerender mode. |
 | `getPreferredLanguages` | `() => string[]` | Returns array of user preferred language tags in order of priority. |
+| `createSignalHistory` | `<T>(initial: T, capacity?: i32) => [T, (val: T) => void, () => void, () => void, () => boolean, () => boolean]` | Provides native time-travel state tracking with undo and redo for signals. |
+| `createTilt` | `(selector: string, maxAngle?: f64) => () => void` | Applies interactive 3D perspective parallax tilt on mouse move with auto-reset. |
+| `createRipple` | `(selector: string, color?: string) => () => void` | Spawns dynamic ink ripple animation at the exact pointer contact coordinate. |
+| `createAudioOscillator` | `(freq: f64, waveType?: string) => (newFreq: f64) => void` | Generates continuous synthesized audio waveform with real-time frequency control. |
+| `prefetchOnHover` | `(selector: string, url: string, delayMs?: i32) => () => void` | Predictively preloads link resources upon pointer hover intent to eliminate navigation lag. |
+| `createInteractionTelemetry` | `(componentName: string, onSample: (metricJson: string) => void) => () => void` | Collects Real User Monitoring interaction telemetry and click timing samples. |
+| `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<string>` | Records HTML5 canvas animation directly into a video stream and returns download blob URL. |
+| `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Battery-aware dynamic scheduler that scales timer frequency according to device load. |
+| `isLowPowerMode` | `() => boolean` | Checks whether device or operating system is currently running in power-saving mode. |
+| `cryptoHmacSha256` | `(key: string, message: string) => Promise<string>` | Generates SHA-256 HMAC authentication digest hex string via Web Crypto API. |
+| `secureErase` | `(selector: string) => void` | Clears and zeroes sensitive form inputs and passwords from memory and DOM tree. |
+| `computeMetrics` | `(numbersJson: string) => string` | Computes statistical metrics (mean, stdDev, min, max, median, p95, p99) in JSON format. |
+| `createSyncedStore` | `(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void` | Synchronizes state across all browser tabs with storage replication and broadcast. |
+| `serializeSignalSnapshot` | `() => string` | Serializes state of all registered reactive signals into portable JSON string. |
+| `restoreSignalSnapshot` | `(snapshotJson: string) => void` | Restores values of registered reactive signals from previous JSON snapshot atomically. |
+| `createScrollProgress` | `(onProgress: (percent: f64) => void, selector?: string) => () => void` | Continuously calculates scroll progress percentage for reading indicators. |

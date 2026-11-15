@@ -8,6 +8,7 @@ let currentErrorBoundary = null;
 let currentSuspense = null;
 let isBatching = false;
 const batchedSubscribers = new Set();
+const __tyrus_signal_registry = new Set();
 
 export function batch(fn) {
     if (isBatching) {
@@ -86,6 +87,7 @@ export function signal(initial) {
         return value;
     };
     read.set = write;
+    __tyrus_signal_registry.add(read);
     return [read, write];
 }
 
@@ -2897,6 +2899,423 @@ export function getPreferredLanguages() {
     return ["en-US"];
 }
 
+export function createSignalHistory(initial, capacity) {
+    const maxCap = capacity != null ? Math.max(2, Number(capacity)) : 50;
+    let [val, setVal] = signal(initial);
+    let past = [];
+    let future = [];
+
+    function set(next) {
+        past.push(typeof val === "function" ? val() : initial);
+        if (past.length > maxCap) past.shift();
+        future = [];
+        setVal(next);
+    }
+
+    function undo() {
+        if (past.length === 0) return;
+        future.push(typeof val === "function" ? val() : initial);
+        const prev = past.pop();
+        setVal(prev);
+    }
+
+    function redo() {
+        if (future.length === 0) return;
+        past.push(typeof val === "function" ? val() : initial);
+        const next = future.pop();
+        setVal(next);
+    }
+
+    function canUndo() {
+        return past.length > 0;
+    }
+
+    function canRedo() {
+        return future.length > 0;
+    }
+
+    return [val, set, undo, redo, canUndo, canRedo];
+}
+
+export function createTilt(selector, maxAngle) {
+    if (typeof document === "undefined" || !selector) return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const angle = maxAngle != null ? Number(maxAngle) : 15;
+    el.style.transformStyle = "preserve-3d";
+    el.style.transition = "transform 0.15s ease-out";
+
+    function onMouseMove(e) {
+        const rect = el.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const centerX = rect.width / 2;
+        const centerY = rect.height / 2;
+        const rotateX = ((y - centerY) / centerY) * -angle;
+        const rotateY = ((x - centerX) / centerX) * angle;
+        el.style.transform = `perspective(800px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) scale3d(1.02, 1.02, 1.02)`;
+    }
+
+    function onMouseLeave() {
+        el.style.transform = "perspective(800px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)";
+    }
+
+    el.addEventListener("mousemove", onMouseMove);
+    el.addEventListener("mouseleave", onMouseLeave);
+
+    const teardown = () => {
+        el.removeEventListener("mousemove", onMouseMove);
+        el.removeEventListener("mouseleave", onMouseLeave);
+        el.style.transform = "";
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createRipple(selector, color) {
+    if (typeof document === "undefined" || !selector) return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const ripColor = (color && String(color)) || "rgba(255, 255, 255, 0.4)";
+    el.style.position = el.style.position || "relative";
+    el.style.overflow = "hidden";
+
+    function onPointerDown(e) {
+        const rect = el.getBoundingClientRect();
+        const circle = document.createElement("span");
+        const diameter = Math.max(rect.width, rect.height);
+        const radius = diameter / 2;
+        circle.style.width = circle.style.height = `${diameter}px`;
+        circle.style.left = `${e.clientX - rect.left - radius}px`;
+        circle.style.top = `${e.clientY - rect.top - radius}px`;
+        circle.style.position = "absolute";
+        circle.style.borderRadius = "50%";
+        circle.style.pointerEvents = "none";
+        circle.style.backgroundColor = ripColor;
+        circle.style.transform = "scale(0)";
+        circle.style.animation = "tyrus-ripple-effect 0.6s linear";
+        el.appendChild(circle);
+        setTimeout(() => circle.remove(), 600);
+    }
+
+    el.addEventListener("pointerdown", onPointerDown);
+    const teardown = () => el.removeEventListener("pointerdown", onPointerDown);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createAudioOscillator(freq, waveType) {
+    if (typeof window === "undefined") return () => {};
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return () => {};
+    let osc = null;
+    let ctx = null;
+    try {
+        ctx = new AudioContextClass();
+        osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = (waveType && String(waveType)) || "sine";
+        osc.frequency.setValueAtTime(Number(freq) || 440, ctx.currentTime);
+        gain.gain.setValueAtTime(0.1, ctx.currentTime);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+    } catch (e) {
+        return () => {};
+    }
+
+    const setFrequency = (newFreq) => {
+        if (osc && ctx) {
+            try {
+                osc.frequency.setValueAtTime(Number(newFreq) || 440, ctx.currentTime);
+            } catch (e) {}
+        }
+    };
+
+    onCleanup(() => {
+        try {
+            if (osc) osc.stop();
+            if (ctx) ctx.close();
+        } catch (e) {}
+    });
+
+    return setFrequency;
+}
+
+export function prefetchOnHover(selector, url, delayMs) {
+    if (typeof document === "undefined" || !selector || !url) return () => {};
+    const el = document.querySelector(selector);
+    if (!el) return () => {};
+    const delay = delayMs != null ? Number(delayMs) : 150;
+    let timerId = null;
+    let prefetched = false;
+
+    function prefetch() {
+        if (prefetched) return;
+        prefetched = true;
+        const link = document.createElement("link");
+        link.rel = "prefetch";
+        link.href = String(url);
+        document.head.appendChild(link);
+    }
+
+    function onMouseEnter() {
+        timerId = setTimeout(prefetch, delay);
+    }
+
+    function onMouseLeave() {
+        if (timerId) {
+            clearTimeout(timerId);
+            timerId = null;
+        }
+    }
+
+    el.addEventListener("mouseenter", onMouseEnter);
+    el.addEventListener("mouseleave", onMouseLeave);
+
+    const teardown = () => {
+        if (timerId) clearTimeout(timerId);
+        el.removeEventListener("mouseenter", onMouseEnter);
+        el.removeEventListener("mouseleave", onMouseLeave);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createInteractionTelemetry(componentName, onSample) {
+    if (typeof window === "undefined" || typeof onSample !== "function") return () => {};
+    const comp = String(componentName);
+
+    function onPointerUp(e) {
+        const sample = JSON.stringify({
+            component: comp,
+            x: e.clientX,
+            y: e.clientY,
+            timestamp: performance.now(),
+            type: e.type
+        });
+        onSample(sample);
+    }
+
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    const teardown = () => window.removeEventListener("pointerup", onPointerUp);
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function createCanvasRecorder(canvasSelector, mimeType) {
+    if (typeof document === "undefined" || !canvasSelector) return async () => "";
+    const canvas = document.querySelector(canvasSelector);
+    if (!canvas || typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+        return async () => "";
+    }
+    const type = (mimeType && String(mimeType)) || "video/webm";
+    let stream = null;
+    let recorder = null;
+    let chunks = [];
+
+    return async (action) => {
+        const act = String(action).toLowerCase();
+        if (act === "start") {
+            chunks = [];
+            stream = canvas.captureStream(30);
+            recorder = new MediaRecorder(stream, { mimeType: type });
+            recorder.ondataavailable = (e) => {
+                if (e.data && e.data.size > 0) chunks.push(e.data);
+            };
+            recorder.start();
+            return "recording";
+        } else if (act === "stop") {
+            if (!recorder || recorder.state === "inactive") return "";
+            return new Promise((resolve) => {
+                recorder.onstop = () => {
+                    const blob = new Blob(chunks, { type });
+                    const url = URL.createObjectURL(blob);
+                    resolve(url);
+                };
+                recorder.stop();
+            });
+        }
+        return "";
+    };
+}
+
+export function createAdaptiveRate(baseIntervalMs, onTick) {
+    if (typeof window === "undefined" || typeof onTick !== "function") return () => {};
+    let base = baseIntervalMs != null ? Number(baseIntervalMs) : 1000;
+    let timerId = null;
+
+    async function tick() {
+        onTick();
+        let multiplier = 1.0;
+        if (typeof navigator !== "undefined" && navigator.getBattery) {
+            try {
+                const batt = await navigator.getBattery();
+                if (!batt.charging && batt.level < 0.2) multiplier = 2.5;
+            } catch (e) {}
+        }
+        timerId = setTimeout(tick, base * multiplier);
+    }
+
+    timerId = setTimeout(tick, base);
+    const teardown = () => {
+        if (timerId) clearTimeout(timerId);
+    };
+    onCleanup(teardown);
+    return teardown;
+}
+
+export function isLowPowerMode() {
+    if (typeof window !== "undefined") {
+        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        return Boolean(reduced);
+    }
+    return false;
+}
+
+export async function cryptoHmacSha256(key, message) {
+    if (typeof window === "undefined" || !window.crypto || !window.crypto.subtle) return "";
+    try {
+        const enc = new TextEncoder();
+        const keyData = enc.encode(String(key));
+        const msgData = enc.encode(String(message));
+        const cryptoKey = await window.crypto.subtle.importKey(
+            "raw",
+            keyData,
+            { name: "HMAC", hash: { name: "SHA-256" } },
+            false,
+            ["sign"]
+        );
+        const signature = await window.crypto.subtle.sign("HMAC", cryptoKey, msgData);
+        return Array.from(new Uint8Array(signature))
+            .map(b => b.toString(16).padStart(2, "0"))
+            .join("");
+    } catch (e) {
+        return "";
+    }
+}
+
+export function secureErase(selector) {
+    if (typeof document === "undefined" || !selector) return;
+    const elements = document.querySelectorAll(selector);
+    for (const el of elements) {
+        if ("value" in el) {
+            el.value = "";
+        }
+        if (el.textContent) {
+            el.textContent = "";
+        }
+    }
+}
+
+export function computeMetrics(numbersJson) {
+    try {
+        const nums = (typeof numbersJson === "string" ? JSON.parse(numbersJson) : numbersJson)
+            .map(Number)
+            .filter(n => !isNaN(n));
+        if (!nums || nums.length === 0) return "{}";
+        const n = nums.length;
+        const sorted = [...nums].sort((a, b) => a - b);
+        const min = sorted[0];
+        const max = sorted[n - 1];
+        const sum = nums.reduce((acc, v) => acc + v, 0);
+        const mean = sum / n;
+        const variance = nums.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / n;
+        const stdDev = Math.sqrt(variance);
+        const median = n % 2 === 0 ? (sorted[n / 2 - 1] + sorted[n / 2]) / 2 : sorted[Math.floor(n / 2)];
+        const p95 = sorted[Math.min(n - 1, Math.floor(n * 0.95))];
+        const p99 = sorted[Math.min(n - 1, Math.floor(n * 0.99))];
+        return JSON.stringify({ count: n, min, max, mean: Number(mean.toFixed(2)), stdDev: Number(stdDev.toFixed(2)), median, p95, p99 });
+    } catch (e) {
+        return "{}";
+    }
+}
+
+export function createSyncedStore(key, initialJson, onSync) {
+    if (typeof window === "undefined" || !key) return () => {};
+    const channelName = `tyrus_synced_${key}`;
+    let bc = null;
+    if (typeof BroadcastChannel !== "undefined") {
+        try {
+            bc = new BroadcastChannel(channelName);
+            bc.onmessage = (e) => {
+                if (e.data && typeof onSync === "function") {
+                    onSync(String(e.data));
+                }
+            };
+        } catch (e) {}
+    }
+
+    const updater = (data) => {
+        const str = String(data);
+        if (typeof localStorage !== "undefined") {
+            try { localStorage.setItem(key, str); } catch (e) {}
+        }
+        if (bc) {
+            try { bc.postMessage(str); } catch (e) {}
+        }
+        if (typeof onSync === "function") {
+            onSync(str);
+        }
+    };
+
+    onCleanup(() => {
+        if (bc) {
+            try { bc.close(); } catch (e) {}
+        }
+    });
+
+    return updater;
+}
+
+export function serializeSignalSnapshot() {
+    const data = {};
+    let idx = 0;
+    for (const s of __tyrus_signal_registry) {
+        try {
+            data[`signal_${idx++}`] = typeof s === "function" ? s() : null;
+        } catch (e) {}
+    }
+    return JSON.stringify(data);
+}
+
+export function restoreSignalSnapshot(snapshotJson) {
+    try {
+        const obj = typeof snapshotJson === "string" ? JSON.parse(snapshotJson) : snapshotJson;
+        let idx = 0;
+        for (const s of __tyrus_signal_registry) {
+            const key = `signal_${idx++}`;
+            if (key in obj && typeof s.set === "function") {
+                s.set(obj[key]);
+            }
+        }
+    } catch (e) {}
+}
+
+export function createScrollProgress(onProgress, selector) {
+    if (typeof window === "undefined" || typeof onProgress !== "function") return () => {};
+    const target = selector ? document.querySelector(selector) : null;
+
+    function onScroll() {
+        if (target) {
+            const max = target.scrollHeight - target.clientHeight;
+            const pct = max > 0 ? (target.scrollTop / max) * 100 : 0;
+            onProgress(Math.min(100, Math.max(0, pct)));
+        } else if (typeof document !== "undefined") {
+            const docEl = document.documentElement;
+            const max = docEl.scrollHeight - docEl.clientHeight;
+            const pct = max > 0 ? (window.scrollY / max) * 100 : 0;
+            onProgress(Math.min(100, Math.max(0, pct)));
+        }
+    }
+
+    const elem = target || window;
+    elem.addEventListener("scroll", onScroll, { passive: true });
+    const teardown = () => elem.removeEventListener("scroll", onScroll);
+    onCleanup(teardown);
+    return teardown;
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -4161,6 +4580,22 @@ export const __tyrus_web_create_page_leave = createPageLeave;
 export const __tyrus_web_create_sound = createSound;
 export const __tyrus_web_is_prerender = isPrerender;
 export const __tyrus_web_get_preferred_languages = getPreferredLanguages;
+export const __tyrus_web_create_signal_history = createSignalHistory;
+export const __tyrus_web_create_tilt = createTilt;
+export const __tyrus_web_create_ripple = createRipple;
+export const __tyrus_web_create_audio_oscillator = createAudioOscillator;
+export const __tyrus_web_prefetch_on_hover = prefetchOnHover;
+export const __tyrus_web_create_interaction_telemetry = createInteractionTelemetry;
+export const __tyrus_web_create_canvas_recorder = createCanvasRecorder;
+export const __tyrus_web_create_adaptive_rate = createAdaptiveRate;
+export const __tyrus_web_is_low_power_mode = isLowPowerMode;
+export const __tyrus_web_crypto_hmac_sha256 = cryptoHmacSha256;
+export const __tyrus_web_secure_erase = secureErase;
+export const __tyrus_web_compute_metrics = computeMetrics;
+export const __tyrus_web_create_synced_store = createSyncedStore;
+export const __tyrus_web_serialize_signal_snapshot = serializeSignalSnapshot;
+export const __tyrus_web_restore_signal_snapshot = restoreSignalSnapshot;
+export const __tyrus_web_create_scroll_progress = createScrollProgress;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

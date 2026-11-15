@@ -167,6 +167,86 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(tuple.into()));
         }
 
+        let is_signal_history = callee == "createSignalHistory"
+            || callee == tyrus_core::web::CREATE_SIGNAL_HISTORY_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "createSignalHistory";
+        if is_signal_history {
+            let elem_ty = type_args
+                .first()
+                .cloned()
+                .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                .unwrap_or(Type::I32);
+            let initial_val = if let Some(arg) = args.first() {
+                self.emit_expr_as(arg, &elem_ty)?
+            } else {
+                self.llvm_type(&elem_ty).const_zero()
+            };
+            for arg in args.iter().skip(1) {
+                let _ = self.emit_expr(arg)?;
+            }
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            let closure_struct_ty = self
+                .context
+                .struct_type(&[ptr_ty.into(), ptr_ty.into()], false);
+            let noop_closure = closure_struct_ty.const_zero();
+
+            let tuple_ty = Type::Tuple(vec![
+                elem_ty.clone(),
+                Type::Function {
+                    params: vec![elem_ty],
+                    ret: Box::new(Type::Void),
+                },
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Void),
+                },
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Void),
+                },
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Bool),
+                },
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Bool),
+                },
+            ]);
+            let mut tuple = self.llvm_type(&tuple_ty).into_struct_type().get_undef();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, initial_val, 0, "hist_val")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, noop_closure, 1, "hist_setter")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, noop_closure, 2, "hist_undo")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, noop_closure, 3, "hist_redo")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, noop_closure, 4, "hist_can_undo")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            tuple = self
+                .builder
+                .build_insert_value(tuple, noop_closure, 5, "hist_can_redo")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            return Ok(Some(tuple.into()));
+        }
+
         let is_context = callee == "createContext"
             || callee == tyrus_core::web::CREATE_CONTEXT_TARGET
             || tyrus_core::module_loader::original_global_name(callee) == "createContext";
@@ -847,6 +927,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "measureElement"
                 | "getAudioFrequencyData"
                 | "getNetworkType"
+                | "computeMetrics"
+                | "serializeSignalSnapshot"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -890,6 +972,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::MEASURE_ELEMENT_TARGET
                 | tyrus_core::web::GET_AUDIO_FREQUENCY_DATA_TARGET
                 | tyrus_core::web::GET_NETWORK_TYPE_TARGET
+                | tyrus_core::web::COMPUTE_METRICS_TARGET
+                | tyrus_core::web::SERIALIZE_SIGNAL_SNAPSHOT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -933,6 +1017,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "measureElement"
                 | "getAudioFrequencyData"
                 | "getNetworkType"
+                | "computeMetrics"
+                | "serializeSignalSnapshot"
         );
         if is_browser_string {
             for arg in args {
@@ -969,6 +1055,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "isPictureInPictureSupported"
                 | "isPictureInPictureActive"
                 | "isPrerender"
+                | "isLowPowerMode"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -997,6 +1084,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::IS_PICTURE_IN_PICTURE_SUPPORTED_TARGET
                 | tyrus_core::web::IS_PICTURE_IN_PICTURE_ACTIVE_TARGET
                 | tyrus_core::web::IS_PRERENDER_TARGET
+                | tyrus_core::web::IS_LOW_POWER_MODE_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -1025,6 +1113,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "isPictureInPictureSupported"
                 | "isPictureInPictureActive"
                 | "isPrerender"
+                | "isLowPowerMode"
         );
         if is_browser_bool {
             for arg in args {
@@ -1086,6 +1175,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "unlockScroll"
                 | "createHistoryState"
                 | "createSound"
+                | "secureErase"
+                | "restoreSignalSnapshot"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -1139,6 +1230,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::UNLOCK_SCROLL_TARGET
                 | tyrus_core::web::CREATE_HISTORY_STATE_TARGET
                 | tyrus_core::web::CREATE_SOUND_TARGET
+                | tyrus_core::web::SECURE_ERASE_TARGET
+                | tyrus_core::web::RESTORE_SIGNAL_SNAPSHOT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -1192,6 +1285,8 @@ impl<'ctx> Codegen<'ctx> {
                 | "unlockScroll"
                 | "createHistoryState"
                 | "createSound"
+                | "secureErase"
+                | "restoreSignalSnapshot"
         );
         if is_browser_void {
             for arg in args {
@@ -1243,6 +1338,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "sleep"
                 | "playAudio"
                 | "copyElementText"
+                | "cryptoHmacSha256"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -1286,6 +1382,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SLEEP_TARGET
                 | tyrus_core::web::PLAY_AUDIO_TARGET
                 | tyrus_core::web::COPY_ELEMENT_TEXT_TARGET
+                | tyrus_core::web::CRYPTO_HMAC_SHA256_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -1329,6 +1426,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "sleep"
                 | "playAudio"
                 | "copyElementText"
+                | "cryptoHmacSha256"
         );
         if is_browser_async {
             for arg in args {
@@ -1368,6 +1466,15 @@ impl<'ctx> Codegen<'ctx> {
                 | "createIdleTimer"
                 | "createLongPress"
                 | "createPageLeave"
+                | "createTilt"
+                | "createRipple"
+                | "createAudioOscillator"
+                | "prefetchOnHover"
+                | "createInteractionTelemetry"
+                | "createCanvasRecorder"
+                | "createAdaptiveRate"
+                | "createSyncedStore"
+                | "createScrollProgress"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -1398,6 +1505,15 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CREATE_IDLE_TIMER_TARGET
                 | tyrus_core::web::CREATE_LONG_PRESS_TARGET
                 | tyrus_core::web::CREATE_PAGE_LEAVE_TARGET
+                | tyrus_core::web::CREATE_TILT_TARGET
+                | tyrus_core::web::CREATE_RIPPLE_TARGET
+                | tyrus_core::web::CREATE_AUDIO_OSCILLATOR_TARGET
+                | tyrus_core::web::PREFETCH_ON_HOVER_TARGET
+                | tyrus_core::web::CREATE_INTERACTION_TELEMETRY_TARGET
+                | tyrus_core::web::CREATE_CANVAS_RECORDER_TARGET
+                | tyrus_core::web::CREATE_ADAPTIVE_RATE_TARGET
+                | tyrus_core::web::CREATE_SYNCED_STORE_TARGET
+                | tyrus_core::web::CREATE_SCROLL_PROGRESS_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -1428,6 +1544,15 @@ impl<'ctx> Codegen<'ctx> {
                 | "createIdleTimer"
                 | "createLongPress"
                 | "createPageLeave"
+                | "createTilt"
+                | "createRipple"
+                | "createAudioOscillator"
+                | "prefetchOnHover"
+                | "createInteractionTelemetry"
+                | "createCanvasRecorder"
+                | "createAdaptiveRate"
+                | "createSyncedStore"
+                | "createScrollProgress"
         );
         if is_browser_closure {
             for arg in args {

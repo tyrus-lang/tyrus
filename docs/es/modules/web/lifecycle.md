@@ -331,3 +331,19 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createSound` | `(freq: f64, durationMs: f64, waveType?: string) => void` | Sintetiza tono de oscilador de audio personalizado con frecuencia y onda configurables. |
 | `isPrerender` | `() => boolean` | Comprueba si el documento se esta ejecutando en modo de prerenderizado. |
 | `getPreferredLanguages` | `() => string[]` | Devuelve lista de idiomas preferidos del usuario en orden de prioridad. |
+| `createSignalHistory` | `<T>(initial: T, capacity?: i32) => [T, (val: T) => void, () => void, () => void, () => boolean, () => boolean]` | Proporciona seguimiento de estado con historial nativo de deshacer y rehacer para senales. |
+| `createTilt` | `(selector: string, maxAngle?: f64) => () => void` | Aplica efeito de inclinacion 3D interactivo en el raton con restablecimiento suave. |
+| `createRipple` | `(selector: string, color?: string) => () => void` | Dispara animacion de ondulacion visual dinamica en el punto exacto de contacto. |
+| `createAudioOscillator` | `(freq: f64, waveType?: string) => (newFreq: f64) => void` | Genera onda de audio sintetizada continua con control de frecuencia en tiempo real. |
+| `prefetchOnHover` | `(selector: string, url: string, delayMs?: i32) => () => void` | Precarga predictivamente recursos de enlaces al pasar el raton para anular latencia. |
+| `createInteractionTelemetry` | `(componentName: string, onSample: (metricJson: string) => void) => () => void` | Recopila telemetria de interaccion de usuarios reales y latencia de clics. |
+| `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<string>` | Graba animacion de canvas HTML5 en flujo de video y devuelve URL blob de descarga. |
+| `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Temporizador adaptativo segun nivel de bateria y carga del hardware. |
+| `isLowPowerMode` | `() => boolean` | Comprueba si el dispositivo o sistema operativo esta en modo de ahorro de bateria. |
+| `cryptoHmacSha256` | `(key: string, message: string) => Promise<string>` | Genera resumen de autenticacion HMAC SHA-256 en hexadecimal mediante Web Crypto API. |
+| `secureErase` | `(selector: string) => void` | Limpia y borra entradas sensibles de formularios y contrasenas de la memoria y DOM. |
+| `computeMetrics` | `(numbersJson: string) => string` | Calcula metricas estadisticas (media, desviacion, min, max, mediana, p95, p99) en JSON. |
+| `createSyncedStore` | `(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void` | Sincroniza estado entre pestanas del navegador con persistencia y difusion. |
+| `serializeSignalSnapshot` | `() => string` | Serializa el estado de todas las senales reactivas registradas en cadena JSON. |
+| `restoreSignalSnapshot` | `(snapshotJson: string) => void` | Restaura valores de senales reactivas desde una instantanea JSON previa de forma atomica. |
+| `createScrollProgress` | `(onProgress: (percent: f64) => void, selector?: string) => () => void` | Calcula continuamente el porcentaje de desplazamiento para barras de lectura. |

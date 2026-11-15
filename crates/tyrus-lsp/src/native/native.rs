@@ -1775,6 +1775,40 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         }
         ("tyrus:web", "isPrerender") => Some("() => boolean"),
         ("tyrus:web", "getPreferredLanguages") => Some("() => string[]"),
+        ("tyrus:web", "createSignalHistory") => Some(
+            "(initial: T, capacity?: i32) => [T, (val: T) => void, () => void, () => void, () => boolean, () => boolean]",
+        ),
+        ("tyrus:web", "createTilt") => Some("(selector: string, maxAngle?: f64) => () => void"),
+        ("tyrus:web", "createRipple") => Some("(selector: string, color?: string) => () => void"),
+        ("tyrus:web", "createAudioOscillator") => {
+            Some("(freq: f64, waveType?: string) => (newFreq: f64) => void")
+        }
+        ("tyrus:web", "prefetchOnHover") => {
+            Some("(selector: string, url: string, delayMs?: i32) => () => void")
+        }
+        ("tyrus:web", "createInteractionTelemetry") => {
+            Some("(componentName: string, onSample: (metricJson: string) => void) => () => void")
+        }
+        ("tyrus:web", "createCanvasRecorder") => Some(
+            "(canvasSelector: string, mimeType?: string) => (action: string) => Promise<string>",
+        ),
+        ("tyrus:web", "createAdaptiveRate") => {
+            Some("(baseIntervalMs: i32, onTick: () => void) => () => void")
+        }
+        ("tyrus:web", "isLowPowerMode") => Some("() => boolean"),
+        ("tyrus:web", "cryptoHmacSha256") => {
+            Some("(key: string, message: string) => Promise<string>")
+        }
+        ("tyrus:web", "secureErase") => Some("(selector: string) => void"),
+        ("tyrus:web", "computeMetrics") => Some("(numbersJson: string) => string"),
+        ("tyrus:web", "createSyncedStore") => Some(
+            "(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void",
+        ),
+        ("tyrus:web", "serializeSignalSnapshot") => Some("() => string"),
+        ("tyrus:web", "restoreSignalSnapshot") => Some("(snapshotJson: string) => void"),
+        ("tyrus:web", "createScrollProgress") => {
+            Some("(onProgress: (percent: f64) => void, selector?: string) => () => void")
+        }
         _ => None,
     }
 }

@@ -270,6 +270,22 @@ pub const CREATE_PAGE_LEAVE_TARGET: &str = "__tyrus_web_create_page_leave";
 pub const CREATE_SOUND_TARGET: &str = "__tyrus_web_create_sound";
 pub const IS_PRERENDER_TARGET: &str = "__tyrus_web_is_prerender";
 pub const GET_PREFERRED_LANGUAGES_TARGET: &str = "__tyrus_web_get_preferred_languages";
+pub const CREATE_SIGNAL_HISTORY_TARGET: &str = "__tyrus_web_create_signal_history";
+pub const CREATE_TILT_TARGET: &str = "__tyrus_web_create_tilt";
+pub const CREATE_RIPPLE_TARGET: &str = "__tyrus_web_create_ripple";
+pub const CREATE_AUDIO_OSCILLATOR_TARGET: &str = "__tyrus_web_create_audio_oscillator";
+pub const PREFETCH_ON_HOVER_TARGET: &str = "__tyrus_web_prefetch_on_hover";
+pub const CREATE_INTERACTION_TELEMETRY_TARGET: &str = "__tyrus_web_create_interaction_telemetry";
+pub const CREATE_CANVAS_RECORDER_TARGET: &str = "__tyrus_web_create_canvas_recorder";
+pub const CREATE_ADAPTIVE_RATE_TARGET: &str = "__tyrus_web_create_adaptive_rate";
+pub const IS_LOW_POWER_MODE_TARGET: &str = "__tyrus_web_is_low_power_mode";
+pub const CRYPTO_HMAC_SHA256_TARGET: &str = "__tyrus_web_crypto_hmac_sha256";
+pub const SECURE_ERASE_TARGET: &str = "__tyrus_web_secure_erase";
+pub const COMPUTE_METRICS_TARGET: &str = "__tyrus_web_compute_metrics";
+pub const CREATE_SYNCED_STORE_TARGET: &str = "__tyrus_web_create_synced_store";
+pub const SERIALIZE_SIGNAL_SNAPSHOT_TARGET: &str = "__tyrus_web_serialize_signal_snapshot";
+pub const RESTORE_SIGNAL_SNAPSHOT_TARGET: &str = "__tyrus_web_restore_signal_snapshot";
+pub const CREATE_SCROLL_PROGRESS_TARGET: &str = "__tyrus_web_create_scroll_progress";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -2469,6 +2485,170 @@ fn sound_type() -> Type {
     Type::Function {
         params: vec![Type::F64, Type::F64, Type::Optional(Box::new(Type::Str))],
         ret: Box::new(Type::Void),
+    }
+}
+
+/// Helper for `createSignalHistory<T>(initial: T, capacity?: i32) -> [T, (T) -> void, () -> void, () -> void, () -> bool, () -> bool]`.
+fn signal_history_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![
+            Type::Generic("T".to_string()),
+            Type::Optional(Box::new(Type::I32)),
+        ],
+        ret: Box::new(Type::Tuple(vec![
+            Type::Generic("T".to_string()),
+            Type::Function {
+                params: vec![Type::Generic("T".to_string())],
+                ret: Box::new(Type::Void),
+            },
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Bool),
+            },
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Bool),
+            },
+        ])),
+    }
+}
+
+/// Helper for `(selector: string, maxAngle?: f64) -> () => void`.
+fn tilt_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::F64))],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string, color?: string) -> () => void`.
+fn ripple_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(freq: f64, waveType?: string) -> (newFreq: f64) => void`.
+fn audio_oscillator_type() -> Type {
+    Type::Function {
+        params: vec![Type::F64, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Function {
+            params: vec![Type::F64],
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(selector: string, url: string, delayMs?: i32) -> () => void`.
+fn prefetch_hover_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Optional(Box::new(Type::I32))],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(componentName: string, onSample: (metricJson: string) => void) -> () => void`.
+fn interaction_telemetry_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(canvasSelector: string, mimeType?: string) -> (action: string) => Promise<string>`.
+fn canvas_recorder_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Str],
+            }),
+        }),
+    }
+}
+
+/// Helper for `(baseIntervalMs: i32, onTick: () => void) -> () => void`.
+fn adaptive_rate_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::I32,
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(key: string, initialJson: string, onSync: (data: string) => void) -> (data: string) => void`.
+fn synced_store_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Str,
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ],
+        ret: Box::new(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// Helper for `(onProgress: (percent: f64) => void, selector?: string) -> () => void`.
+fn scroll_progress_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::Void),
+            },
+            Type::Optional(Box::new(Type::Str)),
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
     }
 }
 
@@ -6512,6 +6692,214 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: GET_PREFERRED_LANGUAGES_TARGET.to_string(),
                 ty: get_speech_voices_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSignalHistory".to_string(),
+            ExportInfo {
+                target: CREATE_SIGNAL_HISTORY_TARGET.to_string(),
+                ty: signal_history_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createTilt".to_string(),
+            ExportInfo {
+                target: CREATE_TILT_TARGET.to_string(),
+                ty: tilt_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createRipple".to_string(),
+            ExportInfo {
+                target: CREATE_RIPPLE_TARGET.to_string(),
+                ty: ripple_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createAudioOscillator".to_string(),
+            ExportInfo {
+                target: CREATE_AUDIO_OSCILLATOR_TARGET.to_string(),
+                ty: audio_oscillator_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "prefetchOnHover".to_string(),
+            ExportInfo {
+                target: PREFETCH_ON_HOVER_TARGET.to_string(),
+                ty: prefetch_hover_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createInteractionTelemetry".to_string(),
+            ExportInfo {
+                target: CREATE_INTERACTION_TELEMETRY_TARGET.to_string(),
+                ty: interaction_telemetry_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createCanvasRecorder".to_string(),
+            ExportInfo {
+                target: CREATE_CANVAS_RECORDER_TARGET.to_string(),
+                ty: canvas_recorder_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createAdaptiveRate".to_string(),
+            ExportInfo {
+                target: CREATE_ADAPTIVE_RATE_TARGET.to_string(),
+                ty: adaptive_rate_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isLowPowerMode".to_string(),
+            ExportInfo {
+                target: IS_LOW_POWER_MODE_TARGET.to_string(),
+                ty: browser_bool_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "cryptoHmacSha256".to_string(),
+            ExportInfo {
+                target: CRYPTO_HMAC_SHA256_TARGET.to_string(),
+                ty: two_str_to_promise_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "secureErase".to_string(),
+            ExportInfo {
+                target: SECURE_ERASE_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "computeMetrics".to_string(),
+            ExportInfo {
+                target: COMPUTE_METRICS_TARGET.to_string(),
+                ty: str_to_str_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createSyncedStore".to_string(),
+            ExportInfo {
+                target: CREATE_SYNCED_STORE_TARGET.to_string(),
+                ty: synced_store_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "serializeSignalSnapshot".to_string(),
+            ExportInfo {
+                target: SERIALIZE_SIGNAL_SNAPSHOT_TARGET.to_string(),
+                ty: browser_str_getter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "restoreSignalSnapshot".to_string(),
+            ExportInfo {
+                target: RESTORE_SIGNAL_SNAPSHOT_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createScrollProgress".to_string(),
+            ExportInfo {
+                target: CREATE_SCROLL_PROGRESS_TARGET.to_string(),
+                ty: scroll_progress_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
