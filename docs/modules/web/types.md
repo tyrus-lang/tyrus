@@ -211,3 +211,27 @@ Represents client connection telemetry returned by `getNetworkInfo`:
 | `rtt` | `i32` | Estimated round-trip latency time in milliseconds. |
 | `saveData` | `boolean` | True if the user enabled the data-saver reduction mode. |
 
+## StorageEstimate
+
+Represents client quota and usage metrics returned by `getStorageEstimate`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `quota` | `f64` | Total storage quota allocated to this site in bytes. |
+| `usage` | `f64` | Current storage space consumed by client databases and caches in bytes. |
+
+## DomRect
+
+Represents element bounding rectangle coordinates and dimensions returned by `getElementRect`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `x` | `f64` | Horizontal position of the element origin relative to the viewport. |
+| `y` | `f64` | Vertical position of the element origin relative to the viewport. |
+| `width` | `f64` | Total layout width of the element in pixels. |
+| `height` | `f64` | Total layout height of the element in pixels. |
+| `top` | `f64` | Top edge coordinate relative to the viewport. |
+| `right` | `f64` | Right edge coordinate relative to the viewport. |
+| `bottom` | `f64` | Bottom edge coordinate relative to the viewport. |
+| `left` | `f64` | Left edge coordinate relative to the viewport. |
+

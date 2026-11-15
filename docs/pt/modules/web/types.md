@@ -211,3 +211,27 @@ Representa telemetria de conectividade e rede retornada por `getNetworkInfo`:
 | `rtt` | `i32` | Latência estimada de ida e volta em milissegundos. |
 | `saveData` | `boolean` | Verdadeiro se o usuário ativou o modo de economia de dados. |
 
+## StorageEstimate
+
+Representa métricas de cota e utilização de armazenamento local retornadas por `getStorageEstimate`:
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `quota` | `f64` | Cota total de armazenamento alocada para esta origem em bytes. |
+| `usage` | `f64` | Quantidade de espaço consumida por bancos e caches locais em bytes. |
+
+## DomRect
+
+Representa coordenadas e dimensões retangulares de um elemento retornadas por `getElementRect`:
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `x` | `f64` | Posição horizontal da origem do elemento em relação à viewport. |
+| `y` | `f64` | Posição vertical da origem do elemento em relação à viewport. |
+| `width` | `f64` | Largura total do elemento em pixels. |
+| `height` | `f64` | Altura total do elemento em pixels. |
+| `top` | `f64` | Borda superior em relação à viewport. |
+| `right` | `f64` | Borda direita em relação à viewport. |
+| `bottom` | `f64` | Borda inferior em relação à viewport. |
+| `left` | `f64` | Borda esquerda em relação à viewport. |
+

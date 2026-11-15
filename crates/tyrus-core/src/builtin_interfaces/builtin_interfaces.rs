@@ -1686,6 +1686,14 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BatteryInfo".to_string(), crate::web::battery_info_fields());
     interfaces.insert("ScreenInfo".to_string(), crate::web::screen_info_fields());
     interfaces.insert("NetworkInfo".to_string(), crate::web::network_info_fields());
+    interfaces.insert("DragEvent".to_string(), crate::web::drag_event_fields());
+    interfaces.insert("TouchEvent".to_string(), crate::web::touch_event_fields());
+    interfaces.insert("FocusEvent".to_string(), crate::web::focus_event_fields());
+    interfaces.insert(
+        "StorageEstimate".to_string(),
+        crate::web::storage_estimate_fields(),
+    );
+    interfaces.insert("DomRect".to_string(), crate::web::dom_rect_fields());
     interfaces
 }
 

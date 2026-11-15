@@ -150,6 +150,20 @@ pub const CANVAS_TO_DATA_URL_TARGET: &str = "__tyrus_web_canvas_to_data_url";
 pub const GET_SELECTION_TEXT_TARGET: &str = "__tyrus_web_get_selection_text";
 pub const CLEAR_SELECTION_TARGET: &str = "__tyrus_web_clear_selection";
 pub const RESET_FORM_TARGET: &str = "__tyrus_web_reset_form";
+pub const GET_HARDWARE_CONCURRENCY_TARGET: &str = "__tyrus_web_get_hardware_concurrency";
+pub const GET_DEVICE_MEMORY_TARGET: &str = "__tyrus_web_get_device_memory";
+pub const SUPPORTS_CSS_TARGET: &str = "__tyrus_web_supports_css";
+pub const GET_STORAGE_ESTIMATE_TARGET: &str = "__tyrus_web_get_storage_estimate";
+pub const IS_STORAGE_PERSISTED_TARGET: &str = "__tyrus_web_is_storage_persisted";
+pub const REQUEST_STORAGE_PERSISTENCE_TARGET: &str = "__tyrus_web_request_storage_persistence";
+pub const GET_ELEMENT_RECT_TARGET: &str = "__tyrus_web_get_element_rect";
+pub const ANIMATE_ELEMENT_TARGET: &str = "__tyrus_web_animate_element";
+pub const GET_SPEECH_VOICES_TARGET: &str = "__tyrus_web_get_speech_voices";
+pub const GET_SCREEN_ORIENTATION_TARGET: &str = "__tyrus_web_get_screen_orientation";
+pub const LOCK_SCREEN_ORIENTATION_TARGET: &str = "__tyrus_web_lock_screen_orientation";
+pub const UNLOCK_SCREEN_ORIENTATION_TARGET: &str = "__tyrus_web_unlock_screen_orientation";
+pub const COPY_TO_CLIPBOARD_TARGET: &str = "__tyrus_web_copy_to_clipboard";
+pub const READ_FROM_CLIPBOARD_TARGET: &str = "__tyrus_web_read_from_clipboard";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -311,6 +325,25 @@ pub fn network_info_fields() -> Vec<Field> {
         web_field("downlink", Type::F64),
         web_field("rtt", Type::I32),
         web_field("saveData", Type::Bool),
+    ]
+}
+
+/// Fields for the `StorageEstimate` interface: `{ quota: f64, usage: f64 }`.
+pub fn storage_estimate_fields() -> Vec<Field> {
+    vec![web_field("quota", Type::F64), web_field("usage", Type::F64)]
+}
+
+/// Fields for the `DomRect` interface: `{ x: f64, y: f64, width: f64, height: f64, top: f64, right: f64, bottom: f64, left: f64 }`.
+pub fn dom_rect_fields() -> Vec<Field> {
+    vec![
+        web_field("x", Type::F64),
+        web_field("y", Type::F64),
+        web_field("width", Type::F64),
+        web_field("height", Type::F64),
+        web_field("top", Type::F64),
+        web_field("right", Type::F64),
+        web_field("bottom", Type::F64),
+        web_field("left", Type::F64),
     ]
 }
 
@@ -1628,6 +1661,117 @@ fn clear_selection_type() -> Type {
     Type::Function {
         params: Vec::new(),
         ret: Box::new(Type::Void),
+    }
+}
+
+/// The `getHardwareConcurrency` function type: `() -> i32`.
+fn get_hardware_concurrency_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::I32),
+    }
+}
+
+/// The `getDeviceMemory` function type: `() -> f64`.
+fn get_device_memory_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::F64),
+    }
+}
+
+/// The `supportsCss` function type: `(property: string, value: string) -> bool`.
+fn supports_css_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// The `getStorageEstimate` function type: `() -> Promise<StorageEstimate>`.
+fn get_storage_estimate_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Named("StorageEstimate".to_string())],
+        }),
+    }
+}
+
+/// The `isStoragePersisted` and `requestStoragePersistence` function type: `() -> Promise<bool>`.
+fn async_bool_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `getElementRect` function type: `(selector: string) -> DomRect`.
+fn get_element_rect_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Named("DomRect".to_string())),
+    }
+}
+
+/// The `animateElement` function type: `(selector: string, keyframesJson: string, optionsJson?: string) -> () => void`.
+fn animate_element_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `getSpeechVoices` function type: `() -> string[]`.
+fn get_speech_voices_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Array(Box::new(Type::Str))),
+    }
+}
+
+/// The `getScreenOrientation` function type: `() -> string`.
+fn get_screen_orientation_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Str),
+    }
+}
+
+/// The `lockScreenOrientation` and `copyToClipboard` function type: `(arg: string) -> Promise<bool>`.
+fn str_to_promise_bool_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The `unlockScreenOrientation` function type: `() -> void`.
+fn unlock_screen_orientation_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Void),
+    }
+}
+
+/// The `readFromClipboard` function type: `() -> Promise<string>`.
+fn read_from_clipboard_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Str],
+        }),
     }
 }
 
@@ -4124,6 +4268,214 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: RESET_FORM_TARGET.to_string(),
                 ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "StorageEstimate".to_string(),
+            ExportInfo {
+                target: "StorageEstimate".to_string(),
+                ty: Type::Named("StorageEstimate".to_string()),
+                interface_fields: Some(storage_estimate_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "DomRect".to_string(),
+            ExportInfo {
+                target: "DomRect".to_string(),
+                ty: Type::Named("DomRect".to_string()),
+                interface_fields: Some(dom_rect_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getHardwareConcurrency".to_string(),
+            ExportInfo {
+                target: GET_HARDWARE_CONCURRENCY_TARGET.to_string(),
+                ty: get_hardware_concurrency_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getDeviceMemory".to_string(),
+            ExportInfo {
+                target: GET_DEVICE_MEMORY_TARGET.to_string(),
+                ty: get_device_memory_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "supportsCss".to_string(),
+            ExportInfo {
+                target: SUPPORTS_CSS_TARGET.to_string(),
+                ty: supports_css_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getStorageEstimate".to_string(),
+            ExportInfo {
+                target: GET_STORAGE_ESTIMATE_TARGET.to_string(),
+                ty: get_storage_estimate_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "isStoragePersisted".to_string(),
+            ExportInfo {
+                target: IS_STORAGE_PERSISTED_TARGET.to_string(),
+                ty: async_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "requestStoragePersistence".to_string(),
+            ExportInfo {
+                target: REQUEST_STORAGE_PERSISTENCE_TARGET.to_string(),
+                ty: async_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getElementRect".to_string(),
+            ExportInfo {
+                target: GET_ELEMENT_RECT_TARGET.to_string(),
+                ty: get_element_rect_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "animateElement".to_string(),
+            ExportInfo {
+                target: ANIMATE_ELEMENT_TARGET.to_string(),
+                ty: animate_element_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getSpeechVoices".to_string(),
+            ExportInfo {
+                target: GET_SPEECH_VOICES_TARGET.to_string(),
+                ty: get_speech_voices_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getScreenOrientation".to_string(),
+            ExportInfo {
+                target: GET_SCREEN_ORIENTATION_TARGET.to_string(),
+                ty: get_screen_orientation_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "lockScreenOrientation".to_string(),
+            ExportInfo {
+                target: LOCK_SCREEN_ORIENTATION_TARGET.to_string(),
+                ty: str_to_promise_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "unlockScreenOrientation".to_string(),
+            ExportInfo {
+                target: UNLOCK_SCREEN_ORIENTATION_TARGET.to_string(),
+                ty: unlock_screen_orientation_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "copyToClipboard".to_string(),
+            ExportInfo {
+                target: COPY_TO_CLIPBOARD_TARGET.to_string(),
+                ty: str_to_promise_bool_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "readFromClipboard".to_string(),
+            ExportInfo {
+                target: READ_FROM_CLIPBOARD_TARGET.to_string(),
+                ty: read_from_clipboard_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

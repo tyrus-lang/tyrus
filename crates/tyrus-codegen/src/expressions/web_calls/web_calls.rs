@@ -660,14 +660,16 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(ptr_ty.const_null().into()));
         }
 
-        let is_perf_now = matches!(callee, "performanceNow" | "measureText")
+        let is_perf_now = matches!(callee, "performanceNow" | "measureText" | "getDeviceMemory")
             || matches!(
                 callee,
-                tyrus_core::web::PERFORMANCE_NOW_TARGET | tyrus_core::web::MEASURE_TEXT_TARGET
+                tyrus_core::web::PERFORMANCE_NOW_TARGET
+                    | tyrus_core::web::MEASURE_TEXT_TARGET
+                    | tyrus_core::web::GET_DEVICE_MEMORY_TARGET
             )
             || matches!(
                 tyrus_core::module_loader::original_global_name(callee),
-                "performanceNow" | "measureText"
+                "performanceNow" | "measureText" | "getDeviceMemory"
             );
         if is_perf_now {
             for arg in args {
@@ -724,6 +726,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "createBlobUrl"
                 | "canvasToDataUrl"
                 | "getSelectionText"
+                | "getScreenOrientation"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_COLOR_SCHEME_TARGET
@@ -740,6 +743,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CREATE_BLOB_URL_TARGET
                 | tyrus_core::web::CANVAS_TO_DATA_URL_TARGET
                 | tyrus_core::web::GET_SELECTION_TEXT_TARGET
+                | tyrus_core::web::GET_SCREEN_ORIENTATION_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersColorScheme"
@@ -756,6 +760,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "createBlobUrl"
                 | "canvasToDataUrl"
                 | "getSelectionText"
+                | "getScreenOrientation"
         );
         if is_browser_string {
             for arg in args {
@@ -771,6 +776,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "canShare"
                 | "isDocumentVisible"
                 | "isDocumentFocused"
+                | "supportsCss"
         ) || matches!(
             callee,
             tyrus_core::web::PREFERS_REDUCED_MOTION_TARGET
@@ -778,6 +784,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CAN_SHARE_TARGET
                 | tyrus_core::web::IS_DOCUMENT_VISIBLE_TARGET
                 | tyrus_core::web::IS_DOCUMENT_FOCUSED_TARGET
+                | tyrus_core::web::SUPPORTS_CSS_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "prefersReducedMotion"
@@ -785,6 +792,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "canShare"
                 | "isDocumentVisible"
                 | "isDocumentFocused"
+                | "supportsCss"
         );
         if is_browser_bool {
             for arg in args {
@@ -818,6 +826,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "revokeBlobUrl"
                 | "resetForm"
                 | "clearSelection"
+                | "unlockScreenOrientation"
         ) || matches!(
             callee,
             tyrus_core::web::SET_CSS_VARIABLE_TARGET
@@ -843,6 +852,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::REVOKE_BLOB_URL_TARGET
                 | tyrus_core::web::RESET_FORM_TARGET
                 | tyrus_core::web::CLEAR_SELECTION_TARGET
+                | tyrus_core::web::UNLOCK_SCREEN_ORIENTATION_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "setCssVariable"
@@ -868,6 +878,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "revokeBlobUrl"
                 | "resetForm"
                 | "clearSelection"
+                | "unlockScreenOrientation"
         );
         if is_browser_void {
             for arg in args {
@@ -904,6 +915,12 @@ impl<'ctx> Codegen<'ctx> {
                 | "putJson"
                 | "patchJson"
                 | "deleteJson"
+                | "getStorageEstimate"
+                | "isStoragePersisted"
+                | "requestStoragePersistence"
+                | "lockScreenOrientation"
+                | "copyToClipboard"
+                | "readFromClipboard"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_FULLSCREEN_TARGET
@@ -932,6 +949,12 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::PUT_JSON_TARGET
                 | tyrus_core::web::PATCH_JSON_TARGET
                 | tyrus_core::web::DELETE_JSON_TARGET
+                | tyrus_core::web::GET_STORAGE_ESTIMATE_TARGET
+                | tyrus_core::web::IS_STORAGE_PERSISTED_TARGET
+                | tyrus_core::web::REQUEST_STORAGE_PERSISTENCE_TARGET
+                | tyrus_core::web::LOCK_SCREEN_ORIENTATION_TARGET
+                | tyrus_core::web::COPY_TO_CLIPBOARD_TARGET
+                | tyrus_core::web::READ_FROM_CLIPBOARD_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestFullscreen"
@@ -960,6 +983,12 @@ impl<'ctx> Codegen<'ctx> {
                 | "putJson"
                 | "patchJson"
                 | "deleteJson"
+                | "getStorageEstimate"
+                | "isStoragePersisted"
+                | "requestStoragePersistence"
+                | "lockScreenOrientation"
+                | "copyToClipboard"
+                | "readFromClipboard"
         );
         if is_browser_async {
             for arg in args {
@@ -984,6 +1013,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "deviceMotion"
                 | "onVisibilityChange"
                 | "onOnlineChange"
+                | "animateElement"
         ) || matches!(
             callee,
             tyrus_core::web::BROADCAST_SUBSCRIBE_TARGET
@@ -999,6 +1029,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::DEVICE_MOTION_TARGET
                 | tyrus_core::web::ON_VISIBILITY_CHANGE_TARGET
                 | tyrus_core::web::ON_ONLINE_CHANGE_TARGET
+                | tyrus_core::web::ANIMATE_ELEMENT_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "broadcastSubscribe"
@@ -1014,6 +1045,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "deviceMotion"
                 | "onVisibilityChange"
                 | "onOnlineChange"
+                | "animateElement"
         );
         if is_browser_closure {
             for arg in args {
@@ -1066,6 +1098,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "windowScrollX"
                 | "windowScrollY"
                 | "watchPosition"
+                | "getHardwareConcurrency"
         ) || matches!(
             callee,
             tyrus_core::web::REQUEST_IDLE_CALLBACK_TARGET
@@ -1074,6 +1107,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::WINDOW_SCROLL_X_TARGET
                 | tyrus_core::web::WINDOW_SCROLL_Y_TARGET
                 | tyrus_core::web::WATCH_POSITION_TARGET
+                | tyrus_core::web::GET_HARDWARE_CONCURRENCY_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "requestIdleCallback"
@@ -1082,6 +1116,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "windowScrollX"
                 | "windowScrollY"
                 | "watchPosition"
+                | "getHardwareConcurrency"
         );
         if is_browser_i32 {
             for arg in args {
@@ -1090,26 +1125,42 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.i32_type().const_zero().into()));
         }
 
-        let is_browser_struct = matches!(callee, "getScreenInfo" | "getNetworkInfo")
-            || matches!(
-                callee,
-                tyrus_core::web::GET_SCREEN_INFO_TARGET | tyrus_core::web::GET_NETWORK_INFO_TARGET
-            )
-            || matches!(
-                tyrus_core::module_loader::original_global_name(callee),
-                "getScreenInfo" | "getNetworkInfo"
-            );
+        let is_browser_struct = matches!(
+            callee,
+            "getScreenInfo" | "getNetworkInfo" | "getElementRect"
+        ) || matches!(
+            callee,
+            tyrus_core::web::GET_SCREEN_INFO_TARGET
+                | tyrus_core::web::GET_NETWORK_INFO_TARGET
+                | tyrus_core::web::GET_ELEMENT_RECT_TARGET
+        ) || matches!(
+            tyrus_core::module_loader::original_global_name(callee),
+            "getScreenInfo" | "getNetworkInfo" | "getElementRect"
+        );
         if is_browser_struct {
             for arg in args {
                 let _ = self.emit_expr(arg)?;
             }
             let ret_name = if callee.contains("Screen") || callee.contains("screen") {
                 "ScreenInfo"
+            } else if callee.contains("Rect") || callee.contains("rect") {
+                "DomRect"
             } else {
                 "NetworkInfo"
             };
             let struct_ty = self.llvm_type(&Type::Named(ret_name.to_string()));
             return Ok(Some(struct_ty.const_zero()));
+        }
+
+        let is_browser_string_array = callee == "getSpeechVoices"
+            || callee == tyrus_core::web::GET_SPEECH_VOICES_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "getSpeechVoices";
+        if is_browser_string_array {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            let arr_ty = self.llvm_type(&Type::Array(Box::new(Type::Str)));
+            return Ok(Some(arr_ty.const_zero()));
         }
 
         Ok(None)

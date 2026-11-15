@@ -212,3 +212,17 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `getSelectionText` | `() => string` | Devuelve el texto actualmente seleccionado en el documento. |
 | `clearSelection` | `() => void` | Limpia la seleccion de texto activa en la ventana. |
 | `resetForm` | `(selector: string) => void` | Restablece los campos del formulario que coincide con el selector. |
+| `getHardwareConcurrency` | `() => i32` | Retorna el numero de nucleos logicos del procesador disponibles en el navegador. |
+| `getDeviceMemory` | `() => f64` | Retorna la cantidad aproximada de memoria RAM en gigabytes. |
+| `supportsCss` | `(property: string, value: string) => boolean` | Valida si el motor CSS soporta el par de propiedad y valor. |
+| `getStorageEstimate` | `() => Promise<StorageEstimate>` | Consulta cuota y uso de almacenamiento mediante StorageManager API. |
+| `isStoragePersisted` | `() => Promise<boolean>` | Verifica si el almacenamiento persistente fue concedido al sitio. |
+| `requestStoragePersistence` | `() => Promise<boolean>` | Solicita persistencia permanente de datos frente a desalojo automatico. |
+| `getElementRect` | `(selector: string) => DomRect` | Obtiene coordenadas geometricas y dimensiones del elemento via getBoundingClientRect. |
+| `animateElement` | `(selector: string, keyframesJson: string, optionsJson?: string) => () => void` | Ejecuta animaciones aceleradas por hardware con funcion de cancelacion. |
+| `getSpeechVoices` | `() => string[]` | Lista nombres de perfiles de voz soportados por la sintesis vocal del navegador. |
+| `getScreenOrientation` | `() => string` | Retorna el tipo de orientacion de la pantalla (por ejemplo landscape-primary). |
+| `lockScreenOrientation` | `(orientation: string) => Promise<boolean>` | Bloquea la orientacion de la pantalla en el modo solicitado. |
+| `unlockScreenOrientation` | `() => void` | Libera bloqueos de orientacion de la pantalla. |
+| `copyToClipboard` | `(text: string) => Promise<boolean>` | Escribe texto en el portapapeles via Async Clipboard API. |
+| `readFromClipboard` | `() => Promise<string>` | Lee texto del portapapeles via Async Clipboard API. |

@@ -702,6 +702,11 @@ Acesso a capacidades físicas do hardware do cliente:
 - `deviceMotion(callback: (accelX: f64, accelY: f64, accelZ: f64) => void): () => void`: Monitora acelerômetro e vetores de movimento tridimensionais.
 - `onVisibilityChange(callback: (visible: boolean) => void): () => void`: Monitora alterações no estado de visibilidade da aba com descarte automático.
 - `onOnlineChange(callback: (online: boolean) => void): () => void`: Monitora transições de conectividade online e offline no navegador.
+- `getHardwareConcurrency(): i32`: Consulta o número de núcleos lógicos disponíveis na CPU (`navigator.hardwareConcurrency`).
+- `getDeviceMemory(): f64`: Consulta a quantidade aproximada de memória RAM física do dispositivo em gigabytes (`navigator.deviceMemory`).
+- `getScreenOrientation(): string`: Retorna a orientação da tela (`screen.orientation.type`).
+- `lockScreenOrientation(orientation: string): Promise<boolean>`: Solicita travamento da orientação da tela (`screen.orientation.lock`).
+- `unlockScreenOrientation(): void`: Libera o travamento da orientação da tela (`screen.orientation.unlock`).
 
 ### 10.5. Armazenamento Avançado, Cache e Suporte Offline (PWA)
 
@@ -716,6 +721,11 @@ Gestão de dados volumosos no cliente e suporte a aplicações operando sem cone
 - `cachePut(cacheName: string, url: string, content: string): Promise<boolean>`: Armazena respostas na Cache Storage API (`caches.open`).
 - `cacheMatch(cacheName: string, url: string): Promise<string>`: Recupera conteúdo textual armazenado na Cache Storage API.
 - `cacheDelete(cacheName: string, url: string): Promise<boolean>`: Remove uma resposta específica do repositório Cache Storage.
+- `getStorageEstimate(): Promise<StorageEstimate>`: Consulta a cota total e o uso atual de armazenamento local (`navigator.storage.estimate()`).
+- `isStoragePersisted(): Promise<boolean>`: Verifica se o armazenamento persistente foi concedido (`navigator.storage.persisted()`).
+- `requestStoragePersistence(): Promise<boolean>`: Solicita permissão de armazenamento persistente para evitar liberação automática de cache (`navigator.storage.persist()`).
+- `copyToClipboard(text: string): Promise<boolean>`: Grava texto na área de transferência via Async Clipboard API (`navigator.clipboard.writeText`).
+- `readFromClipboard(): Promise<string>`: Lê texto da área de transferência via Async Clipboard API (`navigator.clipboard.readText`).
 - `registerServiceWorker(scriptUrl: string): Promise<boolean>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
 - `unregisterServiceWorker(): Promise<boolean>`: Remove o Service Worker ativo.
 - `downloadFile(filename: string, content: string, mimeType?: string): void`: Dispara download instantâneo de arquivo no navegador gerado no cliente via Blob virtual.
@@ -745,6 +755,7 @@ Captura e reprodução de fluxos multimídia e interação sonora:
 - `beep(freq?: f64, durationMs?: f64): void`: Sintetiza um sinal sonoro em frequência definida usando a Web Audio API diretamente.
 - `speak(text: string): void`: Converte texto em áudio vocal através da Web Speech Synthesis API (`window.speechSynthesis`).
 - `cancelSpeech(): void`: Interrompe qualquer reprodução de fala em andamento.
+- `getSpeechVoices(): string[]`: Lista todas as vozes sintéticas disponíveis no motor do navegador (`window.speechSynthesis.getVoices`).
 
 ### 10.8. Animação, Desempenho e Navegação
 
@@ -772,6 +783,9 @@ Sincronização de taxa de quadros, histórico de navegação e impressão:
 - `getSelectionText(): string`: Obtém o texto atualmente destacado pelo usuário no documento.
 - `clearSelection(): void`: Remove a seleção de texto ativa no documento.
 - `resetForm(selector: string): void`: Limpa e redefine os campos de um formulário HTML.
+- `supportsCss(property: string, value: string): boolean`: Valida nativamente se o motor de estilos suporta uma declaração CSS (`CSS.supports`).
+- `getElementRect(selector: string): DomRect`: Retorna o retângulo delimitador com coordenadas e dimensões precisas (`getBoundingClientRect`).
+- `animateElement(selector: string, keyframesJson: string, optionsJson?: string): () => void`: Executa animações de alta performance com a Web Animations API (`element.animate`) e retorna cancelador reativo.
 
 ### 10.9. Preferências do Sistema, Acessibilidade e Estilo Dinâmico
 

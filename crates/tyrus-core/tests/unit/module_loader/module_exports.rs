@@ -743,6 +743,20 @@ fn web_browser_utilities_exports() {
         "getSelectionText",
         "clearSelection",
         "resetForm",
+        "getHardwareConcurrency",
+        "getDeviceMemory",
+        "supportsCss",
+        "getStorageEstimate",
+        "isStoragePersisted",
+        "requestStoragePersistence",
+        "getElementRect",
+        "animateElement",
+        "getSpeechVoices",
+        "getScreenOrientation",
+        "lockScreenOrientation",
+        "unlockScreenOrientation",
+        "copyToClipboard",
+        "readFromClipboard",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
             .unwrap_or_else(|| panic!("{op} must be exported"));
@@ -772,6 +786,8 @@ fn web_browser_utilities_exports() {
         "DragEvent",
         "TouchEvent",
         "FocusEvent",
+        "StorageEstimate",
+        "DomRect",
     ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", interface_name)
             .unwrap_or_else(|| panic!("{interface_name} must be exported"));

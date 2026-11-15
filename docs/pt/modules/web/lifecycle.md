@@ -212,3 +212,17 @@ O módulo `tyrus:web` exporta funções de temporizador e controle de página di
 | `getSelectionText` | `() => string` | Retorna o texto atualmente selecionado pelo usuario no documento. |
 | `clearSelection` | `() => void` | Remove a selecao de texto ativa na janela do navegador. |
 | `resetForm` | `(selector: string) => void` | Restaura valores padrao de formulario correspondente ao seletor. |
+| `getHardwareConcurrency` | `() => i32` | Retorna o numero de nucleos logicos do processador disponiveis no navegador. |
+| `getDeviceMemory` | `() => f64` | Retorna a quantidade aproximada de memoria RAM em gigabytes. |
+| `supportsCss` | `(property: string, value: string) => boolean` | Valida se o motor CSS suporta o par de propriedade e valor. |
+| `getStorageEstimate` | `() => Promise<StorageEstimate>` | Consulta cota e uso de armazenamento via StorageManager API. |
+| `isStoragePersisted` | `() => Promise<boolean>` | Verifica se o armazenamento persistente foi concedido ao site. |
+| `requestStoragePersistence` | `() => Promise<boolean>` | Solicita persistencia permanente de dados contra descarte automatico. |
+| `getElementRect` | `(selector: string) => DomRect` | Obtem coordenadas geometricas e dimensoes do elemento via getBoundingClientRect. |
+| `animateElement` | `(selector: string, keyframesJson: string, optionsJson?: string) => () => void` | Executa animacoes aceleradas por hardware com rotina de cancelamento. |
+| `getSpeechVoices` | `() => string[]` | Lista nomes de perfis de voz suportados pela sintese vocal do navegador. |
+| `getScreenOrientation` | `() => string` | Retorna o tipo de orientacao da tela (por exemplo landscape-primary). |
+| `lockScreenOrientation` | `(orientation: string) => Promise<boolean>` | Bloqueia a orientacao da tela no modo solicitado. |
+| `unlockScreenOrientation` | `() => void` | Libera bloqueios de orientacao da tela. |
+| `copyToClipboard` | `(text: string) => Promise<boolean>` | Grava texto na area de transferencia via Async Clipboard API. |
+| `readFromClipboard` | `() => Promise<string>` | Le texto da area de transferencia via Async Clipboard API. |

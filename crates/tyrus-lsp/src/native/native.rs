@@ -1440,6 +1440,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "SuspenseProps") => Some("interface SuspenseProps"),
         ("tyrus:web", "Portal") => Some("(props?: PortalProps, children?: unknown[]) => VNode"),
         ("tyrus:web", "PortalProps") => Some("interface PortalProps"),
+        ("tyrus:web", "Resource") => Some("type Resource<T> = [T, () => void]"),
         ("tyrus:web", "resource") => {
             Some("<T>(fetcher: () => Promise<T>, initial?: T) => [T, () => void]")
         }
@@ -1597,6 +1598,25 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "getSelectionText") => Some("() => string"),
         ("tyrus:web", "clearSelection") => Some("() => void"),
         ("tyrus:web", "resetForm") => Some("(selector: string) => void"),
+        ("tyrus:web", "StorageEstimate") => Some("interface StorageEstimate"),
+        ("tyrus:web", "DomRect") => Some("interface DomRect"),
+        ("tyrus:web", "getHardwareConcurrency") => Some("() => i32"),
+        ("tyrus:web", "getDeviceMemory") => Some("() => f64"),
+        ("tyrus:web", "supportsCss") => Some("(property: string, value: string) => boolean"),
+        ("tyrus:web", "getStorageEstimate") => Some("() => Promise<StorageEstimate>"),
+        ("tyrus:web", "isStoragePersisted" | "requestStoragePersistence") => {
+            Some("() => Promise<boolean>")
+        }
+        ("tyrus:web", "getElementRect") => Some("(selector: string) => DomRect"),
+        ("tyrus:web", "animateElement") => {
+            Some("(selector: string, keyframesJson: string, optionsJson?: string) => () => void")
+        }
+        ("tyrus:web", "getSpeechVoices") => Some("() => string[]"),
+        ("tyrus:web", "getScreenOrientation") => Some("() => string"),
+        ("tyrus:web", "lockScreenOrientation") => Some("(orientation: string) => Promise<boolean>"),
+        ("tyrus:web", "unlockScreenOrientation") => Some("() => void"),
+        ("tyrus:web", "copyToClipboard") => Some("(text: string) => Promise<boolean>"),
+        ("tyrus:web", "readFromClipboard") => Some("() => Promise<string>"),
         _ => None,
     }
 }
@@ -1860,8 +1880,19 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         (
             "tyrus:web",
             "Route" | "Link" | "NavLink" | "Show" | "For" | "Switch" | "Match" | "ErrorBoundary"
-            | "Suspense" | "Portal",
+            | "Suspense" | "Portal" | "Dynamic",
         ) => &["props"][..],
+        ("tyrus:web", "createRoot") => &["fn"][..],
+        ("tyrus:web", "setCssVariable" | "supportsCss") => &["name", "value"][..],
+        ("tyrus:web", "getCssVariable") => &["name"][..],
+        ("tyrus:web", "speak" | "copyToClipboard") => &["text"][..],
+        ("tyrus:web", "announce") => &["message"][..],
+        ("tyrus:web", "broadcastPost") => &["channel", "message"][..],
+        ("tyrus:web", "broadcastSubscribe") => &["channel", "handler"][..],
+        ("tyrus:web", "registerServiceWorker") => &["scriptUrl"][..],
+        ("tyrus:web", "getElementRect") => &["selector"][..],
+        ("tyrus:web", "animateElement") => &["selector", "keyframesJson", "optionsJson"][..],
+        ("tyrus:web", "lockScreenOrientation") => &["orientation"][..],
         ("tyrus:web", "setInterval" | "setTimeout") => &["fn", "ms"][..],
         ("tyrus:web", "clearInterval" | "clearTimeout") => &["id"][..],
         ("tyrus:web", "setTitle") => &["title"][..],
@@ -1869,14 +1900,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:web", "setStorageItem") => &["key", "value"][..],
         ("tyrus:web", "fetchJson") => &["url"][..],
         ("tyrus:web", "postJson") => &["url", "body"][..],
-        (
-            "tyrus:web",
-            "Router" | "Routes" | "Outlet" | "params" | "location" | "useParams" | "useLocation"
-            | "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
-            | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
-            | "SwitchProps" | "MatchProps" | "ErrorBoundaryProps" | "SuspenseProps" | "PortalProps"
-            | "transition" | "renderToString" | "resource" | "clearStorage",
-        ) => &[][..],
+        ("tyrus:web", _) => &[][..],
         _ => return None,
     };
     Some(
@@ -3049,6 +3073,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:http", "WebSocket") => SymbolKind::TypeAlias,
             ("tyrus:http", "WebSocketMessage") => SymbolKind::Interface,
             ("tyrus:task", "JoinHandle" | "Sender" | "Receiver") => SymbolKind::TypeAlias,
+            ("tyrus:web", "Resource") => SymbolKind::TypeAlias,
             ("tyrus:process", "ProcessError") => SymbolKind::Interface,
             (
                 "tyrus:http",
@@ -3105,7 +3130,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 "VNode" | "WebError" | "RouteProps" | "LinkProps" | "NavLinkProps" | "FormEvent"
                 | "EventTarget" | "MouseEvent" | "KeyboardEvent" | "ShowProps" | "ForProps"
                 | "SwitchProps" | "MatchProps" | "ErrorBoundaryProps" | "SuspenseProps"
-                | "PortalProps" | "DynamicProps" | "GeoPosition" | "BatteryInfo",
+                | "PortalProps" | "DynamicProps" | "GeoPosition" | "BatteryInfo"
+                | "StorageEstimate" | "DomRect",
             ) => SymbolKind::Interface,
             (
                 "tyrus:math",
@@ -3124,10 +3150,13 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             is_default: false,
             module_source: None,
             ty: native_import_detail(module, name)
-                .expect("native export must have signature details")
+                .unwrap_or_else(|| {
+                    panic!("native export {module}:{name} must have signature details")
+                })
                 .to_string(),
-            parameters: native_parameter_names(module, name)
-                .expect("native export must have parameter names"),
+            parameters: native_parameter_names(module, name).unwrap_or_else(|| {
+                panic!("native export {module}:{name} must have parameter names")
+            }),
             kind,
             uri: Url::parse(module).expect("native module URI must be valid"),
             definition: None,

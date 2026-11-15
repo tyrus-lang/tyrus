@@ -1326,6 +1326,156 @@ export function resetForm(selector) {
     }
 }
 
+export function getHardwareConcurrency() {
+    if (typeof navigator !== "undefined" && navigator.hardwareConcurrency) {
+        return navigator.hardwareConcurrency | 0;
+    }
+    return 1;
+}
+
+export function getDeviceMemory() {
+    if (typeof navigator !== "undefined" && navigator.deviceMemory) {
+        return Number(navigator.deviceMemory);
+    }
+    return 4.0;
+}
+
+export function supportsCss(property, value) {
+    if (typeof window !== "undefined" && window.CSS && typeof window.CSS.supports === "function") {
+        return window.CSS.supports(property, value);
+    }
+    return false;
+}
+
+export async function getStorageEstimate() {
+    if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.estimate === "function") {
+        try {
+            const est = await navigator.storage.estimate();
+            return {
+                quota: Number(est.quota || 0),
+                usage: Number(est.usage || 0),
+            };
+        } catch (e) {
+            return { quota: 0, usage: 0 };
+        }
+    }
+    return { quota: 0, usage: 0 };
+}
+
+export async function isStoragePersisted() {
+    if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.persisted === "function") {
+        try {
+            return await navigator.storage.persisted();
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export async function requestStoragePersistence() {
+    if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.persist === "function") {
+        try {
+            return await navigator.storage.persist();
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function getElementRect(selector) {
+    if (typeof document !== "undefined") {
+        const el = document.querySelector(selector);
+        if (el && typeof el.getBoundingClientRect === "function") {
+            const r = el.getBoundingClientRect();
+            return {
+                x: r.x,
+                y: r.y,
+                width: r.width,
+                height: r.height,
+                top: r.top,
+                right: r.right,
+                bottom: r.bottom,
+                left: r.left,
+            };
+        }
+    }
+    return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
+}
+
+export function animateElement(selector, keyframesJson, optionsJson) {
+    if (typeof document !== "undefined") {
+        const el = document.querySelector(selector);
+        if (el && typeof el.animate === "function") {
+            try {
+                const kf = JSON.parse(keyframesJson);
+                const opt = optionsJson ? JSON.parse(optionsJson) : undefined;
+                const anim = el.animate(kf, opt);
+                return () => anim.cancel();
+            } catch (e) {
+                return () => {};
+            }
+        }
+    }
+    return () => {};
+}
+
+export function getSpeechVoices() {
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+        return window.speechSynthesis.getVoices().map((v) => v.name);
+    }
+    return [];
+}
+
+export function getScreenOrientation() {
+    if (typeof screen !== "undefined" && screen.orientation && screen.orientation.type) {
+        return String(screen.orientation.type);
+    }
+    return "landscape-primary";
+}
+
+export async function lockScreenOrientation(orientation) {
+    if (typeof screen !== "undefined" && screen.orientation && typeof screen.orientation.lock === "function") {
+        try {
+            await screen.orientation.lock(orientation);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function unlockScreenOrientation() {
+    if (typeof screen !== "undefined" && screen.orientation && typeof screen.orientation.unlock === "function") {
+        screen.orientation.unlock();
+    }
+}
+
+export async function copyToClipboard(text) {
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+            await navigator.clipboard.writeText(String(text));
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+export async function readFromClipboard() {
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+        try {
+            return await navigator.clipboard.readText();
+        } catch (e) {
+            return "";
+        }
+    }
+    return "";
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -2478,6 +2628,20 @@ export const __tyrus_web_canvas_to_data_url = canvasToDataUrl;
 export const __tyrus_web_get_selection_text = getSelectionText;
 export const __tyrus_web_clear_selection = clearSelection;
 export const __tyrus_web_reset_form = resetForm;
+export const __tyrus_web_get_hardware_concurrency = getHardwareConcurrency;
+export const __tyrus_web_get_device_memory = getDeviceMemory;
+export const __tyrus_web_supports_css = supportsCss;
+export const __tyrus_web_get_storage_estimate = getStorageEstimate;
+export const __tyrus_web_is_storage_persisted = isStoragePersisted;
+export const __tyrus_web_request_storage_persistence = requestStoragePersistence;
+export const __tyrus_web_get_element_rect = getElementRect;
+export const __tyrus_web_animate_element = animateElement;
+export const __tyrus_web_get_speech_voices = getSpeechVoices;
+export const __tyrus_web_get_screen_orientation = getScreenOrientation;
+export const __tyrus_web_lock_screen_orientation = lockScreenOrientation;
+export const __tyrus_web_unlock_screen_orientation = unlockScreenOrientation;
+export const __tyrus_web_copy_to_clipboard = copyToClipboard;
+export const __tyrus_web_read_from_clipboard = readFromClipboard;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {

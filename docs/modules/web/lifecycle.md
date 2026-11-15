@@ -212,3 +212,17 @@ export const WindowTracker = () => {
 | `getSelectionText` | `() => string` | Returns currently selected text in the document. |
 | `clearSelection` | `() => void` | Clears active text selections in the window. |
 | `resetForm` | `(selector: string) => void` | Resets form elements matched by the selector. |
+| `getHardwareConcurrency` | `() => i32` | Returns the number of logical processor cores available to the browser. |
+| `getDeviceMemory` | `() => f64` | Returns approximate device RAM capacity in gigabytes. |
+| `supportsCss` | `(property: string, value: string) => boolean` | Checks whether the browser supports a specific CSS property and value pair. |
+| `getStorageEstimate` | `() => Promise<StorageEstimate>` | Retrieves client quota and usage metrics via the StorageManager API. |
+| `isStoragePersisted` | `() => Promise<boolean>` | Checks whether persistent storage permission has been granted. |
+| `requestStoragePersistence` | `() => Promise<boolean>` | Requests persistent storage permission to prevent automatic browser eviction. |
+| `getElementRect` | `(selector: string) => DomRect` | Computes element layout geometry coordinates and dimensions via getBoundingClientRect. |
+| `animateElement` | `(selector: string, keyframesJson: string, optionsJson?: string) => () => void` | Runs hardware-accelerated element animations with cancellation handle. |
+| `getSpeechVoices` | `() => string[]` | Enumerates voice synthesis profiles supported by the browser engine. |
+| `getScreenOrientation` | `() => string` | Returns current screen orientation type string (for example landscape-primary). |
+| `lockScreenOrientation` | `(orientation: string) => Promise<boolean>` | Requests device display lock to a specific orientation. |
+| `unlockScreenOrientation` | `() => void` | Releases display orientation locks. |
+| `copyToClipboard` | `(text: string) => Promise<boolean>` | Writes string data to the system clipboard via Async Clipboard API. |
+| `readFromClipboard` | `() => Promise<string>` | Reads plain text from the system clipboard via Async Clipboard API. |
