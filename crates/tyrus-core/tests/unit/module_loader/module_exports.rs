@@ -623,3 +623,21 @@ fn web_dynamic_and_create_root_exports() {
             .expect("createRoot export");
     assert!(matches!(create_root_info.ty, Type::GenericFunction { .. }));
 }
+
+#[test]
+fn web_storage_cookies_and_meta_exports() {
+    for op in [
+        "getSessionItem",
+        "setSessionItem",
+        "removeSessionItem",
+        "clearSession",
+        "setMeta",
+        "getCookie",
+        "setCookie",
+        "removeCookie",
+    ] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:web", op)
+            .unwrap_or_else(|| panic!("{op} must be exported"));
+        assert!(matches!(info.ty, Type::Function { .. }));
+    }
+}

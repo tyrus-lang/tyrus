@@ -480,10 +480,18 @@ const main = (): void => {
 - `setTimeout(fn, ms: i32): i32`: Agenda execução única após atraso.
 - `clearTimeout(id: i32): void`: Cancela atraso agendado.
 - `setTitle(title: string): void`: Atualiza o título do documento HTML.
+- `setMeta(name: string, content: string): void`: Define ou atualiza meta tags no cabeçalho do documento.
 - `getStorageItem(key: string): string?`: Lê item do `localStorage`.
 - `setStorageItem(key: string, value: string): void`: Grava item no `localStorage`.
 - `removeStorageItem(key: string): void`: Remove item do `localStorage`.
 - `clearStorage(): void`: Limpa todo o `localStorage`.
+- `getSessionItem(key: string): string?`: Lê item do `sessionStorage`.
+- `setSessionItem(key: string, value: string): void`: Grava item no `sessionStorage`.
+- `removeSessionItem(key: string): void`: Remove item do `sessionStorage`.
+- `clearSession(): void`: Limpa todo o `sessionStorage`.
+- `getCookie(name: string): string?`: Lê cookie pelo nome via `document.cookie`.
+- `setCookie(name: string, value: string): void`: Grava cookie no navegador.
+- `removeCookie(name: string): void`: Remove cookie do navegador.
 
 ---
 
@@ -585,10 +593,14 @@ export const WasmDemo = (): VNode => {
 | `postJson` | Função genérica | Requisição HTTP POST com corpo serializado em JSON. |
 | `loadWasm` | Função genérica | Carregamento e instanciação de binários WebAssembly. |
 | `setTitle` | Função | Atualização do título do documento HTML. |
+| `setMeta` | Função | Configuração de meta tags no cabeçalho do documento. |
 | `setInterval` / `clearInterval` | Funções | Agendamento e cancelamento de timers periódicos. |
 | `setTimeout` / `clearTimeout` | Funções | Agendamento e cancelamento de atrasos. |
 | `getStorageItem` / `setStorageItem` | Funções | Leitura e escrita síncronas no `localStorage`. |
 | `removeStorageItem` / `clearStorage` | Funções | Remoção e limpeza de entradas no `localStorage`. |
+| `getSessionItem` / `setSessionItem` | Funções | Leitura e escrita síncronas no `sessionStorage`. |
+| `removeSessionItem` / `clearSession` | Funções | Remoção e limpeza de entradas no `sessionStorage`. |
+| `getCookie` / `setCookie` / `removeCookie` | Funções | Leitura, escrita e remoção de cookies no navegador. |
 | `VNode` | Interface | Nó representativo do Virtual DOM. |
 | `WebError` | Interface | Estrutura de erro de runtime (`code`, `message`). |
 | `RouteProps` | Interface | Propriedades aceitas pelo componente `<Route>`. |

@@ -38,6 +38,14 @@ pub const UNTRACK_TARGET: &str = "__tyrus_web_untrack";
 pub const PORTAL_TARGET: &str = "__tyrus_web_Portal";
 pub const DYNAMIC_TARGET: &str = "__tyrus_web_Dynamic";
 pub const CREATE_ROOT_TARGET: &str = "__tyrus_web_create_root";
+pub const GET_SESSION_ITEM_TARGET: &str = "__tyrus_web_get_session_item";
+pub const SET_SESSION_ITEM_TARGET: &str = "__tyrus_web_set_session_item";
+pub const REMOVE_SESSION_ITEM_TARGET: &str = "__tyrus_web_remove_session_item";
+pub const CLEAR_SESSION_TARGET: &str = "__tyrus_web_clear_session";
+pub const SET_META_TARGET: &str = "__tyrus_web_set_meta";
+pub const GET_COOKIE_TARGET: &str = "__tyrus_web_get_cookie";
+pub const SET_COOKIE_TARGET: &str = "__tyrus_web_set_cookie";
+pub const REMOVE_COOKIE_TARGET: &str = "__tyrus_web_remove_cookie";
 
 fn web_field(name: &str, ty: Type) -> Field {
     Field {
@@ -1229,6 +1237,110 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: CLEAR_STORAGE_TARGET.to_string(),
                 ty: clear_storage_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getSessionItem".to_string(),
+            ExportInfo {
+                target: GET_SESSION_ITEM_TARGET.to_string(),
+                ty: get_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setSessionItem".to_string(),
+            ExportInfo {
+                target: SET_SESSION_ITEM_TARGET.to_string(),
+                ty: set_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "removeSessionItem".to_string(),
+            ExportInfo {
+                target: REMOVE_SESSION_ITEM_TARGET.to_string(),
+                ty: remove_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "clearSession".to_string(),
+            ExportInfo {
+                target: CLEAR_SESSION_TARGET.to_string(),
+                ty: clear_storage_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setMeta".to_string(),
+            ExportInfo {
+                target: SET_META_TARGET.to_string(),
+                ty: set_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "getCookie".to_string(),
+            ExportInfo {
+                target: GET_COOKIE_TARGET.to_string(),
+                ty: get_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "setCookie".to_string(),
+            ExportInfo {
+                target: SET_COOKIE_TARGET.to_string(),
+                ty: set_storage_item_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "removeCookie".to_string(),
+            ExportInfo {
+                target: REMOVE_COOKIE_TARGET.to_string(),
+                ty: remove_storage_item_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

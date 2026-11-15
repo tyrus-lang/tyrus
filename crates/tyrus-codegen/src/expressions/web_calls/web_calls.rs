@@ -399,15 +399,60 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
 
+        let is_create_root = callee == "createRoot"
+            || callee == tyrus_core::web::CREATE_ROOT_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "createRoot";
+        if is_create_root {
+            let ret_ty = type_args.first().cloned().unwrap_or(Type::Void);
+            if matches!(ret_ty, Type::Function { .. }) {
+                let noop_fn_name = "__tyrus_web_noop_disposer";
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                let fn_val = match self.module.get_function(noop_fn_name) {
+                    Some(f) => f,
+                    None => {
+                        let fn_type = self.context.void_type().fn_type(&[ptr_ty.into()], false);
+                        let f = self.module.add_function(noop_fn_name, fn_type, None);
+                        let entry = self.context.append_basic_block(f, "entry");
+                        let current_bb = self.builder.get_insert_block();
+                        self.builder.position_at_end(entry);
+                        self.builder.build_return(None).unwrap();
+                        if let Some(bb) = current_bb {
+                            self.builder.position_at_end(bb);
+                        }
+                        f
+                    }
+                };
+                let closure_struct_ty = self
+                    .context
+                    .struct_type(&[ptr_ty.into(), ptr_ty.into()], false);
+                let mut closure = closure_struct_ty.get_undef();
+                closure = self
+                    .builder
+                    .build_insert_value(
+                        closure,
+                        fn_val.as_global_value().as_pointer_value(),
+                        0,
+                        "fn_ptr",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .into_struct_value();
+                closure = self
+                    .builder
+                    .build_insert_value(closure, ptr_ty.const_null(), 1, "env_ptr")
+                    .map_err(|e| e.to_string())?
+                    .into_struct_value();
+                return Ok(Some(closure.into()));
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
         let is_batch = callee == "batch"
             || callee == "untrack"
-            || callee == "createRoot"
             || callee == tyrus_core::web::BATCH_TARGET
             || callee == tyrus_core::web::UNTRACK_TARGET
-            || callee == tyrus_core::web::CREATE_ROOT_TARGET
             || matches!(
                 tyrus_core::module_loader::original_global_name(callee),
-                "batch" | "untrack" | "createRoot"
+                "batch" | "untrack"
             );
         if is_batch {
             if let Some(arg) = args.first() {
@@ -428,16 +473,46 @@ impl<'ctx> Codegen<'ctx> {
 
         let is_storage = matches!(
             callee,
-            "getStorageItem" | "setStorageItem" | "removeStorageItem" | "clearStorage"
+            "getStorageItem"
+                | "setStorageItem"
+                | "removeStorageItem"
+                | "clearStorage"
+                | "getSessionItem"
+                | "setSessionItem"
+                | "removeSessionItem"
+                | "clearSession"
+                | "getCookie"
+                | "setCookie"
+                | "removeCookie"
+                | "setMeta"
         ) || matches!(
             callee,
             tyrus_core::web::GET_STORAGE_ITEM_TARGET
                 | tyrus_core::web::SET_STORAGE_ITEM_TARGET
                 | tyrus_core::web::REMOVE_STORAGE_ITEM_TARGET
                 | tyrus_core::web::CLEAR_STORAGE_TARGET
+                | tyrus_core::web::GET_SESSION_ITEM_TARGET
+                | tyrus_core::web::SET_SESSION_ITEM_TARGET
+                | tyrus_core::web::REMOVE_SESSION_ITEM_TARGET
+                | tyrus_core::web::CLEAR_SESSION_TARGET
+                | tyrus_core::web::GET_COOKIE_TARGET
+                | tyrus_core::web::SET_COOKIE_TARGET
+                | tyrus_core::web::REMOVE_COOKIE_TARGET
+                | tyrus_core::web::SET_META_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
-            "getStorageItem" | "setStorageItem" | "removeStorageItem" | "clearStorage"
+            "getStorageItem"
+                | "setStorageItem"
+                | "removeStorageItem"
+                | "clearStorage"
+                | "getSessionItem"
+                | "setSessionItem"
+                | "removeSessionItem"
+                | "clearSession"
+                | "getCookie"
+                | "setCookie"
+                | "removeCookie"
+                | "setMeta"
         );
         if is_storage {
             for arg in args {

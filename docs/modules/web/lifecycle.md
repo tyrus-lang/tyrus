@@ -94,3 +94,15 @@ export const WindowTracker = () => {
 | `setTimeout` | `(fn: () => void, ms: i32) => i32` | Sets a timer which executes a function once after the timer expires. |
 | `clearTimeout` | `(id: i32) => void` | Cancels a timeout previously established by `setTimeout`. |
 | `setTitle` | `(title: string) => void` | Updates the browser document title (`document.title`). |
+| `setMeta` | `(name: string, content: string) => void` | Sets or updates a `<meta>` element in the document `<head>`. |
+| `getStorageItem` | `(key: string) => string?` | Reads an entry from browser `localStorage`. |
+| `setStorageItem` | `(key: string, value: string) => void` | Writes an entry to browser `localStorage`. |
+| `removeStorageItem` | `(key: string) => void` | Removes an entry from browser `localStorage`. |
+| `clearStorage` | `() => void` | Clears all entries from browser `localStorage`. |
+| `getSessionItem` | `(key: string) => string?` | Reads an entry from browser `sessionStorage`. |
+| `setSessionItem` | `(key: string, value: string) => void` | Writes an entry to browser `sessionStorage`. |
+| `removeSessionItem` | `(key: string) => void` | Removes an entry from browser `sessionStorage`. |
+| `clearSession` | `() => void` | Clears all entries from browser `sessionStorage`. |
+| `getCookie` | `(name: string) => string?` | Reads a cookie value by name from `document.cookie`. |
+| `setCookie` | `(name: string, value: string) => void` | Writes a cookie to `document.cookie`. |
+| `removeCookie` | `(name: string) => void` | Deletes a cookie by setting its expiration in the past. |

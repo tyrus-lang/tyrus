@@ -1450,6 +1450,14 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "Dynamic") => Some("(props: DynamicProps, children?: unknown[]) => VNode"),
         ("tyrus:web", "DynamicProps") => Some("interface DynamicProps"),
         ("tyrus:web", "createRoot") => Some("<T>(fn: (dispose: () => void) => T) => T"),
+        ("tyrus:web", "getSessionItem") => Some("(key: string) => string?"),
+        ("tyrus:web", "setSessionItem") => Some("(key: string, value: string) => void"),
+        ("tyrus:web", "removeSessionItem") => Some("(key: string) => void"),
+        ("tyrus:web", "clearSession") => Some("() => void"),
+        ("tyrus:web", "setMeta") => Some("(name: string, content: string) => void"),
+        ("tyrus:web", "getCookie") => Some("(name: string) => string?"),
+        ("tyrus:web", "setCookie") => Some("(name: string, value: string) => void"),
+        ("tyrus:web", "removeCookie") => Some("(name: string) => void"),
         _ => None,
     }
 }
@@ -2821,6 +2829,14 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:web", "Dynamic"),
         ("tyrus:web", "DynamicProps"),
         ("tyrus:web", "createRoot"),
+        ("tyrus:web", "getSessionItem"),
+        ("tyrus:web", "setSessionItem"),
+        ("tyrus:web", "removeSessionItem"),
+        ("tyrus:web", "clearSession"),
+        ("tyrus:web", "setMeta"),
+        ("tyrus:web", "getCookie"),
+        ("tyrus:web", "setCookie"),
+        ("tyrus:web", "removeCookie"),
     ]
     .into_iter()
     .map(|(module, name)| {

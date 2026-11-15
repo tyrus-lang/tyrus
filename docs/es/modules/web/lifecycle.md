@@ -94,3 +94,15 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `setTimeout` | `(fn: () => void, ms: i32) => i32` | Establece un temporizador que ejecuta una función una vez tras expirar el tiempo. |
 | `clearTimeout` | `(id: i32) => void` | Cancela un timeout establecido previamente por `setTimeout`. |
 | `setTitle` | `(title: string) => void` | Actualiza el título del documento en el navegador (`document.title`). |
+| `setMeta` | `(name: string, content: string) => void` | Establece o actualiza una etiqueta `<meta>` en el `<head>` del documento. |
+| `getStorageItem` | `(key: string) => string?` | Lee una entrada de `localStorage` del navegador. |
+| `setStorageItem` | `(key: string, value: string) => void` | Escribe una entrada en `localStorage` del navegador. |
+| `removeStorageItem` | `(key: string) => void` | Elimina una entrada de `localStorage` del navegador. |
+| `clearStorage` | `() => void` | Limpia todas las entradas de `localStorage` del navegador. |
+| `getSessionItem` | `(key: string) => string?` | Lee una entrada de `sessionStorage` del navegador. |
+| `setSessionItem` | `(key: string, value: string) => void` | Escribe una entrada en `sessionStorage` del navegador. |
+| `removeSessionItem` | `(key: string) => void` | Elimina una entrada de `sessionStorage` del navegador. |
+| `clearSession` | `() => void` | Limpia todas las entradas de `sessionStorage` del navegador. |
+| `getCookie` | `(name: string) => string?` | Lee el valor de una cookie desde `document.cookie`. |
+| `setCookie` | `(name: string, value: string) => void` | Escribe una cookie en `document.cookie`. |
+| `removeCookie` | `(name: string) => void` | Elimina una cookie fijando su caducidad en el pasado. |

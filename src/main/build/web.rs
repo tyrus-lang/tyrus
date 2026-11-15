@@ -234,6 +234,65 @@ export function clearStorage() {
     } catch (e) {}
 }
 
+export function getSessionItem(key) {
+    try {
+        return typeof window !== "undefined" ? window.sessionStorage.getItem(key) : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+export function setSessionItem(key, value) {
+    try {
+        if (typeof window !== "undefined") {
+            window.sessionStorage.setItem(key, value);
+        }
+    } catch (e) {}
+}
+
+export function removeSessionItem(key) {
+    try {
+        if (typeof window !== "undefined") {
+            window.sessionStorage.removeItem(key);
+        }
+    } catch (e) {}
+}
+
+export function clearSession() {
+    try {
+        if (typeof window !== "undefined") {
+            window.sessionStorage.clear();
+        }
+    } catch (e) {}
+}
+
+export function setMeta(name, content) {
+    if (typeof document === "undefined") return;
+    let meta = document.querySelector(`meta[name="${name}"]`);
+    if (!meta) {
+        meta = document.createElement("meta");
+        meta.setAttribute("name", name);
+        document.head.appendChild(meta);
+    }
+    meta.setAttribute("content", content);
+}
+
+export function getCookie(name) {
+    if (typeof document === "undefined") return null;
+    const matches = document.cookie.match(new RegExp("(?:^|; )" + name.replace(/([\\.$?*|{}\\(\\)\\[\\]\\\\\\/\\+^])/g, "\\$1") + "=([^;]*)"));
+    return matches ? decodeURIComponent(matches[1]) : null;
+}
+
+export function setCookie(name, value) {
+    if (typeof document === "undefined") return;
+    document.cookie = `${encodeURIComponent(name)}=${encodeURIComponent(value)}; path=/; SameSite=Lax`;
+}
+
+export function removeCookie(name) {
+    if (typeof document === "undefined") return;
+    document.cookie = `${encodeURIComponent(name)}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+}
+
 export function For(props, children) {
     return {
         tag: For,
@@ -1275,6 +1334,14 @@ export const __tyrus_web_portal = Portal;
 export const __tyrus_web_Dynamic = Dynamic;
 export const __tyrus_web_dynamic = Dynamic;
 export const __tyrus_web_create_root = createRoot;
+export const __tyrus_web_get_session_item = getSessionItem;
+export const __tyrus_web_set_session_item = setSessionItem;
+export const __tyrus_web_remove_session_item = removeSessionItem;
+export const __tyrus_web_clear_session = clearSession;
+export const __tyrus_web_set_meta = setMeta;
+export const __tyrus_web_get_cookie = getCookie;
+export const __tyrus_web_set_cookie = setCookie;
+export const __tyrus_web_remove_cookie = removeCookie;
 "##;
 
 pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
