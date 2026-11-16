@@ -13,7 +13,7 @@ Routes(props: any, ...children: VNode[])</SignatureBlock>
 ## Visión General
 
 - `<Router>` configura los escuchadores de historial del navegador (`popstate` y `hashchange`). Admite la navegación estándar por historial de HTML5 (`pushState`) y el enrutamiento basado en hash (`#/ruta`) para previsualizaciones de archivos locales.
-- `<Routes>` inspecciona la señal reactiva de la ruta activa y renderiza de forma quirúrgica el componente [`<Route>`](./route.md) correspondiente.
+- `<Routes>` inspecciona la señal reactiva de la ruta activa y renderiza el [`<Route>`](./route.md) correspondiente. Al descartar el subárbol propietario del router, se eliminan los listeners `popstate` y `hashchange` cuando desaparece el último router activo.
 
 ## Uso
 
@@ -42,4 +42,4 @@ export const App = () => {
 };
 ```
 
-Los elementos de diseño persistentes situados fuera de `<Routes>` (como `<Header>` o una barra lateral) permanecen montados y conservan su estado interno durante las transiciones de página.
+La coincidencia usa la ruta normalizada: se reducen las barras repetidas y finales, mientras que las cadenas de consulta y los fragmentos siguen disponibles mediante `location()`, pero no afectan a la coincidencia. Los segmentos dinámicos se descodifican por porcentaje; un escape malformado se trata como una ruta sin coincidencia, por lo que una ruta wildcard puede mostrar la página de no encontrado sin lanzar un error. Al cambiar de ruta, se descarta el owner del componente anterior antes de renderizar el siguiente. Los elementos de diseño persistentes situados fuera de `<Routes>` (como `<Header>` o una barra lateral) permanecen montados y conservan su estado interno durante las transiciones de página.

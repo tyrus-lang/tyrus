@@ -1205,9 +1205,9 @@ Solução: chame esta API de serialização estática de HTML até existir um re
 
 #### P2: O roteador e os controles de fluxo não têm escopo de rota nem contrato robusto de correspondência
 
-O roteador instala listeners globais `popstate` e `hashchange` uma única vez e não oferece um descartador (`src/main/build/web.rs:5964-5977`). A correspondência de rotas decodifica segmentos diretamente com `decodeURIComponent`, que pode lançar uma exceção diante de escapes malformados; mudanças de rota substituem subárvores sem descartá-las (`src/main/build/web.rs:5990-6027,6036-6110`).
+O roteador agora compartilha os listeners `popstate` e `hashchange` entre owners ativos e os remove quando o último owner é descartado. Caminhos de rota removem query/hash e normalizam barras repetidas/finais; segmentos dinâmicos com escapes malformados tornam-se não correspondentes em vez de lançar. A troca de rotas continua descartando o owner do componente anterior, coberto por teste focado.
 
-Solução: associe listeners a um escopo proprietário da aplicação, defina a normalização de caminhos e o tratamento de query/hash e de escapes malformados, e descarte a rota anterior antes de montar a próxima. Adicione testes para rotas aninhadas e wildcard, segmentos codificados e malformados, caminhos base, navegação voltar/avançar e descarte de rotas.
+Pendente: validar rotas aninhadas e wildcard, caminhos base e navegação voltar/avançar em um navegador real; os testes do runtime cobrem descarte de listeners, descarte do owner de rota, normalização, query/hash e escape malformado.
 
 #### P2: `createContext` e `createStore` oferecem muito menos do que seus nomes sugerem
 
@@ -1249,7 +1249,7 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 `../tyrus-web/src/pages/DynamicPage.tyr` já usa `setSignalValue` para armazenar funções de componente sem executar essas funções como atualizadores. A seção de `createRoot`, porém, ainda descarta uma raiz vazia, enquanto o efeito exibido está fora dela. Mova o efeito para o proprietário da raiz e teste que o descarte interrompa novas execuções.
 
-`../tyrus-web/src/pages/LifecyclePage.tyr` registra o intervalo e sua limpeza enquanto o proprietário capturado por `onMount` está ativo; o timer agora também recebe descarte automático desse proprietário. Como as rotas ainda não têm proprietários próprios, o exemplo deve verificar a limpeza depois de navegar para outra página quando esse escopo for implementado.
+`../tyrus-web/src/pages/LifecyclePage.tyr` registra o intervalo e sua limpeza enquanto o proprietário capturado por `onMount` está ativo; o timer agora também recebe descarte automático desse proprietário. O roteador agora descarta os listeners do navegador junto do owner e as trocas de rota descartam o owner do componente anterior; `route_changes_dispose_previous_component_owners` verifica a limpeza.
 
 `../tyrus-web/src/pages/WasmPage.tyr` usa `ErrorBoundary` em torno de uma chamada assíncrona a `loadWasm` feita por um efeito e por um manipulador de eventos. Essas falhas assíncronas não estão cobertas pela captura síncrona atual do boundary; use um `Result` explícito ou um signal de erro até que exista propagação de falhas assíncronas ao boundary.
 
@@ -1270,7 +1270,7 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 ### Conclusão da revisão
 
-A implementação já alinha atribuições de signals, dependências dinâmicas de effects, propriedade de escopos e limpeza de callbacks. `mount` agora devolve um descartador idempotente que libera o escopo raiz e os nós do DOM, timers ativos são cancelados junto de seus proprietários, e testes focados cobrem desmontagem, remontagem, falha de renderização e descarte de timers. O exemplo também recebeu correções de layout responsivo e tipagem inferida. Ainda faltam escopos por componente, descarte granular de rotas e outros recursos de navegador, ambiente de testes com DOM real e os contratos completos de listas, `Suspense`, `ErrorBoundary` e carregamento de rotas em chunks.
+A implementação já alinha atribuições de signals, dependências dinâmicas de effects, propriedade de escopos e limpeza de callbacks. `mount` agora devolve um descartador idempotente que libera o escopo raiz e os nós do DOM, timers ativos são cancelados junto de seus proprietários, e testes focados cobrem desmontagem, remontagem, falha de renderização e descarte de timers. O exemplo também recebeu correções de layout responsivo e tipagem inferida. Ainda faltam ambiente de testes com DOM real, cobertura de navegação em navegador para rotas aninhadas e caminhos base, e os contratos completos de listas, `Suspense` e carregamento de rotas em chunks.
 
 ## 13. Plano de implementação
 
@@ -1294,6 +1294,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Implementar escopos proprietários hierárquicos e descartadores idempotentes para efeitos, valores computed e callbacks de limpeza.
 - [x] Criar um owner filho por componente funcional renderizado e descartar o owner e seus effects aninhados quando `Show` substitui o ramo; validar callbacks de limpeza e ausência de novas execuções após a remoção.
 - [x] Fazer cada componente renderizado ter um escopo de vida; descartar seus filhos e recursos quando a árvore, o ramo ou a rota forem removidos, com testes focados de `Show`, `Switch`, `For`, rotas e portais.
+- [x] Vincular os listeners compartilhados de `popstate` e `hashchange` aos owners ativos do `Router`, removê-los após o descarte do último owner, normalizar caminhos ignorando query/hash e tratar segmentos dinâmicos malformados como não correspondentes; cobrir esses comportamentos e a limpeza da rota anterior com testes focados.
 - [x] Fazer `mount` retornar uma função de descarte idempotente, limpar a árvore montada e descartar a montagem anterior antes de substituí-la; validar falhas de renderização e remontagem com teste focado.
 - [x] Executar o trecho síncrono de `onMount` sob o proprietário capturado e registrar nele a função de limpeza retornada por callbacks síncronos ou assíncronos.
 - [x] Cancelar automaticamente timers registrados enquanto um escopo está ativo, remover timers cancelados manualmente da lista de limpeza e liberar a propriedade de timeouts executados; validar descarte repetido e cancelamento explícito com teste focado.

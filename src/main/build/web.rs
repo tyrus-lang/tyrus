@@ -6361,28 +6361,55 @@ function __tyrus_get_current_path() {
     if (typeof window === "undefined") return "/";
     const hash = window.location.hash;
     if (hash && hash.startsWith("#/")) {
-        return hash.slice(1);
+        return __tyrus_normalize_route_path(hash.slice(1));
     }
     let p = window.location.pathname || "/";
     if (p.endsWith("/index.html")) {
         p = p.slice(0, -"/index.html".length) || "/";
     }
-    return p;
+    return __tyrus_normalize_route_path(p);
 }
 
 const [__tyrus_router_path, __tyrus_router_set_path] = signal(__tyrus_get_current_path());
 const [__tyrus_router_params, __tyrus_router_set_params] = signal({});
 const [__tyrus_router_outlet, __tyrus_router_set_outlet] = signal(null);
 
+const __tyrus_router_owners = new Set();
+let __tyrus_router_ownerless = false;
 let __tyrus_router_listening = false;
-function __tyrus_ensure_router() {
+function __tyrus_router_update() {
+    __tyrus_router_set_path(__tyrus_get_current_path());
+}
+function __tyrus_attach_router_listeners() {
     if (__tyrus_router_listening || typeof window === "undefined") return;
     __tyrus_router_listening = true;
-    const update = () => {
-        __tyrus_router_set_path(__tyrus_get_current_path());
-    };
-    window.addEventListener("popstate", update);
-    window.addEventListener("hashchange", update);
+    window.addEventListener("popstate", __tyrus_router_update);
+    window.addEventListener("hashchange", __tyrus_router_update);
+}
+function __tyrus_detach_router_listeners() {
+    if (!__tyrus_router_listening || typeof window === "undefined") return;
+    __tyrus_router_listening = false;
+    window.removeEventListener("popstate", __tyrus_router_update);
+    window.removeEventListener("hashchange", __tyrus_router_update);
+}
+function __tyrus_ensure_router() {
+    if (typeof window === "undefined") return;
+    const owner = currentOwner;
+    if (!owner || owner.disposed) {
+        if (__tyrus_router_ownerless) return;
+        __tyrus_router_ownerless = true;
+        __tyrus_attach_router_listeners();
+        return;
+    }
+    if (__tyrus_router_owners.has(owner)) return;
+    __tyrus_router_owners.add(owner);
+    __tyrus_attach_router_listeners();
+    owner.cleanups.push(() => {
+        __tyrus_router_owners.delete(owner);
+        if (__tyrus_router_owners.size === 0 && !__tyrus_router_ownerless) {
+            __tyrus_detach_router_listeners();
+        }
+    });
 }
 
 export function navigate(to) {
@@ -6395,7 +6422,7 @@ export function navigate(to) {
             window.history.pushState({}, "", to);
         }
     }
-    __tyrus_router_set_path(to);
+    __tyrus_router_set_path(__tyrus_normalize_route_path(to));
 }
 
 export function params() {
@@ -6415,8 +6442,8 @@ export const useLocation = location;
 
 function __tyrus_match_path(pattern, pathname) {
     if (pattern === "*") return {};
-    const normPattern = pattern === "/" ? "/" : pattern.replace(/\/+$/, "");
-    const normPath = pathname === "/" ? "/" : pathname.replace(/\/+$/, "");
+    const normPattern = __tyrus_normalize_route_path(pattern);
+    const normPath = __tyrus_normalize_route_path(pathname);
     if (normPattern === normPath) return {};
 
     const pSegs = normPattern.split("/").filter(Boolean);
@@ -6436,7 +6463,11 @@ function __tyrus_match_path(pattern, pathname) {
         const p = pSegs[i];
         const a = aSegs[i];
         if (p.startsWith(":")) {
-            params[p.slice(1)] = decodeURIComponent(a);
+            try {
+                params[p.slice(1)] = decodeURIComponent(a);
+            } catch (_) {
+                return null;
+            }
         } else if (p === "*") {
             return params;
         } else if (p !== a) {
@@ -6444,6 +6475,18 @@ function __tyrus_match_path(pattern, pathname) {
         }
     }
     return params;
+}
+
+function __tyrus_normalize_route_path(path) {
+    if (typeof path !== "string" || path.length === 0) return "/";
+    const queryIndex = path.indexOf("?");
+    const hashIndex = path.indexOf("#");
+    let end = path.length;
+    if (queryIndex >= 0) end = Math.min(end, queryIndex);
+    if (hashIndex >= 0) end = Math.min(end, hashIndex);
+    const pathname = path.slice(0, end) || "/";
+    const normalized = "/" + pathname.split("/").filter(Boolean).join("/");
+    return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
 }
 
 export function Router(props, children) {
@@ -6485,7 +6528,6 @@ function __tyrus_build_route_tree(rawList, parentPath = "") {
 }
 
 export function Routes(props, children) {
-    __tyrus_ensure_router();
     const routes = __tyrus_build_route_tree(children);
 
     return () => {
@@ -9754,14 +9796,16 @@ console.log(JSON.stringify({{ initiallyClosed, openedOnSignalChange, closedOnSig
   }};
 }}
 const app = makeNode(1, "main");
+const secondApp = makeNode(1, "main");
 const window = {{
   location: {{ hash: "", pathname: "/first", protocol: "http:", search: "" }},
   history: {{ pushState(_state, _title, path) {{ window.location.pathname = path; }} }},
   listeners: new Map(),
-  addEventListener(name, callback) {{ this.listeners.set(name, callback); }}
+  addEventListener(name, callback) {{ this.listeners.set(name, callback); }},
+  removeEventListener(name, callback) {{ if (this.listeners.get(name) === callback) this.listeners.delete(name); }}
 }};
 const document = {{
-  querySelector(selector) {{ return selector === "#app" ? app : null; }},
+  querySelector(selector) {{ return selector === "#app" ? app : (selector === "#second" ? secondApp : null); }},
   createElement(name) {{ return makeNode(1, name); }},
   createTextNode(value) {{ return makeNode(3, null, value); }}
 }};
@@ -9779,12 +9823,24 @@ const initialRoute = app.children[0].children[0].children[0].nodeValue;
 navigate("/second");
 const updatedRoute = app.children[0].children[0].children[0].nodeValue;
 const cleanupAfterNavigation = firstCleanupCount;
+const normalizedQueryAndHash = __tyrus_normalize_route_path("/second///?tab=one#details") === "/second";
+const malformedParameterIsNoMatch = __tyrus_match_path("/item/:id", "/item/%E0%A4%A") === null;
+const listenersBeforeUnmount = Number(window.listeners.has("popstate")) + Number(window.listeners.has("hashchange"));
+const secondUnmount = mount("#second", h(Router, {{}}, []));
 unmount();
+const listenersAfterFirstUnmount = Number(window.listeners.has("popstate")) + Number(window.listeners.has("hashchange"));
+secondUnmount();
+const listenersAfterLastUnmount = Number(window.listeners.has("popstate")) + Number(window.listeners.has("hashchange"));
 console.log(JSON.stringify({{
   initialRoute,
   updatedRoute,
   cleanupAfterNavigation,
   secondCleanupAfterUnmount: secondCleanupCount,
+  normalizedQueryAndHash,
+  malformedParameterIsNoMatch,
+  listenersBeforeUnmount,
+  listenersAfterFirstUnmount,
+  listenersAfterLastUnmount,
   appCleared: app.children.length === 0
 }}));
 "##
@@ -9803,7 +9859,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"initialRoute":"first","updatedRoute":"second","cleanupAfterNavigation":1,"secondCleanupAfterUnmount":1,"appCleared":true}"#
+            r#"{"initialRoute":"first","updatedRoute":"second","cleanupAfterNavigation":1,"secondCleanupAfterUnmount":1,"normalizedQueryAndHash":true,"malformedParameterIsNoMatch":true,"listenersBeforeUnmount":2,"listenersAfterFirstUnmount":2,"listenersAfterLastUnmount":0,"appCleared":true}"#
         );
     }
 }
