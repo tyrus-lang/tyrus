@@ -200,7 +200,7 @@ Propriedades aceitas pelo componente de contenção de erros de runtime [`<Error
 
 ## WebError
 
-`WebError` representa uma falha do runtime do navegador, incluindo montagem no DOM, despacho de sinais e requisições HTTP JSON feitas com `fetchJson` ou `postJson`.
+`WebError` representa uma falha do runtime do navegador, incluindo montagem no DOM, despacho de sinais e falhas HTTP retornadas por `fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` ou `fetchText`.
 
 | Campo | Tipo | Descrição |
 |-------|------|-----------|

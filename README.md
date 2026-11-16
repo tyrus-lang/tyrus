@@ -34,7 +34,7 @@ The tag-triggered native release workflow is configured for Linux x86_64, macOS 
 
 Visit the [LSP editor support guide](https://tyruslang.org/docs/tooling/lsp) to choose support for VS Code, Neovim, Zed, IntelliJ, or Kate.
 
-Browser applications can use `tyrus:web`. Its `fetchJson` and `postJson` helpers return `Promise<Result<T, WebError>>`; handle request failures with `onfail` and branch on the stable `WebError.code` when needed. See the [tyrus:web guide](https://tyruslang.org/docs/modules/web/).
+Browser applications can use `tyrus:web`. Its HTTP helpers (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson`, and `fetchText`) return `Promise<Result<T, WebError>>`; handle request failures with `onfail` and branch on the stable `WebError.code` when needed. See the [tyrus:web guide](https://tyruslang.org/docs/modules/web/).
 
 ## Documentation
 

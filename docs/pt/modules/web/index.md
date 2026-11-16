@@ -9,7 +9,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Importações
 
-<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, postJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, patchJson, postJson, putJson, deleteJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
 
 ## Itens Exportados
 
@@ -49,6 +49,9 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`location`](./router-primitives.md) | `() => LocationInfo` | Retorna acessores para caminho atual, busca e hash da URL. |
 | [`fetchJson`](./index.md) | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP GET no navegador e retorna o JSON interpretado ou um erro estruturado. |
 | [`postJson`](./index.md) | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP POST com corpo JSON e retorna o JSON interpretado ou um erro estruturado. |
+| `putJson` / `patchJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP PUT ou PATCH e retorna o JSON interpretado ou um erro estruturado. |
+| `deleteJson` | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP DELETE e retorna o JSON interpretado ou um erro estruturado. |
+| `fetchText` | `(url: string, signal?: unknown) => Promise<Result<string, WebError>>` | Executa uma requisição HTTP e retorna o texto ou um erro estruturado. |
 | [`setTitle`](./lifecycle.md) | `(title: string) => void` | Atualiza o título da aba do documento no navegador. |
 | [`getStorageItem`](./lifecycle.md) | `(key: string) => string?` | Lê uma chave do localStorage do navegador. |
 | [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Salva um par chave-valor no localStorage do navegador. |
@@ -113,7 +116,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Tratamento de Resultados JSON
 
-`fetchJson` e `postJson` são cumpridas com `Ok(value)` em caso de sucesso ou `Err(WebError)` em caso de falha de requisição, status HTTP, cancelamento, serialização ou interpretação do JSON. Trate o erro com `onfail`; o tipo genérico descreve o formato JSON esperado, mas não faz validação de esquema em runtime.
+Todos os helpers HTTP (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`) são cumpridos com `Ok(value)` em caso de sucesso ou `Err(WebError)` em caso de falha de requisição, status HTTP, cancelamento, serialização ou leitura do corpo. Trate o erro com `onfail`; o tipo genérico descreve o formato JSON esperado, mas não faz validação de esquema em runtime.
 
 ```tyrus
 import { WebError, fetchJson, signal } from "tyrus:web";
@@ -132,4 +135,4 @@ async function loadPosts(): Promise<void> {
 }
 ```
 
-`WebError.code` é estável e pode ser usado em lógica do programa. `fetchJson` usa `ERR_WEB_FETCH_REQUEST`, `ERR_WEB_FETCH_HTTP`, `ERR_WEB_FETCH_ABORTED` ou `ERR_WEB_FETCH_JSON`; `postJson` usa os códigos correspondentes `ERR_WEB_POST_*`, incluindo `ERR_WEB_POST_SERIALIZE` quando não é possível serializar o corpo.
+`WebError.code` é estável e pode ser usado em lógica do programa. Os prefixos são `FETCH`, `POST`, `PUT`, `PATCH`, `DELETE` e `TEXT`; cada método usa códigos de requisição, HTTP e leitura apropriados, e os métodos com corpo também podem retornar `*_SERIALIZE`.

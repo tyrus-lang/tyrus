@@ -1870,13 +1870,16 @@ fn measure_text_type() -> Type {
     }
 }
 
-/// The `fetchText` function type: `(url: string) -> Promise<string>`.
+/// The `fetchText` function type: `(url: string, signal?: unknown) -> Promise<Result<string, WebError>>`.
 fn fetch_text_type() -> Type {
     Type::Function {
-        params: vec![Type::Str],
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Unknown))],
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Str],
+            args: vec![Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
         }),
     }
 }

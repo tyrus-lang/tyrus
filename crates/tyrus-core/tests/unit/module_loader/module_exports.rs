@@ -518,7 +518,13 @@ fn web_module_exports_signals_and_router_primitives() {
 
 #[test]
 fn web_json_fetch_helpers_return_promise_result_with_web_error() {
-    for name in ["fetchJson", "postJson"] {
+    for name in [
+        "fetchJson",
+        "postJson",
+        "putJson",
+        "patchJson",
+        "deleteJson",
+    ] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:web", name)
             .expect("JSON fetch helper export");
         let Type::GenericFunction { ret, .. } = info.ty else {
@@ -538,6 +544,19 @@ fn web_json_fetch_helpers_return_promise_result_with_web_error() {
                 if **error == Type::Named("WebError".to_string())
         ));
     }
+
+    let fetch_text = crate::module_loader::native_export_analysis_info("tyrus:web", "fetchText")
+        .expect("fetchText export");
+    let Type::Function { ret, .. } = fetch_text.ty else {
+        panic!("fetchText must be a function");
+    };
+    let Type::Apply { name, args } = ret.as_ref() else {
+        panic!("fetchText must return Promise");
+    };
+    assert_eq!(name, "Promise");
+    assert!(
+        matches!(args.as_slice(), [Type::Result { success, error }] if **success == Type::Str && **error == Type::Named("WebError".to_string()))
+    );
 }
 
 #[test]

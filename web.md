@@ -1312,7 +1312,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [ ] Implementar diff interno de VNodes para preservar estado local, foco, seleção e manipuladores dos componentes keyed quando os dados ou a ordem mudarem.
 - [x] Definir e testar o contrato de descarte e recriação dos ramos ativos de `Show` e `Switch`; garantir limpeza correta dos owners em cada troca.
 - [ ] Alinhar o contrato de `resource` com os estados de dados, carregamento e erro expostos pelo runtime.
-- [x] Migrar `fetchJson` e `postJson` para `Promise<Result<T, WebError>>`, mapear falhas de rede, HTTP, cancelamento e JSON para códigos estáveis, baixar `Result` no `onfail` do alvo web e cobrir o armazenamento async de arrays não `Copy` com testes focados.
+- [x] Migrar toda a família HTTP (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`) para `Promise<Result<T, WebError>>`, mapear falhas de rede, HTTP, cancelamento, serialização e leitura do corpo para códigos estáveis, baixar `Result` no `onfail` do alvo web e cobrir o armazenamento async de arrays não `Copy` com testes focados.
 - [x] Fazer com que somente a solicitação mais recente de `resource` possa atualizar dados e erros, abortar a anterior em `refetch` e abortar a ativa no descarte do owner quando há `AbortController`.
 - [x] Manter o exemplo de `<Suspense>` em `web.md` consistente com o contrato: criar o `resource` num componente filho renderizado dentro do limite e documentar o acompanhamento de `refetch` e o descarte lógico.
 - [x] Permitir o aborto efetivo de requisições de `resource` ao iniciar uma nova busca ou descartar o escopo proprietário, passando valor opaco ao fetcher e aos helpers `fetchJson`/`postJson`, com teste focado e documentação nos três idiomas.

@@ -1304,38 +1304,20 @@ export const createSignal = signal;
 export const createEffect = effect;
 export const createMemo = computed;
 
-export async function fetchText(url) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("HTTP error " + res.status);
-    return await res.text();
+export async function fetchText(url, signal) {
+    return __tyrusWebRequestText(url, signal);
 }
 
-export async function putJson(url, body) {
-    const res = await fetch(url, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-    });
-    if (!res.ok) throw new Error("HTTP error " + res.status);
-    return await res.json();
+export async function putJson(url, body, signal) {
+    return __tyrusWebRequestJson("PUT", url, body, signal, "PUT");
 }
 
-export async function patchJson(url, body) {
-    const res = await fetch(url, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-    });
-    if (!res.ok) throw new Error("HTTP error " + res.status);
-    return await res.json();
+export async function patchJson(url, body, signal) {
+    return __tyrusWebRequestJson("PATCH", url, body, signal, "PATCH");
 }
 
-export async function deleteJson(url) {
-    const res = await fetch(url, {
-        method: "DELETE"
-    });
-    if (!res.ok) throw new Error("HTTP error " + res.status);
-    return await res.json();
+export async function deleteJson(url, signal) {
+    return __tyrusWebRequestJson("DELETE", url, undefined, signal, "DELETE");
 }
 
 export function base64Encode(raw) {
@@ -5605,21 +5587,7 @@ const __tyrusWebErrorCode = (error, fallback, aborted) => {
 };
 
 export async function fetchJson(url, signal) {
-    const options = signal === undefined ? undefined : { signal };
-    let res;
-    try {
-        res = await window.fetch(url, options);
-    } catch (error) {
-        return __tyrusWebErr({ code: __tyrusWebErrorCode(error, "ERR_WEB_FETCH_REQUEST", "ERR_WEB_FETCH_ABORTED"), message: __tyrusWebErrorMessage(error) });
-    }
-    if (!res.ok) {
-        return __tyrusWebErr({ code: "ERR_WEB_FETCH_HTTP", message: __tyrusWebErrorMessage(`HTTP ${res.status}: ${res.statusText}`) });
-    }
-    try {
-        return __tyrusWebOk(await res.json());
-    } catch (error) {
-        return __tyrusWebErr({ code: "ERR_WEB_FETCH_JSON", message: __tyrusWebErrorMessage(error) });
-    }
+    return __tyrusWebRequestJson("GET", url, undefined, signal, "FETCH");
 }
 
 let currentTransitionCount = 0;
@@ -5822,33 +5790,55 @@ export function renderToString(vnode) {
 }
 
 export async function postJson(url, body, signal) {
+    return __tyrusWebRequestJson("POST", url, body, signal, "POST");
+}
+
+async function __tyrusWebRequestJson(method, url, body, signal, codePrefix) {
     let serialized;
-    try {
-        serialized = JSON.stringify(body);
-        if (typeof serialized !== "string") {
-            return __tyrusWebErr({ code: "ERR_WEB_POST_SERIALIZE", message: "The request body is not JSON-serializable." });
+    if (method !== "GET" && method !== "DELETE") {
+        try {
+            serialized = JSON.stringify(body);
+            if (typeof serialized !== "string") {
+                return __tyrusWebErr({ code: `ERR_WEB_${codePrefix}_SERIALIZE`, message: "The request body is not JSON-serializable." });
+            }
+        } catch (error) {
+            return __tyrusWebErr({ code: `ERR_WEB_${codePrefix}_SERIALIZE`, message: __tyrusWebErrorMessage(error) });
         }
-    } catch (error) {
-        return __tyrusWebErr({ code: "ERR_WEB_POST_SERIALIZE", message: __tyrusWebErrorMessage(error) });
     }
     let res;
     try {
         res = await window.fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: serialized,
-            signal,
+            method,
+            ...(serialized === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: serialized }),
+            ...(signal === undefined ? {} : { signal }),
         });
     } catch (error) {
-        return __tyrusWebErr({ code: __tyrusWebErrorCode(error, "ERR_WEB_POST_REQUEST", "ERR_WEB_POST_ABORTED"), message: __tyrusWebErrorMessage(error) });
+        return __tyrusWebErr({ code: __tyrusWebErrorCode(error, `ERR_WEB_${codePrefix}_REQUEST`, `ERR_WEB_${codePrefix}_ABORTED`), message: __tyrusWebErrorMessage(error) });
     }
     if (!res.ok) {
-        return __tyrusWebErr({ code: "ERR_WEB_POST_HTTP", message: __tyrusWebErrorMessage(`HTTP ${res.status}: ${res.statusText}`) });
+        return __tyrusWebErr({ code: `ERR_WEB_${codePrefix}_HTTP`, message: __tyrusWebErrorMessage(`HTTP ${res.status}: ${res.statusText}`) });
     }
     try {
         return __tyrusWebOk(await res.json());
     } catch (error) {
-        return __tyrusWebErr({ code: "ERR_WEB_POST_JSON", message: __tyrusWebErrorMessage(error) });
+        return __tyrusWebErr({ code: `ERR_WEB_${codePrefix}_JSON`, message: __tyrusWebErrorMessage(error) });
+    }
+}
+
+async function __tyrusWebRequestText(url, signal) {
+    let response;
+    try {
+        response = await window.fetch(url, signal === undefined ? undefined : { signal });
+    } catch (error) {
+        return __tyrusWebErr({ code: __tyrusWebErrorCode(error, "ERR_WEB_TEXT_REQUEST", "ERR_WEB_TEXT_ABORTED"), message: __tyrusWebErrorMessage(error) });
+    }
+    if (!response.ok) {
+        return __tyrusWebErr({ code: "ERR_WEB_TEXT_HTTP", message: __tyrusWebErrorMessage(`HTTP ${response.status}: ${response.statusText}`) });
+    }
+    try {
+        return __tyrusWebOk(await response.text());
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_TEXT_READ", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -8514,14 +8504,20 @@ const fetchOptions = [];
 globalThis.window = {{
   fetch: async (_url, options) => {{
     fetchOptions.push(options);
-    return {{ ok: true, json: async () => "ok" }};
+    return {{ ok: true, json: async () => "ok", text: async () => "ok" }};
   }}
 }};
 const forwardedSignal = new AbortController().signal;
 const getValue = await fetchJson("/resource", forwardedSignal);
 const postValue = await postJson("/resource", {{ value: 1 }}, forwardedSignal);
+const putValue = await putJson("/resource", {{ value: 2 }}, forwardedSignal);
+const patchValue = await patchJson("/resource", {{ value: 3 }}, forwardedSignal);
+const deleteValue = await deleteJson("/resource", forwardedSignal);
+const textValue = await fetchText("/resource", forwardedSignal);
 window.fetch = async () => ({{ ok: false, status: 503, statusText: "Unavailable" }});
 const httpFailure = await fetchJson("/unavailable");
+const putHttpFailure = await putJson("/unavailable", {{ value: 1 }});
+const textHttpFailure = await fetchText("/unavailable");
 window.fetch = async () => {{ throw new Error("offline"); }};
 const networkFailure = await postJson("/offline", {{ value: 1 }});
 window.fetch = async () => ({{ ok: true, json: async () => {{ throw new Error("invalid json"); }} }});
@@ -8542,8 +8538,14 @@ console.log(JSON.stringify({{
   thirdAbortedAfterDispose,
   fetchJsonForwardsSignal: fetchOptions[0].signal === forwardedSignal,
   postJsonForwardsSignal: fetchOptions[1].signal === forwardedSignal,
-  fetchHelpersReturnResult: getValue.tag === 0 && getValue.value === "ok" && postValue.tag === 0 && postValue.value === "ok",
+  putJsonForwardsSignal: fetchOptions[2].signal === forwardedSignal,
+  patchJsonForwardsSignal: fetchOptions[3].signal === forwardedSignal,
+  deleteJsonForwardsSignal: fetchOptions[4].signal === forwardedSignal,
+  fetchTextForwardsSignal: fetchOptions[5].signal === forwardedSignal,
+  fetchHelpersReturnResult: getValue.tag === 0 && getValue.value === "ok" && postValue.tag === 0 && postValue.value === "ok" && putValue.tag === 0 && patchValue.tag === 0 && deleteValue.tag === 0 && textValue.tag === 0 && textValue.value === "ok",
   httpFailure: httpFailure.tag === 1 && httpFailure.error.code === "ERR_WEB_FETCH_HTTP",
+  putHttpFailure: putHttpFailure.tag === 1 && putHttpFailure.error.code === "ERR_WEB_PUT_HTTP",
+  textHttpFailure: textHttpFailure.tag === 1 && textHttpFailure.error.code === "ERR_WEB_TEXT_HTTP",
   networkFailure: networkFailure.tag === 1 && networkFailure.error.code === "ERR_WEB_POST_REQUEST",
   jsonFailure: jsonFailure.tag === 1 && jsonFailure.error.code === "ERR_WEB_FETCH_JSON",
   serializationFailure: serializationFailure.tag === 1 && serializationFailure.error.code === "ERR_WEB_POST_SERIALIZE",
@@ -8567,7 +8569,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"firstAbortedAfterReload":true,"secondAbortedAfterReload":false,"thirdAbortedAfterDispose":true,"fetchJsonForwardsSignal":true,"postJsonForwardsSignal":true,"fetchHelpersReturnResult":true,"httpFailure":true,"networkFailure":true,"jsonFailure":true,"serializationFailure":true,"abortedFailure":true,"valueAfterDispose":"latest","unhandledRejections":0}"#
+            r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"firstAbortedAfterReload":true,"secondAbortedAfterReload":false,"thirdAbortedAfterDispose":true,"fetchJsonForwardsSignal":true,"postJsonForwardsSignal":true,"putJsonForwardsSignal":true,"patchJsonForwardsSignal":true,"deleteJsonForwardsSignal":true,"fetchTextForwardsSignal":true,"fetchHelpersReturnResult":true,"httpFailure":true,"putHttpFailure":true,"textHttpFailure":true,"networkFailure":true,"jsonFailure":true,"serializationFailure":true,"abortedFailure":true,"valueAfterDispose":"latest","unhandledRejections":0}"#
         );
     }
 
