@@ -216,6 +216,8 @@ Propriedades aceitas pelo componente de coordenação assíncrona [`<Suspense>`]
 
 `Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Fornece um acessor reativo aos dados juntamente com sinais de carregamento e erro.
 
+Requisições simultâneas seguem a semântica de prevalência da solicitação mais recente, e resultados concluídos após o descarte do escopo reativo proprietário são ignorados. O descarte não aborta a requisição de rede subjacente.
+
 ## PortalProps
 
 Propriedades aceitas pelo componente de sobreposição [`<Portal>`](./portal.md):

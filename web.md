@@ -1281,8 +1281,10 @@ Este plano organiza as correções necessárias e as funcionalidades que podem d
 - [ ] Implementar `For` incremental por chave estável, preservação de nós e regras testadas para chaves duplicadas e alteradas.
 - [ ] Definir e testar se `Show` e `Switch` descartam ramos inativos ou os mantêm montados; garantir limpeza correta em ambos os casos.
 - [ ] Alinhar o contrato de `resource` com os estados de dados, carregamento e erro expostos pelo runtime.
-- [ ] Evitar que respostas antigas de `resource` sobrescrevam resultados mais recentes e permitir cancelamento ao descartar o escopo proprietário.
-- [ ] Fazer `Suspense` acompanhar operações iniciadas depois da renderização inicial, consumir rejeições e descartar fallback e conteúdo sem vazamentos.
+- [x] Fazer com que somente a solicitação mais recente de `resource` possa atualizar dados e erros; ignorar resultados após o descarte do escopo proprietário, sem prometer o aborto da requisição de rede.
+- [ ] Permitir o aborto efetivo de requisições de `resource` ao descartar o escopo proprietário, definindo suporte a `AbortSignal` ou contrato equivalente.
+- [x] Fazer `Suspense` acompanhar a criação inicial de recursos e suas chamadas posteriores de `refetch`, consumindo rejeições sem criar rejeições não tratadas; documentar que o componente que cria o recurso deve ser filho do limite.
+- [ ] Fazer `Suspense` acompanhar operações criadas depois da renderização inicial sem uma chamada direta a `refetch` e descartar fallback e conteúdo sem vazamentos.
 - [ ] Definir os limites de captura e reset de `ErrorBoundary`, incluindo erros assíncronos, falhas de recursos e rejeições de manipuladores de eventos.
 - [ ] Implementar agendamento real para `transition` ou renomear e documentar a API como indicador de trabalho assíncrono pendente.
 - [ ] Definir uma API explícita e segura para HTML bruto, com sanitização ou um tipo que identifique conteúdo confiável.

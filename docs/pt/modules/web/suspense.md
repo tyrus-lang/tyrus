@@ -21,17 +21,23 @@ interface UserProfileData {
     role: string;
 }
 
-export const UserCard = () => {
+const UserCardContent = () => {
     const [user] = resource((): Promise<UserProfileData> => {
         return fetchJson<UserProfileData>("/api/user");
     });
 
     return (
+        <div class="user-card">
+            <h3>{user.name}</h3>
+            <p>{user.role}</p>
+        </div>
+    );
+};
+
+export const UserCard = () => {
+    return (
         <Suspense fallback={<p class="loading">Loading user profile...</p>}>
-            <div class="user-card">
-                <h3>{user.name}</h3>
-                <p>{user.role}</p>
-            </div>
+            <UserCardContent />
         </Suspense>
     );
 };
@@ -42,6 +48,8 @@ export const UserCard = () => {
 1. Durante a inicialização da subárvore, qualquer chamada a `resource()` notifica o limite `<Suspense>` envolvente.
 2. O limite rastreia promessas pendentes e exibe a interface de `fallback` enquanto a contagem de pendências for maior que zero.
 3. Assim que todas as requisições assíncronas são concluídas, o limite exibe a árvore de componentes renderizada sem interrupções.
+
+Crie o componente que chama `resource()` como filho de `<Suspense>`, como no exemplo, para que o limite esteja ativo durante a criação do recurso. As chamadas de atualização (`refetch`) também são rastreadas e a interface pendente é exibida novamente. Quando há requisições simultâneas, somente a mais recente pode atualizar o valor ou o erro do recurso; conclusões anteriores são ignoradas. Descartar o escopo dono do recurso impede que resultados posteriores atualizem seus sinais, mas não aborta a requisição de rede subjacente.
 
 ## Referência de Interface
 

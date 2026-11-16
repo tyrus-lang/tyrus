@@ -5351,42 +5351,65 @@ export function resource(fetcher, initial) {
     const [data, setData] = signal(initial !== undefined ? initial : null);
     const [loading, setLoading] = signal(true);
     const [error, setError] = signal(null);
+    const owner = currentOwner;
+    const suspense = currentSuspense;
+    let generation = 0;
+    let active = true;
 
-    const refetch = async () => {
+    if (owner && !owner.disposed) {
+        owner.cleanups.push(() => {
+            active = false;
+            generation += 1;
+        });
+    }
+
+    const startRequest = () => {
+        if (!active) return Promise.resolve(data());
+        const requestGeneration = ++generation;
         setLoading(true);
         setError(null);
+
+        let result;
         try {
-            const p = typeof fetcher === "function" ? fetcher() : fetcher;
-            if (currentSuspense) {
-                currentSuspense.add(p);
-            }
-            const res = await p;
-            setData(res);
-            setLoading(false);
-            return res;
+            result = typeof fetcher === "function" ? fetcher() : fetcher;
         } catch (err) {
-            setError(err);
-            setLoading(false);
-            throw err;
+            if (active && requestGeneration === generation) {
+                setError(err);
+                setLoading(false);
+            }
+            return Promise.reject(err);
         }
+
+        if (!result || typeof result.then !== "function") {
+            if (active && requestGeneration === generation) {
+                setData(result);
+                setLoading(false);
+            }
+            return Promise.resolve(result);
+        }
+
+        const request = Promise.resolve(result).then((value) => {
+            if (active && requestGeneration === generation) {
+                setData(value);
+                setLoading(false);
+            }
+            return value;
+        }, (err) => {
+            if (active && requestGeneration === generation) {
+                setError(err);
+                setLoading(false);
+            }
+            throw err;
+        });
+        if (suspense) suspense.add(request);
+        return request;
     };
 
-    const p = typeof fetcher === "function" ? fetcher() : fetcher;
-    if (p && typeof p.then === "function") {
-        if (currentSuspense) {
-            currentSuspense.add(p);
-        }
-        p.then(res => {
-            setData(res);
-            setLoading(false);
-        }).catch(err => {
-            setError(err);
-            setLoading(false);
-        });
-    } else {
-        setData(p);
-        setLoading(false);
-    }
+    const refetch = () => {
+        startRequest().catch(() => {});
+    };
+
+    startRequest().catch(() => {});
 
     const reader = () => data();
     Object.defineProperty(reader, "loading", {
@@ -5777,7 +5800,9 @@ export function render(vnode) {
         const suspenseCtx = {
             add(promise) {
                 setPendingCount(c => c + 1);
-                promise.finally(() => {
+                Promise.resolve(promise).then(() => {
+                    setPendingCount(c => Math.max(0, c - 1));
+                }, () => {
                     setPendingCount(c => Math.max(0, c - 1));
                 });
             }
@@ -7976,6 +8001,86 @@ console.log(JSON.stringify({{ seen, cleaned, returnedCleanups, callback: callbac
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"seen":[1,2,10,11],"cleaned":[1,2,10,11],"returnedCleanups":[1,2,10,11],"callback":"stored","registryReleased":true,"rootEffectRuns":1,"computedRunsAfterCreate":1,"computedRunsAfterUpdate":2,"computedValue":4}"#
+        );
+    }
+
+    #[test]
+    fn resource_ignores_stale_results_and_results_after_owner_disposal() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"{WEB_RUNTIME_PREAMBLE}
+const deferred = () => {{
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {{ resolve = res; reject = rej; }});
+  return {{ promise, resolve, reject }};
+}};
+const requests = [];
+let unhandledRejections = 0;
+process.on("unhandledRejection", () => {{ unhandledRejections += 1; }});
+let read;
+let reload;
+const dispose = createRoot((disposeRoot) => {{
+  [read, reload] = resource(() => {{
+    const request = deferred();
+    requests.push(request);
+    return request.promise;
+  }});
+  return disposeRoot;
+}});
+const obsolete = requests[0];
+reload();
+requests[1].resolve("latest");
+await Promise.resolve();
+obsolete.reject(new Error("obsolete"));
+await Promise.resolve();
+const valueAfterRace = read();
+const pendingAfterRace = read.loading;
+reload();
+requests[2].reject(new Error("current failure"));
+await Promise.resolve();
+const currentFailure = read.error && read.error.message;
+const pendingAfterFailure = read.loading;
+reload();
+dispose();
+requests[3].resolve("after-dispose");
+await Promise.resolve();
+console.log(JSON.stringify({{
+  valueAfterRace,
+  errorAfterRace: read.error === null,
+  pendingAfterRace,
+  currentFailure,
+  pendingAfterFailure,
+  valueAfterDispose: read(),
+  unhandledRejections
+}}));
+"#
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"valueAfterDispose":"latest","unhandledRejections":0}"#
         );
     }
 }

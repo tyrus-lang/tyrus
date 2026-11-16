@@ -216,6 +216,8 @@ Properties accepted by the asynchronous coordination container component [`<Susp
 
 `Resource<T>` represents an asynchronous reactive resource managed by `resource()`. It provides a reactive accessor to data alongside loading and error signals.
 
+Overlapping requests use latest-request-wins semantics, and results that settle after the owning reactive scope is disposed are ignored. Disposal does not abort the underlying network request.
+
 ## PortalProps
 
 Properties accepted by the overlay container component [`<Portal>`](./portal.md):

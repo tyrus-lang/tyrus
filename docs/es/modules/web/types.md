@@ -216,6 +216,8 @@ Propiedades aceptadas por el componente de coordinación asíncrona [`<Suspense>
 
 `Resource<T>` representa un recurso reactivo asíncrono gestionado por `resource()`. Proporciona un descriptor de acceso reactivo a los datos junto con señales de carga y error.
 
+Las solicitudes simultáneas siguen la semántica de prevalencia de la solicitud más reciente, y se ignoran los resultados que se completan después de descartar el ámbito reactivo propietario. El descarte no cancela la solicitud de red subyacente.
+
 ## PortalProps
 
 Propiedades aceptadas por el componente de superposición [`<Portal>`](./portal.md):
