@@ -138,3 +138,7 @@ async function loadPosts(): Promise<void> {
 ```
 
 `WebError.code` is stable and suitable for programmatic handling. Prefixes are `FETCH`, `POST`, `PUT`, `PATCH`, `DELETE`, and `TEXT`; each method uses request, HTTP, and body-reading codes as appropriate, and methods with a body can also return `*_SERIALIZE`.
+
+## Build Metadata
+
+`tyrus build` also writes `target/web/module-graph.json` and `dist/module-graph.json`. This deterministic inspection file records Tyrus modules, resolved static imports, type-only imports, each module's range in the flattened program, and exported compiler symbols. It supports tooling that needs module provenance; it does not contain executable chunks or enable dynamic imports.

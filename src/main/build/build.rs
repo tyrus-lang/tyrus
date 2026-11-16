@@ -527,6 +527,14 @@ fn emit_web_artifacts(
 
     let dist_dir = dir.join("dist");
     let _ = fs::create_dir_all(&dist_dir);
+    match web::emit_module_graph_manifest(program) {
+        Ok(manifest) => {
+            write_web_artifact(&web_dir.join("module-graph.json"), &manifest, false);
+            write_web_artifact(&artifact_dir.join("module-graph.json"), &manifest, false);
+            write_web_artifact(&dist_dir.join("module-graph.json"), &manifest, true);
+        }
+        Err(error) => eprintln!("warning: {error}"),
+    }
     let dist_app_js = dist_dir.join("app.js");
     if let Err(e) = fs::write(&dist_app_js, &js) {
         eprintln!("warning: could not write `{}`: {e}", dist_app_js.display());
@@ -569,6 +577,20 @@ fn emit_web_artifacts(
     let wasm_src_dir = dir.join("src/wasm");
     if wasm_src_dir.is_dir() {
         compile_wasm_folder(&wasm_src_dir, target_dir, dir, &dist_dir);
+    }
+}
+
+fn write_web_artifact(path: &Path, contents: &str, report_success: bool) {
+    if let Some(parent) = path.parent() {
+        if let Err(error) = fs::create_dir_all(parent) {
+            eprintln!("warning: could not create `{}`: {error}", parent.display());
+            return;
+        }
+    }
+    if let Err(error) = fs::write(path, contents) {
+        eprintln!("warning: could not write `{}`: {error}", path.display());
+    } else if report_success {
+        eprintln!("  Generated → {}", path.display());
     }
 }
 

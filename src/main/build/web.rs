@@ -1785,17 +1785,25 @@ export function clearPerformanceMeasures(name) {
 }
 
 export function calculateVirtualWindow(totalItems, itemHeight, viewportHeight, scrollTop, overscan) {
-    const total = Math.max(0, Number(totalItems) || 0);
-    const itemH = Math.max(1, Number(itemHeight) || 1);
-    const viewH = Math.max(0, Number(viewportHeight) || 0);
-    const scroll = Math.max(0, Number(scrollTop) || 0);
-    const pad = Math.max(0, Number(overscan != null ? overscan : 3));
+    const maxI32 = 2147483647;
+    const integerInRange = (value, fallback, min, max) => {
+        const number = Number(value);
+        if (!Number.isFinite(number)) return fallback;
+        return Math.min(max, Math.max(min, Math.trunc(number)));
+    };
+    const total = integerInRange(totalItems, 0, 0, maxI32);
+    const itemH = integerInRange(itemHeight, 1, 1, maxI32);
+    const viewH = integerInRange(viewportHeight, 0, 0, maxI32);
+    const requestedScroll = integerInRange(scrollTop, 0, 0, maxI32);
+    const pad = integerInRange(overscan != null ? overscan : 3, 3, 0, maxI32);
 
-    const totalHeight = total * itemH;
-    const startIndex = Math.max(0, Math.floor(scroll / itemH) - pad);
+    const totalHeight = Math.min(maxI32, total * itemH);
+    const maxScroll = Math.max(0, totalHeight - viewH);
+    const scroll = Math.min(requestedScroll, maxScroll);
+    const startIndex = Math.min(total, Math.max(0, Math.floor(scroll / itemH) - pad));
     const visibleCount = Math.ceil(viewH / itemH);
     const endIndex = Math.min(total, startIndex + visibleCount + pad * 2);
-    const offsetY = startIndex * itemH;
+    const offsetY = Math.min(maxI32, startIndex * itemH);
 
     return {
         startIndex,
@@ -5932,11 +5940,11 @@ export function renderToString(vnode) {
         const itemHeight = Number(props.itemHeight);
         const height = Number(props.height);
         const overscan = props.overscan === undefined ? 3 : Number(props.overscan);
-        if (!Number.isSafeInteger(itemHeight) || itemHeight <= 0 || !Number.isSafeInteger(height) || height <= 0 || !Number.isSafeInteger(overscan) || overscan < 0 || overscan > 1000) {
+        if (!Number.isSafeInteger(itemHeight) || itemHeight <= 0 || itemHeight > 2147483647 || !Number.isSafeInteger(height) || height <= 0 || height > 2147483647 || !Number.isSafeInteger(overscan) || overscan < 0 || overscan > 1000) {
             throw new Error("VirtualFor requires positive integer itemHeight and height, and an integer overscan from 0 to 1000");
         }
         const window = calculateVirtualWindow(items.length, itemHeight, height, 0, overscan);
-        if (!Number.isSafeInteger(window.totalHeight)) throw new Error("VirtualFor total content height exceeds the safe pixel range");
+        if (items.length * itemHeight > 2147483647) throw new Error("VirtualFor total content height exceeds the supported pixel range");
         const renderItem = typeof vnode.children?.[0] === "function" ? vnode.children[0] : null;
         if (!renderItem) throw new Error("VirtualFor requires a render function child");
         if (items.length === 0) return props.fallback === undefined ? "" : renderToString(props.fallback);
@@ -6399,7 +6407,7 @@ export function render(vnode) {
         const keyBy = props.keyBy;
         const fallback = props.fallback;
         const renderItem = typeof vnode.children?.[0] === "function" ? vnode.children[0] : null;
-        if (!Number.isSafeInteger(itemHeight) || itemHeight <= 0 || !Number.isSafeInteger(height) || height <= 0 || !Number.isSafeInteger(overscan) || overscan < 0 || overscan > 1000) {
+        if (!Number.isSafeInteger(itemHeight) || itemHeight <= 0 || itemHeight > 2147483647 || !Number.isSafeInteger(height) || height <= 0 || height > 2147483647 || !Number.isSafeInteger(overscan) || overscan < 0 || overscan > 1000) {
             throw new Error("VirtualFor requires positive integer itemHeight and height, and an integer overscan from 0 to 1000");
         }
         if (typeof keyBy !== "string" || keyBy.length === 0) throw new Error("VirtualFor requires a non-empty keyBy property");
@@ -6430,7 +6438,7 @@ export function render(vnode) {
             const raw = typeof eachProp === "function" ? eachProp() : eachProp;
             const items = Array.isArray(raw) ? raw : [];
             const window = calculateVirtualWindow(items.length, itemHeight, height, container.scrollTop, overscan);
-            if (!Number.isSafeInteger(window.totalHeight)) throw new Error("VirtualFor total content height exceeds the safe pixel range");
+            if (items.length * itemHeight > 2147483647) throw new Error("VirtualFor total content height exceeds the supported pixel range");
             startIndex = window.startIndex;
             const nextItems = items.slice(window.startIndex, window.endIndex);
             topSpacer.style.height = `${window.offsetY}px`;
@@ -6438,9 +6446,34 @@ export function render(vnode) {
             setVisibleItems(nextItems);
         };
         const onScroll = () => updateWindow();
+        const onKeyDown = (event) => {
+            if (event.target !== container) return;
+            const raw = typeof eachProp === "function" ? eachProp() : eachProp;
+            const total = Array.isArray(raw) ? raw.length : 0;
+            const maxScroll = Math.max(0, Math.min(2147483647, total * itemHeight) - height);
+            let nextScrollTop;
+            switch (event.key) {
+                case "ArrowDown": nextScrollTop = container.scrollTop + itemHeight; break;
+                case "ArrowUp": nextScrollTop = container.scrollTop - itemHeight; break;
+                case "PageDown": nextScrollTop = container.scrollTop + height; break;
+                case "PageUp": nextScrollTop = container.scrollTop - height; break;
+                case "Home": nextScrollTop = 0; break;
+                case "End": nextScrollTop = maxScroll; break;
+                default: return;
+            }
+            nextScrollTop = Math.max(0, Math.min(maxScroll, nextScrollTop));
+            event.preventDefault();
+            if (nextScrollTop === container.scrollTop) return;
+            container.scrollTop = nextScrollTop;
+            updateWindow();
+        };
         container.addEventListener("scroll", onScroll, { passive: true });
+        container.addEventListener("keydown", onKeyDown);
         effect(updateWindow);
-        onCleanup(() => container.removeEventListener("scroll", onScroll));
+        onCleanup(() => {
+            container.removeEventListener("scroll", onScroll);
+            container.removeEventListener("keydown", onKeyDown);
+        });
         return container;
     }
     if (vnode.tag === Switch || vnode.__isSwitch) {
@@ -7575,6 +7608,37 @@ pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String
     let mut emitter = WebEmitter::new(component_styles, all_scoped_css);
     emitter.emit_program(program);
     (emitter.output, combined_css)
+}
+
+pub fn emit_module_graph_manifest(program: &Program) -> Result<String, String> {
+    let mut modules = program.module_graph.iter().collect::<Vec<_>>();
+    modules.sort_by(|left, right| left.path.cmp(&right.path));
+    let manifest = serde_json::json!({
+        "version": 1,
+        "entry": "app.js",
+        "modules": modules.into_iter().map(|module| {
+            let mut imports = module.imports.iter().collect::<Vec<_>>();
+            imports.sort_by(|left, right| {
+                left.source.cmp(&right.source)
+                    .then_with(|| left.resolved_path.cmp(&right.resolved_path))
+            });
+            serde_json::json!({
+                "path": module.path,
+                "items": { "start": module.item_range.start, "end": module.item_range.end },
+                "imports": imports.into_iter().map(|import| serde_json::json!({
+                    "source": import.source,
+                    "resolved": import.resolved_path,
+                    "typeOnly": import.is_type_only
+                })).collect::<Vec<_>>(),
+                "exports": module.exports.iter().map(|export| serde_json::json!({
+                    "name": export.name,
+                    "symbol": export.target
+                })).collect::<Vec<_>>()
+            })
+        }).collect::<Vec<_>>()
+    });
+    serde_json::to_string_pretty(&manifest)
+        .map_err(|error| format!("error: could not serialize web module graph: {error}"))
 }
 
 struct WebEmitter {
@@ -8827,10 +8891,63 @@ fn scope_component_css(raw_css: &str, component_name: &str) -> String {
 
 #[cfg(test)]
 mod reactive_runtime_tests {
-    use super::{WEB_RUNTIME_PREAMBLE, WebEmitter};
+    use super::{WEB_RUNTIME_PREAMBLE, WebEmitter, emit_module_graph_manifest};
     use std::collections::HashMap;
     use std::io::Write;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn module_graph_manifest_is_stable_and_preserves_module_boundaries() {
+        let program = tyrus_core::ast::Program {
+            imports: Vec::new(),
+            exports: Vec::new(),
+            items: Vec::new(),
+            auto_route_exports: Vec::new(),
+            module_graph: vec![
+                tyrus_core::ast::ModuleGraphModule {
+                    path: "src/z.tyr".to_string(),
+                    item_range: 1..2,
+                    imports: vec![tyrus_core::ast::ModuleGraphImport {
+                        source: "tyrus:web".to_string(),
+                        resolved_path: None,
+                        is_type_only: false,
+                    }],
+                    exports: Vec::new(),
+                },
+                tyrus_core::ast::ModuleGraphModule {
+                    path: "src/a.tyr".to_string(),
+                    item_range: 0..1,
+                    imports: vec![tyrus_core::ast::ModuleGraphImport {
+                        source: "./types".to_string(),
+                        resolved_path: Some("src/types.tyr".to_string()),
+                        is_type_only: true,
+                    }],
+                    exports: vec![tyrus_core::ast::ModuleGraphExport {
+                        name: "Page".to_string(),
+                        target: "__tyrus_module_0_Page".to_string(),
+                    }],
+                },
+            ],
+        };
+
+        let first = emit_module_graph_manifest(&program).unwrap();
+        let second = emit_module_graph_manifest(&program).unwrap();
+        assert_eq!(first, second);
+        assert!(!first.contains(&std::env::current_dir().unwrap().display().to_string()));
+        let value: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(value["entry"], "app.js");
+        assert_eq!(value["modules"][0]["path"], "src/a.tyr");
+        assert_eq!(value["modules"][0]["items"]["start"], 0);
+        assert_eq!(value["modules"][0]["imports"][0]["typeOnly"], true);
+        assert_eq!(
+            value["modules"][0]["exports"][0]["symbol"],
+            "__tyrus_module_0_Page"
+        );
+        assert_eq!(
+            value["modules"][1]["imports"][0]["resolved"],
+            serde_json::Value::Null
+        );
+    }
 
     #[test]
     fn sanitize_html_removes_executable_markup_and_keeps_safe_formatting() {
@@ -10420,6 +10537,50 @@ console.log(JSON.stringify({{
     }
 
     #[test]
+    fn virtual_window_clamps_scroll_and_numeric_inputs_to_valid_bounds() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"{WEB_RUNTIME_PREAMBLE}
+const result = {{
+  beyondEnd: calculateVirtualWindow(3, 20, 100, 99999, 1),
+  empty: calculateVirtualWindow(0, 20, 100, 99999, 1),
+  negative: calculateVirtualWindow(-4, 0, -1, -8, -5),
+  fractional: calculateVirtualWindow(10.9, 10.9, 20.9, 34.9, 1.9),
+  overflow: calculateVirtualWindow(2147483647, 2147483647, 100, 2147483647, 3),
+  nonFinite: calculateVirtualWindow(Infinity, Infinity, Infinity, Infinity, Infinity)
+}};
+console.log(JSON.stringify(result));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"beyondEnd":{"startIndex":0,"endIndex":3,"offsetY":0,"totalHeight":60},"empty":{"startIndex":0,"endIndex":0,"offsetY":0,"totalHeight":0},"negative":{"startIndex":0,"endIndex":0,"offsetY":0,"totalHeight":0},"fractional":{"startIndex":2,"endIndex":6,"offsetY":20,"totalHeight":100},"overflow":{"startIndex":0,"endIndex":7,"offsetY":0,"totalHeight":2147483647},"nonFinite":{"startIndex":0,"endIndex":0,"offsetY":0,"totalHeight":0}}"#
+        );
+    }
+
+    #[test]
     fn virtual_for_renders_only_the_scrolled_keyed_window() {
         let mut child = match Command::new("node")
             .args(["--input-type=module"])
@@ -10451,14 +10612,34 @@ const document = {{ querySelector(selector) {{ return selector === "#virtual" ? 
 {WEB_RUNTIME_PREAMBLE}
 const records = Array.from({{ length: 10000 }}, (_, id) => ({{ id, label: `Record ${{id}}` }}));
 let rendered = 0;
-const dispose = mount("#virtual", VirtualFor({{ each: records, itemHeight: 20, height: 100, overscan: 1, keyBy: "id" }}, [(item, index) => {{ rendered++; return h("div", {{}}, `${{index}}:${{item.label}}`); }}]));
+const renderRow = (item, index) => h("div", {{}}, `${{index}}:${{item.label}}`);
+let oversizedContentRejected = false;
+let excessiveOverscanRejected = false;
+try {{ renderToString(VirtualFor({{ each: records, itemHeight: 300000, height: 100, keyBy: "id" }}, [renderRow])); }} catch {{ oversizedContentRejected = true; }}
+try {{ renderToString(VirtualFor({{ each: records, itemHeight: 20, height: 100, overscan: 1001, keyBy: "id" }}, [renderRow])); }} catch {{ excessiveOverscanRejected = true; }}
+const dispose = mount("#virtual", VirtualFor({{ each: records, itemHeight: 20, height: 100, overscan: 1, keyBy: "id" }}, [(item, index) => {{ rendered++; return renderRow(item, index); }}]));
 const viewport = root.children[0];
 const initialCount = viewport.children[1].children.length;
 viewport.scrollTop = 2000;
 viewport.listeners.get("scroll")();
+const afterScrollCount = viewport.children[1].children.length;
 const slots = viewport.children[1].children;
 const firstRow = slots[0].children[0];
-const result = {{ initialCount, afterScrollCount: slots.length, firstScrolledRow: firstRow.children[0].nodeValue, topSpacer: viewport.children[0].style.height, bottomSpacer: viewport.children[2].style.height, rendered }};
+const firstScrolledRow = firstRow.children[0].nodeValue;
+const topSpacer = viewport.children[0].style.height;
+const bottomSpacer = viewport.children[2].style.height;
+let arrowPrevented = false;
+viewport.listeners.get("keydown")({{ target: viewport, key: "ArrowDown", preventDefault() {{ arrowPrevented = true; }} }});
+const arrowScrollTop = viewport.scrollTop;
+const arrowFirstRow = viewport.children[1].children[0].children[0].children[0].nodeValue;
+let nestedPrevented = false;
+viewport.listeners.get("keydown")({{ target: {{}}, key: "End", preventDefault() {{ nestedPrevented = true; }} }});
+const nestedKeyIgnored = viewport.scrollTop === arrowScrollTop && !nestedPrevented;
+let endPrevented = false;
+viewport.listeners.get("keydown")({{ target: viewport, key: "End", preventDefault() {{ endPrevented = true; }} }});
+const endScrollTop = viewport.scrollTop;
+const endFirstRow = viewport.children[1].children[0].children[0].children[0].nodeValue;
+const result = {{ initialCount, afterScrollCount, firstScrolledRow, topSpacer, bottomSpacer, arrowScrollTop, arrowFirstRow, arrowPrevented, nestedKeyIgnored, endScrollTop, endFirstRow, endPrevented, oversizedContentRejected, excessiveOverscanRejected, rendered }};
 dispose();
 result.listenerRemovedOnDispose = !viewport.listeners.has("scroll");
 console.log(JSON.stringify(result));
@@ -10478,7 +10659,7 @@ console.log(JSON.stringify(result));
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"initialCount":7,"afterScrollCount":7,"firstScrolledRow":"99:Record 99","topSpacer":"1980px","bottomSpacer":"197880px","rendered":14,"listenerRemovedOnDispose":true}"#
+            r#"{"initialCount":7,"afterScrollCount":7,"firstScrolledRow":"99:Record 99","topSpacer":"1980px","bottomSpacer":"197880px","arrowScrollTop":2020,"arrowFirstRow":"100:Record 100","arrowPrevented":true,"nestedKeyIgnored":true,"endScrollTop":199900,"endFirstRow":"9994:Record 9994","endPrevented":true,"oversizedContentRejected":true,"excessiveOverscanRejected":true,"rendered":27,"listenerRemovedOnDispose":true}"#
         );
     }
 

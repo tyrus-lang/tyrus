@@ -138,3 +138,7 @@ async function loadPosts(): Promise<void> {
 ```
 
 `WebError.code` es estable y sirve para la lógica del programa. Los prefijos son `FETCH`, `POST`, `PUT`, `PATCH`, `DELETE` y `TEXT`; cada método usa códigos de solicitud, HTTP y lectura apropiados, y los métodos con cuerpo también pueden devolver `*_SERIALIZE`.
+
+## Metadatos de Build
+
+`tyrus build` también escribe `target/web/module-graph.json` y `dist/module-graph.json`. Este archivo determinista de inspección registra módulos Tyrus, imports estáticos resueltos, imports solo de tipo, el intervalo de cada módulo en el programa aplanado y los símbolos exportados del compilador. Permite que las herramientas consulten el origen de los módulos; no contiene chunks ejecutables ni habilita imports dinámicos.

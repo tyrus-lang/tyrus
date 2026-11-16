@@ -11,7 +11,11 @@ Usa `keyBy` para dar una identidad estable a cada fila. El valor debe ser una pr
 
 Esta primera versión admite filas de altura fija y un área visible de altura fija. Para contenido de altura variable, usa `<For>` o mide y normaliza las alturas antes de renderizar. El componente usa el contenedor de desplazamiento del navegador y no instala timers ni listeners globales.
 
+Cuando la propia región de desplazamiento tiene el foco, las flechas arriba/abajo avanzan una fila, Page Up/Down avanza un área visible y Home/End salta al inicio o al final. Los eventos de teclado originados en controles dentro de una fila no se interceptan.
+
 El ejemplo mantiene solo una ventana pequeña de 10.000 registros en el DOM. El callback recibe el índice original de la colección, también después del desplazamiento.
+
+La altura virtual total se limita al rango de píxeles con signo de 32 bits (2.147.483.647 px); las colecciones mayores fallan explícitamente en lugar de producir posiciones incorrectas para los espaciadores.
 
 ```tyr
 import { VirtualFor, VirtualForProps } from "tyrus:web";

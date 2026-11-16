@@ -24,6 +24,39 @@ fn resolves_local_and_native_named_imports() {
     let program = load_program(&root.join("main.tyr"), None).unwrap();
     assert!(program.imports.is_empty());
     assert!(program.exports.is_empty());
+    let entry_module = program
+        .module_graph
+        .iter()
+        .find(|module| module.path == "main.tyr")
+        .expect("the entry module should be retained in the graph");
+    assert_eq!(entry_module.imports.len(), 2);
+    assert_eq!(entry_module.imports[0].source, "./math");
+    assert!(
+        entry_module.imports[0]
+            .resolved_path
+            .as_deref()
+            .is_some_and(|path| path == "math.tyr")
+    );
+    assert!(!entry_module.imports[0].is_type_only);
+    assert_eq!(entry_module.imports[1].source, "tyrus:fs");
+    assert!(entry_module.imports[1].resolved_path.is_none());
+    assert_eq!(program.module_graph.len(), 2);
+    let dependency_module = program
+        .module_graph
+        .iter()
+        .find(|module| module.path == "math.tyr")
+        .expect("the imported module should be retained in the graph");
+    assert_eq!(dependency_module.item_range, 0..1);
+    assert_eq!(entry_module.item_range, 1..3);
+    assert_eq!(
+        dependency_module.item_range.end, entry_module.item_range.start,
+        "module item ranges should partition the flattened program"
+    );
+    assert_eq!(dependency_module.exports.len(), 1);
+    assert_eq!(dependency_module.exports[0].name, "add");
+    assert!(program.items[dependency_module.item_range.clone()]
+        .iter()
+        .any(|item| matches!(item, Item::FnDecl { name, .. } if name == &dependency_module.exports[0].target)));
     assert!(matches!(
         &program.items[0],
         Item::FnDecl { name, .. } if name.starts_with("__tyrus_module_") && name.ends_with("_add")

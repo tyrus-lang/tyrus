@@ -1,4 +1,5 @@
 use crate::span::Span;
+use std::ops::Range;
 
 #[derive(Debug, Clone)]
 pub struct FloatLiteral {
@@ -1417,6 +1418,28 @@ pub struct Program {
     pub exports: Vec<ExportDecl>,
     pub items: Vec<Item>,
     pub auto_route_exports: Vec<String>,
+    pub module_graph: Vec<ModuleGraphModule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleGraphModule {
+    pub path: String,
+    pub item_range: Range<usize>,
+    pub imports: Vec<ModuleGraphImport>,
+    pub exports: Vec<ModuleGraphExport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleGraphImport {
+    pub source: String,
+    pub resolved_path: Option<String>,
+    pub is_type_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleGraphExport {
+    pub name: String,
+    pub target: String,
 }
 
 pub const DEFAULT_EXPORT: &str = "default";
@@ -1746,8 +1769,6 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
         diagnostics,
     )
 }
-use std::ops::Range;
-
 impl ExprKind {
     pub fn spanned(self, span: Span) -> Expr {
         Expr::new(self, span)

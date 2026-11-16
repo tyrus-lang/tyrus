@@ -259,7 +259,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `performanceMeasure` | `(measureName: string, startMark?: string, endMark?: string) => f64` | Mide la duracion transcurrida entre marcas de rendimiento en milisegundos. |
 | `clearPerformanceMarks` | `(name?: string) => void` | Borra las marcas de rendimiento almacenadas de la memoria del navegador. |
 | `clearPerformanceMeasures` | `(name?: string) => void` | Borra las medidas de rendimiento almacenadas de la memoria del navegador. |
-| `calculateVirtualWindow` | `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow` | Calcula el rango de elementos visibles y el desplazamiento de desplazamiento para listas virtuales. |
+| `calculateVirtualWindow` | `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow` | Limita las entradas a enteros válidos, mantiene el rango visible dentro del número de elementos aunque scrollTop supere el contenido y limita las métricas en píxeles a i32::MAX. |
 | `buildUrl` | `(base: string, paramsJson: string) => string` | Da formato a una cadena de URL con parametros de busqueda serializados. |
 | `matchRoute` | `(pattern: string, path: string) => string?` | Compara un patron de plantilla de ruta con una ruta y devuelve parametros JSON. |
 | `setElementStyle` | `(selector: string, property: string, value: string) => void` | Modifica directamente la propiedad de estilo CSS en linea en el elemento. |

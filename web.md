@@ -601,7 +601,7 @@ export const WasmDemo = (): VNode => {
 | `createRoot` | Função genérica | Criação de escopo de computação reativa desacoplado com descarte manual. |
 | `Show` | Componente | Renderização condicional binária com fallback. |
 | `For` | Componente | Reconciliação de listas por propriedade `keyBy`, descarte de escopo por item e fallback de lista vazia. |
-| `VirtualFor` | Componente | Renderiza somente uma janela keyed de lista com altura fixa, overscan e descarte das linhas fora da janela. |
+| `VirtualFor` | Componente | Renderiza somente uma janela keyed de lista com altura fixa, overscan, navegação por teclado e descarte das linhas fora da janela. |
 | `Switch` | Componente | Contêiner condicional exclusivo multirramo. |
 | `Match` | Componente | Ramo condicional avaliado dentro de `<Switch>`. |
 | `ErrorBoundary` | Componente | Captura de falhas em subárvores e exibição de fallback. |
@@ -855,7 +855,7 @@ APIs complementares de produtividade para manipulação direta e segura do DOM, 
 - `performanceMeasure(measureName: string, startMark?: string, endMark?: string): f64`: Calcula a duração precisa em milissegundos entre duas marcas de tempo da Performance API.
 - `clearPerformanceMarks(name?: string): void`: Remove marcas de medição de desempenho registradas na timeline.
 - `clearPerformanceMeasures(name?: string): void`: Remove medidas de medição de desempenho calculadas na timeline.
-- `calculateVirtualWindow(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32): VirtualWindow`: Computa os índices da janela visível (`startIndex`, `endIndex`, `offsetY`, `totalHeight`) para renderização eficiente de listas de milhares de itens com virtualização.
+- `calculateVirtualWindow(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32): VirtualWindow`: Computa índices e espaçadores com entradas inteiras limitadas, mantém o intervalo dentro da coleção após scroll além do fim e satura métricas em pixels no limite i32.
 - `buildUrl(base: string, paramsJson: string): string`: Constrói dinamicamente uma URL contendo os parâmetros informados em formato JSON.
 - `matchRoute(pattern: string, path: string): string?`: Testa um padrão de rota com parâmetros nomeados (ex: `"/users/:id"`) contra um caminho real e extrai os parâmetros em formato JSON.
 
@@ -1332,9 +1332,13 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Expor `sanitizeHtml` com cópia por allowlist de elementos e atributos, remoção de elementos executáveis, handlers, estilos inline e URLs inseguras; documentar o uso com `rawHtml`, integrar ao exemplo e cobrir os filtros de HTML com teste focado.
 - [x] Tornar `createForm` seguro contra chaves de protótipo, completar ações para envio, tocar todos os campos e limpar erros, preservar nomes repetidos e metadados de arquivos em `getFormData`, corrigir limites numéricos de validadores e cobrir os contratos com testes focados e documentação nos três locales.
 - [x] Implementar `<VirtualFor>` com janela de altura fixa, identidade keyed obrigatória, overscan, espaçadores de scroll, índice original, descarte de listeners e cobertura de scroll em 10.000 itens; documentar props e limitações nos três locales.
+- [x] Endurecer `calculateVirtualWindow` contra scroll além do conteúdo, valores negativos, fracionários e aritmética acima de i32; validar coleções vazias e limites de pixel com testes de runtime e documentar a saturação.
+- [x] Tornar o contêiner de `<VirtualFor>` navegável por teclado com setas, Page Up/Down e Home/End; limitar o manejo ao próprio contêiner e remover scroll/keydown listeners no descarte, com testes de DOM e documentação nos três locales.
 
 ### Fase 3: Carregamento de rotas sob demanda e divisão em chunks
 
+- [x] Preservar no `Program` os módulos Tyrus visitados, caminhos relativos ao projeto, arestas de imports estáticos, classificação de imports só de tipo, intervalos contíguos dos itens de cada módulo no programa achatado e mapeamentos determinísticos de exports para símbolos renomeados; cobrir resolução, segmentação, exports e classificação com teste focado.
+- [x] Gerar `module-graph.json` determinístico em `target/web/`, no diretório de artefatos do build e em `dist/`, com o entry, imports resolvidos, faixas de itens e exports de cada módulo; cobrir conteúdo, ordenação estável e ausência de caminhos absolutos.
 - [ ] Manter um grafo de módulos web com informação de quais imports são estáticos e quais são pontos de carregamento sob demanda, sem perder a análise semântica compartilhada do compilador.
 - [ ] Definir uma API de rota sob demanda com tipos para carregamento, valor exportado, estado pendente, falha e nova tentativa; não tratar a API como disponível até que o compilador e o build a suportem.
 - [ ] Preservar componentes importados por rota como fronteiras de chunk em vez de achatar todo o programa em `target/web/app.js`.

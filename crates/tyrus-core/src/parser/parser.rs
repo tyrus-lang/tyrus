@@ -1217,6 +1217,7 @@ impl Parser {
             exports,
             items,
             auto_route_exports: Vec::new(),
+            module_graph: Vec::new(),
         })
     }
 

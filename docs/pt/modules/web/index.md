@@ -138,3 +138,7 @@ async function loadPosts(): Promise<void> {
 ```
 
 `WebError.code` é estável e pode ser usado em lógica do programa. Os prefixos são `FETCH`, `POST`, `PUT`, `PATCH`, `DELETE` e `TEXT`; cada método usa códigos de requisição, HTTP e leitura apropriados, e os métodos com corpo também podem retornar `*_SERIALIZE`.
+
+## Metadados do Build
+
+`tyrus build` também grava `target/web/module-graph.json` e `dist/module-graph.json`. Esse arquivo determinístico para inspeção registra módulos Tyrus, imports estáticos resolvidos, imports apenas de tipo, o intervalo de cada módulo no programa achatado e símbolos exportados do compilador. Ele permite que ferramentas consultem a origem dos módulos; não contém chunks executáveis nem habilita imports dinâmicos.

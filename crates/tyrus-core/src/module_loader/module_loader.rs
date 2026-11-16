@@ -655,6 +655,7 @@ fn load_program_with_db_model_validation(
         exports: Vec::new(),
         items: loader.items,
         auto_route_exports: loader.auto_route_exports,
+        module_graph: loader.module_graph,
     })
 }
 
@@ -672,6 +673,13 @@ fn project_root(entry: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+fn module_graph_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 #[derive(Default)]
 struct ModuleLoader<'a> {
     cache: HashMap<PathBuf, ModuleExports>,
@@ -680,6 +688,7 @@ struct ModuleLoader<'a> {
     imports: ImportMap,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
+    module_graph: Vec<ModuleGraphModule>,
     auto_route_exports: Vec<String>,
     handler_contexts: HashMap<PathBuf, HashMap<String, HandlerContext>>,
     next_module_id: usize,
@@ -905,6 +914,26 @@ impl ModuleLoader<'_> {
         desugar_namespace_imports(&mut program);
         crate::await_hoist::hoist_nested_awaits(&mut program);
 
+        let graph_module_index = self.module_graph.len();
+        self.module_graph.push(ModuleGraphModule {
+            path: module_graph_path(&self.root, path),
+            item_range: 0..0,
+            imports: program
+                .imports
+                .iter()
+                .map(|import| ModuleGraphImport {
+                    source: import.source.clone(),
+                    resolved_path: None,
+                    is_type_only: !import.specifiers.is_empty()
+                        && import
+                            .specifiers
+                            .iter()
+                            .all(|specifier| specifier.kind == ImportKind::Type),
+                })
+                .collect(),
+            exports: Vec::new(),
+        });
+
         let module_id = self.next_module_id;
         self.next_module_id += 1;
         let mut symbols = HashMap::default();
@@ -950,8 +979,9 @@ impl ModuleLoader<'_> {
             }
         }
 
-        for import in &program.imports {
+        for (import_index, import) in program.imports.iter().enumerate() {
             let is_native = import.source.starts_with("tyrus:");
+            let mut resolved_path = None;
             let imported_symbols = if is_native {
                 self.reject_if_sandboxed(&import.source)?;
                 Self::reject_test_framework_outside_test_file(path, &import.source)?;
@@ -968,8 +998,11 @@ impl ModuleLoader<'_> {
                     path,
                     &import.source,
                 )?;
+                resolved_path = Some(module_graph_path(&self.root, &dependency));
                 self.resolve_module(&dependency, false)?
             };
+            self.module_graph[graph_module_index].imports[import_index].resolved_path =
+                resolved_path;
 
             for specifier in &import.specifiers {
                 if !occupied.insert(specifier.local.clone()) {
@@ -1392,12 +1425,24 @@ impl ModuleLoader<'_> {
         let mut renamer = Renamer::new(symbols);
         renamer.validator_bindings = validator_bindings;
         renamer.namespaces = namespace_locals(&program);
+        let item_start = self.items.len();
         self.items.extend(
             program
                 .items
                 .into_iter()
                 .map(|item| renamer.rename_item(item)),
         );
+        self.module_graph[graph_module_index].item_range = item_start..self.items.len();
+        self.module_graph[graph_module_index].exports = exports
+            .iter()
+            .map(|(name, info)| ModuleGraphExport {
+                name: name.clone(),
+                target: info.target.clone(),
+            })
+            .collect();
+        self.module_graph[graph_module_index]
+            .exports
+            .sort_by(|left, right| left.name.cmp(&right.name));
         self.visiting.pop();
         let exports = ModuleExports {
             symbols: exports,

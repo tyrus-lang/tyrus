@@ -259,7 +259,7 @@ export const WindowTracker = () => {
 | `performanceMeasure` | `(measureName: string, startMark?: string, endMark?: string) => f64` | Measures elapsed duration between performance marks in milliseconds. |
 | `clearPerformanceMarks` | `(name?: string) => void` | Clears stored performance marks from browser memory. |
 | `clearPerformanceMeasures` | `(name?: string) => void` | Clears stored performance measures from browser memory. |
-| `calculateVirtualWindow` | `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow` | Calculates visible item range and scroll offset for virtualized list rendering. |
+| `calculateVirtualWindow` | `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow` | Clamps inputs to integer bounds, keeps the visible range within the item count even when scrollTop exceeds the content, and saturates pixel metrics at i32::MAX. |
 | `buildUrl` | `(base: string, paramsJson: string) => string` | Formats a URL string with serialized search query parameters. |
 | `matchRoute` | `(pattern: string, path: string) => string?` | Matches a route template pattern against a path and returns parameters JSON string. |
 | `setElementStyle` | `(selector: string, property: string, value: string) => void` | Directly modifies inline CSS style property on the matched element. |

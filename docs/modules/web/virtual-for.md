@@ -11,7 +11,11 @@ Use `keyBy` to give every row a stable identity. The value must be an own proper
 
 This first version supports fixed-height rows and a fixed viewport height. For variable-height content, use `<For>` or measure and normalize row heights before rendering. The component uses the browser scroll container and does not install timers or global listeners.
 
+When the scroll region itself has focus, Arrow Up/Down moves by one row, Page Up/Down moves by one viewport, and Home/End jumps to the start or end. Key events from controls inside a row are left untouched.
+
 The example below keeps only a small window of 10,000 records in the DOM. The callback receives the original collection index, including after scrolling.
+
+The full virtual content height is limited to the signed 32-bit pixel range (2,147,483,647 px); larger collections fail explicitly instead of producing incorrect spacer positions.
 
 ```tyr
 import { VirtualFor, VirtualForProps } from "tyrus:web";
@@ -26,4 +30,4 @@ export const LargeList = () => (
 );
 ```
 
-`VirtualForProps` describes the component properties. `itemHeight` and `height` must be positive safe integers in pixels, and `overscan` must be an integer from 0 to 1000. The scroll container is a keyboard-focusable region.
+`VirtualForProps` describes the component properties. `itemHeight` and `height` must be positive `i32` values in pixels, and `overscan` must be an integer from 0 to 1000. The scroll container is a keyboard-focusable region.
