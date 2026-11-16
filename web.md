@@ -221,33 +221,39 @@ export const SafeView = (): VNode => {
 Coordena o carregamento assíncrono de dados gerenciados por `resource()`, exibindo uma interface de fallback enquanto as operações pendentes não forem resolvidas:
 
 ```tyrus
-import { Suspense, resource, fetchJson, VNode } from "tyrus:web";
+import { Suspense, resource, fetchJson } from "tyrus:web";
 
 interface UserProfileData {
     name: string;
     role: string;
 }
 
-export const UserCard = (): VNode => {
+const UserCardContent = () => {
     const [user, refetch] = resource((): Promise<UserProfileData> => {
         return fetchJson<UserProfileData>("/api/user");
     });
 
     return (
-        <Suspense fallback={<p class="loading">Carregando perfil...</p>}>
-            <div class="user-card">
-                <h3>{user.name}</h3>
-                <p>{user.role}</p>
-                <button onClick={refetch}>Recarregar</button>
-            </div>
-        </Suspense>
+        <div class="user-card">
+            <h3>{user.name}</h3>
+            <p>{user.role}</p>
+            <button onClick={refetch}>Recarregar</button>
+        </div>
     );
 };
+
+export const UserCard = () => (
+    <Suspense fallback={<p class="loading">Carregando perfil...</p>}>
+        <UserCardContent />
+    </Suspense>
+);
 ```
+
+O componente que cria o `resource` precisa ser renderizado como filho do `<Suspense>` para que a requisição inicial seja registrada pelo limite. O `refetch` também é acompanhado pelo mesmo limite. Se houver chamadas sobrepostas, somente a mais recente pode atualizar os dados ou o erro; depois do descarte do escopo, resultados tardios são ignorados, mas a requisição de rede não é abortada.
 
 ### 3.6. Transições Reativas com `transition` e `startTransition`
 
-Permitem adiar atualizações custosas de interface sem congelar o navegador, expondo um sinal reativo `isPending` para exibir feedback de carregamento suave:
+A implementação atual não adia nem prioriza atualizações síncronas: `startTransition` executa a tarefa imediatamente e expõe `isPending` principalmente enquanto uma tarefa assíncrona retornada permanece pendente. O agendador que permite dividir trabalho custoso sem bloquear a interface ainda está planejado:
 
 ```tyrus
 import { transition, signal, Show, VNode } from "tyrus:web";
@@ -1157,13 +1163,15 @@ A descrição de `ListPage` chama a renderização de listas de granular (`../ty
 
 Solução: implemente um agendador com prioridades, suspensão, cancelamento e duração de pendência definidos, ou renomeie/documente isso como indicador de tarefas assíncronas em andamento. Não descreva o recurso como não bloqueante até que um teste mostre que o navegador consegue renderizar e responder a entradas durante o trabalho.
 
-#### P1: `Suspense` e `resource` não representam com segurança operações pendentes ou com falha
+#### P1: `Suspense` e `resource` ainda precisam de contratos completos de estado e ciclo de vida
 
-`Suspense` renderiza os filhos imediatamente e acompanha apenas as promises registradas durante essa renderização; `resource.refetch` pode ser chamado depois, fora do contexto do boundary. O boundary anexa uma cadeia `.finally()` sem tratamento, que cria outra promise rejeitada que pode ficar sem tratamento, e depois só renderiza novamente com base na contagem de operações pendentes (`src/main/build/web.rs:5321-5400,5744-5782`). O tipo de `resource` expõe dados e uma função de atualização, enquanto o runtime também oferece propriedades de carregamento/erro ausentes desse contrato (`crates/tyrus-core/src/web/web.rs:936-961`). Atualizações concorrentes não têm identidade de requisição nem cancelamento, então resultados antigos podem sobrescrever os novos.
+Resolvido nesta fatia: `resource` agora dá precedência à solicitação mais recente, ignora conclusões depois do descarte do escopo e permite que `Suspense` acompanhe a carga inicial e chamadas explícitas a `refetch`; a conclusão ou rejeição é registrada sem criar uma rejeição secundária não tratada (`src/main/build/web.rs`, teste `resource_ignores_stale_results_and_results_after_owner_disposal`). O componente que cria o recurso precisa estar dentro do limite para que o contexto de `Suspense` seja capturado.
 
-Solução: especifique se os recursos expõem um objeto de estado ou uma tupla com carregamento/erro, e alinhe os tipos declarados. Dê a cada requisição uma geração ou token de cancelamento, encaminhe rejeições para um estado explícito de erro, trate todas as promises rejeitadas e permita que um boundary acompanhe operações iniciadas após a primeira renderização. Garanta que os nós de fallback/conteúdo e seus escopos sejam montados e descartados exatamente uma vez.
+Pendente: o tipo público de `resource` ainda não alinha completamente dados, carregamento e erro; operações iniciadas por outros meios depois da renderização inicial não se registram automaticamente; e ainda faltam testes de descarte dos nós de fallback/conteúdo e de boundaries aninhados.
 
-Adicione testes para estado inicial pendente, resolução, rejeição, nova busca, requisições sobrepostas, desmontagem durante uma requisição, boundaries aninhados e registro de rejeições não tratadas.
+Solução: alinhe os tipos declarados aos estados expostos pelo runtime, defina como operações posteriores podem registrar-se no limite, e garanta que fallback, conteúdo e seus escopos sejam montados e descartados exatamente uma vez. Cancelamento físico de rede permanece um item separado do plano.
+
+Testes pendentes: estado inicial pendente, resolução, rejeição, nova busca, operações sobrepostas, desmontagem durante uma requisição, boundaries aninhados e registro de rejeições não tratadas.
 
 #### P1: `ErrorBoundary` não cobre as falhas prometidas em sua descrição
 
@@ -1256,6 +1264,8 @@ A implementação inicial alinhou a semântica de atribuição de signals, depen
 
 Este plano organiza as correções necessárias e as funcionalidades que podem diferenciar o `tyrus:web`. Todos os itens começam desmarcados; marque cada item somente depois que a implementação estiver concluída e a verificação indicada passar. As fases posteriores dependem dos contratos e da infraestrutura estabelecidos nas fases anteriores.
 
+Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta continuação, o exemplo de `Suspense` foi corrigido para criar o `resource` dentro do limite, e o comportamento de solicitações mais recentes, descarte lógico e `refetch` acompanhado continua marcado como concluído. A colisão entre os layouts de `BatteryInfo` de `tyrus:web` e `tyrus:os` foi registrada como pendência e permanece desmarcada até uma correção com teste.
+
 ### Fase 0: Definir contratos e criar a base de validação
 
 - [x] Definir a semântica do setter de signal para distinguir atribuição de um valor funcional de atualização funcional, e documentar a API escolhida.
@@ -1263,6 +1273,7 @@ Este plano organiza as correções necessárias e as funcionalidades que podem d
 - [ ] Escolher e configurar um ambiente de testes em navegador com DOM real para testar o pacote produzido por `tyrus build`.
 - [ ] Criar testes mínimos de conformidade para signal, effect, computed, montagem, desmontagem e navegação de rotas.
 - [ ] Definir as promessas públicas de `For`, `Show`, `Switch`, `Suspense`, `ErrorBoundary` e `transition` para que implementação, tipos e documentação descrevam o mesmo comportamento.
+- [ ] Resolver identidades de interfaces homônimas entre `tyrus:web` e outros módulos nativos sem permitir que um layout sobrescreva o ABI do outro; a colisão de `BatteryInfo` atualmente faz falhar um teste de layout em `tyrus-codegen`.
 
 ### Fase 1: Propriedade reativa e descarte determinístico
 
@@ -1282,6 +1293,7 @@ Este plano organiza as correções necessárias e as funcionalidades que podem d
 - [ ] Definir e testar se `Show` e `Switch` descartam ramos inativos ou os mantêm montados; garantir limpeza correta em ambos os casos.
 - [ ] Alinhar o contrato de `resource` com os estados de dados, carregamento e erro expostos pelo runtime.
 - [x] Fazer com que somente a solicitação mais recente de `resource` possa atualizar dados e erros; ignorar resultados após o descarte do escopo proprietário, sem prometer o aborto da requisição de rede.
+- [x] Manter o exemplo de `<Suspense>` em `web.md` consistente com o contrato: criar o `resource` num componente filho renderizado dentro do limite e documentar o acompanhamento de `refetch` e o descarte lógico.
 - [ ] Permitir o aborto efetivo de requisições de `resource` ao descartar o escopo proprietário, definindo suporte a `AbortSignal` ou contrato equivalente.
 - [x] Fazer `Suspense` acompanhar a criação inicial de recursos e suas chamadas posteriores de `refetch`, consumindo rejeições sem criar rejeições não tratadas; documentar que o componente que cria o recurso deve ser filho do limite.
 - [ ] Fazer `Suspense` acompanhar operações criadas depois da renderização inicial sem uma chamada direta a `refetch` e descartar fallback e conteúdo sem vazamentos.

@@ -1683,7 +1683,12 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         crate::web::dynamic_props_fields(),
     );
     interfaces.insert("GeoPosition".to_string(), crate::web::geo_position_fields());
-    interfaces.insert("BatteryInfo".to_string(), crate::web::battery_info_fields());
+    // `BatteryInfo` is also exported by `tyrus:web` with a different shape.
+    // Its fields are carried by the module export metadata, while this global
+    // layout table must preserve the `tyrus:os` ABI used by native codegen.
+    interfaces
+        .entry("BatteryInfo".to_string())
+        .or_insert_with(crate::web::battery_info_fields);
     interfaces.insert("ScreenInfo".to_string(), crate::web::screen_info_fields());
     interfaces.insert("NetworkInfo".to_string(), crate::web::network_info_fields());
     interfaces.insert("DragEvent".to_string(), crate::web::drag_event_fields());
