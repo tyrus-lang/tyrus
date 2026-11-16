@@ -1161,13 +1161,13 @@ O helper explícito `setSignalValue` implementa essa distinção sem mudar a for
 
 Solução: implemente invalidação sob demanda (lazy) com leituras em cache e descarte pelo escopo proprietário, ou especifique e nomeie explicitamente o comportamento imediato (eager). Mantenha a documentação pública e os textos do exemplo alinhados com a decisão.
 
-#### P1: `For` ainda não aplica diff interno aos VNodes de itens keyed
+#### P1: `For` ainda não aplica diff interno geral aos VNodes de itens keyed
 
-`For` aceita `keyBy`, preserva e move slots DOM de itens retidos e descarta owners quando os itens são removidos. Um item com a mesma referência e chave mantém o conteúdo e seu owner ao reordenar quando o renderer omite o parâmetro `index`; valores alterados e renderers que recebem índice atualizam o conteúdo descartando seu owner anterior. Ainda não há diff de VNodes para atualizar propriedades, texto e filhos sem recriar o conteúdo do item. `Show`, `Switch` e `Dynamic` descartam o ramo ativo e montam o selecionado novamente, conforme contrato documentado.
+`For` aceita `keyBy`, preserva e move slots DOM de itens retidos e descarta owners quando os itens são removidos. Quando a raiz keyed é o mesmo componente de função e a lista de filhos não muda, a atualização substitui suas props (inclusive `index`) e mantém owner, signals locais, nós DOM e handlers. O teste cobre reordenação, atualização dos dados e callback, estado local, descarte e fallback. Outras raízes, componentes diferentes e componentes com filhos alterados ainda são descartados e montados novamente; `Show`, `Switch` e `Dynamic` também recriam o ramo selecionado.
 
-Solução restante: implemente diff interno de VNodes para conteúdo de itens keyed atualizado, preservando foco, seleção, estado local dos componentes e manipuladores de eventos durante mudanças de propriedades e reordenações.
+Próxima solução: generalize o diff para árvores VNode de elementos e componentes, conciliando propriedades, texto e filhos sem perder foco, seleção ou estado local; trate mudanças de tipo e listas de filhos explicitamente e cubra cada transição com testes.
 
-A página `ListPage` agora usa IDs de item e `keyBy="id"` (`../tyrus-web/src/pages/ListPage.tyr`), demonstrando a preservação dos slots ao inverter a ordem e a limpeza dos itens removidos.
+A página `ListPage` usa IDs de item e `keyBy="id"` (`../tyrus-web/src/pages/ListPage.tyr`), demonstrando que as checkboxes continuam associadas ao estado local do item após inverter a ordem e que o índice visível acompanha a nova posição.
 
 #### P1: `startTransition` não agenda nem adia trabalho
 
@@ -1314,6 +1314,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Definir `computed` como eager, com avaliação inicial e atualizações síncronas, e cobrir esse contrato com teste de regressão e documentação nos três idiomas.
 - [x] Implementar reconciliação keyed em `For` com `keyBy` de propriedade própria, preservação e movimentação de slots, validação de chaves únicas, descarte de owners removidos/alterados e fallback vazio, com teste focado.
 - [ ] Implementar diff interno de VNodes para preservar estado local, foco, seleção e manipuladores dos componentes keyed quando os dados ou a ordem mudarem.
+- [x] Preservar owner, signals locais, nós DOM e handlers para linhas keyed cuja raiz é o mesmo componente de função e cujos filhos não mudam; atualizar props reativamente, incluindo `index`, com regressão de reordenação e descarte.
 - [x] Definir e testar o contrato de descarte e recriação dos ramos ativos de `Show` e `Switch`; garantir limpeza correta dos owners em cada troca.
 - [x] Modelar `Resource<T>` no type checker e no borrow checker como accessor copiável e chamável, expor `loading`, `error`, `status`, `refetch` e `mutate`, preservar os últimos dados durante `refetch` e após rejeição, documentar os estados nos três locales e validar o contrato com teste semântico e build do exemplo.
 - [x] Migrar toda a família HTTP (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`) para `Promise<Result<T, WebError>>`, mapear falhas de rede, HTTP, cancelamento, serialização e leitura do corpo para códigos estáveis, baixar `Result` no `onfail` do alvo web e cobrir o armazenamento async de arrays não `Copy` com testes focados.

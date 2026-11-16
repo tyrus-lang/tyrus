@@ -172,7 +172,7 @@ Properties accepted by the fine-grained list rendering component `<For>`:
 | `fallback` | `unknown?` | Optional node or component rendered when the collection is empty. |
 | `keyBy` | `string?` | Own item property containing a unique string or finite numeric key. |
 
-When `keyBy` is omitted, `<For>` uses the item position as its key. Provide `keyBy` for object lists that can be reordered or filtered. Keys must be unique and present on every item; invalid or duplicate keys are reported to the console and the previous rendered list remains in place. Reused item slots move with their keys. Changed item values rerender that item's content and dispose its previous render scope; when the renderer declares an `index` parameter, a position change also rerenders that item so the index stays current.
+When `keyBy` is omitted, `<For>` uses the item position as its key. Provide `keyBy` for object lists that can be reordered or filtered. Keys must be unique and present on every item; invalid or duplicate keys are reported to the console and the previous rendered list remains in place. Reused item slots move with their keys. When a keyed row's root is the same function component and its child list is unchanged, reordering or replacing its item updates props, including `index`, while preserving its owner, local signals, and DOM nodes. Other root shapes are rerendered and their old scope is disposed; recursive VNode reconciliation for every shape remains pending.
 
 ## SwitchProps
 

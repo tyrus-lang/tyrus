@@ -6030,21 +6030,103 @@ export function render(vnode) {
         let isEmpty = null;
 
         const renderRecord = (record, item, index) => {
-            const renderOwner = createOwner(record.owner);
             const prevOwner = currentOwner;
             const prevEffect = currentEffect;
+            let renderOwner = record.renderOwner;
+            if (!renderOwner) renderOwner = createOwner(record.owner);
             currentOwner = renderOwner;
             currentEffect = null;
             try {
                 const itemVNode = renderItem ? renderItem(item, index) : item;
-                const renderedItem = render(itemVNode);
-                if (record.renderOwner) disposeOwner(record.renderOwner);
+
+                if (record.component && typeof itemVNode?.tag === "function"
+                    && itemVNode.tag === record.component.tag) {
+                    const nextChildren = itemVNode.children || [];
+                    const childrenMatch = nextChildren.length === record.component.children.length
+                        && nextChildren.every((child, childIndex) => Object.is(child, record.component.children[childIndex]));
+                    if (childrenMatch) {
+                        record.component.updateProps(itemVNode.props || {});
+                        record.item = item;
+                        record.index = index;
+                        record.component.bump(version => version + 1);
+                        return;
+                    }
+                }
+
+                if (record.renderOwner) {
+                    disposeOwner(record.renderOwner);
+                    renderOwner = createOwner(record.owner);
+                    currentOwner = renderOwner;
+                }
+
+                let renderedItem;
+                let component = null;
+                if (typeof itemVNode?.tag === "function") {
+                    const instance = {
+                        props: itemVNode.props || {},
+                        children: itemVNode.children || [],
+                    };
+                    const [version, bump] = signal(0);
+                    const props = new Proxy({}, {
+                        get(_target, key) {
+                            version();
+                            return instance.props[key];
+                        },
+                        has(_target, key) {
+                            version();
+                            return key in instance.props;
+                        },
+                        ownKeys() {
+                            version();
+                            return Reflect.ownKeys(instance.props);
+                        },
+                        getOwnPropertyDescriptor(_target, key) {
+                            version();
+                            return Object.getOwnPropertyDescriptor(instance.props, key);
+                        },
+                    });
+                    const children = new Proxy([], {
+                        get(_target, key) {
+                            version();
+                            const value = instance.children[key];
+                            return typeof value === "function" ? value.bind(instance.children) : value;
+                        },
+                        ownKeys() {
+                            version();
+                            return Reflect.ownKeys(instance.children);
+                        },
+                        getOwnPropertyDescriptor(_target, key) {
+                            version();
+                            return Object.getOwnPropertyDescriptor(instance.children, key);
+                        },
+                    });
+                    const componentOwner = createOwner(renderOwner);
+                    const ownerBeforeComponent = currentOwner;
+                    currentOwner = componentOwner;
+                    try {
+                        const componentVNode = itemVNode.tag(props, children);
+                        renderedItem = render(componentVNode);
+                    } finally {
+                        currentOwner = ownerBeforeComponent;
+                    }
+                    component = {
+                        tag: itemVNode.tag,
+                        children: instance.children,
+                        updateProps(nextProps) {
+                            instance.props = nextProps;
+                        },
+                        bump,
+                    };
+                } else {
+                    renderedItem = render(itemVNode);
+                }
                 record.slot.replaceChildren(renderedItem);
                 record.item = item;
                 record.index = index;
                 record.renderOwner = renderOwner;
+                record.component = component;
             } catch (error) {
-                disposeOwner(renderOwner);
+                if (!record.renderOwner || renderOwner !== record.renderOwner) disposeOwner(renderOwner);
                 throw error;
             } finally {
                 currentOwner = prevOwner;
@@ -6105,7 +6187,7 @@ export function render(vnode) {
                 if (!record) {
                     const slot = document.createElement("span");
                     slot.style.display = "contents";
-                    record = { key, item, index, slot, owner: createOwner(listOwner), renderOwner: null };
+                    record = { key, item, index, slot, owner: createOwner(listOwner), renderOwner: null, component: null };
                     try {
                         renderRecord(record, item, index);
                     } catch (error) {
@@ -9570,6 +9652,7 @@ console.log(JSON.stringify({{
     tagName: name,
     nodeValue: value,
     children: [],
+    listeners: new Map(),
     parentNode: null,
     appendChild(node) {{
       if (node.parentNode) node.parentNode.removeChild(node);
@@ -9753,12 +9836,15 @@ console.log(JSON.stringify({{
     tagName: name,
     nodeValue: value,
     children: [],
+    listeners: new Map(),
     get childNodes() {{ return this.children; }},
     get lastChild() {{ return this.children[this.children.length - 1] || null; }},
     parentNode: null,
     style: {{}},
     setAttribute() {{}},
     removeAttribute() {{}},
+    addEventListener(name, callback) {{ this.listeners.set(name, callback); }},
+    removeEventListener(name, callback) {{ if (this.listeners.get(name) === callback) this.listeners.delete(name); }},
     appendChild(node) {{
       if (node.nodeType === 11) {{
         for (const child of [...node.children]) this.appendChild(child);
@@ -9810,29 +9896,41 @@ const first = {{ id: "first", label: "First" }};
 const second = {{ id: "second", label: "Second" }};
 const [items, setItems] = signal([first, second]);
 const disposedItems = [];
+let activated = "none";
+let currentCallback = () => {{ activated = "old"; }};
 const originalConsoleError = console.error;
 const runtimeErrors = [];
-console.error = (...args) => runtimeErrors.push(args.map(String).join(" "));
+console.error = (...args) => runtimeErrors.push(args.map(value => value && value.stack ? value.stack : String(value)).join(" "));
 const Row = (props) => {{
+  const [expanded, setExpanded] = signal(false);
   onCleanup(() => disposedItems.push(props.item.id));
   return {{
     tag: "li",
-    props: {{}},
-    children: [`${{props.item.label}}:${{String(props.index)}}`],
+    props: {{ onClick: () => {{ setExpanded(value => !value); props.onActivate(props.item.id); }} }},
+    children: [() => `${{props.item.label}}:${{String(props.index)}}:${{String(expanded())}}`],
     __isVNode: true
   }};
 }};
 const list = For(
   {{ each: items, keyBy: "id", fallback: "empty" }},
-  [(item, index) => ({{ tag: Row, props: {{ item, index }}, children: [], __isVNode: true }})]
+  [(item, index) => ({{ tag: Row, props: {{ item, index, onActivate: currentCallback }}, children: [], __isVNode: true }})]
 );
 const dispose = mount("#app", list);
 const wrapper = container.children[0];
 const firstSlot = wrapper.children[0];
 const secondSlot = wrapper.children[1];
-setItems([second, first]);
+if (!firstSlot) throw new Error(runtimeErrors.join(" | "));
+const firstDom = firstSlot.children[0];
+firstDom.listeners.get("click")();
+currentCallback = () => {{ activated = "new"; }};
+const firstUpdated = {{ id: "first", label: "First Updated" }};
+setItems([second, firstUpdated]);
 const reorderedSlotsStable = wrapper.children[0] === secondSlot && wrapper.children[1] === firstSlot;
-setItems([first]);
+const keyedDomStable = firstSlot.children[0] === firstDom;
+const updatedIndexText = firstDom.children[0].nodeValue;
+firstDom.listeners.get("click")();
+const updatedEventHandler = activated === "new";
+setItems([firstUpdated]);
 const retainedSlotStable = wrapper.children[0] === firstSlot && wrapper.children.length === 1;
 setItems([]);
 const fallbackText = wrapper.children[0].nodeValue;
@@ -9843,6 +9941,9 @@ dispose();
 console.error = originalConsoleError;
 console.log(JSON.stringify({{
   reorderedSlotsStable,
+  keyedDomStable,
+  updatedIndexText,
+  updatedEventHandler,
   retainedSlotStable,
   fallbackText,
   cleanupBeforeInvalidKeys,
@@ -9865,7 +9966,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"reorderedSlotsStable":true,"retainedSlotStable":true,"fallbackText":"empty","cleanupBeforeInvalidKeys":"first,first,first,second,second","invalidKeysPreserveFallback":true,"invalidKeyReported":true}"#
+            r#"{"reorderedSlotsStable":true,"keyedDomStable":true,"updatedIndexText":"First Updated:1:true","updatedEventHandler":true,"retainedSlotStable":true,"fallbackText":"empty","cleanupBeforeInvalidKeys":"first,second","invalidKeysPreserveFallback":true,"invalidKeyReported":true}"#
         );
     }
 
