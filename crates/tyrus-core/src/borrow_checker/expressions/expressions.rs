@@ -45,6 +45,17 @@ impl BorrowChecker {
                     object: object.clone(),
                     field: field.clone(),
                 });
+                if let ExprKind::Ident(name) = object.as_ref().kind()
+                    && self.lookup(name).is_some_and(|binding| {
+                        matches!(
+                            binding.ty,
+                            Type::Apply { ref name, .. } if name == "__TyrusWebResource"
+                        )
+                    })
+                {
+                    self.check_binding_state(name);
+                    return;
+                }
                 if let Some((root, path)) = field_move_path(&read)
                     && let Some(var) = self.lookup(&root)
                 {
@@ -241,7 +252,12 @@ impl BorrowChecker {
                         self.error(format!("error: use of moved value: `{callee}`"));
                     } else if var.availability == Availability::Dropped {
                         self.error(format!("error: use of dropped value: `{callee}`"));
-                    } else if !matches!(var.ty, Type::Function { .. } | Type::Throws { .. }) {
+                    } else if !matches!(var.ty, Type::Function { .. } | Type::Throws { .. })
+                        && !matches!(
+                            var.ty,
+                            Type::Apply { ref name, .. } if name == "__TyrusWebResource"
+                        )
+                    {
                         self.error(format!("error: `{callee}` is not callable"));
                     }
                 }

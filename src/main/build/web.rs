@@ -5485,6 +5485,7 @@ export function resource(fetcher, initial) {
     const [data, setData] = signal(initial !== undefined ? initial : null);
     const [loading, setLoading] = signal(true);
     const [error, setError] = signal(null);
+    const [status, setStatus] = signal("pending");
     const owner = currentOwner;
     const suspense = currentSuspense;
     const errorBoundary = currentErrorBoundary;
@@ -5511,6 +5512,7 @@ export function resource(fetcher, initial) {
         activeController = controller;
         setLoading(true);
         setError(null);
+        setStatus("pending");
 
         let result;
         try {
@@ -5520,6 +5522,7 @@ export function resource(fetcher, initial) {
                 activeController = null;
                 setError(err);
                 setLoading(false);
+                setStatus("error");
                 if (errorBoundary) errorBoundary(err);
             }
             return Promise.reject(err);
@@ -5530,6 +5533,7 @@ export function resource(fetcher, initial) {
                 activeController = null;
                 setData(result);
                 setLoading(false);
+                setStatus("success");
             }
             return Promise.resolve(result);
         }
@@ -5539,6 +5543,7 @@ export function resource(fetcher, initial) {
                 activeController = null;
                 setData(value);
                 setLoading(false);
+                setStatus("success");
             }
             return value;
         }, (err) => {
@@ -5546,6 +5551,7 @@ export function resource(fetcher, initial) {
                 activeController = null;
                 setError(err);
                 setLoading(false);
+                setStatus("error");
                 if (errorBoundary) errorBoundary(err);
             }
             throw err;
@@ -5570,6 +5576,12 @@ export function resource(fetcher, initial) {
     Object.defineProperty(reader, "error", {
         get() {
             return error();
+        },
+        configurable: true,
+    });
+    Object.defineProperty(reader, "status", {
+        get() {
+            return status();
         },
         configurable: true,
     });
@@ -7813,6 +7825,7 @@ if (typeof document !== 'undefined') {{
                     if self.resources.contains(name)
                         && (field == "loading"
                             || field == "error"
+                            || field == "status"
                             || field == "mutate"
                             || field == "refetch")
                     {
@@ -7828,6 +7841,7 @@ if (typeof document !== 'undefined') {{
                     if self.resources.contains(name)
                         && (field == "loading"
                             || field == "error"
+                            || field == "status"
                             || field == "mutate"
                             || field == "refetch")
                     {
@@ -8489,6 +8503,24 @@ mod reactive_runtime_tests {
     }
 
     #[test]
+    fn web_emitter_preserves_resource_status_property_access() {
+        let source = r#"const [profile] = resource((signal: unknown): Promise<string> => loadProfile(signal));
+print(profile.status);
+print(profile.loading);
+print(profile.error);"#;
+        let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+        let program = tyrus_core::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("source should parse");
+        let mut emitter = WebEmitter::new(HashMap::new(), String::new());
+        emitter.emit_program(&program);
+
+        assert!(emitter.output.contains("profile.status"));
+        assert!(emitter.output.contains("profile.loading"));
+        assert!(emitter.output.contains("profile.error"));
+    }
+
+    #[test]
     fn effects_refresh_dependencies_and_dispose_owned_cleanups() {
         let mut child = match Command::new("node")
             .args(["--input-type=module"])
@@ -8690,6 +8722,61 @@ console.log(JSON.stringify({{
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"firstAbortedAfterReload":true,"secondAbortedAfterReload":false,"thirdAbortedAfterDispose":true,"fetchJsonForwardsSignal":true,"postJsonForwardsSignal":true,"putJsonForwardsSignal":true,"patchJsonForwardsSignal":true,"deleteJsonForwardsSignal":true,"fetchTextForwardsSignal":true,"fetchHelpersReturnResult":true,"httpFailure":true,"putHttpFailure":true,"textHttpFailure":true,"networkFailure":true,"jsonFailure":true,"serializationFailure":true,"abortedFailure":true,"valueAfterDispose":"latest","unhandledRejections":0}"#
+        );
+    }
+
+    #[test]
+    fn resource_exposes_pending_success_and_error_states_across_refetch() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"{WEB_RUNTIME_PREAMBLE}
+const requests = [];
+let read;
+let refetch;
+const dispose = createRoot((disposeRoot) => {{
+  [read, refetch] = resource(() => new Promise((resolve, reject) => requests.push({{ resolve, reject }})), "cached");
+  return disposeRoot;
+}});
+const initial = {{ status: read.status, loading: read.loading, value: read(), error: read.error }};
+requests[0].resolve("first");
+await Promise.resolve();
+await Promise.resolve();
+const loaded = {{ status: read.status, loading: read.loading, value: read(), error: read.error }};
+refetch();
+const refreshing = {{ status: read.status, loading: read.loading, value: read() }};
+requests[1].reject(new Error("offline"));
+await Promise.resolve();
+await Promise.resolve();
+const failed = {{ status: read.status, loading: read.loading, value: read(), error: read.error.message }};
+dispose();
+console.log(JSON.stringify({{ initial, loaded, refreshing, failed }}));
+"#
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"initial":{"status":"pending","loading":true,"value":"cached","error":null},"loaded":{"status":"success","loading":false,"value":"first","error":null},"refreshing":{"status":"pending","loading":true,"value":"first"},"failed":{"status":"error","loading":false,"value":"first","error":"offline"}}"#
         );
     }
 

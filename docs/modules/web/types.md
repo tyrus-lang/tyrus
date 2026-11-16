@@ -219,7 +219,16 @@ Properties accepted by the asynchronous coordination container component [`<Susp
 
 ## Resource
 
-`Resource<T>` represents an asynchronous reactive resource managed by `resource()`. It provides a reactive accessor to data alongside loading and error signals. Its fetcher receives an opaque `unknown` value that can be passed as an abort signal; refetch aborts the previous request, and disposing the owning scope aborts the active request when the browser supports `AbortController`.
+`Resource<T>` represents an asynchronous reactive resource managed by `resource()`. Its callable accessor exposes the reactive `loading`, `error`, and `status` properties; `status` is `"pending"`, `"success"`, or `"error"` based on Promise settlement. A fulfilled `Promise<Result<T, E>>` has status `"success"` even when its value is `Err`; inspect that `Result` separately. During refetch, the previous data remains readable while status is `"pending"`; after a rejected refetch it remains readable with status `"error"` and the latest rejection. Its fetcher receives an opaque `unknown` value that can be passed as an abort signal; refetch aborts the previous request, and disposing the owning scope aborts the active request when the browser supports `AbortController`.
+
+| Member | Type | Description |
+|--------|------|-------------|
+| `()` | `() => T` | Reads the latest resource value reactively. |
+| `loading` | `boolean` | Whether the current request is pending. |
+| `error` | `unknown?` | The latest rejected request error, if any. |
+| `status` | `string` | `"pending"`, `"success"`, or `"error"` for the current request. |
+| `refetch` | `() => void` | Starts a new request and aborts the previous one when possible. |
+| `mutate` | `(value: T) => void` | Replaces the currently stored value. |
 
 Overlapping requests use latest-request-wins semantics, and results that settle after the owning reactive scope is disposed are ignored. Disposal does not abort the underlying network request.
 

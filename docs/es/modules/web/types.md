@@ -219,7 +219,16 @@ Propiedades aceptadas por el componente de coordinación asíncrona [`<Suspense>
 
 ## Resource
 
-`Resource<T>` representa un recurso reactivo asíncrono gestionado por `resource()`. Proporciona un descriptor de acceso reactivo a los datos junto con señales de carga y error. Su fetcher recibe un valor opaco `unknown` que puede pasarse como señal de cancelación; `refetch` cancela la solicitud anterior y el descarte del ámbito propietario cancela la solicitud activa cuando el navegador admite `AbortController`.
+`Resource<T>` representa un recurso reactivo asíncrono gestionado por `resource()`. Su descriptor invocable expone las propiedades reactivas `loading`, `error` y `status`; `status` puede ser `"pending"`, `"success"` o `"error"` según se resuelva la Promise. Una `Promise<Result<T, E>>` resuelta tiene estado `"success"` incluso cuando su valor es `Err`; inspecciona ese `Result` por separado. Durante una nueva carga, los datos anteriores siguen disponibles mientras el estado es `"pending"`; tras un rechazo, permanecen disponibles con estado `"error"` y el último error. Su fetcher recibe un valor opaco `unknown` que puede pasarse como señal de cancelación; `refetch` cancela la solicitud anterior y el descarte del ámbito propietario cancela la solicitud activa cuando el navegador admite `AbortController`.
+
+| Miembro | Tipo | Descripción |
+|---------|------|-------------|
+| `()` | `() => T` | Lee reactivamente el valor más reciente del recurso. |
+| `loading` | `boolean` | Indica si la solicitud actual está pendiente. |
+| `error` | `unknown?` | El error de la solicitud rechazada más reciente, si existe. |
+| `status` | `string` | `"pending"`, `"success"` o `"error"` para la solicitud actual. |
+| `refetch` | `() => void` | Inicia una solicitud nueva y cancela la anterior cuando es posible. |
+| `mutate` | `(value: T) => void` | Reemplaza el valor almacenado actualmente. |
 
 Las solicitudes simultáneas siguen la semántica de prevalencia de la solicitud más reciente, y se ignoran los resultados que se completan después de descartar el ámbito reactivo propietario. El descarte no cancela la solicitud de red subyacente.
 

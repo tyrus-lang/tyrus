@@ -438,6 +438,29 @@ impl TypeChecker {
             return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
 
+        if let ValueType::Known(Type::Apply {
+            name,
+            args: resource_types,
+        }) = &callee_ty
+            && name == "__TyrusWebResource"
+            && resource_types.len() == 1
+        {
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "resource accessor `{callee}` expects no arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Known(resource_types[0].clone());
+        }
+
         let ValueType::Known(Type::Function {
             params: sig_params,
             ret,
@@ -1041,6 +1064,43 @@ impl TypeChecker {
             },
             _ => object_ty,
         };
+        if let ValueType::Known(Type::Apply {
+            name,
+            args: resource_types,
+        }) = &object_ty
+            && name == "__TyrusWebResource"
+            && resource_types.len() == 1
+        {
+            match method {
+                "refetch" if args.is_empty() => return ValueType::Known(Type::Void),
+                "refetch" => self.error(
+                    "E0061",
+                    format!(
+                        "`refetch` expects no arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                ),
+                "mutate" if args.len() == 1 => {
+                    let actual = self.check_expr_as(&args[0], &resource_types[0]);
+                    self.require_assignable(&resource_types[0], &actual, "resource value", "E0308");
+                    return ValueType::Known(Type::Void);
+                }
+                "mutate" => self.error(
+                    "E0061",
+                    format!(
+                        "`mutate` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                ),
+                _ => {}
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
         if matches!(object_ty, ValueType::Unknown) {
             for arg in args {
                 self.check_expr(arg);

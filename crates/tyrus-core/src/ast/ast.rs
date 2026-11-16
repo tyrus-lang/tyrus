@@ -700,6 +700,7 @@ impl Type {
             Type::Apply { name, args } if name == "Result" && args.len() == 2 => {
                 args.iter().all(Type::is_copy)
             }
+            Type::Apply { name, .. } if name == "__TyrusWebResource" => true,
             _ => false,
         }
     }

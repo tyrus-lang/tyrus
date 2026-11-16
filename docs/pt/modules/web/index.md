@@ -28,7 +28,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Ramo condicional avaliado sequencialmente dentro de `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura falhas de renderização, efeitos, manipuladores de eventos e fetchers de recursos filhos e exibe interface de contingência. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordena recursos e Promises retornadas por manipuladores de eventos, effects e callbacks `onMount` descendentes. |
-| [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados de carregamento e erro e cancela requisições obsoletas ou descartadas quando possível. |
+| [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados pendente, sucesso e erro, preserva o último valor durante a atualização e cancela requisições obsoletas ou descartadas quando possível. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordena transições de interface sem bloqueio com sinal de pendência local. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marca atualizações de estado dentro do callback como transições adiadas. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza uma árvore de componentes virtual DOM para uma string HTML estática. |

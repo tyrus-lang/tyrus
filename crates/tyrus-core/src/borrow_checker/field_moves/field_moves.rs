@@ -20,6 +20,16 @@ impl BorrowChecker {
         let ExprKind::FieldAccess { object, field } = value.kind() else {
             return;
         };
+        if let ExprKind::Ident(name) = object.kind()
+            && self.lookup(name).is_some_and(|binding| {
+                matches!(
+                    binding.ty,
+                    Type::Apply { ref name, .. } if name == "__TyrusWebResource"
+                )
+            })
+        {
+            return;
+        }
         let field_type = field_move_path(value).and_then(|(root, path)| {
             self.lookup(&root)
                 .map(|var| var.ty.clone())

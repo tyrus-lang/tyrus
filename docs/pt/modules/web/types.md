@@ -219,7 +219,16 @@ Propriedades aceitas pelo componente de coordenação assíncrona [`<Suspense>`]
 
 ## Resource
 
-`Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Fornece um acessor reativo aos dados juntamente com sinais de carregamento e erro. Seu fetcher recebe um valor opaco `unknown` que pode ser passado como sinal de cancelamento; `refetch` aborta a requisição anterior, e o descarte do escopo proprietário aborta a requisição ativa quando o navegador oferece suporte a `AbortController`.
+`Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Seu acessor chamável expõe as propriedades reativas `loading`, `error` e `status`; `status` pode ser `"pending"`, `"success"` ou `"error"`, conforme a Promise seja concluída. Uma `Promise<Result<T, E>>` cumprida tem status `"success"` mesmo quando seu valor é `Err`; inspecione esse `Result` separadamente. Durante um novo carregamento, os dados anteriores continuam legíveis enquanto o status é `"pending"`; após uma rejeição, eles permanecem disponíveis com status `"error"` e o erro mais recente. Seu fetcher recebe um valor opaco `unknown` que pode ser passado como sinal de cancelamento; `refetch` aborta a requisição anterior, e o descarte do escopo proprietário aborta a requisição ativa quando o navegador oferece suporte a `AbortController`.
+
+| Membro | Tipo | Descrição |
+|--------|------|-----------|
+| `()` | `() => T` | Lê reativamente o valor mais recente do recurso. |
+| `loading` | `boolean` | Indica se a requisição atual está pendente. |
+| `error` | `unknown?` | O erro da requisição rejeitada mais recente, se houver. |
+| `status` | `string` | `"pending"`, `"success"` ou `"error"` para a requisição atual. |
+| `refetch` | `() => void` | Inicia uma nova requisição e aborta a anterior quando possível. |
+| `mutate` | `(value: T) => void` | Substitui o valor armazenado atualmente. |
 
 Requisições simultâneas seguem a semântica de prevalência da solicitação mais recente, e resultados concluídos após o descarte do escopo reativo proprietário são ignorados. O descarte não aborta a requisição de rede subjacente.
 

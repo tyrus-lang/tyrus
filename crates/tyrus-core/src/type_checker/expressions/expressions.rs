@@ -378,6 +378,25 @@ impl TypeChecker {
                 let callee_ty = self.check_expr(callee);
                 let (params, ret) = match value_type_to_type(&callee_ty) {
                     Some(Type::Function { params, ret }) => (params, *ret),
+                    Some(Type::Apply {
+                        name,
+                        args: resource_types,
+                    }) if name == "__TyrusWebResource" && resource_types.len() == 1 => {
+                        if !args.is_empty() {
+                            self.error(
+                                "E0061",
+                                format!(
+                                    "this resource accessor expects no arguments, but {} were provided",
+                                    args.len()
+                                ),
+                                None,
+                            );
+                        }
+                        for arg in args {
+                            self.check_expr(arg);
+                        }
+                        return ValueType::Known(resource_types[0].clone());
+                    }
                     Some(other) => {
                         for arg in args {
                             self.check_expr(arg);

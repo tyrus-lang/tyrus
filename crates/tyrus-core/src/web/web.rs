@@ -970,7 +970,10 @@ fn resource_type() -> Type {
             }),
         }],
         ret: Box::new(Type::Tuple(vec![
-            Type::Generic("T".to_string()),
+            Type::Apply {
+                name: "__TyrusWebResource".to_string(),
+                args: vec![Type::Generic("T".to_string())],
+            },
             Type::Function {
                 params: Vec::new(),
                 ret: Box::new(Type::Void),
@@ -3708,7 +3711,10 @@ fn populate_web_builtins_core(map: &mut HashMap<String, ExportInfo>) {
                 ty: Type::Generic("T".to_string()),
                 interface_fields: None,
                 behavior_info: None,
-                type_alias_ty: Some(Type::Generic("T".to_string())),
+                type_alias_ty: Some(Type::Apply {
+                    name: "__TyrusWebResource".to_string(),
+                    args: vec![Type::Generic("T".to_string())],
+                }),
                 enum_info: None,
                 throws: Vec::new(),
                 db_model: None,

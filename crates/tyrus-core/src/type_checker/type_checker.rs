@@ -3935,6 +3935,30 @@ impl TypeChecker {
             };
         }
         if let Some(Type::Apply { name, args }) = transparent_value_type(&object_ty) {
+            if name == "__TyrusWebResource" && args.len() == 1 {
+                let property_type = match field {
+                    "loading" => Type::Bool,
+                    "error" => Type::Optional(Box::new(Type::Unknown)),
+                    "status" => Type::Str,
+                    "refetch" => Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Void),
+                    },
+                    "mutate" => Type::Function {
+                        params: vec![args[0].clone()],
+                        ret: Box::new(Type::Void),
+                    },
+                    _ => {
+                        self.error(
+                            "E0609",
+                            format!("no property `{field}` on a web resource"),
+                            Some(field),
+                        );
+                        return ValueType::Error;
+                    }
+                };
+                return ValueType::Known(property_type);
+            }
             if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2 {
                 let field_ty = match (name.as_str(), field) {
                     ("DuplexStream", "readable") => Some(Type::Apply {
