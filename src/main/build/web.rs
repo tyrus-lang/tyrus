@@ -1695,8 +1695,15 @@ export function getFormData(selector) {
         const el = document.querySelector(selector);
         if (el && el instanceof HTMLFormElement) {
             const fd = new FormData(el);
-            const obj = {};
-            fd.forEach((val, key) => { obj[key] = String(val); });
+            const obj = Object.create(null);
+            fd.forEach((val, key) => {
+                const value = typeof File !== "undefined" && val instanceof File
+                    ? { name: val.name, type: val.type, size: val.size, lastModified: val.lastModified }
+                    : String(val);
+                if (!Object.prototype.hasOwnProperty.call(obj, key)) obj[key] = value;
+                else if (Array.isArray(obj[key])) obj[key].push(value);
+                else obj[key] = [obj[key], value];
+            });
             return JSON.stringify(obj);
         }
     }
@@ -2296,6 +2303,79 @@ export function unescapeHtml(escaped) {
 export function stripHtml(html) {
     const s = String(html != null ? html : "");
     return s.replace(/<[^>]*>?/gm, "");
+}
+
+const __TYRUS_SAFE_HTML_TAGS = new Set([
+    "a", "abbr", "b", "blockquote", "br", "code", "del", "div", "em",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li",
+    "ol", "p", "pre", "s", "span", "strong", "sub", "sup", "table",
+    "tbody", "td", "th", "thead", "time", "tr", "ul"
+]);
+const __TYRUS_DROP_HTML_CONTENT_TAGS = new Set([
+    "iframe", "math", "object", "script", "style", "svg", "template"
+]);
+const __TYRUS_SAFE_HTML_GLOBAL_ATTRIBUTES = new Set([
+    "class", "dir", "lang", "role", "title"
+]);
+
+function __tyrus_safe_html_url(value) {
+    const normalized = String(value).replace(/[\u0000-\u0020\u007f]/g, "").trim();
+    if (!normalized || normalized.includes("\\")) return false;
+    if (/^(https?:|mailto:|tel:)/i.test(normalized)) return true;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(normalized) || normalized.startsWith("//")) return false;
+    return true;
+}
+
+function __tyrus_copy_safe_html_children(source, destination) {
+    for (const child of Array.from(source.childNodes || [])) {
+        if (child.nodeType === 3) {
+            destination.appendChild(document.createTextNode(child.nodeValue || ""));
+            continue;
+        }
+        if (child.nodeType !== 1) continue;
+        const tag = String(child.localName || child.tagName || "").toLowerCase();
+        if (__TYRUS_DROP_HTML_CONTENT_TAGS.has(tag)) continue;
+        if (!__TYRUS_SAFE_HTML_TAGS.has(tag)) {
+            __tyrus_copy_safe_html_children(child, destination);
+            continue;
+        }
+
+        const clean = document.createElement(tag);
+        for (const attribute of Array.from(child.attributes || [])) {
+            const name = String(attribute.name || "").toLowerCase();
+            const value = String(attribute.value || "");
+            const globalAllowed = __TYRUS_SAFE_HTML_GLOBAL_ATTRIBUTES.has(name)
+                || name.startsWith("aria-") || name.startsWith("data-");
+            const tagAllowed = (tag === "a" && ["href", "target", "rel"].includes(name))
+                || (tag === "img" && ["src", "alt", "width", "height"].includes(name))
+                || ((tag === "td" || tag === "th") && ["colspan", "rowspan"].includes(name))
+                || (tag === "time" && name === "datetime");
+            if (!globalAllowed && !tagAllowed) continue;
+            if ((name === "href" || name === "src") && !__tyrus_safe_html_url(value)) continue;
+            if ((name === "width" || name === "height" || name === "colspan" || name === "rowspan")
+                && !/^[1-9][0-9]{0,3}$/.test(value)) continue;
+            if (name === "target" && !["_blank", "_self", "_parent", "_top"].includes(value.toLowerCase())) continue;
+            clean.setAttribute(name, value);
+        }
+        if (tag === "a" && String(clean.getAttribute("target") || "").toLowerCase() === "_blank") {
+            const rel = new Set(String(clean.getAttribute("rel") || "").toLowerCase().split(/\s+/).filter(Boolean));
+            rel.delete("opener");
+            rel.add("noopener");
+            rel.add("noreferrer");
+            clean.setAttribute("rel", Array.from(rel).join(" "));
+        }
+        __tyrus_copy_safe_html_children(child, clean);
+        destination.appendChild(clean);
+    }
+}
+
+export function sanitizeHtml(html) {
+    const source = String(html != null ? html : "");
+    if (typeof DOMParser === "undefined" || typeof document === "undefined") return escapeHtml(source);
+    const parsed = new DOMParser().parseFromString(source, "text/html");
+    const output = document.createElement("div");
+    __tyrus_copy_safe_html_children(parsed.body, output);
+    return output.innerHTML;
 }
 
 export function truncate(text, maxLength, suffix) {
@@ -3433,48 +3513,88 @@ export function createMachine(configJson) {
 }
 
 export function createForm(initialValuesJson) {
-    let init = {};
+    const copyRecord = (source) => {
+        const result = Object.create(null);
+        if (!source || typeof source !== "object" || Array.isArray(source)) return result;
+        for (const key of Object.keys(source)) {
+            if (key === "__proto__" || key === "prototype" || key === "constructor") continue;
+            result[key] = source[key];
+        }
+        return result;
+    };
+    let parsed;
     try {
-        init = typeof initialValuesJson === "string" ? JSON.parse(initialValuesJson) : initialValuesJson;
-    } catch (e) {}
-    const [values, setValues] = signal(Object.assign({}, init));
-    const [errors, setErrors] = signal({});
-    const [touched, setTouched] = signal({});
+        parsed = typeof initialValuesJson === "string" ? JSON.parse(initialValuesJson) : initialValuesJson;
+    } catch (e) {
+        parsed = {};
+    }
+    const init = copyRecord(parsed);
+    const [values, setValues] = signal(copyRecord(init));
+    const [errors, setErrors] = signal(Object.create(null));
+    const [touched, setTouched] = signal(Object.create(null));
+    const [submitting, setSubmitting] = signal(false);
+
+    const assignRecord = (current, update) => {
+        const next = copyRecord(current);
+        const patch = copyRecord(update);
+        for (const key of Object.keys(patch)) next[key] = patch[key];
+        return next;
+    };
+    const parseRecord = (json) => {
+        try {
+            const parsed = JSON.parse(String(json));
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? copyRecord(parsed) : null;
+        } catch (e) {
+            return null;
+        }
+    };
 
     return (action, payload) => {
         const act = String(action);
-        const curVals = typeof values === "function" ? values() : init;
-        const curErrs = typeof errors === "function" ? errors() : {};
-        const curTouch = typeof touched === "function" ? touched() : {};
+        const curVals = values();
+        const curErrs = errors();
+        const curTouch = touched();
 
         if (act === "getValue") {
-            return curVals[payload] != null ? String(curVals[payload]) : "";
+            return Object.prototype.hasOwnProperty.call(curVals, payload) && curVals[payload] != null ? String(curVals[payload]) : "";
         } else if (act === "setValue") {
-            try {
-                const pair = JSON.parse(payload);
-                setValues(Object.assign({}, curVals, pair));
-            } catch (e) {}
+            const pair = parseRecord(payload);
+            if (pair) setValues(assignRecord(curVals, pair));
             return "";
         } else if (act === "getError") {
-            return curErrs[payload] || "";
+            return Object.prototype.hasOwnProperty.call(curErrs, payload) ? String(curErrs[payload]) : "";
         } else if (act === "setError") {
-            try {
-                const pair = JSON.parse(payload);
-                setErrors(Object.assign({}, curErrs, pair));
-            } catch (e) {}
+            const pair = parseRecord(payload);
+            if (pair) setErrors(assignRecord(curErrs, pair));
             return "";
         } else if (act === "getTouched") {
-            return curTouch[payload] ? "true" : "false";
+            return Object.prototype.hasOwnProperty.call(curTouch, payload) && curTouch[payload] ? "true" : "false";
         } else if (act === "setTouched") {
-            setTouched(Object.assign({}, curTouch, { [payload]: true }));
+            const next = assignRecord(curTouch, {});
+            if (payload && payload !== "__proto__" && payload !== "prototype" && payload !== "constructor") next[payload] = true;
+            setTouched(next);
             return "";
+        } else if (act === "touchAll") {
+            const next = assignRecord(curTouch, {});
+            for (const key of Object.keys(curVals)) next[key] = true;
+            setTouched(next);
+            return "";
+        } else if (act === "clearErrors") {
+            setErrors(Object.create(null));
+            return "";
+        } else if (act === "setSubmitting") {
+            setSubmitting(payload === "true");
+            return "";
+        } else if (act === "isSubmitting") {
+            return submitting() ? "true" : "false";
         } else if (act === "reset") {
-            setValues(Object.assign({}, init));
-            setErrors({});
-            setTouched({});
+            setValues(copyRecord(init));
+            setErrors(Object.create(null));
+            setTouched(Object.create(null));
+            setSubmitting(false);
             return "";
         } else if (act === "isValid") {
-            const hasErr = Object.values(curErrs).some(v => Boolean(v));
+            const hasErr = Object.keys(curErrs).some(key => Boolean(curErrs[key]));
             return hasErr ? "false" : "true";
         } else if (act === "isDirty") {
             const dirty = JSON.stringify(curVals) !== JSON.stringify(init);
@@ -3488,6 +3608,8 @@ export function createForm(initialValuesJson) {
 
 export function createFieldValidator(ruleName, param) {
     const rule = String(ruleName);
+    const hasParam = param !== undefined && param !== null && String(param).trim() !== "";
+    const parsedParam = hasParam ? Number(param) : NaN;
     return (val) => {
         const str = String(val == null ? "" : val);
         if (rule === "required") {
@@ -3496,17 +3618,25 @@ export function createFieldValidator(ruleName, param) {
             const re = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
             return !re.test(str) ? "Invalid email address" : "";
         } else if (rule === "minLength") {
-            const min = Number(param) || 1;
+            const min = hasParam && Number.isFinite(parsedParam) && parsedParam >= 0 ? parsedParam : 1;
+            if (hasParam && (!Number.isFinite(parsedParam) || parsedParam < 0)) return "Validation rule requires a non-negative finite number";
             return str.length < min ? `Must be at least ${min} characters` : "";
         } else if (rule === "maxLength") {
-            const max = Number(param) || 100;
+            const max = hasParam && Number.isFinite(parsedParam) && parsedParam >= 0 ? parsedParam : 100;
+            if (hasParam && (!Number.isFinite(parsedParam) || parsedParam < 0)) return "Validation rule requires a non-negative finite number";
             return str.length > max ? `Must be at most ${max} characters` : "";
         } else if (rule === "min") {
-            const minNum = Number(param) || 0;
-            return Number(str) < minNum ? `Must be greater than or equal to ${minNum}` : "";
+            const minNum = hasParam && Number.isFinite(parsedParam) ? parsedParam : 0;
+            if (hasParam && !Number.isFinite(parsedParam)) return "Validation rule requires a finite number";
+            const value = Number(str);
+            if (str.trim() === "" || !Number.isFinite(value)) return "Value must be a valid number";
+            return value < minNum ? `Must be greater than or equal to ${minNum}` : "";
         } else if (rule === "max") {
-            const maxNum = Number(param) || 100;
-            return Number(str) > maxNum ? `Must be less than or equal to ${maxNum}` : "";
+            const maxNum = hasParam && Number.isFinite(parsedParam) ? parsedParam : 100;
+            if (hasParam && !Number.isFinite(parsedParam)) return "Validation rule requires a finite number";
+            const value = Number(str);
+            if (str.trim() === "" || !Number.isFinite(value)) return "Value must be a valid number";
+            return value > maxNum ? `Must be less than or equal to ${maxNum}` : "";
         } else if (rule === "regex" && param) {
             try {
                 const re = new RegExp(param);
@@ -5487,6 +5617,16 @@ export function For(props, children) {
     };
 }
 
+export function VirtualFor(props, children) {
+    return {
+        tag: VirtualFor,
+        props: props || {},
+        children: children || [],
+        __isVNode: true,
+        __isVirtualFor: true,
+    };
+}
+
 export function Switch(props, children) {
     return {
         tag: Switch,
@@ -5631,7 +5771,18 @@ export function resource(fetcher, initial) {
         },
         configurable: true,
     });
-    reader.mutate = (val) => setData(val);
+    reader.mutate = (val) => {
+        if (!active) return;
+        generation += 1;
+        if (activeController) {
+            activeController.abort();
+            activeController = null;
+        }
+        setData(val);
+        setError(null);
+        setLoading(false);
+        setStatus("success");
+    };
     reader.refetch = refetch;
 
     return [reader, refetch];
@@ -5773,6 +5924,28 @@ export function renderToString(vnode) {
             return items.map(renderToString).join("");
         }
         return items.map((item, index) => renderToString(renderItem(item, index))).join("");
+    }
+    if (vnode.tag === VirtualFor || vnode.__isVirtualFor) {
+        const props = vnode.props || {};
+        const raw = typeof props.each === "function" ? props.each() : props.each;
+        const items = Array.isArray(raw) ? raw : [];
+        const itemHeight = Number(props.itemHeight);
+        const height = Number(props.height);
+        const overscan = props.overscan === undefined ? 3 : Number(props.overscan);
+        if (!Number.isSafeInteger(itemHeight) || itemHeight <= 0 || !Number.isSafeInteger(height) || height <= 0 || !Number.isSafeInteger(overscan) || overscan < 0 || overscan > 1000) {
+            throw new Error("VirtualFor requires positive integer itemHeight and height, and an integer overscan from 0 to 1000");
+        }
+        const window = calculateVirtualWindow(items.length, itemHeight, height, 0, overscan);
+        if (!Number.isSafeInteger(window.totalHeight)) throw new Error("VirtualFor total content height exceeds the safe pixel range");
+        const renderItem = typeof vnode.children?.[0] === "function" ? vnode.children[0] : null;
+        if (!renderItem) throw new Error("VirtualFor requires a render function child");
+        if (items.length === 0) return props.fallback === undefined ? "" : renderToString(props.fallback);
+        const visible = items.slice(window.startIndex, window.endIndex);
+        const rows = visible.map((item, index) => renderToString(renderItem(item, window.startIndex + index))).join("");
+        const label = props["aria-label"] === undefined ? "" : ` aria-label="${escapeAttr(String(props["aria-label"]))}"`;
+        const className = props.className === undefined ? "" : ` class="${escapeAttr(String(props.className))}"`;
+        const bottom = Math.max(0, window.totalHeight - window.offsetY - visible.length * itemHeight);
+        return `<div${className}${label} role="region" tabindex="0" style="height:${height}px;overflow-y:auto"><div aria-hidden="true" style="height:${window.offsetY}px"></div>${rows}<div aria-hidden="true" style="height:${bottom}px"></div></div>`;
     }
     if (vnode.tag === Switch || vnode.__isSwitch) {
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
@@ -6216,6 +6389,59 @@ export function render(vnode) {
             isEmpty = false;
         });
         return wrapper;
+    }
+    if (vnode.tag === VirtualFor || vnode.__isVirtualFor) {
+        const props = vnode.props || {};
+        const eachProp = props.each;
+        const itemHeight = Number(props.itemHeight);
+        const height = Number(props.height);
+        const overscan = props.overscan === undefined ? 3 : Number(props.overscan);
+        const keyBy = props.keyBy;
+        const fallback = props.fallback;
+        const renderItem = typeof vnode.children?.[0] === "function" ? vnode.children[0] : null;
+        if (!Number.isSafeInteger(itemHeight) || itemHeight <= 0 || !Number.isSafeInteger(height) || height <= 0 || !Number.isSafeInteger(overscan) || overscan < 0 || overscan > 1000) {
+            throw new Error("VirtualFor requires positive integer itemHeight and height, and an integer overscan from 0 to 1000");
+        }
+        if (typeof keyBy !== "string" || keyBy.length === 0) throw new Error("VirtualFor requires a non-empty keyBy property");
+        if (!renderItem) throw new Error("VirtualFor requires a render function child");
+        const container = document.createElement("div");
+        container.style.height = `${height}px`;
+        container.style.overflowY = "auto";
+        container.style.overflowAnchor = "none";
+        container.setAttribute("role", "region");
+        container.tabIndex = 0;
+        if (props.className !== undefined) container.className = String(props.className);
+        if (props["aria-label"] !== undefined) container.setAttribute("aria-label", String(props["aria-label"]));
+        const topSpacer = document.createElement("div");
+        const bottomSpacer = document.createElement("div");
+        topSpacer.setAttribute("aria-hidden", "true");
+        bottomSpacer.setAttribute("aria-hidden", "true");
+        topSpacer.style.height = "0px";
+        bottomSpacer.style.height = "0px";
+        const [visibleItems, setVisibleItems] = signal([]);
+        let startIndex = 0;
+        const list = render(For({ each: visibleItems, keyBy, fallback }, [
+            (item, index) => renderItem(item, startIndex + index),
+        ]));
+        container.appendChild(topSpacer);
+        container.appendChild(list);
+        container.appendChild(bottomSpacer);
+        const updateWindow = () => {
+            const raw = typeof eachProp === "function" ? eachProp() : eachProp;
+            const items = Array.isArray(raw) ? raw : [];
+            const window = calculateVirtualWindow(items.length, itemHeight, height, container.scrollTop, overscan);
+            if (!Number.isSafeInteger(window.totalHeight)) throw new Error("VirtualFor total content height exceeds the safe pixel range");
+            startIndex = window.startIndex;
+            const nextItems = items.slice(window.startIndex, window.endIndex);
+            topSpacer.style.height = `${window.offsetY}px`;
+            bottomSpacer.style.height = `${Math.max(0, window.totalHeight - window.offsetY - nextItems.length * itemHeight)}px`;
+            setVisibleItems(nextItems);
+        };
+        const onScroll = () => updateWindow();
+        container.addEventListener("scroll", onScroll, { passive: true });
+        effect(updateWindow);
+        onCleanup(() => container.removeEventListener("scroll", onScroll));
+        return container;
     }
     if (vnode.tag === Switch || vnode.__isSwitch) {
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
@@ -6784,73 +7010,89 @@ export function Routes(props, children) {
     };
 }
 
-export function Link(props, children) {
-    const to = (props && props.to) || "#";
-    const onClick = props && props.onClick;
-    const className = (props && props.class) || (props && props.className) || "";
-    const dataTyr = props && props["data-tyr"];
-    const isHashMode = typeof window !== "undefined" && (window.location.hash.startsWith("#/") || window.location.protocol === "file:");
-    const href = isHashMode ? ("#" + to) : to;
-
-    const linkProps = {
-        href,
-        class: className,
-        onClick: (e) => {
-            if (e && typeof e.preventDefault === "function") {
-                e.preventDefault();
-            }
-            if (typeof onClick === "function") {
-                onClick(e);
-            }
-            if (to && to !== "#") {
-                navigate(to);
-            }
-        },
-    };
-    if (dataTyr) {
-        linkProps["data-tyr"] = dataTyr;
+function __tyrus_link_destination(to) {
+    if (typeof window === "undefined") return null;
+    const value = String(to || "");
+    if (!value || value === "#" || value.startsWith("#")) return null;
+    let url;
+    try {
+        url = new URL(value, window.location.href);
+    } catch (_) {
+        return null;
     }
+    const protocol = window.location.protocol;
+    if (url.protocol !== protocol || url.origin !== window.location.origin) return null;
+    if (protocol !== "http:" && protocol !== "https:" && protocol !== "file:") return null;
+    return `${url.pathname}${url.search}${url.hash}`;
+}
 
+function __tyrus_link_href(to) {
+    const destination = __tyrus_link_destination(to);
+    if (!destination) return String(to || "#");
+    const isHashMode = window.location.hash.startsWith("#/") || window.location.protocol === "file:";
+    return isHashMode ? `#${destination}` : String(to);
+}
+
+function __tyrus_link_anchor_props(props, classValue, onClick) {
+    const output = { ...(props || {}) };
+    for (const key of ["to", "className", "activeClass", "exact", "children"]) delete output[key];
+    output.href = __tyrus_link_href(props && props.to);
+    output.class = classValue;
+    output.onClick = onClick;
+    if (String(output.target || "").toLowerCase() === "_blank") {
+        const rel = new Set(String(output.rel || "").toLowerCase().split(/\s+/).filter(Boolean));
+        rel.delete("opener");
+        rel.add("noopener");
+        output.rel = Array.from(rel).join(" ");
+    }
+    return output;
+}
+
+function __tyrus_handle_link_click(props, event) {
+    if (props && typeof props.onClick === "function") props.onClick(event);
+    if (!event || event.defaultPrevented) return;
+    if (event.button !== undefined && event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = String((props && props.target) || "").toLowerCase();
+    if (target && target !== "_self") return;
+    if (props && props.download !== undefined && props.download !== null && props.download !== false) return;
+    const destination = __tyrus_link_destination(props && props.to);
+    if (!destination) return;
+
+    if (window.location.protocol !== "file:") {
+        const targetUrl = new URL(destination, window.location.href);
+        if (targetUrl.pathname === window.location.pathname
+            && targetUrl.search === window.location.search
+            && targetUrl.hash !== window.location.hash) return;
+    }
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    navigate(destination);
+}
+
+export function Link(props, children) {
+    const linkProps = __tyrus_link_anchor_props(props, (props && (props.class || props.className)) || "", (event) => __tyrus_handle_link_click(props, event));
     return h("a", linkProps, ...(children || []));
 }
 
 export function NavLink(props, children) {
     const to = (props && props.to) || "/";
-    const onClick = props && props.onClick;
-    const baseClass = (props && props.class) || (props && props.className) || "";
+    const baseClass = (props && (props.class || props.className)) || "";
     const activeClass = (props && props.activeClass) || "active";
-    const dataTyr = props && props["data-tyr"];
-    const isHashMode = typeof window !== "undefined" && (window.location.hash.startsWith("#/") || window.location.protocol === "file:");
-    const href = isHashMode ? ("#" + to) : to;
-
+    const exact = Boolean(props && props.exact);
+    const isActive = () => {
+        const current = __tyrus_normalize_route_path(__tyrus_router_path());
+        const target = __tyrus_normalize_route_path(to);
+        return exact || target === "/"
+            ? current === target
+            : current === target || current.startsWith(target + "/");
+    };
     const reactiveClass = () => {
-        const current = __tyrus_router_path();
-        const normCurrent = current === "/" ? "/" : current.replace(/\/+$/, "");
-        const normTo = to === "/" ? "/" : to.replace(/\/+$/, "");
-        const isActive = normTo === "/" ? normCurrent === "/" : (normCurrent === normTo || normCurrent.startsWith(normTo + "/"));
         const base = typeof baseClass === "function" ? baseClass() : baseClass;
-        return isActive ? (base ? `${base} ${activeClass}` : activeClass) : base;
+        return isActive() ? (base ? `${base} ${activeClass}` : activeClass) : base;
     };
-
-    const linkProps = {
-        href,
-        class: reactiveClass,
-        onClick: (e) => {
-            if (e && typeof e.preventDefault === "function") {
-                e.preventDefault();
-            }
-            if (typeof onClick === "function") {
-                onClick(e);
-            }
-            if (to && to !== "#") {
-                navigate(to);
-            }
-        },
-    };
-    if (dataTyr) {
-        linkProps["data-tyr"] = dataTyr;
-    }
-
+    const reactiveAriaCurrent = () => isActive() ? ((props && props["aria-current"]) || "page") : null;
+    const linkProps = __tyrus_link_anchor_props(props, reactiveClass, (event) => __tyrus_handle_link_click(props, event));
+    linkProps["aria-current"] = reactiveAriaCurrent;
     return h("a", linkProps, ...(children || []));
 }
 
@@ -6930,6 +7172,7 @@ export const __tyrus_web_on_mount = onMount;
 export const __tyrus_web_on_cleanup = onCleanup;
 export const __tyrus_web_computed = computed;
 export const __tyrus_web_raw_html = rawHtml;
+export const __tyrus_web_sanitize_html = sanitizeHtml;
 export const __tyrus_web_navigate = navigate;
 export const __tyrus_web_params = params;
 export const __tyrus_web_location = location;
@@ -8590,6 +8833,301 @@ mod reactive_runtime_tests {
     use std::process::{Command, Stdio};
 
     #[test]
+    fn sanitize_html_removes_executable_markup_and_keeps_safe_formatting() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function text(value) {{ return {{ nodeType: 3, nodeValue: value, childNodes: [] }}; }}
+function element(name, attributes = [], children = []) {{
+  return {{ nodeType: 1, localName: name, attributes: attributes.map(([name, value]) => ({{ name, value }})), childNodes: children }};
+}}
+const parsedBody = {{ childNodes: [
+  text("Hello "),
+  element("strong", [["onclick", "alert(1)"], ["style", "background:url(javascript:alert(1))"], ["id", "globalName"], ["class", "safe"]], [text("bold")]),
+  element("script", [], [text("alert(1)")]),
+  element("style", [], [text(".unsafe {{ color: red; }}")]),
+  element("iframe", [], [text("embedded content")]),
+  element("a", [["href", "java\nscript:alert(1)"], ["onclick", "alert(2)"]], [text("blocked link")]),
+  element("a", [["href", "/docs"], ["target", "_BLANK"], ["rel", "opener external"]], [text("docs")]),
+  element("x-widget", [], [element("em", [], [text("kept child")])]),
+  element("img", [["src", "data:text/html,unsafe"], ["alt", "image"]])
+] }};
+class DOMParser {{ parseFromString() {{ return {{ body: parsedBody }}; }} }}
+function escape(value) {{ return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;"); }}
+function serialize(node) {{
+  if (node.nodeType === 3) return escape(node.nodeValue);
+  const attributes = Array.from(node.attributes.entries()).map(([name, value]) => ` ${{name}}="${{escape(value)}}"`).join("");
+  if (["br", "hr", "img"].includes(node.localName)) return `<${{node.localName}}${{attributes}}>`;
+  return `<${{node.localName}}${{attributes}}>${{node.childNodes.map(serialize).join("")}}</${{node.localName}}>`;
+}}
+const document = {{
+  createTextNode(value) {{ return text(value); }},
+  createElement(name) {{
+    const attributes = new Map();
+    const node = {{ nodeType: 1, localName: name, attributes, childNodes: [],
+      appendChild(child) {{ this.childNodes.push(child); }},
+      setAttribute(key, value) {{ attributes.set(key, value); }},
+      getAttribute(key) {{ return attributes.has(key) ? attributes.get(key) : null; }},
+      get innerHTML() {{ return this.childNodes.map(serialize).join(""); }}
+    }};
+    return node;
+  }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const safe = sanitizeHtml("untrusted input");
+console.log(JSON.stringify({{ safe, rejectsJavascript: !__tyrus_safe_html_url("java\\nscript:alert(1)"), allowsRelative: __tyrus_safe_html_url("/docs"), rawHtmlPreservesSanitizedOutput: rawHtml(safe).__rawHtml === safe }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"safe":"Hello <strong class=\"safe\">bold</strong><a>blocked link</a><a href=\"/docs\" target=\"_BLANK\" rel=\"external noopener noreferrer\">docs</a><em>kept child</em><img alt=\"image\">","rejectsJavascript":true,"allowsRelative":true,"rawHtmlPreservesSanitizedOutput":true}"#
+        );
+    }
+
+    #[test]
+    fn form_state_rejects_prototype_keys_and_preserves_submission_state() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"{WEB_RUNTIME_PREAMBLE}
+const form = createForm('{{"name":"Ada","age":"0","__proto__":{{"polluted":true}}}}');
+form("setValue", '{{"name":"Grace","age":"18","constructor":"blocked","__proto__":{{"polluted":true}}}}');
+form("setValue", "not-json");
+form("setError", '{{"name":"Required","prototype":"blocked"}}');
+form("setTouched", "name");
+form("setSubmitting", "true");
+const stateBeforeReset = {{
+  name: form("getValue", "name"),
+  dirty: form("isDirty"),
+  dangerousInitialValue: form("getValue", "__proto__"),
+  dangerousUpdate: form("getValue", "constructor"),
+  error: form("getError", "name"),
+  valid: form("isValid"),
+  touched: form("getTouched", "name"),
+  submitting: form("isSubmitting"),
+  prototypeUntouched: ({{}}).polluted === undefined
+}};
+form("touchAll");
+const touchedAll = {{ name: form("getTouched", "name"), age: form("getTouched", "age") }};
+form("clearErrors");
+const afterClear = {{ valid: form("isValid"), touched: form("getTouched", "name") }};
+form("reset");
+console.log(JSON.stringify({{ stateBeforeReset, touchedAll, afterClear, reset: {{ name: form("getValue", "name"), age: form("getValue", "age"), submitting: form("isSubmitting"), touched: form("getTouched", "name") }} }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"stateBeforeReset":{"name":"Grace","dirty":"true","dangerousInitialValue":"","dangerousUpdate":"","error":"Required","valid":"false","touched":"true","submitting":"true","prototypeUntouched":true},"touchedAll":{"name":"true","age":"true"},"afterClear":{"valid":"true","touched":"true"},"reset":{"name":"Ada","age":"0","submitting":"false","touched":"false"}}"#
+        );
+    }
+
+    #[test]
+    fn form_helpers_preserve_repeated_fields_and_validate_numeric_boundaries() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"class HTMLFormElement {{}}
+class File {{ constructor(name, type, size) {{ this.name = name; this.type = type; this.size = size; this.lastModified = 42; }} }}
+class FormData {{
+  constructor() {{}}
+  forEach(callback) {{ callback("first", "tag"); callback("second", "tag"); callback("safe", "__proto__"); callback(new File("report.pdf", "application/pdf", 12), "attachment"); }}
+}}
+const formElement = new HTMLFormElement();
+const document = {{ querySelector: () => formElement }};
+{WEB_RUNTIME_PREAMBLE}
+const formData = JSON.parse(getFormData("#form"));
+const minZero = createFieldValidator("min", "0");
+const maxZero = createFieldValidator("max", "0");
+const minLengthZero = createFieldValidator("minLength", "0");
+const invalidMin = createFieldValidator("min", "not-a-number");
+console.log(JSON.stringify({{
+  repeatedValues: formData.tag,
+  safeSpecialField: formData.__proto__,
+  fileMetadata: formData.attachment,
+  minZeroAcceptsZero: minZero("0") === "",
+  minZeroRejectsNegative: minZero("-1") !== "",
+  maxZeroAcceptsZero: maxZero("0") === "",
+  maxZeroRejectsPositive: maxZero("1") !== "",
+  rejectsNonNumeric: minZero("abc") !== "",
+  rejectsInvalidRuleParameter: invalidMin("1") !== "",
+  zeroLengthBoundary: minLengthZero("") === ""
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"repeatedValues":["first","second"],"safeSpecialField":"safe","fileMetadata":{"name":"report.pdf","type":"application/pdf","size":12,"lastModified":42},"minZeroAcceptsZero":true,"minZeroRejectsNegative":true,"maxZeroAcceptsZero":true,"maxZeroRejectsPositive":true,"rejectsNonNumeric":true,"rejectsInvalidRuleParameter":true,"zeroLengthBoundary":true}"#
+        );
+    }
+
+    #[test]
+    fn router_links_preserve_native_clicks_and_expose_accessible_active_state() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = [
+            r##"let currentUrl = new URL("https://tyrus.test/start");
+const pushes = [];
+const browserLocation = {
+  get href() { return currentUrl.href; },
+  get origin() { return currentUrl.origin; },
+  get protocol() { return currentUrl.protocol; },
+  get pathname() { return currentUrl.pathname; },
+  get search() { return currentUrl.search; },
+  get hash() { return currentUrl.hash; },
+  set hash(value) { currentUrl.hash = value; }
+};
+const window = {
+  location: browserLocation,
+  history: { pushState(_state, _title, to) { pushes.push(String(to)); currentUrl = new URL(to, currentUrl); } },
+  addEventListener() {},
+  removeEventListener() {}
+};
+function click(overrides = {}) {
+  return { button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...overrides };
+}
+"##,
+            WEB_RUNTIME_PREAMBLE,
+            r##"
+const callbackOrder = [];
+const link = Link({ to: "/next", className: "nav-link", id: "next-link", "aria-label": "Next page", onClick: (event) => callbackOrder.push(event.defaultPrevented) }, ["Next"]);
+const plainClick = click();
+link.props.onClick(plainClick);
+const plainNavigation = plainClick.defaultPrevented && browserLocation.pathname === "/next" && pushes.length === 1;
+const nativeAttributesForwarded = link.props.id === "next-link" && link.props["aria-label"] === "Next page" && link.props.class === "nav-link";
+
+const modifiedEvent = click({ ctrlKey: true });
+Link({ to: "/modified" }).props.onClick(modifiedEvent);
+const modifiedClickPreserved = !modifiedEvent.defaultPrevented && browserLocation.pathname === "/next";
+const blankLink = Link({ to: "/new-tab", target: "_BLANK", rel: "opener external" });
+const targetEvent = click();
+blankLink.props.onClick(targetEvent);
+const targetPreserved = !targetEvent.defaultPrevented && blankLink.props.rel === "external noopener";
+const downloadEvent = click();
+Link({ to: "/file", download: true }).props.onClick(downloadEvent);
+const downloadPreserved = !downloadEvent.defaultPrevented;
+const externalEvent = click();
+Link({ to: "https://outside.test/page" }).props.onClick(externalEvent);
+const externalPreserved = !externalEvent.defaultPrevented;
+const fragmentEvent = click();
+Link({ to: "/next#section" }).props.onClick(fragmentEvent);
+const fragmentPreserved = !fragmentEvent.defaultPrevented;
+const preventedEvent = click();
+Link({ to: "/prevented", onClick: (event) => event.preventDefault() }).props.onClick(preventedEvent);
+const userCanPreventNavigation = preventedEvent.defaultPrevented && browserLocation.pathname === "/next";
+const callbackRunsBeforeRouter = callbackOrder[0] === false;
+
+__tyrus_router_set_path("/docs/guide");
+const nested = NavLink({ to: "/docs?tab=api", class: "nav-item", activeClass: "selected" }, ["Docs"]);
+const nestedActive = nested.props.class() === "nav-item selected" && nested.props["aria-current"]() === "page";
+const exact = NavLink({ to: "/docs", class: "nav-item", activeClass: "selected", exact: true }, ["Docs"]);
+const exactInitiallyInactive = exact.props.class() === "nav-item" && exact.props["aria-current"]() === null;
+__tyrus_router_set_path("/docs");
+const exactUpdatesReactively = exact.props.class() === "nav-item selected" && exact.props["aria-current"]() === "page";
+const customAriaCurrent = NavLink({ to: "/docs", "aria-current": "location" }).props["aria-current"]() === "location";
+
+currentUrl.hash = "#/start";
+__tyrus_router_set_path("/start");
+const hashLink = Link({ to: "/hash-target" });
+const hashHrefCorrect = hashLink.props.href === "#/hash-target";
+const hashEvent = click();
+hashLink.props.onClick(hashEvent);
+const hashNavigation = hashEvent.defaultPrevented && browserLocation.hash === "#/hash-target";
+
+console.log(JSON.stringify({ plainNavigation, nativeAttributesForwarded, modifiedClickPreserved, targetPreserved, downloadPreserved, externalPreserved, fragmentPreserved, userCanPreventNavigation, callbackRunsBeforeRouter, nestedActive, exactInitiallyInactive, exactUpdatesReactively, customAriaCurrent, hashHrefCorrect, hashNavigation }));
+"##,
+        ]
+        .join("\n");
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"plainNavigation":true,"nativeAttributesForwarded":true,"modifiedClickPreserved":true,"targetPreserved":true,"downloadPreserved":true,"externalPreserved":true,"fragmentPreserved":true,"userCanPreventNavigation":true,"callbackRunsBeforeRouter":true,"nestedActive":true,"exactInitiallyInactive":true,"exactUpdatesReactively":true,"customAriaCurrent":true,"hashHrefCorrect":true,"hashNavigation":true}"#
+        );
+    }
+
+    #[test]
     fn click_away_respects_composed_paths_and_focus_trap_restores_focus() {
         let mut child = match Command::new("node")
             .args(["--input-type=module"])
@@ -9165,6 +9703,71 @@ console.log(JSON.stringify({{ initial, loaded, refreshing, failed }}));
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"initial":{"status":"pending","loading":true,"value":"cached","error":null},"loaded":{"status":"success","loading":false,"value":"first","error":null},"refreshing":{"status":"pending","loading":true,"value":"first"},"failed":{"status":"error","loading":false,"value":"first","error":"offline"}}"#
+        );
+    }
+
+    #[test]
+    fn resource_mutate_cancels_pending_work_and_commits_a_successful_value() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"{WEB_RUNTIME_PREAMBLE}
+const requests = [];
+let read;
+let refetch;
+const dispose = createRoot((disposeRoot) => {{
+  [read, refetch] = resource((signal) => new Promise((resolve, reject) => requests.push({{ signal, resolve, reject }})), "cached");
+  return disposeRoot;
+}});
+requests[0].reject(new Error("offline"));
+await Promise.resolve();
+await Promise.resolve();
+const failedBeforeMutation = read.status === "error" && read.error.message === "offline";
+refetch();
+const pendingBeforeMutation = read.status === "pending" && read.loading;
+read.mutate("local");
+const committedMutation = read.status === "success" && !read.loading && read.error === null && read() === "local";
+const activeRequestAborted = requests[1].signal.aborted;
+requests[1].resolve("stale");
+await Promise.resolve();
+await Promise.resolve();
+const staleResultIgnored = read() === "local";
+refetch();
+const refetchAfterMutation = requests.length === 3 && read.status === "pending" && read() === "local";
+requests[2].resolve("fresh");
+await Promise.resolve();
+await Promise.resolve();
+const latestResultApplied = read.status === "success" && read() === "fresh";
+dispose();
+read.mutate("after-dispose");
+const mutationAfterDisposeIgnored = read() === "fresh";
+console.log(JSON.stringify({{ failedBeforeMutation, pendingBeforeMutation, committedMutation, activeRequestAborted, staleResultIgnored, refetchAfterMutation, latestResultApplied, mutationAfterDisposeIgnored }}));
+"#
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"failedBeforeMutation":true,"pendingBeforeMutation":true,"committedMutation":true,"activeRequestAborted":true,"staleResultIgnored":true,"refetchAfterMutation":true,"latestResultApplied":true,"mutationAfterDisposeIgnored":true}"#
         );
     }
 
@@ -9813,6 +10416,69 @@ console.log(JSON.stringify({{
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"firstText":"first","secondText":"second","firstDisposedOnSwitch":1,"secondDisposedOnUnmount":1}"#
+        );
+    }
+
+    #[test]
+    fn virtual_for_renders_only_the_scrolled_keyed_window() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeNode(nodeType, name, value) {{
+  return {{
+    nodeType, tagName: name, nodeValue: value, children: [], listeners: new Map(), style: {{}}, attributes: {{}}, parentNode: null,
+    get childNodes() {{ return this.children; }}, get lastChild() {{ return this.children[this.children.length - 1] || null; }},
+    setAttribute(name, value) {{ this.attributes[name] = value; }}, removeAttribute(name) {{ delete this.attributes[name]; }},
+    addEventListener(name, callback) {{ this.listeners.set(name, callback); }}, removeEventListener(name, callback) {{ if (this.listeners.get(name) === callback) this.listeners.delete(name); }},
+    appendChild(node) {{ if (node.nodeType === 11) {{ for (const nested of [...node.children]) this.appendChild(nested); return node; }} if (node.parentNode) node.parentNode.removeChild(node); this.children.push(node); node.parentNode = this; return node; }},
+    insertBefore(node, reference) {{ if (node.parentNode) node.parentNode.removeChild(node); const index = reference ? this.children.indexOf(reference) : this.children.length; this.children.splice(index < 0 ? this.children.length : index, 0, node); node.parentNode = this; return node; }},
+    replaceChild(next, previous) {{ const index = this.children.indexOf(previous); if (index < 0) throw new Error("child not found"); if (next.parentNode) next.parentNode.removeChild(next); this.children[index] = next; previous.parentNode = null; next.parentNode = this; return previous; }},
+    removeChild(node) {{ const index = this.children.indexOf(node); if (index >= 0) this.children.splice(index, 1); node.parentNode = null; return node; }},
+    replaceChildren(...nodes) {{ for (const node of this.children) node.parentNode = null; this.children = []; for (const node of nodes) this.appendChild(node); }}
+  }};
+}}
+const root = makeNode(1, "main");
+const document = {{ querySelector(selector) {{ return selector === "#virtual" ? root : null; }}, createElement(name) {{ return makeNode(1, name); }}, createTextNode(value) {{ return makeNode(3, null, value); }}, createDocumentFragment() {{ return makeNode(11, null); }} }};
+{WEB_RUNTIME_PREAMBLE}
+const records = Array.from({{ length: 10000 }}, (_, id) => ({{ id, label: `Record ${{id}}` }}));
+let rendered = 0;
+const dispose = mount("#virtual", VirtualFor({{ each: records, itemHeight: 20, height: 100, overscan: 1, keyBy: "id" }}, [(item, index) => {{ rendered++; return h("div", {{}}, `${{index}}:${{item.label}}`); }}]));
+const viewport = root.children[0];
+const initialCount = viewport.children[1].children.length;
+viewport.scrollTop = 2000;
+viewport.listeners.get("scroll")();
+const slots = viewport.children[1].children;
+const firstRow = slots[0].children[0];
+const result = {{ initialCount, afterScrollCount: slots.length, firstScrolledRow: firstRow.children[0].nodeValue, topSpacer: viewport.children[0].style.height, bottomSpacer: viewport.children[2].style.height, rendered }};
+dispose();
+result.listenerRemovedOnDispose = !viewport.listeners.has("scroll");
+console.log(JSON.stringify(result));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"initialCount":7,"afterScrollCount":7,"firstScrolledRow":"99:Record 99","topSpacer":"1980px","bottomSpacer":"197880px","rendered":14,"listenerRemovedOnDispose":true}"#
         );
     }
 

@@ -253,6 +253,7 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "KeyboardEvent" => Some(crate::web::keyboard_event_fields()),
         "ShowProps" => Some(crate::web::show_props_fields()),
         "ForProps" => Some(crate::web::for_props_fields()),
+        "VirtualForProps" => Some(crate::web::virtual_for_props_fields()),
         "SwitchProps" => Some(crate::web::switch_props_fields()),
         "MatchProps" => Some(crate::web::match_props_fields()),
         "ErrorBoundaryProps" => Some(crate::web::error_boundary_props_fields()),
@@ -1459,6 +1460,10 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
         ),
         ("ShowProps".to_string(), crate::web::show_props_fields()),
         ("ForProps".to_string(), crate::web::for_props_fields()),
+        (
+            "VirtualForProps".to_string(),
+            crate::web::virtual_for_props_fields(),
+        ),
         ("SwitchProps".to_string(), crate::web::switch_props_fields()),
         ("MatchProps".to_string(), crate::web::match_props_fields()),
         (
@@ -1667,6 +1672,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     );
     interfaces.insert("ShowProps".to_string(), crate::web::show_props_fields());
     interfaces.insert("ForProps".to_string(), crate::web::for_props_fields());
+    interfaces.insert(
+        "VirtualForProps".to_string(),
+        crate::web::virtual_for_props_fields(),
+    );
     interfaces.insert("SwitchProps".to_string(), crate::web::switch_props_fields());
     interfaces.insert("MatchProps".to_string(), crate::web::match_props_fields());
     interfaces.insert(

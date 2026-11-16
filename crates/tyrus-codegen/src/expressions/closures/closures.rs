@@ -78,6 +78,11 @@ impl<'ctx> Codegen<'ctx> {
             .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
             .collect::<Vec<_>>();
         captures.sort_by(|left, right| left.0.cmp(&right.0));
+        let resource_captures = captures
+            .iter()
+            .filter(|(name, _, _)| self.is_resource_var(name))
+            .map(|(name, _, _)| name.clone())
+            .collect::<HashSet<_>>();
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
@@ -165,6 +170,8 @@ impl<'ctx> Codegen<'ctx> {
 
         let outer_block = self.builder.get_insert_block();
         let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::default()]);
+        let outer_resource_vars =
+            std::mem::replace(&mut self.resource_vars, vec![HashMap::default()]);
         let outer_owned_closures =
             std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::default()]);
         let outer_owned_closure_drops =
@@ -203,6 +210,9 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.builder.build_store(slot, value).unwrap();
                     self.store_var(name, slot, ty.clone());
+                    if resource_captures.contains(name) {
+                        self.store_resource_var(name);
+                    }
                 }
             } else {
                 for (index, (name, _, ty)) in captures.iter().enumerate() {
@@ -216,6 +226,9 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into_pointer_value();
                     self.store_var(name, outer_slot, ty.clone());
+                    if resource_captures.contains(name) {
+                        self.store_resource_var(name);
+                    }
                 }
             }
             for (index, param) in params.iter().enumerate() {
@@ -369,6 +382,7 @@ impl<'ctx> Codegen<'ctx> {
         self.deferred_scopes = outer_deferred_scopes;
         self.restore_enclosing_try_state(outer_try_state);
         self.vars = outer_vars;
+        self.resource_vars = outer_resource_vars;
         self.owned_closure_vars = outer_owned_closures;
         self.owned_closure_drop_fns = outer_owned_closure_drops;
         self.owned_native_vars = outer_owned_native;

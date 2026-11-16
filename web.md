@@ -259,7 +259,7 @@ export const UserCard = () => (
 );
 ```
 
-O componente que cria o `resource` precisa ser renderizado como filho do `<Suspense>` para que a requisição inicial seja registrada pelo limite. O `refetch` também é acompanhado pelo mesmo limite. Se houver chamadas sobrepostas, somente a mais recente pode atualizar os dados ou o erro; depois do descarte do escopo, resultados tardios são ignorados, mas a requisição de rede não é abortada.
+O componente que cria o `resource` precisa ser renderizado como filho do `<Suspense>` para que a requisição inicial seja registrada pelo limite. O `refetch` também é acompanhado pelo mesmo limite. Se houver chamadas sobrepostas, somente a mais recente pode atualizar os dados ou o erro; o runtime aborta a requisição anterior quando `AbortController` está disponível e ignora resultados tardios mesmo quando não há suporte ao aborto. O descarte do escopo também aborta a requisição ativa quando possível.
 
 ### 3.6. Transições Reativas com `transition` e `startTransition`
 
@@ -601,6 +601,7 @@ export const WasmDemo = (): VNode => {
 | `createRoot` | Função genérica | Criação de escopo de computação reativa desacoplado com descarte manual. |
 | `Show` | Componente | Renderização condicional binária com fallback. |
 | `For` | Componente | Reconciliação de listas por propriedade `keyBy`, descarte de escopo por item e fallback de lista vazia. |
+| `VirtualFor` | Componente | Renderiza somente uma janela keyed de lista com altura fixa, overscan e descarte das linhas fora da janela. |
 | `Switch` | Componente | Contêiner condicional exclusivo multirramo. |
 | `Match` | Componente | Ramo condicional avaliado dentro de `<Switch>`. |
 | `ErrorBoundary` | Componente | Captura de falhas em subárvores e exibição de fallback. |
@@ -643,6 +644,7 @@ export const WasmDemo = (): VNode => {
 | `NavLinkProps` | Interface | Propriedades aceitas pelo componente `<NavLink>`. |
 | `ShowProps` | Interface | Propriedades aceitas pelo componente `<Show>`. |
 | `ForProps` | Interface | Propriedades aceitas pelo componente `<For>`. |
+| `VirtualForProps` | Interface | Coleção, altura fixa, chave estável, overscan e propriedades acessíveis de `<VirtualFor>`. |
 | `SwitchProps` | Interface | Propriedades aceitas pelo componente `<Switch>`. |
 | `MatchProps` | Interface | Propriedades aceitas pelo componente `<Match>`. |
 | `ErrorBoundaryProps` | Interface | Propriedades aceitas pelo componente `<ErrorBoundary>`. |
@@ -846,8 +848,8 @@ APIs complementares de produtividade para manipulação direta e segura do DOM, 
 - `setElementAttribute(selector: string, name: string, value: string): void`: Define o valor de um atributo HTML no elemento correspondente ao seletor.
 - `removeElementAttribute(selector: string, name: string): void`: Remove o atributo HTML indicado do elemento.
 - `hasElementAttribute(selector: string, name: string): boolean`: Verifica se o elemento possui o atributo HTML indicado.
-- `getFormData(selector: string): string`: Serializa todos os campos de um elemento `<form>` em formato de objeto JSON em string.
-- `serializeForm(selector: string): string`: Serializa os campos de um `<form>` como query string codificada para URL (`URLSearchParams`).
+- `getFormData(selector: string): string`: Retorna campos de um `<form>` como JSON, preserva nomes repetidos em arrays e representa arquivos por metadados, sem incluir bytes.
+- `serializeForm(selector: string): string`: Serializa campos de um `<form>` como query string codificada para URL (`URLSearchParams`), preservando nomes repetidos.
 - `playTone(freq: f64, durationMs: f64, typeName?: string): void`: Sintetiza um tom de áudio customizado no navegador via Web Audio API (`OscillatorNode`).
 - `performanceMark(markName: string): void`: Insere uma marca de tempo nomeada na timeline de desempenho do navegador.
 - `performanceMeasure(measureName: string, startMark?: string, endMark?: string): f64`: Calcula a duração precisa em milissegundos entre duas marcas de tempo da Performance API.
@@ -984,8 +986,8 @@ Recursos avançados exclusivos do Tyrus Web para diferenciação e experiências
 Conjunto massivo de primitivas revolucionárias de arquitetura, formulários, animações declarativas e integração com hardware avançado:
 
 - `createMachine(configJson: string): (event: string) => string`: Máquina de estados finitos reativa com estados, transições declarativas e despacho de eventos.
-- `createForm(initialValuesJson: string): (action: string, payload?: string) => string`: Controlador de formulário reativo com rastreamento granular de valores, erros, campos visitados (touched), estado modificado (isDirty) e validação.
-- `createFieldValidator(ruleName: string, param?: string): (val: string) => string`: Construtor de regras de validação client-side combináveis (required, email, minLength, maxLength, min, max, regex).
+- `createForm(initialValuesJson: string): (action: string, payload?: string) => string`: Controlador reativo com valores e erros seguros, touched, validade, estado modificado, estado de envio, reset, touchAll e clearErrors.
+- `createFieldValidator(ruleName: string, param?: string): (val: string) => string`: Construtor de validadores client-side combináveis (required, email, minLength, maxLength, min, max, regex), com tratamento explícito de valores numéricos inválidos e limites zero.
 - `createSortableList(containerSelector: string, onReorder: (from: i32, to: i32) => void): () => void`: Lista reordenável nativa por arrastar e soltar (drag and drop) com cálculo de índices e limpeza automática.
 - `createKeyframeAnimation(selector: string, keyframesJson: string, optionsJson?: string): (cmd: string) => void`: Controlador de animações WAAPI com comandos play, pause, reverse, finish e cancel.
 - `createPanZoom(containerSelector: string, optionsJson?: string): () => void`: Canvas infinito com suporte a translação interativa por arrasto e zoom por roda do mouse.
@@ -1285,6 +1287,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [ ] Escolher e configurar um ambiente de testes em navegador com DOM real para testar o pacote produzido por `tyrus build`.
 - [ ] Criar testes mínimos de conformidade para signal, effect, computed, montagem, desmontagem e navegação de rotas.
 - [ ] Definir as promessas públicas de `For`, `Show`, `Switch`, `Suspense`, `ErrorBoundary` e `transition` para que implementação, tipos e documentação descrevam o mesmo comportamento.
+- [x] Definir e implementar os contratos de `Link` e `NavLink`: preservar cliques modificados, downloads, destinos externos e fragmentos do navegador; respeitar `preventDefault`, encaminhar atributos nativos, aplicar `noopener` a destinos `_blank` e refletir a rota ativa em `aria-current`, com tipagem, testes e documentação sincronizadas.
 - [x] Preservar o layout ABI de `BatteryInfo` de `tyrus:os` na tabela global do codegen sem remover os campos web dos metadados de exportação, com regressão coberta por `a_native_interface_keeps_the_field_order_the_runtime_agrees_on`.
 - [ ] Dar identidades não ambíguas a interfaces homônimas quando os dois tipos precisarem coexistir na mesma unidade nativa de codegen.
 
@@ -1313,6 +1316,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 
 - [x] Definir `computed` como eager, com avaliação inicial e atualizações síncronas, e cobrir esse contrato com teste de regressão e documentação nos três idiomas.
 - [x] Implementar reconciliação keyed em `For` com `keyBy` de propriedade própria, preservação e movimentação de slots, validação de chaves únicas, descarte de owners removidos/alterados e fallback vazio, com teste focado.
+- [x] Fazer `Resource.mutate(value)` cancelar a requisição em andamento quando possível, gravar o valor como sucesso, limpar o erro, encerrar o estado pendente e ignorar a resposta antiga; tornar chamadas após descarte inertes e cobrir concorrência, refetch posterior e descarte com teste focado.
 - [ ] Implementar diff interno de VNodes para preservar estado local, foco, seleção e manipuladores dos componentes keyed quando os dados ou a ordem mudarem.
 - [x] Preservar owner, signals locais, nós DOM e handlers para linhas keyed cuja raiz é o mesmo componente de função e cujos filhos não mudam; atualizar props reativamente, incluindo `index`, com regressão de reordenação e descarte.
 - [x] Definir e testar o contrato de descarte e recriação dos ramos ativos de `Show` e `Switch`; garantir limpeza correta dos owners em cada troca.
@@ -1325,7 +1329,9 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Fazer `Suspense` acompanhar Promises retornadas por handlers descendentes, effects e `onMount` iniciadas após a renderização inicial, manter o owner do conteúdo vivo enquanto o fallback está visível, descartar o owner do fallback ao restaurar o conteúdo e descartar ambos ao desmontar o limite; cobrir operações concorrentes e ciclo de vida com teste focado.
 - [x] Definir e testar os limites de captura e reset de `ErrorBoundary` para renderização, effects, manipuladores síncronos, promises retornadas por manipuladores e rejeições de fetchers de recursos; documentar que trabalho destacado e valores `Err` exigem tratamento explícito.
 - [x] Definir `transition` e `startTransition` para aceitar callbacks com resultado síncrono ou Promise e retornar `Promise<void>`; alinhar os tipos especiais do codegen, retornar um placeholder LLVM com o tipo correto no alvo web e cobrir o IR, a concorrência e rejeições com testes focados.
-- [ ] Definir uma API explícita e segura para HTML bruto, com sanitização ou um tipo que identifique conteúdo confiável.
+- [x] Expor `sanitizeHtml` com cópia por allowlist de elementos e atributos, remoção de elementos executáveis, handlers, estilos inline e URLs inseguras; documentar o uso com `rawHtml`, integrar ao exemplo e cobrir os filtros de HTML com teste focado.
+- [x] Tornar `createForm` seguro contra chaves de protótipo, completar ações para envio, tocar todos os campos e limpar erros, preservar nomes repetidos e metadados de arquivos em `getFormData`, corrigir limites numéricos de validadores e cobrir os contratos com testes focados e documentação nos três locales.
+- [x] Implementar `<VirtualFor>` com janela de altura fixa, identidade keyed obrigatória, overscan, espaçadores de scroll, índice original, descarte de listeners e cobertura de scroll em 10.000 itens; documentar props e limitações nos três locales.
 
 ### Fase 3: Carregamento de rotas sob demanda e divisão em chunks
 

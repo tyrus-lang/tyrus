@@ -252,8 +252,8 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `setElementAttribute` | `(selector: string, name: string, value: string) => void` | Establece el valor del atributo de un elemento coincidente con el selector. |
 | `removeElementAttribute` | `(selector: string, name: string) => void` | Elimina el atributo de un elemento coincidente con el selector. |
 | `hasElementAttribute` | `(selector: string, name: string) => boolean` | Comprueba si un elemento coincidente con el selector tiene el atributo especificado. |
-| `getFormData` | `(selector: string) => string` | Recopila entradas de formulario en una representacion de objeto JSON. |
-| `serializeForm` | `(selector: string) => string` | Serializa campos de formulario en formato de cadena de consulta codificada para URL. |
+| `getFormData` | `(selector: string) => string` | Devuelve las entradas como JSON, conserva los nombres repetidos como arrays y los archivos como objetos de metadatos. |
+| `serializeForm` | `(selector: string) => string` | Serializa campos en una cadena de consulta y conserva los nombres repetidos. |
 | `playTone` | `(freq: f64, durationMs: f64, typeName?: string) => void` | Sintetiza un tono oscilador de audio a traves de la Web Audio API. |
 | `performanceMark` | `(markName: string) => void` | Crea una marca temporal en la linea de tiempo de rendimiento del navegador. |
 | `performanceMeasure` | `(measureName: string, startMark?: string, endMark?: string) => f64` | Mide la duracion transcurrida entre marcas de rendimiento en milisegundos. |
@@ -360,7 +360,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `restoreSignalSnapshot` | `(snapshotJson: string) => void` | Restaura valores de senales reactivas desde una instantanea JSON previa de forma atomica. |
 | `createScrollProgress` | `(onProgress: (percent: f64) => void, selector?: string) => () => void` | Calcula continuamente el porcentaje de desplazamiento para barras de lectura. |
 | `createMachine` | `(configJson: string) => (event: string) => string` | Crea una maquina de estados finitos declarativa con senales y transiciones. |
-| `createForm` | `(initialValuesJson: string) => (action: string, payload?: string) => string` | Controlador reactivo de formulario rastreando valores, errores, contacto y modificacion. |
+| `createForm` | `(initialValuesJson: string) => (action: string, payload?: string) => string` | Controlador reactivo con valores seguros, errores, campos tocados, validez, reinicio y estado de envío. |
 | `createFieldValidator` | `(ruleName: string, param?: string) => (val: string) => string` | Regla de validacion componible que devuelve mensaje de error o cadena vacia. |
 | `createSortableList` | `(containerSelector: string, onReorder: (from: i32, to: i32) => void) => () => void` | Reordenacion de lista mediante arrastrar y soltar con callback de nuevos indices y limpieza. |
 | `createKeyframeAnimation` | `(selector: string, keyframesJson: string, optionsJson?: string) => (cmd: string) => void` | Controlador de reproduccion Web Animations API (WAAPI) con play, pause, reverse y cancel. |

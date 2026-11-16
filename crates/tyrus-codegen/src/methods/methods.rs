@@ -610,6 +610,15 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if method == "mutate"
+            && matches!(object.kind(), ExprKind::Ident(name) if self.is_resource_var(name))
+        {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(self.context.i32_type().const_zero().into());
+        }
+
         if let ExprKind::Ident(model_name) = object.kind() {
             let model_name = self
                 .db_models

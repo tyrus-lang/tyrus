@@ -1,0 +1,29 @@
+---
+title: Listas virtualizadas
+description: Un `<VirtualFor>` renderiza solo la parte visible de una colección grande, más un margen configurable. Las filas deben tener una altura fija y positiva para que la geometría de los espaciadores siga siendo exacta durante el desplazamiento.
+---
+
+# Listas virtualizadas
+
+Un `<VirtualFor>` renderiza solo la parte visible de una colección grande, más un margen configurable. Las filas deben tener una altura fija y positiva para que la geometría de los espaciadores siga siendo exacta durante el desplazamiento.
+
+Usa `keyBy` para dar una identidad estable a cada fila. El valor debe ser una propiedad propia con una cadena única o un número finito. Las dimensiones no válidas, las claves ausentes o duplicadas y la falta de la función de renderizado se notifican como errores de runtime.
+
+Esta primera versión admite filas de altura fija y un área visible de altura fija. Para contenido de altura variable, usa `<For>` o mide y normaliza las alturas antes de renderizar. El componente usa el contenedor de desplazamiento del navegador y no instala timers ni listeners globales.
+
+El ejemplo mantiene solo una ventana pequeña de 10.000 registros en el DOM. El callback recibe el índice original de la colección, también después del desplazamiento.
+
+```tyr
+import { VirtualFor, VirtualForProps } from "tyrus:web";
+
+type Row = { id: i32, label: string };
+const rows: Row[] = [{ id: 0, label: "Record 0" }, { id: 1, label: "Record 1" }];
+
+export const LargeList = () => (
+    <VirtualFor each={rows} itemHeight={36} height={360} overscan={4} keyBy="id" aria-label="Records">
+        {(row: Row, index: usize) => <div class="row">{index}: {row.label}</div>}
+    </VirtualFor>
+);
+```
+
+`VirtualForProps` describes the component properties. `itemHeight` and `height` are pixel values. `overscan` defaults to 3 rows before and after the visible range. `fallback` is rendered for an empty collection; `className` and `aria-label` are forwarded to the scroll container.

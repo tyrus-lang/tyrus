@@ -5,28 +5,30 @@ description: Produce an unescaped HTML virtual DOM node.
 
 # rawHtml
 
-`rawHtml` bypasses automatic HTML string escaping and creates a virtual DOM node with raw HTML markup.
+`rawHtml` bypasses automatic HTML string escaping and creates a virtual DOM node with raw HTML markup. Pass content through `sanitizeHtml` first when it can contain untrusted or externally supplied text.
 
 <SignatureBlock label="Signature">rawHtml(html: string)</SignatureBlock>
+<SignatureBlock label="Sanitizer">sanitizeHtml(html: string): string</SignatureBlock>
 
-Standard JSX text interpolations (`{expr}`) always sanitize and escape special characters (`<`, `>`, `&`, `"`) to prevent Cross-Site Scripting (XSS) vulnerabilities. `rawHtml` provides an explicit escape hatch when trusted, pre-rendered HTML must be inserted into the DOM.
+Standard JSX text interpolations (`{expr}`) always escape special characters (`<`, `>`, `&`, `"`) to prevent Cross-Site Scripting (XSS) vulnerabilities. `sanitizeHtml` parses markup and copies only an allowlist of text-formatting elements and attributes. It removes executable elements, event-handler attributes, inline styles, unsupported elements, and unsafe URL schemes. Unsupported non-executable elements are unwrapped while their text and safe descendants are retained.
 
 ## Usage
 
 ```tyrus
-import { rawHtml } from "tyrus:web";
+import { rawHtml, sanitizeHtml } from "tyrus:web";
 
 export const RenderedMarkdown = () => {
-    const trustedHtml = "<strong>Bold</strong> text and <em>emphasis</em>";
+    const untrustedHtml = "<strong>Bold</strong> text <img src=x onerror=alert(1)> <a href='javascript:alert(1)'>link</a>";
+    const safeHtml = sanitizeHtml(untrustedHtml);
 
     return (
         <div class="content-box">
-            {rawHtml(trustedHtml)}
+            {rawHtml(safeHtml)}
         </div>
     );
 };
 ```
 
 ::: warning Security Notice
-Never pass unvalidated user input directly to `rawHtml`. Doing so exposes your application to XSS attacks.
+`sanitizeHtml` uses a conservative allowlist, so it may remove formatting or attributes your content requires. Review the supported elements and attributes for your use case. Never pass untrusted content directly to `rawHtml`; use `sanitizeHtml` first.
 :::

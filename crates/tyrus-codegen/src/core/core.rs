@@ -121,6 +121,7 @@ impl<'ctx> Codegen<'ctx> {
             module,
             builder: context.create_builder(),
             vars: vec![HashMap::default()],
+            resource_vars: vec![HashMap::default()],
             var_concrete_types: vec![HashMap::default()],
             non_zero_vars: vec![HashSet::default()],
             narrowed_paths: vec![HashSet::default()],
@@ -277,6 +278,7 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn push_scope(&mut self) {
         self.vars.push(HashMap::default());
+        self.resource_vars.push(HashMap::default());
         self.var_concrete_types.push(HashMap::default());
         self.non_zero_vars.push(HashSet::default());
         self.narrowed_paths.push(HashSet::default());
@@ -309,6 +311,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
         self.vars.pop();
+        self.resource_vars.pop();
         let depth = self.vars.len();
         self.catch_error_subtypes
             .retain(|storage| storage.scope_depth <= depth);
@@ -328,6 +331,23 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(scope) = self.vars.last_mut() {
             scope.insert(name.to_string(), (ptr, ty));
         }
+        if let Some(scope) = self.resource_vars.last_mut() {
+            scope.insert(name.to_string(), false);
+        }
+    }
+
+    pub(super) fn store_resource_var(&mut self, name: &str) {
+        if let Some(scope) = self.resource_vars.last_mut() {
+            scope.insert(name.to_string(), true);
+        }
+    }
+
+    pub(super) fn is_resource_var(&self, name: &str) -> bool {
+        self.resource_vars
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+            .unwrap_or(false)
     }
 
     pub(super) fn mark_owned_closure(&mut self, name: &str) {

@@ -9,7 +9,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Importações
 
-<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, patchJson, postJson, putJson, deleteJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, patchJson, postJson, putJson, deleteJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
 
 ## Itens Exportados
 
@@ -24,6 +24,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Cria uma raiz de computacao isolada com callback de descarte manual. |
 | [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Renderização condicional declarativa sem desmontar toda a árvore. |
 | [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderização de listas com reconciliação opcional por `keyBy`, escopos por item e fallback. |
+| [`VirtualFor`](./virtual-for.md) | `(props: VirtualForProps) => VNode` | Renderiza uma janela de coleção keyed com altura fixa, margem adicional e contêiner acessível. |
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Contêiner condicional exclusivo que renderiza a primeira ramificação verdadeira. |
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Ramo condicional avaliado sequencialmente dentro de `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura falhas de renderização, efeitos, manipuladores de eventos e fetchers de recursos filhos e exibe interface de contingência. |
@@ -35,6 +36,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Monta nós de virtual DOM em um elemento DOM de destino ou no document.body. |
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza um componente ou tag decidido dinamicamente em tempo de execucao. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Agenda um callback de ciclo de vida para rodar após a montagem no DOM. |
+| [Formulários](./forms.md) | `createForm` e `createFieldValidator` | Valores reativos, validação, campos repetidos de formulário e estado de envio. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra uma rotina de descarte para limpeza do escopo reativo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => () => void` | Monta uma árvore de virtual DOM e retorna uma função idempotente para descartá-la. |
 | [`rawHtml`](./raw-html.md) | `(html: string) => VNode` | Produz um nó de virtual DOM com HTML não escapado. |

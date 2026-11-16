@@ -490,6 +490,8 @@ fn web_module_exports_signals_and_router_primitives() {
         "clearStorage",
         "For",
         "ForProps",
+        "VirtualFor",
+        "VirtualForProps",
         "Switch",
         "SwitchProps",
         "Match",

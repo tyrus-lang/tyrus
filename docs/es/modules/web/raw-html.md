@@ -5,28 +5,30 @@ description: Produce un nodo de virtual DOM con HTML sin escapar.
 
 # rawHtml
 
-`rawHtml` omite el escape automático de cadenas HTML y crea un nodo de virtual DOM con marcado HTML directo.
+`rawHtml` omite el escape automático de cadenas HTML y crea un nodo de virtual DOM con marcado HTML directo. Pasa el contenido primero por `sanitizeHtml` cuando pueda contener texto no confiable o proporcionado externamente.
 
 <SignatureBlock label="Firma">rawHtml(html: string)</SignatureBlock>
+<SignatureBlock label="Sanitizador">sanitizeHtml(html: string): string</SignatureBlock>
 
-Las interpolaciones estándar de texto en JSX (`{expr}`) siempre sanitizan y escapan caracteres especiales (`<`, `>`, `&`, `"`) para prevenir ataques de Cross-Site Scripting (XSS). `rawHtml` proporciona una vía explícita cuando se debe insertar marcado HTML de confianza y pre-renderizado.
+Las interpolaciones estándar de texto en JSX (`{expr}`) siempre escapan caracteres especiales (`<`, `>`, `&`, `"`) para prevenir ataques de Cross-Site Scripting (XSS). `sanitizeHtml` analiza el marcado y copia solo una lista permitida de elementos y atributos de formato de texto. Elimina elementos ejecutables, atributos de controladores de eventos, estilos en línea, elementos no compatibles y esquemas de URL inseguros. Los elementos no ejecutables no compatibles se desenvuelven y conservan su texto y descendientes seguros.
 
 ## Uso
 
 ```tyrus
-import { rawHtml } from "tyrus:web";
+import { rawHtml, sanitizeHtml } from "tyrus:web";
 
 export const RenderedMarkdown = () => {
-    const trustedHtml = "<strong>Bold</strong> text and <em>emphasis</em>";
+    const untrustedHtml = "<strong>Bold</strong> text <img src=x onerror=alert(1)> <a href='javascript:alert(1)'>link</a>";
+    const safeHtml = sanitizeHtml(untrustedHtml);
 
     return (
         <div class="content-box">
-            {rawHtml(trustedHtml)}
+            {rawHtml(safeHtml)}
         </div>
     );
 };
 ```
 
 ::: warning Aviso de Seguridad
-Nunca pase entradas de usuario sin validar directamente a `rawHtml`. Hacerlo expone su aplicación a vulnerabilidades de inyección XSS.
+`sanitizeHtml` usa una lista permitida conservadora, por lo que puede eliminar formato o atributos que necesite el contenido. Revisa los elementos y atributos compatibles para tu caso de uso. Nunca pases contenido no confiable directamente a `rawHtml`; usa `sanitizeHtml` primero.
 :::

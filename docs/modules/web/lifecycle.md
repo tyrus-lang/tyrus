@@ -252,8 +252,8 @@ export const WindowTracker = () => {
 | `setElementAttribute` | `(selector: string, name: string, value: string) => void` | Sets the attribute value of an element matching selector. |
 | `removeElementAttribute` | `(selector: string, name: string) => void` | Removes the attribute from an element matching selector. |
 | `hasElementAttribute` | `(selector: string, name: string) => boolean` | Checks whether an element matching selector has the given attribute. |
-| `getFormData` | `(selector: string) => string` | Collects form entries into a JSON object string representation. |
-| `serializeForm` | `(selector: string) => string` | Serializes form fields into a URL-encoded query string format. |
+| `getFormData` | `(selector: string) => string` | Returns form entries as JSON, preserving repeated names as arrays and files as metadata objects. |
+| `serializeForm` | `(selector: string) => string` | Serializes form fields into a URL-encoded query string and preserves repeated names. |
 | `playTone` | `(freq: f64, durationMs: f64, typeName?: string) => void` | Synthesizes an audio oscillator tone via the Web Audio API. |
 | `performanceMark` | `(markName: string) => void` | Creates a timestamp mark in the browser performance timeline. |
 | `performanceMeasure` | `(measureName: string, startMark?: string, endMark?: string) => f64` | Measures elapsed duration between performance marks in milliseconds. |
@@ -360,7 +360,7 @@ export const WindowTracker = () => {
 | `restoreSignalSnapshot` | `(snapshotJson: string) => void` | Restores values of registered reactive signals from previous JSON snapshot atomically. |
 | `createScrollProgress` | `(onProgress: (percent: f64) => void, selector?: string) => () => void` | Continuously calculates scroll progress percentage for reading indicators. |
 | `createMachine` | `(configJson: string) => (event: string) => string` | Creates a declarative finite-state machine with signals and transitions. |
-| `createForm` | `(initialValuesJson: string) => (action: string, payload?: string) => string` | Reactive form state controller tracking values, errors, touched, and dirty status. |
+| `createForm` | `(initialValuesJson: string) => (action: string, payload?: string) => string` | Reactive form controller with safe values, errors, touched state, validation status, reset, and submission tracking. |
 | `createFieldValidator` | `(ruleName: string, param?: string) => (val: string) => string` | Composable client validation rule returning an error message or empty string. |
 | `createSortableList` | `(containerSelector: string, onReorder: (from: i32, to: i32) => void) => () => void` | Drag-and-drop sortable list reordering with reorder callback and cleanup. |
 | `createKeyframeAnimation` | `(selector: string, keyframesJson: string, optionsJson?: string) => (cmd: string) => void` | Web Animations API (WAAPI) playback controller with play, pause, reverse, and cancel. |

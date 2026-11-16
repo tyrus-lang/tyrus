@@ -150,6 +150,7 @@ pub struct Codegen<'ctx> {
     module: Module<'ctx>,
     builder: Builder<'ctx>,
     vars: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
+    resource_vars: Vec<HashMap<String, bool>>,
     var_concrete_types: Vec<HashMap<String, Type>>,
     non_zero_vars: Vec<HashSet<String>>,
     narrowed_paths: Vec<HashSet<String>>,

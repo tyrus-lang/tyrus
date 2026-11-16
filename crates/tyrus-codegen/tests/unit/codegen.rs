@@ -84,6 +84,22 @@ fn start_transition_can_return_its_promise_from_a_tyrus_function() {
     assert!(ir.contains("ret ptr null"));
 }
 
+#[test]
+fn web_resource_mutate_is_accepted_by_native_codegen_stubs() {
+    let ir = compile_module_to_ir(
+        r#"
+            import { resource } from "tyrus:web";
+            const main = (): void => {
+                const [profile] = resource<string>(async (): Promise<string> => "remote");
+                const update = (): void => profile.mutate("local");
+                update();
+            };
+        "#,
+        "web_resource_mutate",
+    );
+    assert!(!ir.is_empty());
+}
+
 fn compile_error(source: &str) -> String {
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();

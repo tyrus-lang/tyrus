@@ -41,6 +41,7 @@ Like other native modules in Tyrus, an exported interface must be imported by na
 | [`NetworkInfo`](#networkinfo) | Effective connection type, bandwidth, latency, and data-saver state. |
 | [`StorageEstimate`](#storageestimate) | Origin storage quota and current usage. |
 | [`DomRect`](#domrect) | Element bounds relative to the viewport. |
+| [`VirtualForProps`](#virtualforprops) | Fixed-height window, stable key, and optional container settings for `<VirtualFor>`. |
 | [`VirtualWindow`](#virtualwindow) | Visible item range and layout offsets for virtualization. |
 
 ## VNode
@@ -79,6 +80,13 @@ Properties accepted by [`Link`](./link.md):
 |-------|------|-------------|
 | `to` | `string` | Target destination path. |
 | `class` | `string?` | Optional CSS class name. |
+| `className` | `string?` | Alias for `class`. |
+| `target` | `string?` | Native anchor target. |
+| `rel` | `string?` | Native relationship attribute. |
+| `download` | `(string | bool)?` | Native download attribute. |
+| `id` | `string?` | Native anchor identifier. |
+| `title` | `string?` | Native anchor title. |
+| `aria-label` | `string?` | Accessible name for the anchor. |
 | `onClick` | `unknown?` | Optional click event handler. |
 
 
@@ -92,7 +100,16 @@ Properties accepted by [`NavLink`](./link.md):
 |-------|------|-------------|
 | `to` | `string` | Target destination path. |
 | `class` | `string?` | Base CSS class name. |
+| `className` | `string?` | Alias for `class`. |
 | `activeClass` | `string?` | Class name applied when the route is active (defaults to `"active"`). |
+| `exact` | `bool?` | Require an exact route match. |
+| `target` | `string?` | Native anchor target. |
+| `rel` | `string?` | Native relationship attribute. |
+| `download` | `(string | bool)?` | Native download attribute. |
+| `id` | `string?` | Native anchor identifier. |
+| `title` | `string?` | Native anchor title. |
+| `aria-label` | `string?` | Accessible name for the anchor. |
+| `aria-current` | `string?` | Active state value; defaults to `"page"`. |
 | `onClick` | `unknown?` | Optional click event handler. |
 
 
@@ -276,7 +293,7 @@ Properties accepted by the asynchronous coordination container component [`<Susp
 <!-- @include: ../../.fragments/modules/web/types/suspense.md -->
 ## Resource
 
-`Resource<T>` represents an asynchronous reactive resource managed by `resource()`. Its callable accessor exposes the reactive `loading`, `error`, and `status` properties; `status` is `"pending"`, `"success"`, or `"error"` based on Promise settlement. A fulfilled `Promise<Result<T, E>>` has status `"success"` even when its value is `Err`; inspect that `Result` separately. During refetch, the previous data remains readable while status is `"pending"`; after a rejected refetch it remains readable with status `"error"` and the latest rejection. Its fetcher receives an opaque `unknown` value that can be passed as an abort signal; refetch aborts the previous request, and disposing the owning scope aborts the active request when the browser supports `AbortController`.
+`Resource<T>` represents an asynchronous reactive resource managed by `resource()`. Its callable accessor exposes the reactive `loading`, `error`, and `status` properties; `status` is `"pending"`, `"success"`, or `"error"` based on Promise settlement. A fulfilled `Promise<Result<T, E>>` has status `"success"` even when its value is `Err`; inspect that `Result` separately. During refetch, the previous data remains readable while status is `"pending"`; after a rejected refetch it remains readable with status `"error"` and the latest rejection. Its fetcher receives an opaque `unknown` value that can be passed as an abort signal. `refetch` aborts the previous request when possible. Calling `mutate(value)` aborts the active request, stores `value`, clears the error, sets `loading` to false and `status` to `"success"`; results from the canceled request are ignored. After the owning scope is disposed, `mutate` is a no-op.
 
 | Member | Type | Description |
 |--------|------|-------------|
@@ -285,9 +302,9 @@ Properties accepted by the asynchronous coordination container component [`<Susp
 | `error` | `unknown?` | The latest rejected request error, if any. |
 | `status` | `string` | `"pending"`, `"success"`, or `"error"` for the current request. |
 | `refetch` | `() => void` | Starts a new request and aborts the previous one when possible. |
-| `mutate` | `(value: T) => void` | Replaces the currently stored value. |
+| `mutate` | `(value: T) => void` | Commits a local value as successful data and cancels the active request when possible. |
 
-Overlapping requests use latest-request-wins semantics, and results that settle after the owning reactive scope is disposed are ignored. Disposal does not abort the underlying network request.
+Overlapping requests use latest-request-wins semantics, and results that settle after the owning reactive scope is disposed are ignored. Disposing the owner sends an abort signal when `AbortController` is available; a fetcher or network operation that ignores the signal may continue, but its result cannot update the disposed resource.
 
 
 
@@ -399,6 +416,27 @@ Represents element bounding rectangle coordinates and dimensions returned by `ge
 
 
 <!-- @include: ../../.fragments/modules/web/types/domrect.md -->
+## VirtualForProps
+
+Properties accepted by the fixed-height list virtualization component `<VirtualFor>`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `each` | `unknown` | An array or reactive accessor returning the collection. |
+| `itemHeight` | `i32` | Positive fixed row height in pixels. |
+| `height` | `i32` | Positive scroll viewport height in pixels. |
+| `keyBy` | `string` | Own item property containing a unique string or finite numeric key. |
+| `overscan` | `i32?` | Integer from 0 to 1000; extra rows rendered before and after the visible range, defaulting to 3. |
+| `fallback` | `unknown?` | Optional content rendered when the collection is empty. |
+| `className` | `string?` | Class applied to the scroll container. |
+| `aria-label` | `string?` | Accessible label applied to the scroll container. |
+
+The render callback receives `(item, originalIndex)`. Rows must keep the declared height; variable-height rows are not measured by this component.
+
+
+
+<!-- @include: ../../.fragments/modules/web/types/virtualforprops.md -->
+
 ## VirtualWindow
 
 Represents calculated virtualization slice metrics returned by `calculateVirtualWindow`:

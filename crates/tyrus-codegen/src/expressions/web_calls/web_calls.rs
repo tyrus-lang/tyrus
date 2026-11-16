@@ -551,6 +551,21 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(vnode));
         }
 
+        let is_sanitize_html = callee == "sanitizeHtml"
+            || callee == tyrus_core::web::SANITIZE_HTML_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "sanitizeHtml";
+        if is_sanitize_html {
+            if let Some(arg) = args.first() {
+                return self.emit_expr(arg).map(Some);
+            }
+            return Ok(Some(
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .const_null()
+                    .into(),
+            ));
+        }
+
         let is_router_component = matches!(
             callee,
             "Router"

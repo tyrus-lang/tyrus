@@ -41,6 +41,7 @@ Como nos outros módulos nativos do Tyrus, uma interface exportada deve ser impo
 | [`NetworkInfo`](#networkinfo) | Tipo efetivo de conexão, largura de banda, latência e economia de dados. |
 | [`StorageEstimate`](#storageestimate) | Cota de armazenamento da origem e uso atual. |
 | [`DomRect`](#domrect) | Limites do elemento em relação à área visível. |
+| [`VirtualForProps`](#virtualforprops) | Janela de altura fixa, chave estável e opções do contêiner de `<VirtualFor>`. |
 | [`VirtualWindow`](#virtualwindow) | Intervalo de itens visíveis e deslocamentos de layout da virtualização. |
 
 ## VNode
@@ -79,6 +80,13 @@ Propriedades aceitas por [`Link`](./link.md):
 |-------|------|-----------|
 | `to` | `string` | Caminho de destino da rota. |
 | `class` | `string?` | Nome opcional de classe CSS. |
+| `className` | `string?` | Alias de `class`. |
+| `target` | `string?` | Destino nativo da âncora. |
+| `rel` | `string?` | Atributo nativo de relação. |
+| `download` | `(string | bool)?` | Atributo nativo de download. |
+| `id` | `string?` | Identificador nativo da âncora. |
+| `title` | `string?` | Título nativo da âncora. |
+| `aria-label` | `string?` | Nome acessível da âncora. |
 | `onClick` | `unknown?` | Manipulador opcional de evento de clique. |
 
 
@@ -92,7 +100,16 @@ Propriedades aceitas por [`NavLink`](./link.md):
 |-------|------|-----------|
 | `to` | `string` | Caminho de destino da rota. |
 | `class` | `string?` | Nome de classe CSS base. |
+| `className` | `string?` | Alias de `class`. |
 | `activeClass` | `string?` | Classe CSS aplicada quando ativo (padrão: `"active"`). |
+| `exact` | `bool?` | Exige correspondência exata da rota. |
+| `target` | `string?` | Destino nativo da âncora. |
+| `rel` | `string?` | Atributo nativo de relação. |
+| `download` | `(string | bool)?` | Atributo nativo de download. |
+| `id` | `string?` | Identificador nativo da âncora. |
+| `title` | `string?` | Título nativo da âncora. |
+| `aria-label` | `string?` | Nome acessível da âncora. |
+| `aria-current` | `string?` | Valor do estado ativo; padrão: `"page"`. |
 | `onClick` | `unknown?` | Manipulador opcional de evento de clique. |
 
 
@@ -276,7 +293,7 @@ Propriedades aceitas pelo componente de coordenação assíncrona [`<Suspense>`]
 <!-- @include: ../../../.fragments/modules/web/types/suspense.md -->
 ## Resource
 
-`Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Seu acessor chamável expõe as propriedades reativas `loading`, `error` e `status`; `status` pode ser `"pending"`, `"success"` ou `"error"`, conforme a Promise seja concluída. Uma `Promise<Result<T, E>>` cumprida tem status `"success"` mesmo quando seu valor é `Err`; inspecione esse `Result` separadamente. Durante um novo carregamento, os dados anteriores continuam legíveis enquanto o status é `"pending"`; após uma rejeição, eles permanecem disponíveis com status `"error"` e o erro mais recente. Seu fetcher recebe um valor opaco `unknown` que pode ser passado como sinal de cancelamento; `refetch` aborta a requisição anterior, e o descarte do escopo proprietário aborta a requisição ativa quando o navegador oferece suporte a `AbortController`.
+`Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Seu acessor chamável expõe as propriedades reativas `loading`, `error` e `status`; `status` pode ser `"pending"`, `"success"` ou `"error"`, conforme a Promise seja concluída. Uma `Promise<Result<T, E>>` cumprida tem status `"success"` mesmo quando seu valor é `Err`; inspecione esse `Result` separadamente. Durante um novo carregamento, os dados anteriores continuam legíveis enquanto o status é `"pending"`; após uma rejeição, eles permanecem disponíveis com status `"error"` e o erro mais recente. Seu fetcher recebe um valor opaco `unknown` que pode ser passado como sinal de cancelamento. `refetch` aborta a requisição anterior quando possível. Chamar `mutate(value)` aborta a requisição ativa, armazena `value`, limpa o erro, define `loading` como `false` e `status` como `"success"`; resultados da requisição cancelada são ignorados. Depois que o escopo proprietário é descartado, `mutate` não faz nada.
 
 | Membro | Tipo | Descrição |
 |--------|------|-----------|
@@ -285,9 +302,9 @@ Propriedades aceitas pelo componente de coordenação assíncrona [`<Suspense>`]
 | `error` | `unknown?` | O erro da requisição rejeitada mais recente, se houver. |
 | `status` | `string` | `"pending"`, `"success"` ou `"error"` para a requisição atual. |
 | `refetch` | `() => void` | Inicia uma nova requisição e aborta a anterior quando possível. |
-| `mutate` | `(value: T) => void` | Substitui o valor armazenado atualmente. |
+| `mutate` | `(value: T) => void` | Confirma um valor local como dado bem-sucedido e cancela a requisição ativa quando possível. |
 
-Requisições simultâneas seguem a semântica de prevalência da solicitação mais recente, e resultados concluídos após o descarte do escopo reativo proprietário são ignorados. O descarte não aborta a requisição de rede subjacente.
+Requisições simultâneas seguem a semântica de prevalência da solicitação mais recente, e resultados concluídos após o descarte do escopo reativo proprietário são ignorados. O descarte do owner envia um sinal de cancelamento quando `AbortController` está disponível; um fetcher ou uma operação de rede que ignore o sinal pode continuar, mas seu resultado não pode atualizar o recurso descartado.
 
 
 
@@ -399,6 +416,27 @@ Representa coordenadas e dimensões retangulares de um elemento retornadas por `
 
 
 <!-- @include: ../../../.fragments/modules/web/types/domrect.md -->
+## VirtualForProps
+
+Propriedades aceitas pelo componente de virtualização de listas com altura fixa `<VirtualFor>`:
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `each` | `unknown` | Um array ou accessor reativo que retorna a coleção. |
+| `itemHeight` | `i32` | Altura fixa e positiva da linha em pixels. |
+| `height` | `i32` | Altura positiva da área de rolagem em pixels. |
+| `keyBy` | `string` | Propriedade própria do item com chave única em string ou número finito. |
+| `overscan` | `i32?` | Inteiro de 0 a 1000; linhas adicionais renderizadas antes e depois da área visível, padrão 3. |
+| `fallback` | `unknown?` | Conteúdo opcional para coleção vazia. |
+| `className` | `string?` | Classe aplicada ao contêiner de rolagem. |
+| `aria-label` | `string?` | Rótulo acessível aplicado ao contêiner de rolagem. |
+
+O callback de renderização recebe `(item, originalIndex)`. As linhas devem manter a altura declarada; este componente não mede linhas de altura variável.
+
+
+
+<!-- @include: ../../.fragments/modules/web/types/virtualforprops.md -->
+
 ## VirtualWindow
 
 Representa métricas de fatia de virtualização calculadas retornadas por `calculateVirtualWindow`:

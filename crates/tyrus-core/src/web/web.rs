@@ -14,6 +14,7 @@ pub const ON_MOUNT_TARGET: &str = "__tyrus_web_on_mount";
 pub const ON_CLEANUP_TARGET: &str = "__tyrus_web_on_cleanup";
 pub const MOUNT_TARGET: &str = "__tyrus_web_mount";
 pub const RAW_HTML_TARGET: &str = "__tyrus_web_raw_html";
+pub const SANITIZE_HTML_TARGET: &str = "__tyrus_web_sanitize_html";
 pub const CREATE_ELEMENT_TARGET: &str = "__tyrus_web_create_element";
 pub const CREATE_TEXT_TARGET: &str = "__tyrus_web_create_text";
 pub const CREATE_FRAGMENT_TARGET: &str = "__tyrus_web_create_fragment";
@@ -871,21 +872,37 @@ pub fn route_props_fields() -> Vec<Field> {
     ]
 }
 
-/// Fields for the `LinkProps` interface: `{ to: string, class?: string, onClick?: unknown }`.
+/// Fields for the `LinkProps` interface, including attributes forwarded to the anchor.
 pub fn link_props_fields() -> Vec<Field> {
     vec![
         web_field("to", Type::Str),
         web_optional_field("class", Type::Str),
+        web_optional_field("className", Type::Str),
+        web_optional_field("id", Type::Str),
+        web_optional_field("title", Type::Str),
+        web_optional_field("target", Type::Str),
+        web_optional_field("rel", Type::Str),
+        web_optional_field("download", Type::Union(vec![Type::Str, Type::Bool])),
+        web_optional_field("aria-label", Type::Str),
         web_optional_field("onClick", Type::Unknown),
     ]
 }
 
-/// Fields for the `NavLinkProps` interface: `{ to: string, class?: string, activeClass?: string, onClick?: unknown }`.
+/// Fields for the `NavLinkProps` interface, including active state and forwarded anchor attributes.
 pub fn nav_link_props_fields() -> Vec<Field> {
     vec![
         web_field("to", Type::Str),
         web_optional_field("class", Type::Str),
+        web_optional_field("className", Type::Str),
         web_optional_field("activeClass", Type::Str),
+        web_optional_field("exact", Type::Bool),
+        web_optional_field("id", Type::Str),
+        web_optional_field("title", Type::Str),
+        web_optional_field("target", Type::Str),
+        web_optional_field("rel", Type::Str),
+        web_optional_field("download", Type::Union(vec![Type::Str, Type::Bool])),
+        web_optional_field("aria-label", Type::Str),
+        web_optional_field("aria-current", Type::Str),
         web_optional_field("onClick", Type::Unknown),
     ]
 }
@@ -904,6 +921,20 @@ pub fn for_props_fields() -> Vec<Field> {
         web_field("each", Type::Unknown),
         web_optional_field("fallback", Type::Unknown),
         web_optional_field("keyBy", Type::Str),
+    ]
+}
+
+/// Fields for the `VirtualForProps` interface: fixed-height, keyed list virtualization.
+pub fn virtual_for_props_fields() -> Vec<Field> {
+    vec![
+        web_field("each", Type::Unknown),
+        web_field("itemHeight", Type::I32),
+        web_field("height", Type::I32),
+        web_field("keyBy", Type::Str),
+        web_optional_field("overscan", Type::I32),
+        web_optional_field("fallback", Type::Unknown),
+        web_optional_field("className", Type::Str),
+        web_optional_field("aria-label", Type::Str),
     ]
 }
 
@@ -3575,6 +3606,7 @@ fn opt_bool_to_void_type() -> Type {
 ///   - `effect(fn: () -> void) -> void`
 ///   - `mount(selector: string, root: VNode) -> void`
 ///   - `rawHtml(html: string) -> VNode`
+///   - `sanitizeHtml(html: string) -> string`
 ///   - `VNode` (interface)
 ///   - `WebError` (interface: `{ code: string, message: string }`)
 ///
@@ -3689,6 +3721,19 @@ fn populate_web_builtins_core(map: &mut HashMap<String, ExportInfo>) {
             ExportInfo {
                 target: RAW_HTML_TARGET.to_string(),
                 ty: raw_html_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "sanitizeHtml".to_string(),
+            ExportInfo {
+                target: SANITIZE_HTML_TARGET.to_string(),
+                ty: str_to_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -5326,6 +5371,32 @@ fn populate_web_builtins_dom(map: &mut HashMap<String, ExportInfo>) {
                 target: "ForProps".to_string(),
                 ty: Type::Named("ForProps".to_string()),
                 interface_fields: Some(for_props_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "VirtualFor".to_string(),
+            ExportInfo {
+                target: "VirtualFor".to_string(),
+                ty: component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "VirtualForProps".to_string(),
+            ExportInfo {
+                target: "VirtualForProps".to_string(),
+                ty: Type::Named("VirtualForProps".to_string()),
+                interface_fields: Some(virtual_for_props_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
