@@ -26,7 +26,7 @@ Like other native modules in Tyrus, an exported interface must be imported by na
 | [`TouchEvent`](#touchevent) | Number of active touch points. |
 | [`FocusEvent`](#focusevent) | Whether the target currently has focus. |
 | [`ShowProps`](#showprops) | Condition and fallback content for `<Show>`. |
-| [`ForProps`](#forprops) | Items and fallback content for `<For>`. |
+| [`For`](#for) | Items and fallback content for `<For>`. |
 | [`SwitchProps`](#switchprops) | Fallback content for `<Switch>`. |
 | [`MatchProps`](#matchprops) | Condition for a `<Match>` branch. |
 | [`ErrorBoundaryProps`](#errorboundaryprops) | Fallback UI or recovery callback for `<ErrorBoundary>`. |
@@ -47,10 +47,16 @@ Like other native modules in Tyrus, an exported interface must be imported by na
 
 `VNode` represents an opaque virtual DOM element, fragment, or component return value. See the dedicated [`VNode`](./vnode.md) documentation for details on its lifecycle and template integration.
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/vnode.md -->
 ## Signal
 
 `Signal<T>` is the reactive getter type returned by `signal`. Calling it reads the current value and subscribes the active reactive computation.
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/signal.md -->
 ## RouteProps
 
 Properties passed to [`Route`](./route.md) and received by route page components:
@@ -62,6 +68,9 @@ Properties passed to [`Route`](./route.md) and received by route page components
 | `element` | `unknown?` | Optional JSX element to render. |
 | `params` | `unknown?` | Dynamic parameters extracted from the URL. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/routeprops.md -->
 ## LinkProps
 
 Properties accepted by [`Link`](./link.md):
@@ -72,6 +81,9 @@ Properties accepted by [`Link`](./link.md):
 | `class` | `string?` | Optional CSS class name. |
 | `onClick` | `unknown?` | Optional click event handler. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/linkprops.md -->
 ## NavLinkProps
 
 Properties accepted by [`NavLink`](./link.md):
@@ -83,6 +95,9 @@ Properties accepted by [`NavLink`](./link.md):
 | `activeClass` | `string?` | Class name applied when the route is active (defaults to `"active"`). |
 | `onClick` | `unknown?` | Optional click event handler. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/navlinkprops.md -->
 ## EventTarget
 
 Target object delivering input data in DOM form events:
@@ -93,6 +108,9 @@ Target object delivering input data in DOM form events:
 | `checked` | `boolean?` | Checked status for checkboxes and radio inputs. |
 | `name` | `string?` | Form control name attribute. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/eventtarget.md -->
 ## FormEvent
 
 Synthetic form event passed to `onInput`, `onChange`, and other DOM event handlers:
@@ -103,6 +121,9 @@ Synthetic form event passed to `onInput`, `onChange`, and other DOM event handle
 | `preventDefault` | `(() => void)?` | Cancels default browser submission or action when provided. |
 | `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/formevent.md -->
 ## MouseEvent
 
 Synthetic mouse event passed to `onClick`, `onMouseDown`, and other mouse handlers:
@@ -115,6 +136,9 @@ Synthetic mouse event passed to `onClick`, `onMouseDown`, and other mouse handle
 | `preventDefault` | `(() => void)?` | Cancels default browser action when provided. |
 | `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/mouseevent.md -->
 ## KeyboardEvent
 
 Synthetic keyboard event passed to `onKeyDown`, `onKeyUp`, and `onKeyPress`:
@@ -128,6 +152,9 @@ Synthetic keyboard event passed to `onKeyDown`, `onKeyUp`, and `onKeyPress`:
 | `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
 
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/keyboardevent.md -->
 ## DragEvent
 
 Simplified drag event data exposed by Tyrus web event handlers:
@@ -137,6 +164,9 @@ Simplified drag event data exposed by Tyrus web event handlers:
 | `clientX` | `i32` | Horizontal pointer coordinate in the viewport. |
 | `clientY` | `i32` | Vertical pointer coordinate in the viewport. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/dragevent.md -->
 ## TouchEvent
 
 Simplified touch event data exposed by Tyrus web event handlers:
@@ -145,6 +175,9 @@ Simplified touch event data exposed by Tyrus web event handlers:
 |-------|------|-------------|
 | `touchesCount` | `i32` | Number of active touch points. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/touchevent.md -->
 ## FocusEvent
 
 Simplified focus event data exposed by Tyrus web event handlers:
@@ -153,6 +186,9 @@ Simplified focus event data exposed by Tyrus web event handlers:
 |-------|------|-------------|
 | `isFocused` | `boolean` | Whether the target currently has focus. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/focusevent.md -->
 ## ShowProps
 
 Properties accepted by the conditional rendering component `<Show>`:
@@ -162,7 +198,10 @@ Properties accepted by the conditional rendering component `<Show>`:
 | `when` | `boolean` | Boolean condition controlling whether children are rendered. |
 | `fallback` | `unknown?` | Optional node or component rendered when `when` evaluates to false. |
 
-## ForProps
+
+
+<!-- @include: ../../.fragments/modules/web/types/show.md -->
+## For
 
 Properties accepted by the fine-grained list rendering component `<For>`:
 
@@ -174,6 +213,9 @@ Properties accepted by the fine-grained list rendering component `<For>`:
 
 When `keyBy` is omitted, `<For>` uses the item position as its key. Provide `keyBy` for object lists that can be reordered or filtered. Keys must be unique and present on every item; invalid or duplicate keys are reported to the console and the previous rendered list remains in place. Reused item slots move with their keys. When a keyed row's root is the same function component and its child list is unchanged, reordering or replacing its item updates props, including `index`, while preserving its owner, local signals, and DOM nodes. Other root shapes are rerendered and their old scope is disposed; recursive VNode reconciliation for every shape remains pending.
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/for.md -->
 ## SwitchProps
 
 Properties accepted by the exclusive conditional container component `<Switch>`:
@@ -182,6 +224,9 @@ Properties accepted by the exclusive conditional container component `<Switch>`:
 |-------|------|-------------|
 | `fallback` | `unknown?` | Optional node or component rendered when none of the child `<Match>` conditions match. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/switch.md -->
 ## MatchProps
 
 Properties accepted by the condition branch component `<Match>` inside `<Switch>`:
@@ -190,6 +235,9 @@ Properties accepted by the condition branch component `<Match>` inside `<Switch>
 |-------|------|-------------|
 | `when` | `boolean` | Boolean condition controlling whether this branch renders. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/match.md -->
 ## ErrorBoundaryProps
 
 Properties accepted by the runtime error containment component [`<ErrorBoundary>`](./error-boundary.md):
@@ -198,6 +246,9 @@ Properties accepted by the runtime error containment component [`<ErrorBoundary>
 |-------|------|-------------|
 | `fallback` | `unknown?` | Optional node or recovery callback `(err: WebError, reset: () => void) => VNode` rendered when children throw an error. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/errorboundary.md -->
 ## WebError
 
 `WebError` represents a browser runtime failure, including DOM mounting, signal dispatch, and HTTP JSON requests made with `fetchJson` or `postJson`.
@@ -209,6 +260,9 @@ Properties accepted by the runtime error containment component [`<ErrorBoundary>
 
 The JSON fetch helpers return these errors inside `Result`, not as rejected promises. Stable request codes include `ERR_WEB_FETCH_REQUEST`, `ERR_WEB_FETCH_HTTP`, `ERR_WEB_FETCH_ABORTED`, `ERR_WEB_FETCH_JSON`, `ERR_WEB_POST_REQUEST`, `ERR_WEB_POST_HTTP`, `ERR_WEB_POST_ABORTED`, `ERR_WEB_POST_SERIALIZE`, and `ERR_WEB_POST_JSON`.
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/weberror.md -->
 ## SuspenseProps
 
 Properties accepted by the asynchronous coordination container component [`<Suspense>`](./suspense.md):
@@ -217,6 +271,9 @@ Properties accepted by the asynchronous coordination container component [`<Susp
 |-------|------|-------------|
 | `fallback` | `unknown?` | Optional node or component rendered while child resources are pending. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/suspense.md -->
 ## Resource
 
 `Resource<T>` represents an asynchronous reactive resource managed by `resource()`. Its callable accessor exposes the reactive `loading`, `error`, and `status` properties; `status` is `"pending"`, `"success"`, or `"error"` based on Promise settlement. A fulfilled `Promise<Result<T, E>>` has status `"success"` even when its value is `Err`; inspect that `Result` separately. During refetch, the previous data remains readable while status is `"pending"`; after a rejected refetch it remains readable with status `"error"` and the latest rejection. Its fetcher receives an opaque `unknown` value that can be passed as an abort signal; refetch aborts the previous request, and disposing the owning scope aborts the active request when the browser supports `AbortController`.
@@ -232,6 +289,9 @@ Properties accepted by the asynchronous coordination container component [`<Susp
 
 Overlapping requests use latest-request-wins semantics, and results that settle after the owning reactive scope is disposed are ignored. Disposal does not abort the underlying network request.
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/resource.md -->
 ## PortalProps
 
 Properties accepted by the overlay container component [`<Portal>`](./portal.md):
@@ -240,6 +300,9 @@ Properties accepted by the overlay container component [`<Portal>`](./portal.md)
 |-------|------|-------------|
 | `mount` | `unknown?` | Optional target DOM element or CSS selector where children will be mounted (defaults to `document.body`). |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/portal.md -->
 ## DynamicProps
 
 Properties accepted by the dynamic rendering component [`<Dynamic>`](./dynamic.md):
@@ -248,6 +311,9 @@ Properties accepted by the dynamic rendering component [`<Dynamic>`](./dynamic.m
 |-------|------|-------------|
 | `component` | `unknown` | Component function, tag name string, or reactive signal determining the element to render. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/dynamic.md -->
 ## GeoPosition
 
 Represents the geographical position coordinates and accuracy of the client device returned by `getCurrentPosition`:
@@ -258,6 +324,9 @@ Represents the geographical position coordinates and accuracy of the client devi
 | `longitude` | `f64` | Longitude coordinate in decimal degrees. |
 | `accuracy` | `f64` | Accuracy level of the coordinates measured in meters. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/geoposition.md -->
 ## BatteryInfo
 
 Represents device battery telemetry and charging status returned by `getBattery`:
@@ -268,6 +337,9 @@ Represents device battery telemetry and charging status returned by `getBattery`
 | `charging` | `boolean` | True if the device battery is currently charging. |
 | `chargingTime` | `f64` | Estimated time remaining until full charge in seconds. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/batteryinfo.md -->
 ## ScreenInfo
 
 Represents display physical dimensions and pixel metrics returned by `getScreenInfo`:
@@ -280,6 +352,9 @@ Represents display physical dimensions and pixel metrics returned by `getScreenI
 | `availHeight` | `i32` | Available screen height excluding system taskbars in pixels. |
 | `colorDepth` | `i32` | Bit depth of the color palette of the screen. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/screeninfo.md -->
 ## NetworkInfo
 
 Represents client connection telemetry returned by `getNetworkInfo`:
@@ -291,6 +366,9 @@ Represents client connection telemetry returned by `getNetworkInfo`:
 | `rtt` | `i32` | Estimated round-trip latency time in milliseconds. |
 | `saveData` | `boolean` | True if the user enabled the data-saver reduction mode. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/networkinfo.md -->
 ## StorageEstimate
 
 Represents client quota and usage metrics returned by `getStorageEstimate`:
@@ -300,6 +378,9 @@ Represents client quota and usage metrics returned by `getStorageEstimate`:
 | `quota` | `f64` | Total storage quota allocated to this site in bytes. |
 | `usage` | `f64` | Current storage space consumed by client databases and caches in bytes. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/storageestimate.md -->
 ## DomRect
 
 Represents element bounding rectangle coordinates and dimensions returned by `getElementRect`:
@@ -315,6 +396,9 @@ Represents element bounding rectangle coordinates and dimensions returned by `ge
 | `bottom` | `f64` | Bottom edge coordinate relative to the viewport. |
 | `left` | `f64` | Left edge coordinate relative to the viewport. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/domrect.md -->
 ## VirtualWindow
 
 Represents calculated virtualization slice metrics returned by `calculateVirtualWindow`:
@@ -326,3 +410,6 @@ Represents calculated virtualization slice metrics returned by `calculateVirtual
 | `offsetY` | `i32` | Vertical top translation offset in pixels for spacer positioning. |
 | `totalHeight` | `i32` | Total computed height in pixels of all items combined. |
 
+
+
+<!-- @include: ../../.fragments/modules/web/types/virtualwindow.md -->

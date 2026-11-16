@@ -26,7 +26,7 @@ Como en otros módulos nativos de Tyrus, una interfaz exportada debe importarse 
 | [`TouchEvent`](#touchevent) | Cantidad de puntos de contacto activos. |
 | [`FocusEvent`](#focusevent) | Indica si el destino tiene el foco. |
 | [`ShowProps`](#showprops) | Condición y contenido alternativo de `<Show>`. |
-| [`ForProps`](#forprops) | Elementos y contenido alternativo de `<For>`. |
+| [`For`](#for) | Elementos y contenido alternativo de `<For>`. |
 | [`SwitchProps`](#switchprops) | Contenido alternativo de `<Switch>`. |
 | [`MatchProps`](#matchprops) | Condición de una rama `<Match>`. |
 | [`ErrorBoundaryProps`](#errorboundaryprops) | Interfaz alternativa o callback de recuperación de `<ErrorBoundary>`. |
@@ -47,10 +47,16 @@ Como en otros módulos nativos de Tyrus, una interfaz exportada debe importarse 
 
 `VNode` representa un elemento, fragmento o valor de retorno de componente de virtual DOM. Consulte la documentación dedicada de [`VNode`](./vnode.md) para más detalles sobre su ciclo de vida.
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/vnode.md -->
 ## Signal
 
 `Signal<T>` es el tipo del getter reactivo devuelto por `signal`. Al llamarlo, se lee el valor actual y se suscribe la computación reactiva activa.
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/signal.md -->
 ## RouteProps
 
 Propiedades que se pasan a [`Route`](./route.md) y se reciben en los componentes de página:
@@ -62,6 +68,9 @@ Propiedades que se pasan a [`Route`](./route.md) y se reciben en los componentes
 | `element` | `unknown?` | Elemento JSX opcional a renderizar. |
 | `params` | `unknown?` | Parámetros dinámicos extraídos de la URL. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/routeprops.md -->
 ## LinkProps
 
 Propiedades aceptadas por [`Link`](./link.md):
@@ -72,6 +81,9 @@ Propiedades aceptadas por [`Link`](./link.md):
 | `class` | `string?` | Nombre opcional de clase CSS. |
 | `onClick` | `unknown?` | Manejador opcional de evento de clic. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/linkprops.md -->
 ## NavLinkProps
 
 Propiedades aceptadas por [`NavLink`](./link.md):
@@ -83,6 +95,9 @@ Propiedades aceptadas por [`NavLink`](./link.md):
 | `activeClass` | `string?` | Clase CSS aplicada al estar activo (por defecto: `"active"`). |
 | `onClick` | `unknown?` | Manejador opcional de evento de clic. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/navlinkprops.md -->
 ## EventTarget
 
 Objeto de destino que entrega datos de entrada en eventos de formulario:
@@ -93,6 +108,9 @@ Objeto de destino que entrega datos de entrada en eventos de formulario:
 | `checked` | `boolean?` | Estado de selección para casillas de verificación y botones de radio. |
 | `name` | `string?` | Atributo de nombre del control de formulario. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/eventtarget.md -->
 ## FormEvent
 
 Evento sintético de formulario entregado a los manejadores `onInput`, `onChange` y otros eventos del DOM:
@@ -103,6 +121,9 @@ Evento sintético de formulario entregado a los manejadores `onInput`, `onChange
 | `preventDefault` | `(() => void)?` | Cancela la acción predeterminada del navegador cuando se invoca. |
 | `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/formevent.md -->
 ## MouseEvent
 
 Evento sintético de mouse entregado a los manejadores `onClick`, `onMouseDown` y otros eventos del ratón:
@@ -115,6 +136,9 @@ Evento sintético de mouse entregado a los manejadores `onClick`, `onMouseDown` 
 | `preventDefault` | `(() => void)?` | Cancela la acción predeterminada del navegador cuando se invoca. |
 | `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/mouseevent.md -->
 ## KeyboardEvent
 
 Evento sintético de teclado entregado a los manejadores `onKeyDown`, `onKeyUp` y `onKeyPress`:
@@ -128,6 +152,9 @@ Evento sintético de teclado entregado a los manejadores `onKeyDown`, `onKeyUp` 
 | `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
 
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/keyboardevent.md -->
 ## DragEvent
 
 Datos simplificados de arrastre expuestos por los handlers de eventos web de Tyrus:
@@ -137,6 +164,9 @@ Datos simplificados de arrastre expuestos por los handlers de eventos web de Tyr
 | `clientX` | `i32` | Coordenada horizontal del puntero en el área visible. |
 | `clientY` | `i32` | Coordenada vertical del puntero en el área visible. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/dragevent.md -->
 ## TouchEvent
 
 Datos simplificados de toque expuestos por los handlers de eventos web de Tyrus:
@@ -145,6 +175,9 @@ Datos simplificados de toque expuestos por los handlers de eventos web de Tyrus:
 |-------|------|-------------|
 | `touchesCount` | `i32` | Cantidad de puntos de contacto activos. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/touchevent.md -->
 ## FocusEvent
 
 Datos simplificados de foco expuestos por los handlers de eventos web de Tyrus:
@@ -153,6 +186,9 @@ Datos simplificados de foco expuestos por los handlers de eventos web de Tyrus:
 |-------|------|-------------|
 | `isFocused` | `boolean` | Indica si el destino tiene el foco. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/focusevent.md -->
 ## ShowProps
 
 Propiedades aceptadas por el componente de renderizado condicional `<Show>`:
@@ -162,7 +198,10 @@ Propiedades aceptadas por el componente de renderizado condicional `<Show>`:
 | `when` | `boolean` | Condición booleana que controla si se renderizan los hijos. |
 | `fallback` | `unknown?` | Nodo o componente opcional renderizado cuando `when` resulta falso. |
 
-## ForProps
+
+
+<!-- @include: ../../../.fragments/modules/web/types/show.md -->
+## For
 
 Propiedades aceptadas por el componente de renderizado de listas reactivas `<For>`:
 
@@ -174,6 +213,9 @@ Propiedades aceptadas por el componente de renderizado de listas reactivas `<For
 
 Cuando se omite `keyBy`, `<For>` usa la posición del elemento como clave. Indica `keyBy` para listas de objetos que puedan reordenarse o filtrarse. Las claves deben ser únicas y estar presentes en cada elemento; las claves no válidas o duplicadas se informan en la consola y se conserva la lista renderizada anterior. Los slots reutilizados se mueven con sus claves. Cuando la raíz de una fila keyed es el mismo componente de función y su lista de hijos no cambia, reordenar o reemplazar el elemento actualiza las propiedades, incluido `index`, y conserva el owner, las señales locales y los nodos DOM. Otras formas de raíz se vuelven a renderizar y se descarta el ámbito anterior; la reconciliación recursiva de VNodes para todas las formas sigue pendiente.
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/for.md -->
 ## SwitchProps
 
 Propiedades aceptadas por el componente de flujo condicional exclusivo `<Switch>`:
@@ -182,6 +224,9 @@ Propiedades aceptadas por el componente de flujo condicional exclusivo `<Switch>
 |-------|------|-------------|
 | `fallback` | `unknown?` | Nodo o componente opcional renderizado cuando ninguna rama `<Match>` coincide. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/switch.md -->
 ## MatchProps
 
 Propiedades aceptadas por la rama condicional `<Match>` dentro de `<Switch>`:
@@ -190,6 +235,9 @@ Propiedades aceptadas por la rama condicional `<Match>` dentro de `<Switch>`:
 |-------|------|-------------|
 | `when` | `boolean` | Condición booleana que controla si esta rama se renderiza. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/match.md -->
 ## ErrorBoundaryProps
 
 Propiedades aceptadas por el componente de contención de errores en tiempo de ejecución [`<ErrorBoundary>`](./error-boundary.md):
@@ -198,6 +246,9 @@ Propiedades aceptadas por el componente de contención de errores en tiempo de e
 |-------|------|-------------|
 | `fallback` | `unknown?` | Nodo o callback de contingencia opcional `(err: WebError, reset: () => void) => VNode` renderizado cuando un subárbol falla. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/errorboundary.md -->
 ## WebError
 
 `WebError` representa un fallo del runtime del navegador, incluido el montaje en el DOM, el despacho de señales y las solicitudes HTTP JSON realizadas con `fetchJson` o `postJson`.
@@ -209,6 +260,9 @@ Propiedades aceptadas por el componente de contención de errores en tiempo de e
 
 Los helpers de búsqueda JSON devuelven estos errores dentro de `Result`, no como rechazos de Promise. Los códigos estables de solicitud incluyen `ERR_WEB_FETCH_REQUEST`, `ERR_WEB_FETCH_HTTP`, `ERR_WEB_FETCH_ABORTED`, `ERR_WEB_FETCH_JSON`, `ERR_WEB_POST_REQUEST`, `ERR_WEB_POST_HTTP`, `ERR_WEB_POST_ABORTED`, `ERR_WEB_POST_SERIALIZE` y `ERR_WEB_POST_JSON`.
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/weberror.md -->
 ## SuspenseProps
 
 Propiedades aceptadas por el componente de coordinación asíncrona [`<Suspense>`](./suspense.md):
@@ -217,6 +271,9 @@ Propiedades aceptadas por el componente de coordinación asíncrona [`<Suspense>
 |-------|------|-------------|
 | `fallback` | `unknown?` | Nodo o componente de contingencia opcional renderizado mientras haya recursos hijos pendientes. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/suspense.md -->
 ## Resource
 
 `Resource<T>` representa un recurso reactivo asíncrono gestionado por `resource()`. Su descriptor invocable expone las propiedades reactivas `loading`, `error` y `status`; `status` puede ser `"pending"`, `"success"` o `"error"` según se resuelva la Promise. Una `Promise<Result<T, E>>` resuelta tiene estado `"success"` incluso cuando su valor es `Err`; inspecciona ese `Result` por separado. Durante una nueva carga, los datos anteriores siguen disponibles mientras el estado es `"pending"`; tras un rechazo, permanecen disponibles con estado `"error"` y el último error. Su fetcher recibe un valor opaco `unknown` que puede pasarse como señal de cancelación; `refetch` cancela la solicitud anterior y el descarte del ámbito propietario cancela la solicitud activa cuando el navegador admite `AbortController`.
@@ -232,6 +289,9 @@ Propiedades aceptadas por el componente de coordinación asíncrona [`<Suspense>
 
 Las solicitudes simultáneas siguen la semántica de prevalencia de la solicitud más reciente, y se ignoran los resultados que se completan después de descartar el ámbito reactivo propietario. El descarte no cancela la solicitud de red subyacente.
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/resource.md -->
 ## PortalProps
 
 Propiedades aceptadas por el componente de superposición [`<Portal>`](./portal.md):
@@ -240,6 +300,9 @@ Propiedades aceptadas por el componente de superposición [`<Portal>`](./portal.
 |-------|------|-------------|
 | `mount` | `unknown?` | Elemento DOM de destino o selector CSS donde se montarán los elementos secundarios (predeterminado: `document.body`). |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/portal.md -->
 ## DynamicProps
 
 Propiedades aceptadas por el componente de renderizado dinamico [`<Dynamic>`](./dynamic.md):
@@ -248,6 +311,9 @@ Propiedades aceptadas por el componente de renderizado dinamico [`<Dynamic>`](./
 |-------|------|-------------|
 | `component` | `unknown` | Funcion de componente, nombre de etiqueta en string o senal reactiva que determina el elemento a renderizar. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/dynamic.md -->
 ## GeoPosition
 
 Representa las coordenadas de posición geográfica y precisión del dispositivo cliente devueltas por `getCurrentPosition`:
@@ -258,6 +324,9 @@ Representa las coordenadas de posición geográfica y precisión del dispositivo
 | `longitude` | `f64` | Coordenada de longitud en grados decimales. |
 | `accuracy` | `f64` | Nivel de precisión de las coordenadas medido en metros. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/geoposition.md -->
 ## BatteryInfo
 
 Representa la telemetría de batería del dispositivo y el estado de carga devueltos por `getBattery`:
@@ -268,6 +337,9 @@ Representa la telemetría de batería del dispositivo y el estado de carga devue
 | `charging` | `boolean` | True si la batería del dispositivo está cargándose actualmente. |
 | `chargingTime` | `f64` | Tiempo estimado restante hasta la carga completa en segundos. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/batteryinfo.md -->
 ## ScreenInfo
 
 Representa las dimensiones físicas y propiedades de la pantalla devueltas por `getScreenInfo`:
@@ -280,6 +352,9 @@ Representa las dimensiones físicas y propiedades de la pantalla devueltas por `
 | `availHeight` | `i32` | Altura disponible de la pantalla excluyendo barras del sistema. |
 | `colorDepth` | `i32` | Profundidad de color en bits de la pantalla. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/screeninfo.md -->
 ## NetworkInfo
 
 Representa la telemetría de conectividad y red devuelta por `getNetworkInfo`:
@@ -291,6 +366,9 @@ Representa la telemetría de conectividad y red devuelta por `getNetworkInfo`:
 | `rtt` | `i32` | Tiempo de latencia de ida y vuelta estimado en milisegundos. |
 | `saveData` | `boolean` | Verdadero si el usuario activó el modo de ahorro de datos. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/networkinfo.md -->
 ## StorageEstimate
 
 Representa métricas de cuota y uso de almacenamiento local devueltas por `getStorageEstimate`:
@@ -300,6 +378,9 @@ Representa métricas de cuota y uso de almacenamiento local devueltas por `getSt
 | `quota` | `f64` | Cuota total de almacenamiento asignada a este sitio en bytes. |
 | `usage` | `f64` | Espacio consumido actualmente por bases de datos y cachés locales en bytes. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/storageestimate.md -->
 ## DomRect
 
 Representa coordenadas y dimensiones rectangulares de un elemento devueltas por `getElementRect`:
@@ -315,6 +396,9 @@ Representa coordenadas y dimensiones rectangulares de un elemento devueltas por 
 | `bottom` | `f64` | Borde inferior respecto a la ventana gráfica. |
 | `left` | `f64` | Borde izquierdo respecto a la ventana gráfica. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/domrect.md -->
 ## VirtualWindow
 
 Representa métricas de porción de virtualización calculadas devueltas por `calculateVirtualWindow`:
@@ -326,3 +410,6 @@ Representa métricas de porción de virtualización calculadas devueltas por `ca
 | `offsetY` | `i32` | Desplazamiento vertical superior en píxeles para posicionar espaciador. |
 | `totalHeight` | `i32` | Altura total calculada en píxeles combinando todos los elementos. |
 
+
+
+<!-- @include: ../../../.fragments/modules/web/types/virtualwindow.md -->
