@@ -1171,7 +1171,7 @@ A página `ListPage` agora usa IDs de item e `keyBy="id"` (`../tyrus-web/src/pag
 
 #### P1: `startTransition` não agenda nem adia trabalho
 
-`startTransition` ativa um signal de pendência, executa a tarefa imediatamente e limpa o estado de pendência de forma síncrona, a menos que a tarefa retorne uma `Promise` (`src/main/build/web.rs:5414-5443`). Portanto, atualizações síncronas não podem ser interrompidas, adiadas, priorizadas nem executadas sem bloquear; o indicador de pendência talvez nem chegue a aparecer. `transition()` apenas mantém um estado local de pendência em torno do mesmo comportamento.
+`startTransition` executa a tarefa imediatamente e mantém um contador global de pendências até o valor ou thenable retornado se resolver. `transition()` oferece o mesmo contrato com contador local. A implementação JS conta tarefas concorrentes sem limpar o indicador antes da última conclusão e normaliza thenables com `Promise.resolve`, mas os tipos Tyrus ainda declaram callbacks e retornos síncronos. A API não interrompe nem agenda trabalho: callbacks síncronos executam na pilha atual e sua pendência pode ser curta demais para aparecer.
 
 Solução: implemente um agendador com prioridades, suspensão, cancelamento e duração de pendência definidos, ou renomeie/documente isso como indicador de tarefas assíncronas em andamento. Não descreva o recurso como não bloqueante até que um teste mostre que o navegador consegue renderizar e responder a entradas durante o trabalho.
 
@@ -1320,7 +1320,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Fazer `Suspense` acompanhar a criação inicial de recursos e suas chamadas posteriores de `refetch`, consumindo rejeições sem criar rejeições não tratadas; documentar que o componente que cria o recurso deve ser filho do limite.
 - [x] Fazer `Suspense` acompanhar Promises retornadas por handlers descendentes, effects e `onMount` iniciadas após a renderização inicial, manter o owner do conteúdo vivo enquanto o fallback está visível, descartar o owner do fallback ao restaurar o conteúdo e descartar ambos ao desmontar o limite; cobrir operações concorrentes e ciclo de vida com teste focado.
 - [x] Definir e testar os limites de captura e reset de `ErrorBoundary` para renderização, effects, manipuladores síncronos, promises retornadas por manipuladores e rejeições de fetchers de recursos; documentar que trabalho destacado e valores `Err` exigem tratamento explícito.
-- [ ] Implementar agendamento real para `transition` ou renomear e documentar a API como indicador de trabalho assíncrono pendente.
+- [ ] Definir o contrato de `transition` para callbacks assíncronos, garantir que a Promise retornada seja representável no codegen web e alinhar tipos, runtime e documentação; a tentativa de expor `Promise<void>` encontrou IR inválido ao compilar o exemplo.
 - [ ] Definir uma API explícita e segura para HTML bruto, com sanitização ou um tipo que identifique conteúdo confiável.
 
 ### Fase 3: Carregamento de rotas sob demanda e divisão em chunks

@@ -29,8 +29,8 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura fallos de renderización, efectos, controladores de eventos y fetchers de recursos hijos, y muestra una interfaz de contingencia. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordina recursos y Promises devueltas por controladores de eventos, effects y callbacks `onMount` descendientes. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Crea un recurso de datos reactivo asíncrono con estados pendiente, éxito y error, conserva el último valor durante la actualización y cancela solicitudes obsoletas o descartadas cuando es posible. |
-| [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordina transiciones de interfaz sin bloqueo con señal de espera local. |
-| [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marca actualizaciones de estado dentro del callback como transiciones pospuestas. |
+| [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Sigue la ejecución del callback con una señal local de espera. |
+| [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Sigue globalmente la ejecución del callback sin programar el renderizado. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza un árbol de componentes virtual DOM a una cadena HTML estática. |
 | [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Monta nodos de virtual DOM en un contenedor DOM de destino o en el document.body. |
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza un componente o etiqueta decidida dinamicamente en tiempo de ejecucion. |

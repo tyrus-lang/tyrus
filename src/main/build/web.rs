@@ -5627,11 +5627,15 @@ export function startTransition(fn) {
     };
     try {
         const res = fn();
-        if (res && typeof res.then === "function") {
-            return res.finally(finish);
-        }
-        finish();
-        return Promise.resolve(res);
+        return Promise.resolve(res).then(
+            () => {
+                finish();
+            },
+            (error) => {
+                finish();
+                throw error;
+            }
+        );
     } catch (err) {
         finish();
         return Promise.reject(err);
@@ -5643,16 +5647,25 @@ export function transition(fn) {
         return startTransition(fn);
     }
     const [pending, setPending] = signal(false);
+    let pendingCount = 0;
     const run = (task) => {
+        pendingCount++;
         setPending(true);
-        const finish = () => setPending(false);
+        const finish = () => {
+            pendingCount = Math.max(0, pendingCount - 1);
+            setPending(pendingCount > 0);
+        };
         try {
             const res = task();
-            if (res && typeof res.then === "function") {
-                return res.finally(finish);
-            }
-            finish();
-            return Promise.resolve(res);
+            return Promise.resolve(res).then(
+                () => {
+                    finish();
+                },
+                (error) => {
+                    finish();
+                    throw error;
+                }
+            );
         } catch (err) {
             finish();
             return Promise.reject(err);
@@ -8593,6 +8606,78 @@ console.log(JSON.stringify({{ seen, cleaned, returnedCleanups, callback: callbac
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"seen":[1,2,10,11],"cleaned":[1,2,10,11],"returnedCleanups":[1,2,10,11],"callback":"stored","registryReleased":true,"rootEffectRuns":1,"computedRunsAfterCreate":1,"computedRunsAfterUpdate":2,"computedValue":4}"#
+        );
+    }
+
+    #[test]
+    fn transitions_track_concurrent_tasks_and_normalize_thenables() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"{WEB_RUNTIME_PREAMBLE}
+const deferred = () => {{
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {{ resolve = res; reject = rej; }});
+  return {{ promise, resolve, reject }};
+}};
+const first = deferred();
+const second = deferred();
+const firstTask = startTransition(() => first.promise);
+const secondTask = startTransition(() => second.promise);
+const globalPendingDuringBoth = isGlobalPending();
+first.resolve("first");
+await firstTask;
+const globalPendingAfterFirst = isGlobalPending();
+second.reject(new Error("second failed"));
+let rejection;
+try {{ await secondTask; }} catch (error) {{ rejection = error.message; }}
+const globalPendingAfterBoth = isGlobalPending();
+const [localPending, run] = transition();
+const localFirst = deferred();
+const localSecond = deferred();
+const localFirstTask = run(() => ({{ then: (resolve) => localFirst.promise.then(resolve) }}));
+const localSecondTask = run(() => localSecond.promise);
+const localPendingDuringBoth = localPending();
+localFirst.resolve("local first");
+await localFirstTask;
+const localPendingAfterFirst = localPending();
+localSecond.resolve("local second");
+await localSecondTask;
+const localPendingAfterBoth = localPending();
+let syncError;
+try {{ await run(() => {{ throw new Error("sync failed"); }}); }} catch (error) {{ syncError = error.message; }}
+console.log(JSON.stringify({{
+  globalPendingDuringBoth, globalPendingAfterFirst, globalPendingAfterBoth,
+  localPendingDuringBoth, localPendingAfterFirst, localPendingAfterBoth,
+  rejection, syncError
+}}));
+"#
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"globalPendingDuringBoth":true,"globalPendingAfterFirst":true,"globalPendingAfterBoth":false,"localPendingDuringBoth":true,"localPendingAfterFirst":true,"localPendingAfterBoth":false,"rejection":"second failed","syncError":"sync failed"}"#
         );
     }
 

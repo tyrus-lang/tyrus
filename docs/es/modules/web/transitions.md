@@ -5,7 +5,7 @@ description: Coordina transiciones reactivas de estado sin bloqueo e indicadores
 
 # Transiciones
 
-Las transiciones permiten actualizar el estado de la aplicación sin bloquear la interfaz de usuario. Al posponer actualizaciones costosas o asíncronas, `transition` y `startTransition` mantienen la agilidad de la interfaz mientras exponen un indicador reactivo de espera.
+`transition` y `startTransition` ejecutan los callbacks de inmediato y exponen un indicador reactivo de espera. El runtime de JavaScript sigue un thenable devuelto, pero la API tipada de Tyrus actualmente solo acepta callbacks síncronos. Estas funciones no posponen, priorizan, interrumpen ni programan el renderizado.
 
 <SignatureBlock label="Firma">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
 
@@ -57,13 +57,13 @@ export const NavigationTabs = () => {
 
 ## Cómo Funciona
 
-1. Invocar `startTransition(fn)` ejecuta modificaciones de estado en un contexto pospuesto.
-2. El descriptor de acceso `isPending` pasa a `true` de inmediato y permanece activo hasta completar la resolución o renderizado.
-3. Al terminar, `isPending` regresa a `false`, ofreciendo retroalimentación visual sin congelar la pantalla.
+1. Invocar `startTransition(fn)` o el dispatcher devuelto por `transition()` llama a `fn` de inmediato.
+2. El descriptor de espera permanece en `true` hasta que se resuelva el valor o thenable devuelto; las tareas simultáneas lo mantienen activo hasta que todas terminen.
+3. Los callbacks síncronos se ejecutan de inmediato y limpian la espera en una microtarea, por lo que el indicador puede durar demasiado poco para mostrarse. La API actual de Tyrus tipa los callbacks como síncronos; el seguimiento de callbacks asíncronos aún no forma parte del contrato público tipado. Esta API no programa el renderizado.
 
 ## Referencia de la API
 
 | Función | Firma | Descripción |
 |---------|-------|-------------|
-| `transition` | `() => [() => boolean, (fn: () => void) => void]` | Devuelve una señal de espera con ámbito y el activador de transición. |
-| `startTransition` | `(fn: () => void) => void` | Marca globalmente las actualizaciones dentro de `fn` como transiciones de baja prioridad. |
+| `transition` | `() => [() => boolean, (fn: () => void) => void]` | Devuelve una señal de espera con ámbito y un ejecutor que sigue la ejecución del callback síncrono. |
+| `startTransition` | `(fn: () => void) => void` | Sigue la ejecución del callback mediante una señal global de espera; no programa el renderizado. |
