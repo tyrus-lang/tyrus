@@ -10,6 +10,10 @@ use tyrus_core::collections::HashSet;
 use tyrus_core::lexer::Token;
 use tyrus_core::type_checker::is_mutating_method;
 
+#[path = "unreachable.rs"]
+mod unreachable;
+use unreachable::{no_unreachable_code, no_unreachable_code_cancellable};
+
 pub fn run_cancellable(
     rule: &str,
     ctx: &LintContext,
@@ -89,7 +93,7 @@ pub fn run_cancellable(
     }
 }
 
-fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
+pub(super) fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|signal| signal.load(Ordering::Acquire))
 }
 
@@ -2013,66 +2017,6 @@ fn no_force_unwrap_cancellable(
                 fix: None,
             });
         }
-    }
-    diagnostics
-}
-
-fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    no_unreachable_code_cancellable(ctx, None)
-}
-
-fn no_unreachable_code_cancellable(
-    ctx: &LintContext,
-    cancellation: Option<&AtomicBool>,
-) -> Vec<RuleDiagnostic> {
-    let tokens = ctx.tokens;
-    let mut diagnostics = Vec::new();
-    for (index, spanned) in tokens.iter().enumerate() {
-        if index % 256 == 0 && cancellation_requested(cancellation) {
-            return Vec::new();
-        }
-        if !matches!(
-            spanned.token,
-            Token::Return | Token::Throw | Token::Break | Token::Continue
-        ) {
-            continue;
-        }
-        let mut depth = 0i32;
-        let mut cursor = index + 1;
-        let mut ended_with_semicolon = false;
-        while let Some(token) = tokens.get(cursor) {
-            if cursor % 256 == 0 && cancellation_requested(cancellation) {
-                return Vec::new();
-            }
-            match token.token {
-                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
-                Token::RParen | Token::RBracket => depth -= 1,
-                Token::RBrace if depth == 0 => break,
-                Token::RBrace => depth -= 1,
-                Token::Semicolon if depth == 0 => {
-                    ended_with_semicolon = true;
-                    break;
-                }
-                _ => {}
-            }
-            cursor += 1;
-        }
-        if !ended_with_semicolon {
-            continue;
-        }
-        let Some(next) = tokens.get(cursor + 1) else {
-            continue;
-        };
-        if matches!(next.token, Token::RBrace | Token::Case | Token::Default) {
-            continue;
-        }
-        diagnostics.push(RuleDiagnostic {
-            range: next.range.clone(),
-            message: "this code is unreachable".to_string(),
-            help: Some("remove it, or move it before the terminating statement".to_string()),
-            note: None,
-            fix: None,
-        });
     }
     diagnostics
 }

@@ -1118,6 +1118,61 @@ const main = (): void => {
 }
 
 #[test]
+fn no_unreachable_code_does_not_cross_jsx_function_boundaries() {
+    let source = r#"
+const ResourceStatusDemo = () => {
+    return (
+        <div>
+            <h4>Resource State</h4>
+            <p>{message.status}</p>
+            <Show when={message.status === "pending"}>
+                <p>Loading resource data...</p>
+            </Show>
+            <Show when={message.status === "success"}>
+                <p>{message()}</p>
+            </Show>
+            <Show when={message.status === "error"}>
+                <p>Request failed</p>
+            </Show>
+        </div>
+    );
+};
+
+const AsyncStatsContent = () => {
+    let [loadingStats, setLoadingStats] = signal<boolean>(true);
+    let [statsFailed, setStatsFailed] = signal<boolean>(false);
+    const loadStats = async (): Promise<void> => {
+        setLoadingStats(true);
+        setStatsFailed(false);
+        const result: RemoteStats = await fetchJson<RemoteStats>("./stats.json") onfail {
+            setStatsFailed(true);
+            setLoadingStats(false);
+            return;
+        };
+        setStats(result);
+        setLoadingStats(false);
+    };
+    return (
+        <div>
+            <Show when={loadingStats}><p>Loading</p></Show>
+            <Show when={statsFailed}><p>Failed</p></Show>
+            <button onClick={loadStats}>Refresh</button>
+        </div>
+    );
+};
+"#;
+    let diagnostics = lint_rules_source(source, &LintConfig::default());
+    let unreachable = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "no-unreachable-code")
+        .collect::<Vec<_>>();
+    assert!(
+        unreachable.is_empty(),
+        "JSX returns in one component must not make following functions unreachable: {unreachable:#?}"
+    );
+}
+
+#[test]
 fn return_await_is_reported_and_fixed_after_direct_promise_adoption() {
     let source = "async function load(value: Promise<i32>): Promise<i32> { return await value; }";
     let diagnostics = lint_source(source, &LintConfig::default());
