@@ -5880,10 +5880,10 @@ export function render(vnode) {
         return span;
     }
     if (vnode.tag === Show || vnode.__isShow) {
-        const whenProp = vnode.props ? vnode.props.when : null;
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
         const childrenList = vnode.children || [];
         return render(() => {
+            const whenProp = vnode.props ? vnode.props.when : null;
             const cond = typeof whenProp === "function" ? whenProp() : Boolean(whenProp);
             if (cond) {
                 return childrenList.length === 1 ? childrenList[0] : childrenList;
@@ -9326,6 +9326,98 @@ console.log(JSON.stringify({{
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"portalAttached":true,"appMarkerRetained":true,"portalRemoved":true,"appCleared":true,"childCleanupCount":1}"#
+        );
+    }
+
+    #[test]
+    fn show_tracks_getter_props_when_mounting_and_unmounting_portals() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeNode(nodeType, name, value) {{
+  return {{
+    nodeType,
+    tagName: name,
+    nodeValue: value,
+    children: [],
+    parentNode: null,
+    style: {{}},
+    appendChild(node) {{
+      if (node.parentNode) node.parentNode.removeChild(node);
+      this.children.push(node);
+      node.parentNode = this;
+      return node;
+    }},
+    removeChild(node) {{
+      const index = this.children.indexOf(node);
+      if (index >= 0) this.children.splice(index, 1);
+      node.parentNode = null;
+      return node;
+    }},
+    replaceChild(next, previous) {{
+      const index = this.children.indexOf(previous);
+      if (index >= 0) {{
+        previous.parentNode = null;
+        if (next.parentNode) next.parentNode.removeChild(next);
+        this.children[index] = next;
+        next.parentNode = this;
+      }}
+      return previous;
+    }},
+    replaceChildren(...nodes) {{
+      for (const node of this.children) node.parentNode = null;
+      this.children = [];
+      for (const node of nodes) this.appendChild(node);
+    }}
+  }};
+}}
+const app = makeNode(1, "main");
+const overlayTarget = makeNode(1, "aside");
+const document = {{
+  body: overlayTarget,
+  querySelector(selector) {{ return selector === "#app" ? app : selector === "#overlay" ? overlayTarget : null; }},
+  createElement(name) {{ return makeNode(1, name); }},
+  createTextNode(value) {{ return makeNode(3, null, value); }},
+  createComment(value) {{ return makeNode(8, null, value); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const [isOpen, setIsOpen] = signal(false);
+const unmount = mount("#app", Show({{ get when() {{ return isOpen(); }} }}, [
+  Portal({{ mount: "#overlay" }}, ["dialog"])
+]));
+const initiallyClosed = overlayTarget.children.length === 0;
+setIsOpen(true);
+const openedOnSignalChange = overlayTarget.children.length === 1;
+setIsOpen(false);
+const closedOnSignalChange = overlayTarget.children.length === 0;
+unmount();
+console.log(JSON.stringify({{ initiallyClosed, openedOnSignalChange, closedOnSignalChange }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"initiallyClosed":true,"openedOnSignalChange":true,"closedOnSignalChange":true}"#
         );
     }
 
