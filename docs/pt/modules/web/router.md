@@ -7,8 +7,8 @@ description: Contêiner declarativo de roteamento para aplicações de página �
 
 `Router` e `Routes` formam a base para o roteamento em aplicações de página única (Single Page Application - SPA) no `tyrus:web`.
 
-<SignatureBlock label="Assinatura">Router(props: any, ...children: VNode[]): VNode
-Routes(props: any, ...children: VNode[]): VNode</SignatureBlock>
+<SignatureBlock label="Assinatura">Router(props: any, ...children: VNode[])
+Routes(props: any, ...children: VNode[])</SignatureBlock>
 
 ## Visão Geral
 

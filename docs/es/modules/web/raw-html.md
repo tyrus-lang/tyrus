@@ -7,7 +7,7 @@ description: Produce un nodo de virtual DOM con HTML sin escapar.
 
 `rawHtml` omite el escape automático de cadenas HTML y crea un nodo de virtual DOM con marcado HTML directo.
 
-<SignatureBlock label="Firma">rawHtml(html: string): VNode</SignatureBlock>
+<SignatureBlock label="Firma">rawHtml(html: string)</SignatureBlock>
 
 Las interpolaciones estándar de texto en JSX (`{expr}`) siempre sanitizan y escapan caracteres especiales (`<`, `>`, `&`, `"`) para prevenir ataques de Cross-Site Scripting (XSS). `rawHtml` proporciona una vía explícita cuando se debe insertar marcado HTML de confianza y pre-renderizado.
 

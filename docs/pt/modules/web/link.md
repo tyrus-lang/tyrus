@@ -7,8 +7,8 @@ description: Âncoras de navegação declarativa para aplicações de página ú
 
 `Link` e `NavLink` renderizam âncoras de navegação que interceptam cliques do usuário e realizam o roteamento instantâneo no cliente sem recarregar a página.
 
-<SignatureBlock label="Assinatura">Link(props: LinkProps, ...children: VNode[]): VNode
-NavLink(props: NavLinkProps, ...children: VNode[]): VNode</SignatureBlock>
+<SignatureBlock label="Assinatura">Link(props: LinkProps, ...children: VNode[])
+NavLink(props: NavLinkProps, ...children: VNode[])</SignatureBlock>
 
 ## Link
 

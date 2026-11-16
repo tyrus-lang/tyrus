@@ -7,8 +7,8 @@ description: Declarative client-side Single Page Application navigation anchors.
 
 `Link` and `NavLink` render navigation anchor elements that intercept user clicks and trigger instant client-side routing without triggering a full page refresh.
 
-<SignatureBlock label="Signature">Link(props: LinkProps, ...children: VNode[]): VNode
-NavLink(props: NavLinkProps, ...children: VNode[]): VNode</SignatureBlock>
+<SignatureBlock label="Signature">Link(props: LinkProps, ...children: VNode[])
+NavLink(props: NavLinkProps, ...children: VNode[])</SignatureBlock>
 
 ## Link
 

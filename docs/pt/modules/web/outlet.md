@@ -7,7 +7,7 @@ description: Renderize o conteúdo da rota filha correspondente em layouts persi
 
 `<Outlet />` define o ponto de inserção onde as rotas filhas são renderizadas dentro de um componente de layout pai.
 
-<SignatureBlock label="Assinatura">Outlet(): VNode</SignatureBlock>
+<SignatureBlock label="Assinatura">Outlet()</SignatureBlock>
 
 Ao construir layouts aninhados, `<Outlet />` permite que o layout envolvente (como cabeçalhos de dashboard ou barras laterais) permaneça montado enquanto as rotas filhas são atualizadas dinamicamente dentro do espaço reservado pelo outlet.
 

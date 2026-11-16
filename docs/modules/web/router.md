@@ -7,8 +7,8 @@ description: Declarative client-side Single Page Application routing container.
 
 `Router` and `Routes` provide the foundation for client-side Single Page Application (SPA) routing in `tyrus:web`.
 
-<SignatureBlock label="Signature">Router(props: any, ...children: VNode[]): VNode
-Routes(props: any, ...children: VNode[]): VNode</SignatureBlock>
+<SignatureBlock label="Signature">Router(props: any, ...children: VNode[])
+Routes(props: any, ...children: VNode[])</SignatureBlock>
 
 ## Overview
 

@@ -1250,7 +1250,7 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 ### Conclusão da revisão
 
-A branch atual tem um protótipo promissor de frontend integrado ao compilador e uma demonstração ampla, mas as garantias de framework anunciadas neste documento estão à frente do runtime. A prioridade maior é implementar propriedade e descarte de efeitos, pois os vazamentos atuais afetam renderização dinâmica, mudanças de rota, temporizadores e recursos duradouros do navegador. Em seguida, alinhe a semântica dos setters de signals, listas/condicionais, `Suspense` e as afirmações do exemplo ao comportamento testado antes de marcar o catálogo de APIs como completo.
+A implementação inicial alinhou a semântica de atribuição de signals, dependências dinâmicas de effects, propriedade de escopos, limpeza de callbacks e substituição de uma montagem anterior. O teste de runtime cobre dependências condicionais, funções guardadas como valores, limpezas e isolamento de `createRoot`; o exemplo também recebeu correções de layout responsivo e tipagem inferida. Ainda faltam escopos por componente, integração completa com desmontagem de rotas e recursos de navegador, ambiente de testes com DOM real e os contratos de listas, `Suspense`, `ErrorBoundary` e carregamento de rotas em chunks.
 
 ## 13. Plano de implementação
 
@@ -1258,7 +1258,7 @@ Este plano organiza as correções necessárias e as funcionalidades que podem d
 
 ### Fase 0: Definir contratos e criar a base de validação
 
-- [ ] Definir a semântica do setter de signal para distinguir atribuição de um valor funcional de atualização funcional, e documentar a API escolhida.
+- [x] Definir a semântica do setter de signal para distinguir atribuição de um valor funcional de atualização funcional, e documentar a API escolhida.
 - [ ] Definir como componentes, effects, computeds, recursos assíncronos, listeners e operações do navegador pertencem a escopos de vida.
 - [ ] Escolher e configurar um ambiente de testes em navegador com DOM real para testar o pacote produzido por `tyrus build`.
 - [ ] Criar testes mínimos de conformidade para signal, effect, computed, montagem, desmontagem e navegação de rotas.
@@ -1266,13 +1266,13 @@ Este plano organiza as correções necessárias e as funcionalidades que podem d
 
 ### Fase 1: Propriedade reativa e descarte determinístico
 
-- [ ] Remover assinaturas antigas de cada effect antes de recalculá-lo e coletar novamente as dependências realmente lidas.
-- [ ] Implementar escopos proprietários hierárquicos e descartadores idempotentes para efeitos, valores computed e callbacks de limpeza.
+- [x] Remover assinaturas antigas de cada effect antes de recalculá-lo e coletar novamente as dependências realmente lidas.
+- [x] Implementar escopos proprietários hierárquicos e descartadores idempotentes para efeitos, valores computed e callbacks de limpeza.
 - [ ] Fazer cada componente renderizado ter um escopo de vida; descartar seus filhos e recursos quando a árvore ou a rota forem removidas.
 - [ ] Fazer `mount` retornar uma função de descarte e descartar a montagem anterior antes de substituí-la.
-- [ ] Associar `onMount` e `onCleanup` ao escopo do componente mesmo quando o callback de montagem for assíncrono.
+- [x] Associar `onMount` e `onCleanup` ao escopo do componente mesmo quando o callback de montagem for assíncrono.
 - [ ] Garantir que temporizadores, listeners de eventos, observadores, inscrições, workers, sockets e portais registrados por um escopo sejam encerrados ao descartá-lo.
-- [ ] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
+- [x] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
 - [ ] Cobrir com testes a mudança de dependências condicionais, descarte de effect, desmontagem de rota, descarte repetido e ausência de atualizações em DOM removido.
 
 ### Fase 2: Semântica reativa consistente e controle de fluxo

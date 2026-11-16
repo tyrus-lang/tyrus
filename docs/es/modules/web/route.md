@@ -7,7 +7,7 @@ description: Declare patrones de ruta URL y componentes de vista asociados.
 
 `<Route>` declara un patrón de ruta URL y asocia una función componente o elemento de virtual DOM para renderizar cuando la ubicación del navegador coincide con dicho patrón.
 
-<SignatureBlock label="Firma">Route(props: RouteProps): VNode</SignatureBlock>
+<SignatureBlock label="Firma">Route(props: RouteProps)</SignatureBlock>
 
 `<Route>` está diseñado para colocarse directamente como hijo de [`<Routes>`](./router.md).
 

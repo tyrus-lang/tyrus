@@ -23,7 +23,7 @@ export function batch(fn) {
         const toRun = Array.from(batchedSubscribers);
         batchedSubscribers.clear();
         for (const sub of toRun) {
-            sub();
+            sub.run();
         }
     }
 }
@@ -59,11 +59,14 @@ export function createRoot(fn) {
     const parent = currentOwner;
     const owner = createOwner(parent);
     const prevOwner = currentOwner;
+    const prevEffect = currentEffect;
     currentOwner = owner;
+    currentEffect = null;
     try {
         return fn(() => disposeOwner(owner));
     } finally {
         currentOwner = prevOwner;
+        currentEffect = prevEffect;
     }
 }
 
@@ -83,7 +86,7 @@ export function signal(initial) {
             if (isBatching) {
                 for (const sub of subscribers) batchedSubscribers.add(sub);
             } else {
-                for (const sub of Array.from(subscribers)) sub();
+                for (const sub of Array.from(subscribers)) sub.run();
             }
         }
         return value;
@@ -96,6 +99,9 @@ export function signal(initial) {
     read.setValue = writeValue;
     write.setValue = writeValue;
     __tyrus_signal_registry.add(read);
+    if (currentOwner && !currentOwner.disposed) {
+        currentOwner.cleanups.push(() => __tyrus_signal_registry.delete(read));
+    }
     return [read, write];
 }
 
@@ -135,7 +141,8 @@ export function effect(fn) {
         currentEffect = computation;
         currentOwner = computation.owner;
         try {
-            fn();
+            const cleanup = fn();
+            if (typeof cleanup === "function") computation.owner.cleanups.push(cleanup);
         } catch (err) {
             if (currentErrorBoundary) {
                 currentErrorBoundary(err);
@@ -7915,13 +7922,23 @@ const [chooseLeft, setChooseLeft] = signal(true);
 const [left, setLeft] = signal(1);
 const [right, setRight] = signal(10);
 const [callback, setCallback] = signal(() => "initial");
+const [rootInput, setRootInput] = signal(0);
+let rootEffectRuns = 0;
+const disposeRootProbe = effect(() => {{
+    rootEffectRuns += 1;
+    createRoot(() => rootInput());
+}});
 const seen = [];
 const cleaned = [];
+const returnedCleanups = [];
+let disposedSignal;
 const dispose = createRoot((dispose) => {{
+    [disposedSignal] = signal("owned");
     effect(() => {{
         const value = chooseLeft() ? left() : right();
         seen.push(value);
         onCleanup(() => cleaned.push(value));
+        return () => returnedCleanups.push(value);
     }});
     return dispose;
 }});
@@ -7930,9 +7947,12 @@ setChooseLeft(false);
 setLeft(3);
 setRight(11);
 dispose();
+dispose();
 setRight(12);
+setRootInput(1);
+disposeRootProbe();
 setSignalValue(setCallback, () => "stored");
-console.log(JSON.stringify({{ seen, cleaned, callback: callback()() }}));
+console.log(JSON.stringify({{ seen, cleaned, returnedCleanups, callback: callback()(), registryReleased: !__tyrus_signal_registry.has(disposedSignal), rootEffectRuns }}));
 "#
         );
         child
@@ -7949,7 +7969,7 @@ console.log(JSON.stringify({{ seen, cleaned, callback: callback()() }}));
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"seen":[1,2,10,11],"cleaned":[1,2,10,11],"callback":"stored"}"#
+            r#"{"seen":[1,2,10,11],"cleaned":[1,2,10,11],"returnedCleanups":[1,2,10,11],"callback":"stored","registryReleased":true,"rootEffectRuns":1}"#
         );
     }
 }

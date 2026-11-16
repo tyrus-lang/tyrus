@@ -793,11 +793,18 @@ impl Parser {
 
             let mut text_parts = Vec::new();
             while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
+                let token_index = self.pos;
+                let gap_before = self.jsx_gap_before(token_index);
                 let token = self.advance().unwrap();
-                text_parts.push(jsx_token_to_text(&token));
+                text_parts.push((jsx_token_to_text(&token), gap_before));
             }
             if !text_parts.is_empty() {
-                children.push(JsxChild::Text(build_jsx_text(&text_parts)));
+                let trailing_space = self.jsx_gap_before(self.pos);
+                children.push(JsxChild::Text(decode_jsx_text_entities(&build_jsx_text(
+                    &text_parts,
+                    trailing_space,
+                    self.has_source_ranges(),
+                ))));
             }
         }
 
@@ -857,11 +864,18 @@ impl Parser {
 
             let mut text_parts = Vec::new();
             while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
+                let token_index = self.pos;
+                let gap_before = self.jsx_gap_before(token_index);
                 let token = self.advance().unwrap();
-                text_parts.push(jsx_token_to_text(&token));
+                text_parts.push((jsx_token_to_text(&token), gap_before));
             }
             if !text_parts.is_empty() {
-                children.push(JsxChild::Text(build_jsx_text(&text_parts)));
+                let trailing_space = self.jsx_gap_before(self.pos);
+                children.push(JsxChild::Text(decode_jsx_text_entities(&build_jsx_text(
+                    &text_parts,
+                    trailing_space,
+                    self.has_source_ranges(),
+                ))));
             }
         }
 
@@ -1168,6 +1182,27 @@ impl Parser {
     }
 }
 
+impl Parser {
+    fn has_source_ranges(&self) -> bool {
+        self.token_ranges
+            .iter()
+            .any(|range| range.start != range.end || range.start != 0)
+    }
+
+    fn jsx_gap_before(&self, token_index: usize) -> bool {
+        let Some(current) = self.token_ranges.get(token_index) else {
+            return false;
+        };
+        let Some(previous) = token_index
+            .checked_sub(1)
+            .and_then(|previous| self.token_ranges.get(previous))
+        else {
+            return false;
+        };
+        current.start > previous.end
+    }
+}
+
 fn jsx_token_to_text(token: &Token) -> String {
     match token {
         Token::Ident(s) => s.clone(),
@@ -1210,8 +1245,8 @@ fn jsx_token_to_text(token: &Token) -> String {
         Token::Gt => ">".to_string(),
         Token::Lte => "<=".to_string(),
         Token::Gte => ">=".to_string(),
-        Token::And => "&&".to_string(),
-        Token::Or => "||".to_string(),
+        Token::And => "and".to_string(),
+        Token::Or => "or".to_string(),
         Token::Shl => "<<".to_string(),
         Token::Shr => ">>".to_string(),
         Token::UShr => ">>>".to_string(),
@@ -1221,7 +1256,33 @@ fn jsx_token_to_text(token: &Token) -> String {
     }
 }
 
-fn build_jsx_text(parts: &[String]) -> String {
+fn build_jsx_text(
+    parts: &[(String, bool)],
+    trailing_space: bool,
+    has_source_ranges: bool,
+) -> String {
+    if !has_source_ranges {
+        let legacy_parts = parts
+            .iter()
+            .map(|(part, _)| part.clone())
+            .collect::<Vec<_>>();
+        return build_jsx_text_legacy(&legacy_parts);
+    }
+
+    let mut text = String::new();
+    for (part, gap_before) in parts {
+        if *gap_before {
+            text.push(' ');
+        }
+        text.push_str(part);
+    }
+    if trailing_space && !text.is_empty() {
+        text.push(' ');
+    }
+    text
+}
+
+fn build_jsx_text_legacy(parts: &[String]) -> String {
     let mut text = String::new();
     for part in parts {
         if !text.is_empty()
@@ -1252,4 +1313,49 @@ fn build_jsx_text(parts: &[String]) -> String {
         text.push_str(part);
     }
     text
+}
+
+fn decode_jsx_text_entities(text: &str) -> String {
+    let mut decoded = String::with_capacity(text.len());
+    let mut remaining = text;
+    while let Some(ampersand) = remaining.find('&') {
+        decoded.push_str(&remaining[..ampersand]);
+        let entity_start = ampersand + 1;
+        let Some(relative_end) = remaining[entity_start..].find(';') else {
+            decoded.push_str(&remaining[ampersand..]);
+            return decoded;
+        };
+        let entity_end = entity_start + relative_end;
+        if relative_end > 16 {
+            decoded.push('&');
+            remaining = &remaining[entity_start..];
+            continue;
+        }
+        let entity = &remaining[entity_start..entity_end];
+        let replacement = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('\"'),
+            "apos" => Some('\''),
+            numeric if numeric.starts_with("#x") || numeric.starts_with("#X") => {
+                u32::from_str_radix(&numeric[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            }
+            numeric if numeric.starts_with('#') => {
+                numeric[1..].parse::<u32>().ok().and_then(char::from_u32)
+            }
+            _ => None,
+        };
+        if let Some(character) = replacement {
+            decoded.push(character);
+            remaining = &remaining[entity_end + 1..];
+        } else {
+            decoded.push('&');
+            remaining = &remaining[entity_start..];
+        }
+    }
+    decoded.push_str(remaining);
+    decoded
 }

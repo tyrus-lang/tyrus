@@ -7,8 +7,8 @@ description: Enlaces de navegación declarativa para aplicaciones de página ún
 
 `Link` y `NavLink` renderizan enlaces de navegación que interceptan los clics del usuario y realizan la transición en el cliente sin recargar la página completa.
 
-<SignatureBlock label="Firma">Link(props: LinkProps, ...children: VNode[]): VNode
-NavLink(props: NavLinkProps, ...children: VNode[]): VNode</SignatureBlock>
+<SignatureBlock label="Firma">Link(props: LinkProps, ...children: VNode[])
+NavLink(props: NavLinkProps, ...children: VNode[])</SignatureBlock>
 
 ## Link
 

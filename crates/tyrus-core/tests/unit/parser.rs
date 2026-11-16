@@ -3782,6 +3782,68 @@ fn parses_jsx_elements_attributes_and_fragments() {
 }
 
 #[test]
+fn preserves_jsx_text_spacing_and_word_operators() {
+    let source = r#"const a = <p>1. Battery Telemetry (getBattery) and Tyrus. Reading</p>;"#;
+    let spanned = Token::lexer(source)
+        .spanned()
+        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
+        .collect::<Vec<_>>();
+    let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
+    let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
+    let program = Parser::new_with_ranges(tokens, ranges)
+        .parse_program()
+        .expect("JSX with prose should parse");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a JSX variable initializer");
+    };
+    let ExprKind::JsxElement(element) = value.kind() else {
+        panic!("expected JSX element, got {value:?}");
+    };
+    assert_eq!(
+        element.children,
+        vec![JsxChild::Text(
+            "1. Battery Telemetry (getBattery) and Tyrus. Reading".to_string()
+        )]
+    );
+}
+
+#[test]
+fn decodes_jsx_named_text_entities() {
+    let source = r#"const a = <p>and &amp; &lt; &gt; &quot;</p>;"#;
+    let spanned = Token::lexer(source)
+        .spanned()
+        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
+        .collect::<Vec<_>>();
+    let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
+    let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
+    let program = Parser::new_with_ranges(tokens, ranges)
+        .parse_program()
+        .expect("JSX entities should parse");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a JSX variable initializer");
+    };
+    let ExprKind::JsxElement(element) = value.kind() else {
+        panic!("expected JSX element, got {value:?}");
+    };
+    assert_eq!(
+        element.children,
+        vec![JsxChild::Text("and & < > \"".to_string())]
+    );
+}
+
+#[test]
 fn parses_jsx_colon_and_hyphen_attributes() {
     let value = initializer_of(
         r#"const a = <input type="text" bind:value={text} bind:checked={active} data-testid="inp" />;"#,

@@ -503,6 +503,16 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
 
+        let is_set_signal_value = callee == "setSignalValue"
+            || callee == tyrus_core::web::SET_SIGNAL_VALUE_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "setSignalValue";
+        if is_set_signal_value {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
         let is_computed = callee == "computed"
             || callee == "createMemo"
             || callee == tyrus_core::web::COMPUTED_TARGET

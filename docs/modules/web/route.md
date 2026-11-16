@@ -7,7 +7,7 @@ description: Declare URL path patterns and associated view components.
 
 `<Route>` declares a route pattern and assigns a component or virtual DOM element to render when the browser location matches the pattern.
 
-<SignatureBlock label="Signature">Route(props: RouteProps): VNode</SignatureBlock>
+<SignatureBlock label="Signature">Route(props: RouteProps)</SignatureBlock>
 
 `<Route>` is designed to be placed directly as a child of [`<Routes>`](./router.md).
 

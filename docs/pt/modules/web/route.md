@@ -7,7 +7,7 @@ description: Declare padrões de caminho de URL e componentes de visão associad
 
 `<Route>` declara um padrão de rota e associa uma função componente ou elemento de virtual DOM para renderização quando o caminho do navegador corresponder ao padrão.
 
-<SignatureBlock label="Assinatura">Route(props: RouteProps): VNode</SignatureBlock>
+<SignatureBlock label="Assinatura">Route(props: RouteProps)</SignatureBlock>
 
 `<Route>` foi projetado para ser colocado diretamente como filho de [`<Routes>`](./router.md).
 
