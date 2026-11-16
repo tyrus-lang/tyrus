@@ -451,7 +451,7 @@ export const WindowTracker = () => {
 | `unlockScreenOrientationLock` | `() => void` | Unlocks screen display orientation returning control to system auto-rotation. |
 | `createCssClassToggle` | `(selector: string, className: string, when: boolean) => void` | Conditionally toggles CSS class name on matching DOM element based on boolean condition. |
 | `createHoverCard` | `(targetSelector: string, cardSelector: string, delayMs?: i32) => () => void` | Controls popover card visibility on hover with configurable entry and exit delay. |
-| `createLongPressListener` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detects long-press touch or mouse hold gesture on target element triggering callback. |
+| `createLongPressListener` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detects a sustained mouse or touch press; movement, release, touch cancellation, pointer cancellation, owner disposal, or the returned disposer cancels pending work. A delay of `0` is supported. |
 | `createClickAwayListener` | `(targetSelector: string, onClickAway: () => void) => () => void` | Invokes callback when user clicks outside specified target element boundary. |
 | `createSessionStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Creates reactive session storage accessor with get, set, delete, and clear actions. |
 | `createLocalStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Creates reactive local storage accessor with get, set, delete, and clear actions. |

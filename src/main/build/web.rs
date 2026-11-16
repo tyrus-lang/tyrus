@@ -5267,25 +5267,38 @@ export function createLongPressListener(selector, delayMs, onLongPress) {
     if (typeof document === "undefined" || !selector || typeof onLongPress !== "function") return () => {};
     const el = document.querySelector(selector);
     if (!el) return () => {};
-    const ms = Math.max(0, Number(delayMs) || 500);
+    const requestedDelay = Number(delayMs);
+    const ms = Number.isFinite(requestedDelay) ? Math.max(0, requestedDelay) : 500;
     let timer = 0;
     const start = () => {
         clearTimeout(timer);
-        timer = setTimeout(() => onLongPress(), ms);
+        timer = setTimeout(() => {
+            timer = 0;
+            onLongPress();
+        }, ms);
     };
-    const cancel = () => clearTimeout(timer);
+    const cancel = () => {
+        clearTimeout(timer);
+        timer = 0;
+    };
     el.addEventListener("mousedown", start);
     el.addEventListener("mouseup", cancel);
     el.addEventListener("mouseleave", cancel);
     el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", cancel, { passive: true });
     el.addEventListener("touchend", cancel);
+    el.addEventListener("touchcancel", cancel);
+    el.addEventListener("pointercancel", cancel);
     const teardown = () => {
         clearTimeout(timer);
         el.removeEventListener("mousedown", start);
         el.removeEventListener("mouseup", cancel);
         el.removeEventListener("mouseleave", cancel);
         el.removeEventListener("touchstart", start);
+        el.removeEventListener("touchmove", cancel);
         el.removeEventListener("touchend", cancel);
+        el.removeEventListener("touchcancel", cancel);
+        el.removeEventListener("pointercancel", cancel);
     };
     onCleanup(teardown);
     return teardown;
@@ -8460,6 +8473,88 @@ mod reactive_runtime_tests {
     use std::collections::HashMap;
     use std::io::Write;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn long_press_cancels_on_movement_and_cleans_up_owned_listeners() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"let nextTimer = 1;
+const timers = new Map();
+const window = {{
+  location: {{ pathname: "/", search: "", hash: "" }},
+  history: {{ pushState() {{}} }},
+  addEventListener() {{}},
+  removeEventListener() {{}},
+  setTimeout(callback, delay) {{
+  const id = nextTimer++;
+  timers.set(id, {{ callback, delay }});
+  return id;
+  }},
+  clearTimeout(id) {{ timers.delete(id); }}
+}};
+const listeners = new Map();
+const element = {{
+  addEventListener(name, callback) {{ listeners.set(name, callback); }},
+  removeEventListener(name, callback) {{ if (listeners.get(name) === callback) listeners.delete(name); }}
+}};
+const document = {{ querySelector(selector) {{ return selector === "#target" ? element : null; }} }};
+{WEB_RUNTIME_PREAMBLE}
+let fired = 0;
+let dispose;
+createRoot((release) => {{
+  dispose = release;
+  createLongPressListener("#target", 0, () => fired++);
+}});
+listeners.get("mousedown")();
+const zeroDelayWasPreserved = [...timers.values()][0].delay === 0;
+const firstTimer = [...timers.entries()][0];
+timers.delete(firstTimer[0]);
+firstTimer[1].callback();
+listeners.get("touchstart")();
+const movedTouchTimer = [...timers.keys()][0];
+listeners.get("touchmove")();
+const movementCancelledTouch = !timers.has(movedTouchTimer);
+listeners.get("touchstart")();
+const cancelledTouchTimer = [...timers.keys()][0];
+listeners.get("touchcancel")();
+const touchCancelClearedTimer = !timers.has(cancelledTouchTimer);
+dispose();
+console.log(JSON.stringify({{
+  zeroDelayWasPreserved,
+  fired,
+  movementCancelledTouch,
+  touchCancelClearedTimer,
+  listenersRemoved: listeners.size === 0
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"zeroDelayWasPreserved":true,"fired":1,"movementCancelledTouch":true,"touchCancelClearedTimer":true,"listenersRemoved":true}"#
+        );
+    }
 
     #[test]
     fn web_emitter_preserves_try_catch_and_finally_bodies() {

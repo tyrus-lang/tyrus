@@ -451,7 +451,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `unlockScreenOrientationLock` | `() => void` | Desbloquea orientacion de pantalla devolviendo el control a la rotacion automatica del sistema. |
 | `createCssClassToggle` | `(selector: string, className: string, when: boolean) => void` | Alterna condicionalmente clase CSS en elemento DOM correspondiente segun booleano. |
 | `createHoverCard` | `(targetSelector: string, cardSelector: string, delayMs?: i32) => () => void` | Controla visibilidad de tarjeta emergente al pasar el cursor con retraso configurable. |
-| `createLongPressListener` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detecta gesto de toque o pulsacion larga en elemento objetivo ejecutando callback. |
+| `createLongPressListener` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detecta una pulsación sostenida del mouse o táctil; el movimiento, la liberación, la cancelación táctil, la cancelación del puntero, la eliminación del owner o la función devuelta cancelan el trabajo pendiente. Se admite un retraso de `0`. |
 | `createClickAwayListener` | `(targetSelector: string, onClickAway: () => void) => () => void` | Ejecuta callback cuando el usuario hace clic fuera de los limites del elemento objetivo. |
 | `createSessionStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Crea descriptor de acceso reactivo a session storage con acciones get, set, delete y clear. |
 | `createLocalStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Crea descriptor de acceso reactivo a local storage con acciones get, set, delete y clear. |

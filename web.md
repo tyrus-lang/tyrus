@@ -1090,7 +1090,7 @@ Primitivas de nível industrial para observação contínua de renderização, f
 - `unlockScreenOrientationLock(): void`: Liberação da trava de orientação de tela retornando à rotação automática do dispositivo.
 - `createCssClassToggle(selector: string, className: string, when: bool): void`: Ativação ou desativação declarativa de classe CSS baseada em condição booleana.
 - `createHoverCard(targetSelector: string, cardSelector: string, delayMs?: i32): () => void`: Gestão automatizada de hover cards com atraso configurável de abertura e fechamento.
-- `createLongPressListener(selector: string, delayMs: i32, onLongPress: () => void): () => void`: Detecção precisa de cliques ou toques prolongados no elemento com cancelamento ao soltar.
+- `createLongPressListener(selector: string, delayMs: i32, onLongPress: () => void): () => void`: Detecta pressionamentos prolongados de mouse ou toque, aceita atraso zero e cancela ao mover, soltar ou cancelar o gesto; listeners e temporizadores são descartados com o owner.
 - `createClickAwayListener(targetSelector: string, onClickAway: () => void): () => void`: Notificação reativa quando o usuário clica em qualquer região externa ao elemento especificado.
 - `createSessionStorageStore(key: string, initialValue: string): (action: string, val?: string) => string`: Armazenamento isolado de sessão com ações get, set, delete e clear.
 - `createLocalStorageStore(key: string, initialValue: string): (action: string, val?: string) => string`: Armazenamento persistente local com ações get, set, delete e clear.
@@ -1302,6 +1302,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Associar `createWebSocket`, `createWorker` e `createWorkerPool` ao proprietário ativo; encerrar conexões e workers, incluindo os ocupados, tornar inativo o sender de worker e rejeitar tarefas do pool no descarte ou quando nenhum worker puder ser criado, com teste focado.
 - [x] Vincular callbacks pendentes de `requestAnimationFrame` e `requestIdleCallback`, conexões `createEventSource`, animações `animateElement`, contextos `createSpatialAudio` e anúncios acessíveis ao owner; encerrar recursos ao descartar e liberar registros quando callbacks terminarem, com teste focado.
 - [ ] Auditar as APIs restantes de eventos, workers e sockets e associar seus recursos ao proprietário ativo; portais e os demais recursos verificados nesta fase já têm descarte coberto.
+- [x] Fazer `createLongPressListener` aceitar atraso zero, cancelar o temporizador em movimento e cancelamentos de toque/ponteiro, e remover listeners no descarte do owner; validar com teste focado do runtime.
 - [x] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
 - [x] Cobrir com testes a troca de dependências condicionais, descarte de itens `For`, desmontagem de rota e portal, descarte repetido e ausência de novas execuções em um ramo removido.
 - [ ] Cobrir testes de navegador real para ciclo de vida e APIs dependentes do DOM.
