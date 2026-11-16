@@ -5,9 +5,9 @@ description: Coordina transiciones reactivas de estado sin bloqueo e indicadores
 
 # Transiciones
 
-`transition` y `startTransition` ejecutan los callbacks de inmediato y exponen un indicador reactivo de espera. El runtime de JavaScript sigue un thenable devuelto, pero la API tipada de Tyrus actualmente solo acepta callbacks síncronos. Estas funciones no posponen, priorizan, interrumpen ni programan el renderizado.
+`transition` y `startTransition` ejecutan los callbacks de inmediato y exponen un indicador reactivo de espera hasta que se resuelvan los valores devueltos. Aceptan resultados síncronos y Promises, propagan los rechazos al llamador y siguen tareas simultáneas de forma independiente. No posponen, priorizan, interrumpen ni programan el renderizado.
 
-<SignatureBlock label="Firma">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
+<SignatureBlock label="Firma">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; unknown) =&gt; Promise&lt;void&gt;]&lt;br&gt;startTransition(fn: () =&gt; unknown) -&gt; Promise&lt;void&gt;</SignatureBlock>
 
 ## Uso
 
@@ -20,8 +20,8 @@ export const NavigationTabs = () => {
     let [activeTab, setActiveTab] = signal<string>("overview");
     const [isPending, startTransition] = transition();
 
-    const switchTab = (nextTab: string): void => {
-        startTransition((): void => {
+    const switchTab = (nextTab: string): Promise<void> => {
+        return startTransition((): void => {
             setActiveTab(nextTab);
         });
     };
@@ -58,12 +58,12 @@ export const NavigationTabs = () => {
 ## Cómo Funciona
 
 1. Invocar `startTransition(fn)` o el dispatcher devuelto por `transition()` llama a `fn` de inmediato.
-2. El descriptor de espera permanece en `true` hasta que se resuelva el valor o thenable devuelto; las tareas simultáneas lo mantienen activo hasta que todas terminen.
-3. Los callbacks síncronos se ejecutan de inmediato y limpian la espera en una microtarea, por lo que el indicador puede durar demasiado poco para mostrarse. La API actual de Tyrus tipa los callbacks como síncronos; el seguimiento de callbacks asíncronos aún no forma parte del contrato público tipado. Esta API no programa el renderizado.
+2. El descriptor de espera permanece en `true` hasta que se resuelvan los valores o Promises devueltos; las tareas simultáneas lo mantienen activo hasta que todas terminen.
+3. Ambas API devuelven `Promise<void>` y propagan los rechazos de los callbacks. Los callbacks síncronos también se resuelven de forma asíncrona mediante la normalización de la Promise, por lo que la espera puede durar demasiado poco para mostrarse. Esta API sigue el trabajo, pero no programa el renderizado.
 
 ## Referencia de la API
 
 | Función | Firma | Descripción |
 |---------|-------|-------------|
-| `transition` | `() => [() => boolean, (fn: () => void) => void]` | Devuelve una señal de espera con ámbito y un ejecutor que sigue la ejecución del callback síncrono. |
-| `startTransition` | `(fn: () => void) => void` | Sigue la ejecución del callback mediante una señal global de espera; no programa el renderizado. |
+| `transition` | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Devuelve una señal de espera con ámbito y un ejecutor que sigue tareas simultáneas. |
+| `startTransition` | `(fn: () => unknown) => Promise<void>` | Sigue la ejecución del callback mediante una señal global de espera; no programa el renderizado. |

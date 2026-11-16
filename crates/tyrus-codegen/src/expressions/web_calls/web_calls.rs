@@ -394,9 +394,12 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Function {
                     params: vec![Type::Function {
                         params: Vec::new(),
-                        ret: Box::new(Type::Void),
+                        ret: Box::new(Type::Unknown),
                     }],
-                    ret: Box::new(Type::Void),
+                    ret: Box::new(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Void],
+                    }),
                 },
             ]);
             let mut tuple = self.llvm_type(&tuple_ty).into_struct_type().get_undef();
@@ -420,7 +423,8 @@ impl<'ctx> Codegen<'ctx> {
             for arg in args {
                 let _ = self.emit_expr(arg)?;
             }
-            return Ok(Some(self.context.i8_type().const_zero().into()));
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(pointer.const_null().into()));
         }
 
         let is_window_pair = callee == "windowSize"

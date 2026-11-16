@@ -68,6 +68,22 @@ fn emits_custom_validator_calls_for_interface_fields() {
     assert!(ir.contains("@atLeast"));
 }
 
+#[test]
+fn start_transition_can_return_its_promise_from_a_tyrus_function() {
+    let ir = compile_module_to_ir(
+        r#"
+            import { startTransition } from "tyrus:web";
+            const update = (): void => {};
+            const schedule = (): Promise<void> => startTransition(update);
+            function main(): void {}
+        "#,
+        "web_transition_promise_return",
+    );
+
+    assert!(ir.contains("define ptr "));
+    assert!(ir.contains("ret ptr null"));
+}
+
 fn compile_error(source: &str) -> String {
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();

@@ -5,9 +5,9 @@ description: Coordene transições reativas de estado sem bloqueio e indicadores
 
 # Transições
 
-`transition` e `startTransition` executam os callbacks imediatamente e expõem um indicador reativo de pendência. O runtime JavaScript acompanha um thenable retornado, mas a API tipada do Tyrus aceita apenas callbacks síncronos atualmente. Essas funções não adiam, priorizam, interrompem nem agendam a renderização.
+`transition` e `startTransition` executam os callbacks imediatamente e expõem um indicador reativo de pendência até os valores retornados serem concluídos. Aceitam resultados síncronos e Promises, propagam rejeições ao chamador e acompanham tarefas sobrepostas de forma independente. Não adiam, priorizam, interrompem nem agendam a renderização.
 
-<SignatureBlock label="Assinatura">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; void) =&gt; void]&lt;br&gt;startTransition(fn: () =&gt; void) -&gt; void</SignatureBlock>
+<SignatureBlock label="Assinatura">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; unknown) =&gt; Promise&lt;void&gt;]&lt;br&gt;startTransition(fn: () =&gt; unknown) -&gt; Promise&lt;void&gt;</SignatureBlock>
 
 ## Uso
 
@@ -20,8 +20,8 @@ export const NavigationTabs = () => {
     let [activeTab, setActiveTab] = signal<string>("overview");
     const [isPending, startTransition] = transition();
 
-    const switchTab = (nextTab: string): void => {
-        startTransition((): void => {
+    const switchTab = (nextTab: string): Promise<void> => {
+        return startTransition((): void => {
             setActiveTab(nextTab);
         });
     };
@@ -58,12 +58,12 @@ export const NavigationTabs = () => {
 ## Como Funciona
 
 1. Chamar `startTransition(fn)` ou o dispatcher retornado por `transition()` invoca `fn` imediatamente.
-2. O acessor de pendência fica `true` até o valor ou thenable retornado ser concluído; tarefas sobrepostas mantêm o indicador ativo até todas terminarem.
-3. Callbacks síncronos executam imediatamente e limpam a pendência em uma microtask, então o indicador pode durar pouco demais para ser exibido. A API Tyrus atual tipa os callbacks como síncronos; o acompanhamento de callbacks assíncronos ainda não faz parte do contrato público tipado. Esta API não agenda a renderização.
+2. O acessor de pendência fica `true` até os valores ou Promises retornados serem concluídos; tarefas sobrepostas mantêm o indicador ativo até todas terminarem.
+3. As duas APIs retornam `Promise<void>` e propagam rejeições dos callbacks. Callbacks síncronos também são concluídos de forma assíncrona pela normalização da Promise, então o indicador pode durar pouco demais para ser exibido. Esta API acompanha trabalho, mas não agenda a renderização.
 
 ## Referência da API
 
 | Função | Assinatura | Descrição |
 |--------|------------|-----------|
-| `transition` | `() => [() => boolean, (fn: () => void) => void]` | Retorna um sinal de pendência com escopo e um executor que acompanha a execução do callback síncrono. |
-| `startTransition` | `(fn: () => void) => void` | Acompanha a execução do callback em um sinal global de pendência; não agenda a renderização. |
+| `transition` | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Retorna um sinal de pendência com escopo e um executor que acompanha tarefas sobrepostas. |
+| `startTransition` | `(fn: () => unknown) => Promise<void>` | Acompanha a execução do callback em um sinal global de pendência; não agenda a renderização. |

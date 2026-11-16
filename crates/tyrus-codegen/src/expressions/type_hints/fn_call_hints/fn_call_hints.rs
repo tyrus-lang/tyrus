@@ -82,9 +82,12 @@ impl Codegen<'_> {
                             Type::Function {
                                 params: vec![Type::Function {
                                     params: Vec::new(),
-                                    ret: Box::new(Type::Void),
+                                    ret: Box::new(Type::Unknown),
                                 }],
-                                ret: Box::new(Type::Void),
+                                ret: Box::new(Type::Apply {
+                                    name: "Promise".to_string(),
+                                    args: vec![Type::Void],
+                                }),
                             },
                         ]))
                     } else {

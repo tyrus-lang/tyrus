@@ -612,12 +612,28 @@ fn web_suspense_and_props_interfaces() {
 fn web_transition_and_render_to_string_exports() {
     let trans = crate::module_loader::native_export_analysis_info("tyrus:web", "transition")
         .expect("transition export");
-    assert!(matches!(trans.ty, Type::Function { .. }));
+    let Type::Function { ret, .. } = trans.ty else {
+        panic!("transition should be a function");
+    };
+    let Type::Tuple(items) = ret.as_ref() else {
+        panic!("transition should return its pending accessor and dispatcher");
+    };
+    assert!(matches!(
+        items.get(1),
+        Some(Type::Function { params, ret })
+            if matches!(params.first(), Some(Type::Function { ret, .. }) if **ret == Type::Unknown)
+                && matches!(ret.as_ref(), Type::Apply { name, args } if name == "Promise" && args == &[Type::Void])
+    ));
 
     let start_trans =
         crate::module_loader::native_export_analysis_info("tyrus:web", "startTransition")
             .expect("startTransition export");
-    assert!(matches!(start_trans.ty, Type::Function { .. }));
+    assert!(matches!(
+        start_trans.ty,
+        Type::Function { params, ret }
+            if matches!(params.first(), Some(Type::Function { ret, .. }) if **ret == Type::Unknown)
+                && matches!(ret.as_ref(), Type::Apply { name, args } if name == "Promise" && args == &[Type::Void])
+    ));
 
     let render_str =
         crate::module_loader::native_export_analysis_info("tyrus:web", "renderToString")

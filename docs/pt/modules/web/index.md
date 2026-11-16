@@ -29,8 +29,8 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura falhas de renderização, efeitos, manipuladores de eventos e fetchers de recursos filhos e exibe interface de contingência. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordena recursos e Promises retornadas por manipuladores de eventos, effects e callbacks `onMount` descendentes. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados pendente, sucesso e erro, preserva o último valor durante a atualização e cancela requisições obsoletas ou descartadas quando possível. |
-| [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Acompanha a execução do callback com um sinal local de pendência. |
-| [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Acompanha globalmente a execução do callback sem agendar a renderização. |
+| [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Acompanha tarefas sobrepostas com um sinal local de pendência. |
+| [`startTransition`](./transitions.md) | `(fn: () => unknown) => Promise<void>` | Acompanha tarefas sobrepostas globalmente sem agendar a renderização. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza uma árvore de componentes virtual DOM para uma string HTML estática. |
 | [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Monta nós de virtual DOM em um elemento DOM de destino ou no document.body. |
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza um componente ou tag decidido dinamicamente em tempo de execucao. |

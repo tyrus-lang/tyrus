@@ -2052,7 +2052,7 @@ fn read_from_clipboard_type() -> Type {
     }
 }
 
-/// The `transition` function type: `() -> [() => bool, (fn: () => void) => void]`.
+/// The `transition` function type: `() -> [() => bool, (fn: () => unknown) => Promise<void>]`.
 fn transition_type() -> Type {
     Type::Function {
         params: Vec::new(),
@@ -2064,22 +2064,28 @@ fn transition_type() -> Type {
             Type::Function {
                 params: vec![Type::Function {
                     params: Vec::new(),
-                    ret: Box::new(Type::Void),
+                    ret: Box::new(Type::Unknown),
                 }],
-                ret: Box::new(Type::Void),
+                ret: Box::new(Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                }),
             },
         ])),
     }
 }
 
-/// The `startTransition` function type: `(fn: () => void) => void`.
+/// The `startTransition` function type: `(fn: () => unknown) => Promise<void>`.
 fn start_transition_type() -> Type {
     Type::Function {
         params: vec![Type::Function {
             params: Vec::new(),
-            ret: Box::new(Type::Void),
+            ret: Box::new(Type::Unknown),
         }],
-        ret: Box::new(Type::Void),
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        }),
     }
 }
 

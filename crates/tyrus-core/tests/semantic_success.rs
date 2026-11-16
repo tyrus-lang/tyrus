@@ -44,6 +44,19 @@ fn preserves_native_handle_types_in_result_match_bindings() {
     );
 }
 
+#[test]
+fn accepts_transition_promises_from_global_and_local_dispatchers() {
+    assert_well_typed(
+        r#"
+            import { startTransition, transition } from "tyrus:web";
+            const update = (): void => {};
+            const [isPending, runLocal] = transition();
+            const runGlobal = (): Promise<void> => startTransition(update);
+            const runScoped = (): Promise<void> => runLocal(update);
+        "#,
+    );
+}
+
 fn assert_well_typed(source: &str) {
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
