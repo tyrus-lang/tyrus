@@ -6,12 +6,50 @@ description: Tipos e representações de erro exportados por tyrus:web.
 # Tipos de tyrus:web
 
 ::: tip Tipos devem ser importados por nome
-Como em todos os módulos nativos do Tyrus, interfaces exportadas por `tyrus:web` devem ser importadas explicitamente por nome ao serem referenciadas em anotações de tipo.
+Como nos outros módulos nativos do Tyrus, uma interface exportada deve ser importada pelo nome quando for escrita em uma anotação de tipo. O tipo de retorno de componentes JSX é inferido, então não é necessário importar `VNode` apenas para anotar um componente.
 :::
+
+## Índice de tipos
+
+| Tipo | Descrição |
+|------|-------------|
+| [`VNode`](#vnode) | Tipo opaco de nó JSX; o tipo de retorno de componentes é inferido. |
+| [`Signal`](#signal) | Tipo genérico do valor reativo retornado por `signal`. |
+| [`RouteProps`](#routeprops) | Padrão de caminho, visualização renderizada e parâmetros da rota. |
+| [`LinkProps`](#linkprops) | Destino e comportamento de clique de `Link`. |
+| [`NavLinkProps`](#navlinkprops) | Destino e classe ativa de `NavLink`. |
+| [`EventTarget`](#eventtarget) | Valor e estado marcado expostos por eventos web. |
+| [`FormEvent`](#formevent) | Alvo e métodos de controle dos eventos de formulário. |
+| [`MouseEvent`](#mouseevent) | Coordenadas e métodos de controle dos eventos de mouse. |
+| [`KeyboardEvent`](#keyboardevent) | Identificação da tecla e métodos de controle dos eventos de teclado. |
+| [`DragEvent`](#dragevent) | Coordenadas do ponteiro durante arraste. |
+| [`TouchEvent`](#touchevent) | Quantidade de pontos de toque ativos. |
+| [`FocusEvent`](#focusevent) | Indica se o alvo está com foco. |
+| [`ShowProps`](#showprops) | Condição e conteúdo alternativo de `<Show>`. |
+| [`ForProps`](#forprops) | Itens e conteúdo alternativo de `<For>`. |
+| [`SwitchProps`](#switchprops) | Conteúdo alternativo de `<Switch>`. |
+| [`MatchProps`](#matchprops) | Condição de um ramo `<Match>`. |
+| [`ErrorBoundaryProps`](#errorboundaryprops) | Interface alternativa ou callback de recuperação de `<ErrorBoundary>`. |
+| [`WebError`](#weberror) | Código estável e mensagem legível de falhas do runtime web. |
+| [`SuspenseProps`](#suspenseprops) | Conteúdo alternativo para recursos assíncronos pendentes. |
+| [`Resource`](#resource) | Dados reativos assíncronos com estado de carregamento e erro. |
+| [`PortalProps`](#portalprops) | Elemento ou seletor de destino para `<Portal>`. |
+| [`DynamicProps`](#dynamicprops) | Componente ou tag selecionado por `<Dynamic>`. |
+| [`GeoPosition`](#geoposition) | Latitude, longitude e precisão da geolocalização. |
+| [`BatteryInfo`](#batteryinfo) | Carga da bateria e informações sobre o tempo de carregamento. |
+| [`ScreenInfo`](#screeninfo) | Dimensões da tela e profundidade de cor. |
+| [`NetworkInfo`](#networkinfo) | Tipo efetivo de conexão, largura de banda, latência e economia de dados. |
+| [`StorageEstimate`](#storageestimate) | Cota de armazenamento da origem e uso atual. |
+| [`DomRect`](#domrect) | Limites do elemento em relação à área visível. |
+| [`VirtualWindow`](#virtualwindow) | Intervalo de itens visíveis e deslocamentos de layout da virtualização. |
 
 ## VNode
 
 `VNode` representa um elemento, fragmento ou retorno de componente de virtual DOM. Consulte a documentação dedicada de [`VNode`](./vnode.md) para detalhes sobre seu ciclo de vida.
+
+## Signal
+
+`Signal<T>` é o tipo do getter reativo retornado por `signal`. Chamá-lo lê o valor atual e inscreve a computação reativa ativa.
 
 ## RouteProps
 
@@ -88,6 +126,32 @@ Evento de teclado sintético repassado aos manipuladores `onKeyDown`, `onKeyUp` 
 | `code` | `string` | Código físico do identificador da tecla. |
 | `preventDefault` | `(() => void)?` | Cancela o comportamento padrão do navegador quando invocado. |
 | `stopPropagation` | `(() => void)?` | Impede a propagação do evento na árvore DOM. |
+
+
+## DragEvent
+
+Dados simplificados de arraste expostos pelos handlers de eventos web do Tyrus:
+
+| Campo | Tipo | Descrição |
+|-------|------|-------------|
+| `clientX` | `i32` | Coordenada horizontal do ponteiro na área visível. |
+| `clientY` | `i32` | Coordenada vertical do ponteiro na área visível. |
+
+## TouchEvent
+
+Dados simplificados de toque expostos pelos handlers de eventos web do Tyrus:
+
+| Campo | Tipo | Descrição |
+|-------|------|-------------|
+| `touchesCount` | `i32` | Quantidade de pontos de toque ativos. |
+
+## FocusEvent
+
+Dados simplificados de foco expostos pelos handlers de eventos web do Tyrus:
+
+| Campo | Tipo | Descrição |
+|-------|------|-------------|
+| `isFocused` | `boolean` | Indica se o alvo está com foco. |
 
 ## ShowProps
 

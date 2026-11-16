@@ -6,12 +6,50 @@ description: Types and error representations exported by tyrus:web.
 # tyrus:web types
 
 ::: tip Types must be imported by name
-Like all native modules in Tyrus, interfaces exported by `tyrus:web` must be imported explicitly by name when used in type annotations.
+Like other native modules in Tyrus, an exported interface must be imported by name when you write it in a type annotation. JSX component return types are inferred, so you do not need to import `VNode` just to annotate a component.
 :::
+
+## Type Index
+
+| Type | Description |
+|------|-------------|
+| [`VNode`](#vnode) | Opaque JSX node type; component return types are inferred. |
+| [`Signal`](#signal) | Generic reactive value type returned by `signal`. |
+| [`RouteProps`](#routeprops) | Path, rendered view, and route parameter data. |
+| [`LinkProps`](#linkprops) | Destination and click behavior for `Link`. |
+| [`NavLinkProps`](#navlinkprops) | Destination and active class for `NavLink`. |
+| [`EventTarget`](#eventtarget) | Common value and checked state exposed by web events. |
+| [`FormEvent`](#formevent) | Target and control methods for form events. |
+| [`MouseEvent`](#mouseevent) | Pointer coordinates and control methods for mouse events. |
+| [`KeyboardEvent`](#keyboardevent) | Key identity and control methods for keyboard events. |
+| [`DragEvent`](#dragevent) | Drag pointer coordinates. |
+| [`TouchEvent`](#touchevent) | Number of active touch points. |
+| [`FocusEvent`](#focusevent) | Whether the target currently has focus. |
+| [`ShowProps`](#showprops) | Condition and fallback content for `<Show>`. |
+| [`ForProps`](#forprops) | Items and fallback content for `<For>`. |
+| [`SwitchProps`](#switchprops) | Fallback content for `<Switch>`. |
+| [`MatchProps`](#matchprops) | Condition for a `<Match>` branch. |
+| [`ErrorBoundaryProps`](#errorboundaryprops) | Fallback UI or recovery callback for `<ErrorBoundary>`. |
+| [`WebError`](#weberror) | Stable error code and readable message from web runtime failures. |
+| [`SuspenseProps`](#suspenseprops) | Fallback content for pending asynchronous resources. |
+| [`Resource`](#resource) | Asynchronous reactive data with loading and error state. |
+| [`PortalProps`](#portalprops) | Target element or selector for `<Portal>`. |
+| [`DynamicProps`](#dynamicprops) | Component or tag selected by `<Dynamic>`. |
+| [`GeoPosition`](#geoposition) | Latitude, longitude, and accuracy from geolocation. |
+| [`BatteryInfo`](#batteryinfo) | Battery charge and charging-time information. |
+| [`ScreenInfo`](#screeninfo) | Display dimensions and color depth. |
+| [`NetworkInfo`](#networkinfo) | Effective connection type, bandwidth, latency, and data-saver state. |
+| [`StorageEstimate`](#storageestimate) | Origin storage quota and current usage. |
+| [`DomRect`](#domrect) | Element bounds relative to the viewport. |
+| [`VirtualWindow`](#virtualwindow) | Visible item range and layout offsets for virtualization. |
 
 ## VNode
 
 `VNode` represents an opaque virtual DOM element, fragment, or component return value. See the dedicated [`VNode`](./vnode.md) documentation for details on its lifecycle and template integration.
+
+## Signal
+
+`Signal<T>` is the reactive getter type returned by `signal`. Calling it reads the current value and subscribes the active reactive computation.
 
 ## RouteProps
 
@@ -88,6 +126,32 @@ Synthetic keyboard event passed to `onKeyDown`, `onKeyUp`, and `onKeyPress`:
 | `code` | `string` | Physical key code identifier. |
 | `preventDefault` | `(() => void)?` | Cancels default browser action when provided. |
 | `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
+
+
+## DragEvent
+
+Simplified drag event data exposed by Tyrus web event handlers:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `clientX` | `i32` | Horizontal pointer coordinate in the viewport. |
+| `clientY` | `i32` | Vertical pointer coordinate in the viewport. |
+
+## TouchEvent
+
+Simplified touch event data exposed by Tyrus web event handlers:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `touchesCount` | `i32` | Number of active touch points. |
+
+## FocusEvent
+
+Simplified focus event data exposed by Tyrus web event handlers:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `isFocused` | `boolean` | Whether the target currently has focus. |
 
 ## ShowProps
 

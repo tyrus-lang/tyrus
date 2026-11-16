@@ -9,7 +9,7 @@ description: Crea valores reactivos derivados con seguimiento automático de dep
 
 <SignatureBlock label="Firma">computed&lt;T&gt;(fn: () =&gt; T): Signal&lt;T&gt;</SignatureBlock>
 
-El cálculo rastrea automáticamente cualquier señal accedida durante la ejecución de `fn`. Cuando alguna de esas dependencias emite una actualización, el valor computado se vuelve a evaluar y notifica a los suscriptores.
+El cálculo se ejecuta inmediatamente al crear `computed` y rastrea cada señal accedida durante la ejecución de `fn`. Cuando una dependencia emite una actualización, el cálculo se ejecuta de forma síncrona y guarda el resultado más reciente. Los suscriptores posteriores solo reciben una notificación cuando cambia ese resultado.
 
 ## Uso
 
@@ -32,8 +32,6 @@ export const PriceCalculator = () => {
 };
 ```
 
-## Memoización y Caché
+## Evaluación inmediata y caché
 
-Una señal computada se evalúa bajo demanda (lazy) y se memoriza:
-- Si ninguna de las dependencias rastreadas ha cambiado, leer la señal computada devuelve el valor en caché inmediatamente sin volver a ejecutar `fn`.
-- En enlaces JSX (`{total}`), las actualizaciones en el DOM solo se producen si el resultado final ha cambiado.
+Un valor computado se calcula inmediatamente y cada vez que cambia una dependencia rastreada. Su getter devuelve el resultado calculado más reciente sin volver a ejecutar `fn`. El runtime compara cada resultado nuevo con el anterior, por lo que los suscriptores y enlaces JSX posteriores solo se actualizan cuando cambia el resultado.

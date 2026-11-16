@@ -1223,7 +1223,7 @@ Solução: divida as definições de tipos/exports em módulos coesos, como reat
 
 O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se comprovassem garantias do runtime. Separe páginas de demonstração de testes de conformidade, remova afirmações incompatíveis com o comportamento atual e adicione alguns casos mínimos de regressão para cada contrato suportado.
 
-`../tyrus-web/src/pages/ComputedPage.tyr` diz que valores computed são avaliados sob demanda (lazy), mas o runtime os avalia de forma imediata (eager). Corrija o texto agora ou implemente valores computed sob demanda primeiro.
+`../tyrus-web/src/pages/ComputedPage.tyr` anteriormente descrevia valores computed como lazy, embora o runtime os avaliasse imediatamente. O contrato agora é explicitamente eager, está coberto por um teste de regressão e foi alinhado no exemplo e na documentação nos três idiomas.
 
 `../tyrus-web/src/pages/ListPage.tyr` afirma que a renderização de listas é granular e que as transições não bloqueiam, mas as atualizações reconstroem a lista inteira e as transições executam de forma síncrona. Corrija essas descrições até existirem atualizações por chave e um agendador.
 
@@ -1277,7 +1277,7 @@ Este plano organiza as correções necessárias e as funcionalidades que podem d
 
 ### Fase 2: Semântica reativa consistente e controle de fluxo
 
-- [ ] Implementar `computed` sob demanda (lazy) com cache e invalidação, ou alterar explicitamente a promessa da API para computação imediata (eager) e atualizar tipos, documentação e exemplos.
+- [x] Definir `computed` como eager, com avaliação inicial e atualizações síncronas, e cobrir esse contrato com teste de regressão e documentação nos três idiomas.
 - [ ] Implementar `For` incremental por chave estável, preservação de nós e regras testadas para chaves duplicadas e alteradas.
 - [ ] Definir e testar se `Show` e `Switch` descartam ramos inativos ou os mantêm montados; garantir limpeza correta em ambos os casos.
 - [ ] Alinhar o contrato de `resource` com os estados de dados, carregamento e erro expostos pelo runtime.

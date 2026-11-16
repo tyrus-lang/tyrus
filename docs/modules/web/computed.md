@@ -9,7 +9,7 @@ description: Create derived reactive computations with automatic dependency trac
 
 <SignatureBlock label="Signature">computed&lt;T&gt;(fn: () =&gt; T): Signal&lt;T&gt;</SignatureBlock>
 
-The computation automatically tracks every signal accessed during the execution of `fn`. Whenever any of those dependencies emit an update, the computed value re-evaluates and notifies downstream subscribers.
+The computation runs immediately when `computed` is created and tracks every signal accessed during the execution of `fn`. Whenever a dependency emits an update, the computation runs synchronously and stores the latest result. Downstream subscribers are notified only when that result changes.
 
 ## Usage
 
@@ -32,8 +32,6 @@ export const PriceCalculator = () => {
 };
 ```
 
-## Memoization and Caching
+## Eager Evaluation and Caching
 
-A computed signal is lazily evaluated and memoized:
-- If none of its tracked dependencies have changed, reading the computed signal returns the cached value immediately without re-executing `fn`.
-- When passed into JSX bindings (`{total}`), DOM updates trigger only if the computed result actually changes.
+A computed value is evaluated immediately and whenever one of its tracked dependencies changes. Its getter returns the most recently calculated result without executing `fn` again. The runtime compares each new result with the previous result, so downstream subscribers and JSX bindings update only when the result changes.

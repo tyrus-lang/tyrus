@@ -7923,6 +7923,10 @@ const [left, setLeft] = signal(1);
 const [right, setRight] = signal(10);
 const [callback, setCallback] = signal(() => "initial");
 const [rootInput, setRootInput] = signal(0);
+const [computedInput, setComputedInput] = signal(1);
+let computedRuns = 0;
+const doubled = computed(() => {{ computedRuns += 1; return computedInput() * 2; }});
+const computedRunsAfterCreate = computedRuns;
 let rootEffectRuns = 0;
 const disposeRootProbe = effect(() => {{
     rootEffectRuns += 1;
@@ -7950,9 +7954,11 @@ dispose();
 dispose();
 setRight(12);
 setRootInput(1);
+setComputedInput(2);
+const computedRunsAfterUpdate = computedRuns;
 disposeRootProbe();
 setSignalValue(setCallback, () => "stored");
-console.log(JSON.stringify({{ seen, cleaned, returnedCleanups, callback: callback()(), registryReleased: !__tyrus_signal_registry.has(disposedSignal), rootEffectRuns }}));
+console.log(JSON.stringify({{ seen, cleaned, returnedCleanups, callback: callback()(), registryReleased: !__tyrus_signal_registry.has(disposedSignal), rootEffectRuns, computedRunsAfterCreate, computedRunsAfterUpdate, computedValue: doubled() }}));
 "#
         );
         child
@@ -7969,7 +7975,7 @@ console.log(JSON.stringify({{ seen, cleaned, returnedCleanups, callback: callbac
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"seen":[1,2,10,11],"cleaned":[1,2,10,11],"returnedCleanups":[1,2,10,11],"callback":"stored","registryReleased":true,"rootEffectRuns":1}"#
+            r#"{"seen":[1,2,10,11],"cleaned":[1,2,10,11],"returnedCleanups":[1,2,10,11],"callback":"stored","registryReleased":true,"rootEffectRuns":1,"computedRunsAfterCreate":1,"computedRunsAfterUpdate":2,"computedValue":4}"#
         );
     }
 }
