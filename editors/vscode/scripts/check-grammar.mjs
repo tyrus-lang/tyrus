@@ -167,6 +167,20 @@ const cases = [
       [">", "punctuation.definition.tag.end"],
     ],
   },
+  {
+    line: '<h1>Computed: Auto-Cached Values</h1>\n<p class="page-desc">\n    Computed values depend on signals and are evaluated immediately and re-run synchronously when their dependencies change. Their latest values are cached, with no manual dependency array required.\n</p>',
+    want: [
+      ["Computed: Auto-Cached Values", "meta.jsx.text"],
+      ["class", "entity.other.attribute-name"],
+    ],
+    reject: [
+      ["and", "keyword.control"],
+      ["when", "keyword.control"],
+      ["with", "keyword.other.reserved"],
+      [":", "keyword.operator"],
+    ],
+    all: [[">", "punctuation.definition.tag.end"]],
+  },
 ];
 
 registry.loadGrammar("source.tyr").then((grammar) => {
