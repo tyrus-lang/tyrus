@@ -48,6 +48,8 @@ export const Clock = () => {
 };
 ```
 
+Timers created while a reactive owner is active are canceled automatically when that owner is disposed. This includes timers created inside `onMount` and `effect`; calling `clearInterval` or `clearTimeout` early also removes the timer from its owner's cleanup list, and a timeout releases its ownership as soon as it fires.
+
 ## onCleanup
 
 `onCleanup` registers a disposal callback that executes when the enclosing reactive scope (such as an `effect`) re-runs or when the component unmounts.

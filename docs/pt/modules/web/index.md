@@ -36,7 +36,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza um componente ou tag decidido dinamicamente em tempo de execucao. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Agenda um callback de ciclo de vida para rodar após a montagem no DOM. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra uma rotina de descarte para limpeza do escopo reativo. |
-| [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Monta uma árvore de componentes virtual DOM em um elemento do navegador. |
+| [`mount`](./mount.md) | `(selector: string, root: VNode) => () => void` | Monta uma árvore de virtual DOM e retorna uma função idempotente para descartá-la. |
 | [`rawHtml`](./raw-html.md) | `(html: string) => VNode` | Produz um nó de virtual DOM com HTML não escapado. |
 | [`Router`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Contêiner de roteamento que rastreia navegações do navegador. |
 | [`Routes`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Comutador reativo que atualiza cirurgicamente a visão ativa. |

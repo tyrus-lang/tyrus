@@ -48,6 +48,8 @@ export const Clock = () => {
 };
 ```
 
+Los temporizadores creados mientras hay un ámbito reactivo activo se cancelan automáticamente al descartar ese ámbito. Esto incluye los temporizadores creados dentro de `onMount` y `effect`; llamar a `clearInterval` o `clearTimeout` antes también quita el temporizador de la lista de limpieza del ámbito, y un timeout libera su propiedad en cuanto se ejecuta.
+
 ## onCleanup
 
 `onCleanup` registra una devolución de llamada de descarte que se ejecuta cuando el ámbito reactivo circundante (como un `effect`) se vuelve a ejecutar o cuando el componente se desmonta.

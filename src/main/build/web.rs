@@ -10,6 +10,7 @@ let currentSuspense = null;
 let isBatching = false;
 const batchedSubscribers = new Set();
 const __tyrus_signal_registry = new Set();
+const __tyrus_owned_timers = new Map();
 
 export function batch(fn) {
     if (isBatching) {
@@ -191,30 +192,67 @@ export function onCleanup(fn) {
     if (typeof fn === "function" && currentOwner && !currentOwner.disposed) currentOwner.cleanups.push(fn);
 }
 
+function registerOwnedTimer(kind, id) {
+    if (!currentOwner || currentOwner.disposed) return id;
+    const key = `${kind}:${String(id)}`;
+    let record;
+    const cleanup = () => {
+        if (__tyrus_owned_timers.get(key) !== record) return;
+        __tyrus_owned_timers.delete(key);
+        if (typeof window !== "undefined") {
+            if (kind === "interval") window.clearInterval(id);
+            else window.clearTimeout(id);
+        }
+    };
+    record = { owner: currentOwner, cleanup };
+    __tyrus_owned_timers.set(key, record);
+    currentOwner.cleanups.push(cleanup);
+    return id;
+}
+
+function releaseOwnedTimer(kind, id) {
+    const key = `${kind}:${String(id)}`;
+    const record = __tyrus_owned_timers.get(key);
+    if (record) {
+        __tyrus_owned_timers.delete(key);
+        const index = record.owner.cleanups.indexOf(record.cleanup);
+        if (index !== -1) record.owner.cleanups.splice(index, 1);
+    }
+}
+
+function clearOwnedTimer(kind, id) {
+    releaseOwnedTimer(kind, id);
+    if (typeof window !== "undefined") {
+        if (kind === "interval") window.clearInterval(id);
+        else window.clearTimeout(id);
+    }
+}
+
 export function setInterval(fn, ms) {
     if (typeof window !== "undefined") {
-        return window.setInterval(fn, ms);
+        const id = window.setInterval(fn, ms);
+        return registerOwnedTimer("interval", id);
     }
     return 0;
 }
 
 export function clearInterval(id) {
-    if (typeof window !== "undefined") {
-        window.clearInterval(id);
-    }
+    clearOwnedTimer("interval", id);
 }
 
 export function setTimeout(fn, ms) {
     if (typeof window !== "undefined") {
-        return window.setTimeout(fn, ms);
+        const id = window.setTimeout(() => {
+            releaseOwnedTimer("timeout", id);
+            fn();
+        }, ms);
+        return registerOwnedTimer("timeout", id);
     }
     return 0;
 }
 
 export function clearTimeout(id) {
-    if (typeof window !== "undefined") {
-        window.clearTimeout(id);
-    }
+    clearOwnedTimer("timeout", id);
 }
 
 export function setTitle(title) {
@@ -5987,21 +6025,42 @@ export function render(vnode) {
 const __tyrus_mounted_roots = new WeakMap();
 
 export function mount(selector, vnode) {
+    const noop = () => {};
     if (typeof document === "undefined") {
-        return;
+        return noop;
     }
     const container = typeof selector === "string" ? document.querySelector(selector) : selector;
     if (!container) {
         console.error(`Tyrus Web: container '${selector}' not found`);
-        return;
+        return noop;
     }
     const previousDispose = __tyrus_mounted_roots.get(container);
     if (previousDispose) previousDispose();
-    const dispose = createRoot((disposeRoot) => {
-        container.replaceChildren(render(vnode));
-        return disposeRoot;
-    });
-    __tyrus_mounted_roots.set(container, dispose);
+    let disposeOwnerRoot = noop;
+    let disposed = false;
+    const unmount = () => {
+        if (disposed) return;
+        disposed = true;
+        disposeOwnerRoot();
+        if (__tyrus_mounted_roots.get(container) === unmount) {
+            __tyrus_mounted_roots.delete(container);
+            container.replaceChildren();
+        }
+    };
+    try {
+        const rootDispose = createRoot((disposeRoot) => {
+            disposeOwnerRoot = disposeRoot;
+            container.replaceChildren(render(vnode));
+            return disposeRoot;
+        });
+        disposeOwnerRoot = rootDispose;
+        __tyrus_mounted_roots.set(container, unmount);
+        return unmount;
+    } catch (error) {
+        unmount();
+        container.replaceChildren();
+        throw error;
+    }
 }
 
 // --- Tyrus Web Router Primitives ---
@@ -8081,6 +8140,149 @@ console.log(JSON.stringify({{
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"valueAfterDispose":"latest","unhandledRejections":0}"#
+        );
+    }
+
+    #[test]
+    fn mount_returns_idempotent_disposer_and_releases_replaced_roots() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const container = {{
+  children: [],
+  replaceChildren(...nodes) {{
+    for (const child of this.children) child.parentNode = null;
+    this.children = nodes;
+    for (const node of nodes) node.parentNode = this;
+  }}
+}};
+const document = {{
+  querySelector(selector) {{ return selector === "#app" ? container : null; }},
+  createTextNode(value) {{ return {{ nodeType: 3, nodeValue: value, parentNode: null }}; }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const view = (component) => ({{ tag: component, props: {{}}, children: [], __isVNode: true }});
+let cleanupCount = 0;
+const First = () => {{ onCleanup(() => cleanupCount++); return "first"; }};
+const Second = () => {{ onCleanup(() => cleanupCount++); return "second"; }};
+const firstUnmount = mount("#app", view(First));
+const firstMounted = container.children[0].nodeValue;
+const secondUnmount = mount("#app", view(Second));
+const cleanupAfterReplacement = cleanupCount;
+const secondMounted = container.children[0].nodeValue;
+firstUnmount();
+const secondSurvivesStaleUnmount = container.children[0].nodeValue;
+secondUnmount();
+secondUnmount();
+const containerCleared = container.children.length === 0;
+const Broken = () => {{ onCleanup(() => cleanupCount++); throw new Error("render failed"); }};
+try {{ mount("#app", view(Broken)); }} catch (_) {{}}
+console.log(JSON.stringify({{
+  firstMounted,
+  cleanupAfterReplacement,
+  secondMounted,
+  secondSurvivesStaleUnmount,
+  containerCleared,
+  cleanupCount,
+  failedMountClearedContainer: container.children.length === 0
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"firstMounted":"first","cleanupAfterReplacement":1,"secondMounted":"second","secondSurvivesStaleUnmount":"second","containerCleared":true,"cleanupCount":3,"failedMountClearedContainer":true}"#
+        );
+    }
+
+    #[test]
+    fn owner_disposal_clears_owned_timers_and_releases_fired_timeouts() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"let nextTimerId = 1;
+const activeIntervals = new Set();
+const activeTimeouts = new Map();
+const clearedIntervals = [];
+const clearedTimeouts = [];
+const window = {{
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  setInterval(callback) {{ const id = nextTimerId++; activeIntervals.add(id); return id; }},
+  clearInterval(id) {{ activeIntervals.delete(id); clearedIntervals.push(id); }},
+  setTimeout(callback) {{ const id = nextTimerId++; activeTimeouts.set(id, callback); return id; }},
+  clearTimeout(id) {{ activeTimeouts.delete(id); clearedTimeouts.push(id); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+let intervalId;
+let timeoutId;
+let manuallyClearedTimeoutId;
+const dispose = createRoot((disposeRoot) => {{
+  intervalId = setInterval(() => {{}}, 1000);
+  timeoutId = setTimeout(() => {{}}, 1000);
+  manuallyClearedTimeoutId = setTimeout(() => {{}}, 1000);
+  clearTimeout(manuallyClearedTimeoutId);
+  return disposeRoot;
+}});
+const firedTimeout = activeTimeouts.get(timeoutId);
+activeTimeouts.delete(timeoutId);
+firedTimeout();
+dispose();
+dispose();
+console.log(JSON.stringify({{
+  intervalId,
+  timeoutId,
+  manuallyClearedTimeoutId,
+  activeIntervals: activeIntervals.size,
+  activeTimeouts: activeTimeouts.size,
+  clearedIntervals,
+  clearedTimeouts
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"intervalId":1,"timeoutId":2,"manuallyClearedTimeoutId":3,"activeIntervals":0,"activeTimeouts":0,"clearedIntervals":[1],"clearedTimeouts":[3]}"#
         );
     }
 }

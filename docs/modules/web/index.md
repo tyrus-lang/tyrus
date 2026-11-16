@@ -36,7 +36,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renders a component or tag determined dynamically at runtime. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Schedules a lifecycle callback to execute once after DOM mounting. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registers a disposal handler for reactive scope cleanup. |
-| [`mount`](./mount.md) | `(selector: string, root: VNode) => void` | Mounts a virtual DOM component tree into a browser DOM element. |
+| [`mount`](./mount.md) | `(selector: string, root: VNode) => () => void` | Mounts a virtual DOM tree and returns an idempotent function to dispose it. |
 | [`rawHtml`](./raw-html.md) | `(html: string) => VNode` | Produces an unescaped HTML virtual DOM node. |
 | [`Router`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Top-level routing container that tracks browser navigation. |
 | [`Routes`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Reactive route switcher that surgical-updates matching views. |

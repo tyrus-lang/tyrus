@@ -240,7 +240,10 @@ impl BorrowChecker {
                     self.maybe_move(src, ty);
                 }
                 self.move_out_of_field(value, ty);
-                let declare_ty = inferred_type.as_ref().unwrap_or(ty);
+                let declare_ty = inferred_type
+                    .as_ref()
+                    .or_else(|| self.resolved_bindings.get(name))
+                    .unwrap_or(ty);
                 self.declare_with_active_borrow(
                     name,
                     *mutable,

@@ -715,11 +715,14 @@ fn on_cleanup_type() -> Type {
 
 /// The `mount` function type.
 ///
-/// Signature: `mount(selector: string, root: VNode) -> void`
+/// Signature: `mount(selector: string, root: VNode) -> (() -> void)`
 fn mount_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Named("VNode".to_string())],
-        ret: Box::new(Type::Void),
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
     }
 }
 

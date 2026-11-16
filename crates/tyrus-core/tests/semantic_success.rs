@@ -3653,7 +3653,8 @@ fn accepts_jsx_element_and_fragment_with_vnode() {
             );
         };
 
-        mount("#app", <Card />);
+        const unmount = mount("#app", <Card />);
+        unmount();
     "##;
     let mut types = tyrus_core::collections::HashMap::default();
     let mut interfaces = tyrus_core::collections::HashMap::default();

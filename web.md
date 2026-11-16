@@ -608,7 +608,7 @@ export const WasmDemo = (): VNode => {
 | `location` | Função | Acesso a pathname, search query e hash. |
 | `onMount` | Função | Callback disparado após montagem no DOM. |
 | `onCleanup` | Função | Callback de descarte e limpeza de recursos. |
-| `mount` | Função | Montagem da aplicação virtual DOM no DOM real. |
+| `mount` | Função | Monta a árvore no DOM e retorna uma função idempotente que descarta o escopo e os nós montados. |
 | `rawHtml` | Função | Injeção deliberada de HTML confiável não-sanitizado. |
 | `fetchJson` | Função genérica | Requisição HTTP GET no navegador com retorno JSON. |
 | `postJson` | Função genérica | Requisição HTTP POST com corpo serializado em JSON. |
@@ -1109,39 +1109,39 @@ Data da revisão: 2026-11-15. Esta seção revisa a implementação em `crates/t
 
 Considere a reatividade granular, o ciclo de vida dos componentes, `Suspense`, `createRoot`, SSR e a completude das APIs do navegador como recursos em andamento. As afirmações deste documento de que o catálogo de APIs está completo e de que `For`/`Show` fazem atualizações cirúrgicas no DOM devem ser removidas até que as correções e evidências abaixo existam.
 
-Esta foi apenas uma revisão do código-fonte. Não compilei o exemplo, não executei testes nem o abri em um navegador; portanto, as observações abaixo sobre comportamento no navegador foram deduzidas da implementação e devem ser confirmadas pelos testes de regressão propostos.
+A revisão inicial foi estática; durante a implementação, achados corrigidos foram reclassificados como resolvidos e acompanhados por testes focados. Os itens ainda pendentes abaixo continuam sendo hipóteses derivadas da implementação até receberem os testes de navegador e os exemplos de conformidade previstos no plano.
 
 ### Achados por prioridade
 
-#### P1: Computações reativas nunca são removidas de suas dependências
+#### Resolvido: computações reativas não removiam dependências antigas
 
-`signal` mantém cada assinante em um `Set` por sinal, enquanto `effect` registra sua função `run` e nunca a remove antes de executá-la novamente ou descartá-la (`src/main/build/web.rs:63-138`). Assim, dependências condicionais se acumulam e computações que renderizam DOM removido continuam sendo executadas. O conjunto global `__tyrus_signal_registry` também retém todos os leitores de sinais e só recebe valores (`src/main/build/web.rs:11,90`).
+`effect` agora remove a computação de todas as dependências anteriores antes de recalcular e descarta o escopo associado quando ela é substituída ou removida. A troca de dependências condicionais, a limpeza dos callbacks, o descarte repetido e a liberação do registro global de signals são cobertos por `reactive_runtime_tests` em `src/main/build/web.rs`.
 
-Solução: represente um efeito como uma computação com proprietário e conjunto explícito de dependências; antes de cada execução, remova-o das dependências anteriores e então colete as novas. Adicione uma função de descarte e um escopo proprietário, remova dos sinais as computações descartadas e remova o registro global não utilizado ou dê a ele uma finalidade limitada e documentada.
+A solução implementada usa escopos proprietários, dependências explícitas por efeito, descarte idempotente e remoção dos leitores do registro global quando o proprietário termina.
 
-Adicione testes para alternância de dependências condicionais, descarte de um efeito e remoção de uma subárvore renderizada; verifique que os sinais antigos deixem de disparar trabalho e não continuem retidos.
+A remoção de uma subárvore dinâmica ainda depende de escopos próprios por componente, ramo, item de lista, rota e portal; esse trabalho permanece pendente na Fase 1.
 
-#### P1: O descarte de componentes e nós do DOM não existe
+#### P1: O ciclo de vida das subárvores ainda depende de um único escopo raiz
 
-`mount` substitui `innerHTML` sem descartar efeitos, listeners de eventos, temporizadores, inscrições ou portais criados pela árvore anterior (`src/main/build/web.rs:5933-5944`). `render` cria efeitos para filhos dinâmicos, propriedades e nós de controle de fluxo, mas esses efeitos não têm um escopo proprietário associado à remoção do DOM (`src/main/build/web.rs:5628-5662,5672-5824`).
+`mount` agora cria um escopo proprietário raiz, descarta a montagem anterior no mesmo contêiner e retorna um `unmount` idempotente que limpa o escopo e o DOM. Ainda não existe um escopo próprio por componente, ramo condicional, item de lista, rota ou portal; remover uma dessas subárvores pode deixar efeitos e recursos ativos enquanto a raiz permanecer montada (`src/main/build/web.rs`, teste `mount_returns_idempotent_disposer_and_releases_replaced_roots`).
 
-Solução: associe cada árvore montada a um escopo proprietário raiz; vincule a ele efeitos, manipuladores de eventos, callbacks de limpeza e escopos aninhados. Faça `mount` retornar um descartador, descarte a montagem anterior antes de substituí-la e descarte descendentes quando remover um ramo condicional, item de lista, rota ou portal.
+Solução: associe cada subárvore dinâmica a um proprietário filho e descarte seus efeitos, callbacks e recursos ao remover exatamente aquela subárvore. Listeners, observadores, inscrições, workers, sockets e portais precisam registrar descarte no proprietário correspondente; timers já registrados por um escopo são cancelados automaticamente.
 
-Adicione testes no navegador que montem, atualizem, desmontem e montem novamente uma árvore; confirme que nós removidos parem de mudar, listeners parem de disparar, intervalos sejam encerrados e contêineres de portais sejam removidos.
+Testes pendentes: atualização após remoção de um ramo, mudança de rota, descarte de portal, limpeza de listeners, descarte repetido e ausência de atualizações no DOM removido.
 
-#### P1: `onMount`, `onCleanup` e `createRoot` não estabelecem propriedade confiável
+#### P1: `onCleanup` não mantém o proprietário atual após um `await`
 
-`onMount` agenda o callback e espera sua conclusão antes de executar a limpeza retornada; nesse momento, o escopo síncrono `currentCleanups` da renderização do componente já terminou, então `onCleanup` recorre a um listener `beforeunload` de execução única (`src/main/build/web.rs:140-163`). `createRoot` coleta apenas callbacks de limpeza registrados enquanto seu callback está executando, e `effect` nunca registra seu próprio descartador no proprietário atual (`src/main/build/web.rs:40-61,104-138`).
+`onMount` executa o trecho síncrono do callback sob o proprietário capturado e registra nesse proprietário a função de limpeza retornada, mesmo se o callback for assíncrono. Porém, `onCleanup` chamado depois de um `await` não consegue recuperar com segurança o proprietário em um runtime JavaScript sem armazenamento de contexto assíncrono; mantenha essa chamada antes do primeiro `await` ou retorne a limpeza pelo callback. `createRoot` retorna o descartador do proprietário e `effect` registra sua própria limpeza no proprietário atual (`src/main/build/web.rs`).
 
-Solução: capture o escopo proprietário do componente/raiz quando `onMount` for registrado; associe a limpeza retornada e os registros de limpeza aninhados a esse proprietário, mesmo após trabalho assíncrono; registre cada descartador de efeito no proprietário ativo; torne o descarte de `createRoot` idempotente e recursivo para escopos filhos.
+Solução: forneça contexto de proprietário assíncrono suportado pelo runtime Tyrus ou uma API que receba explicitamente o proprietário; enquanto isso não existir, callbacks assíncronos devem retornar suas funções de limpeza e chamar `onCleanup` antes do primeiro `await`.
 
-O temporizador em `../tyrus-web/src/pages/LifecyclePage.tyr` é um caso concreto de vazamento: a limpeza ocorre depois do callback assíncrono de `onMount` e não está associada ao descarte da rota. O exemplo de raiz em `../tyrus-web/src/pages/DynamicPage.tyr` cria uma raiz vazia e declara o `effect` fora dela, então descartar a raiz não descarta o efeito demonstrado.
+Timers e callbacks registrados sincronamente em `onMount` agora pertencem ao proprietário capturado e são descartados quando ele termina. A navegação ainda não cria um proprietário por rota, e `DynamicPage.tyr` continua demonstrando uma raiz vazia com o `effect` fora dela; valide e corrija esses dois casos ao implementar escopos de rota e componente.
 
-#### P1: Signals que guardam funções não aceitam atribuir uma função como valor
+#### Resolvido: armazenar funções diretamente em signals
 
-O setter de signal trata qualquer função como uma função de atualização e a chama com o valor atual (`src/main/build/web.rs:72-87`). Portanto, não é possível guardar uma função diretamente pelo setter. `DynamicPage` faz justamente isso: `selectedWidget` é um signal de funções de componente e `setSelectedWidget(SummaryWidget)` deveria guardar o componente, mas o setter chama `SummaryWidget` e guarda o VNode retornado (`../tyrus-web/src/pages/DynamicPage.tyr:69,79-91`).
+`setSignalValue(setter, value)` grava diretamente o valor sem interpretá-lo como função atualizadora. `DynamicPage.tyr` já usa esse helper para escolher componentes, a documentação em três idiomas cobre o contrato e `reactive_runtime_tests` verifica que a função selecionada fica armazenada no signal.
 
-Solução: separe a atribuição de valor da atualização funcional, por exemplo `set(value)` e `update(fn)`, ou ofereça um wrapper explícito que permita guardar uma função sem ambiguidade. Preserve essa distinção nas assinaturas de tipos e no codegen, e teste valores que sejam funções e callbacks de atualização.
+O helper explícito `setSignalValue` implementa essa distinção sem mudar a forma de atualização funcional do setter.
 
 #### P1: `computed` é imediato (eager), não sob demanda (lazy), e não tem contrato de descarte
 
@@ -1235,9 +1235,9 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 `../tyrus-web/src/pages/ListPage.tyr` afirma que a renderização de listas é granular e que as transições não bloqueiam, mas as atualizações reconstroem a lista inteira e as transições executam de forma síncrona. Corrija essas descrições até existirem atualizações por chave e um agendador.
 
-`../tyrus-web/src/pages/DynamicPage.tyr` guarda funções de componentes em um signal, o que o setter atual, que interpreta funções como atualizadores, não consegue representar. A seção de `createRoot` descarta uma raiz vazia, enquanto o efeito exibido está fora dela. Corrija o exemplo depois de implementar o contrato de propriedade e ciclo de vida no runtime, para que a demonstração teste o comportamento real.
+`../tyrus-web/src/pages/DynamicPage.tyr` já usa `setSignalValue` para armazenar funções de componente sem executar essas funções como atualizadores. A seção de `createRoot`, porém, ainda descarta uma raiz vazia, enquanto o efeito exibido está fora dela. Mova o efeito para o proprietário da raiz e teste que o descarte interrompa novas execuções.
 
-`../tyrus-web/src/pages/LifecyclePage.tyr` registra a limpeza de um intervalo dentro de um callback assíncrono de `onMount`; no runtime atual, essa limpeza não pertence ao componente e não é chamada quando a rota é removida. O exemplo deve verificar a limpeza depois de navegar para outra página, e não apenas ao fechar a aba.
+`../tyrus-web/src/pages/LifecyclePage.tyr` registra o intervalo e sua limpeza enquanto o proprietário capturado por `onMount` está ativo; o timer agora também recebe descarte automático desse proprietário. Como as rotas ainda não têm proprietários próprios, o exemplo deve verificar a limpeza depois de navegar para outra página quando esse escopo for implementado.
 
 `../tyrus-web/src/pages/WasmPage.tyr` usa `ErrorBoundary` em torno de uma chamada assíncrona a `loadWasm` feita por um efeito e por um manipulador de eventos. Essas falhas assíncronas não estão cobertas pela captura síncrona atual do boundary; use um `Result` explícito ou um signal de erro até que exista propagação de falhas assíncronas ao boundary.
 
@@ -1258,13 +1258,13 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 ### Conclusão da revisão
 
-A implementação inicial alinhou a semântica de atribuição de signals, dependências dinâmicas de effects, propriedade de escopos, limpeza de callbacks e substituição de uma montagem anterior. O teste de runtime cobre dependências condicionais, funções guardadas como valores, limpezas e isolamento de `createRoot`; o exemplo também recebeu correções de layout responsivo e tipagem inferida. Ainda faltam escopos por componente, integração completa com desmontagem de rotas e recursos de navegador, ambiente de testes com DOM real e os contratos de listas, `Suspense`, `ErrorBoundary` e carregamento de rotas em chunks.
+A implementação já alinha atribuições de signals, dependências dinâmicas de effects, propriedade de escopos e limpeza de callbacks. `mount` agora devolve um descartador idempotente que libera o escopo raiz e os nós do DOM, timers ativos são cancelados junto de seus proprietários, e testes focados cobrem desmontagem, remontagem, falha de renderização e descarte de timers. O exemplo também recebeu correções de layout responsivo e tipagem inferida. Ainda faltam escopos por componente, descarte granular de rotas e outros recursos de navegador, ambiente de testes com DOM real e os contratos completos de listas, `Suspense`, `ErrorBoundary` e carregamento de rotas em chunks.
 
 ## 13. Plano de implementação
 
 Este plano organiza as correções necessárias e as funcionalidades que podem diferenciar o `tyrus:web`. Todos os itens começam desmarcados; marque cada item somente depois que a implementação estiver concluída e a verificação indicada passar. As fases posteriores dependem dos contratos e da infraestrutura estabelecidos nas fases anteriores.
 
-Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta continuação, o exemplo de `Suspense` foi corrigido para criar o `resource` dentro do limite, e o comportamento de solicitações mais recentes, descarte lógico e `refetch` acompanhado continua marcado como concluído. A colisão entre os layouts de `BatteryInfo` de `tyrus:web` e `tyrus:os` foi registrada como pendência e permanece desmarcada até uma correção com teste.
+Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta continuação, o exemplo de `Suspense` foi corrigido para criar o `resource` dentro do limite, e o comportamento de solicitações mais recentes, descarte lógico e `refetch` acompanhado continua marcado como concluído. O teste confirmou que o layout ABI de `BatteryInfo` de `tyrus:os` permanece intacto; a identidade de tipos homônimos quando ambos precisarem coexistir no codegen ainda está pendente.
 
 ### Fase 0: Definir contratos e criar a base de validação
 
@@ -1273,16 +1273,18 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [ ] Escolher e configurar um ambiente de testes em navegador com DOM real para testar o pacote produzido por `tyrus build`.
 - [ ] Criar testes mínimos de conformidade para signal, effect, computed, montagem, desmontagem e navegação de rotas.
 - [ ] Definir as promessas públicas de `For`, `Show`, `Switch`, `Suspense`, `ErrorBoundary` e `transition` para que implementação, tipos e documentação descrevam o mesmo comportamento.
-- [ ] Resolver identidades de interfaces homônimas entre `tyrus:web` e outros módulos nativos sem permitir que um layout sobrescreva o ABI do outro; a colisão de `BatteryInfo` atualmente faz falhar um teste de layout em `tyrus-codegen`.
+- [x] Preservar o layout ABI de `BatteryInfo` de `tyrus:os` na tabela global do codegen sem remover os campos web dos metadados de exportação, com regressão coberta por `a_native_interface_keeps_the_field_order_the_runtime_agrees_on`.
+- [ ] Dar identidades não ambíguas a interfaces homônimas quando os dois tipos precisarem coexistir na mesma unidade nativa de codegen.
 
 ### Fase 1: Propriedade reativa e descarte determinístico
 
 - [x] Remover assinaturas antigas de cada effect antes de recalculá-lo e coletar novamente as dependências realmente lidas.
 - [x] Implementar escopos proprietários hierárquicos e descartadores idempotentes para efeitos, valores computed e callbacks de limpeza.
 - [ ] Fazer cada componente renderizado ter um escopo de vida; descartar seus filhos e recursos quando a árvore ou a rota forem removidas.
-- [ ] Fazer `mount` retornar uma função de descarte e descartar a montagem anterior antes de substituí-la.
-- [x] Associar `onMount` e `onCleanup` ao escopo do componente mesmo quando o callback de montagem for assíncrono.
-- [ ] Garantir que temporizadores, listeners de eventos, observadores, inscrições, workers, sockets e portais registrados por um escopo sejam encerrados ao descartá-lo.
+- [x] Fazer `mount` retornar uma função de descarte idempotente, limpar a árvore montada e descartar a montagem anterior antes de substituí-la; validar falhas de renderização e remontagem com teste focado.
+- [x] Executar o trecho síncrono de `onMount` sob o proprietário capturado e registrar nele a função de limpeza retornada por callbacks síncronos ou assíncronos.
+- [x] Cancelar automaticamente timers registrados enquanto um escopo está ativo, remover timers cancelados manualmente da lista de limpeza e liberar a propriedade de timeouts executados; validar descarte repetido e cancelamento explícito com teste focado.
+- [ ] Encerrar listeners de eventos, observadores, inscrições, workers, sockets e portais registrados por um escopo ao descartá-lo.
 - [x] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
 - [ ] Cobrir com testes a mudança de dependências condicionais, descarte de effect, desmontagem de rota, descarte repetido e ausência de atualizações em DOM removido.
 

@@ -83,6 +83,10 @@ impl BorrowChecker {
         }
     }
 
+    pub fn set_resolved_symbols(&mut self, symbols: &HashMap<String, Type>) {
+        self.resolved_bindings.extend(symbols.clone());
+    }
+
     pub fn set_interface_fields(&mut self, fields: HashMap<String, Vec<Field>>) {
         self.interface_fields.extend(fields);
     }
