@@ -22,8 +22,8 @@ interface UserProfileData {
 }
 
 const UserCardContent = () => {
-    const [user] = resource((): Promise<UserProfileData> => {
-        return fetchJson<UserProfileData>("/api/user");
+    const [user] = resource((signal: unknown): Promise<UserProfileData> => {
+        return fetchJson<UserProfileData>("/api/user", signal);
     });
 
     return (
@@ -49,7 +49,7 @@ export const UserCard = () => {
 2. O limite rastreia promessas pendentes e exibe a interface de `fallback` enquanto a contagem de pendências for maior que zero.
 3. Assim que todas as requisições assíncronas são concluídas, o limite exibe a árvore de componentes renderizada sem interrupções.
 
-Crie o componente que chama `resource()` como filho de `<Suspense>`, como no exemplo, para que o limite esteja ativo durante a criação do recurso. As chamadas de atualização (`refetch`) também são rastreadas e a interface pendente é exibida novamente. Quando há requisições simultâneas, somente a mais recente pode atualizar o valor ou o erro do recurso; conclusões anteriores são ignoradas. Descartar o escopo dono do recurso impede que resultados posteriores atualizem seus sinais, mas não aborta a requisição de rede subjacente.
+Crie o componente que chama `resource()` como filho de `<Suspense>`, como no exemplo, para que o limite esteja ativo durante a criação do recurso. As chamadas de atualização (`refetch`) também são rastreadas e a interface pendente é exibida novamente. Quando há requisições simultâneas, somente a mais recente pode atualizar o valor ou o erro do recurso; a requisição anterior recebe um sinal de cancelamento. Descartar o escopo dono do recurso aborta a requisição ativa e impede que resultados posteriores atualizem seus sinais. Fetchers existentes sem parâmetros continuam compatíveis; declare um parâmetro `unknown` para passar o sinal a `fetchJson`, `postJson` ou a trabalhos assíncronos personalizados que oferecem cancelamento. Se `AbortController` não estiver disponível, o valor enviado ao fetcher não contém sinal e resultados obsoletos ainda são ignorados, mas a operação não pode ser cancelada.
 
 ## Referência de Interface
 

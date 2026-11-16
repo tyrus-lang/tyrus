@@ -2570,6 +2570,38 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                     }
                     _ => false,
                 },
+                Type::Function {
+                    params: expected_params,
+                    ret: expected_ret,
+                } => match actual {
+                    Type::Function {
+                        params: actual_params,
+                        ret: actual_ret,
+                    } => {
+                        let expected_required = expected_params
+                            .iter()
+                            .filter(|param| !matches!(param, Type::Optional(_)))
+                            .count();
+                        let actual_required = actual_params
+                            .iter()
+                            .filter(|param| !matches!(param, Type::Optional(_)))
+                            .count();
+                        actual_required <= expected_required
+                            && expected_params.iter().zip(actual_params).all(
+                                |(expected_param, actual_param)| {
+                                    is_assignable(
+                                        actual_param,
+                                        &ValueType::Known(expected_param.clone()),
+                                    )
+                                },
+                            )
+                            && is_assignable(
+                                expected_ret,
+                                &ValueType::Known((**actual_ret).clone()),
+                            )
+                    }
+                    _ => false,
+                },
                 _ => {
                     transparent_type(expected) == transparent_type(actual)
                         || is_lit_assignable_to(actual, expected)

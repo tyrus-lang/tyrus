@@ -147,19 +147,29 @@ export const AuthStatus = (): VNode => {
 Iteração granular sobre coleções com mapeamento individual de itens e tratamento de lista vazia via `fallback`:
 
 ```tyrus
-import { For, signal, VNode } from "tyrus:web";
+import { For, signal } from "tyrus:web";
 
-let [items, setItems] = signal<string[]>(["Tyrus", "Web", "Signals"]);
+interface Topic {
+    id: string;
+    name: string;
+}
 
-export const ItemList = (): VNode => {
+let [items, setItems] = signal<Topic[]>([
+    { id: "tyrus", name: "Tyrus" },
+    { id: "web", name: "Web" },
+    { id: "signals", name: "Signals" },
+]);
+
+export const ItemList = () => {
     return (
         <ul>
             <For
                 each={items}
+                keyBy="id"
                 fallback={<li>Nenhum item cadastrado</li>}
             >
-                {(item: string, index: usize): VNode => (
-                    <li class="item">{item} (indice {index})</li>
+                {(item: Topic, index: usize) => (
+                    <li class="item">{item.name} (indice {index})</li>
                 )}
             </For>
         </ul>
@@ -229,8 +239,8 @@ interface UserProfileData {
 }
 
 const UserCardContent = () => {
-    const [user, refetch] = resource((): Promise<UserProfileData> => {
-        return fetchJson<UserProfileData>("/api/user");
+    const [user, refetch] = resource((signal: unknown): Promise<UserProfileData> => {
+        return fetchJson<UserProfileData>("/api/user", signal);
     });
 
     return (
@@ -586,7 +596,7 @@ export const WasmDemo = (): VNode => {
 | `untrack` | Função genérica | Avaliação de leitura sem subscrição no escopo reativo chamador. |
 | `createRoot` | Função genérica | Criação de escopo de computação reativa desacoplado com descarte manual. |
 | `Show` | Componente | Renderização condicional binária com fallback. |
-| `For` | Componente | Renderização de listas com fallback de lista vazia. |
+| `For` | Componente | Reconciliação de listas por propriedade `keyBy`, descarte de escopo por item e fallback de lista vazia. |
 | `Switch` | Componente | Contêiner condicional exclusivo multirramo. |
 | `Match` | Componente | Ramo condicional avaliado dentro de `<Switch>`. |
 | `ErrorBoundary` | Componente | Captura de falhas em subárvores e exibição de fallback. |
@@ -1101,13 +1111,13 @@ Primitivas de nível industrial para observação contínua de renderização, f
 
 ## 12. Revisão da implementação
 
-Data da revisão: 2026-11-15. Esta seção revisa a implementação em `crates/tyrus-core/src/web/web.rs`, o runtime JavaScript e o emissor em `src/main/build/web.rs`, a ponte do codegen Web em `crates/tyrus-codegen/src/expressions/web_calls/web_calls.rs` e o projeto de exemplo em `../tyrus-web`.
+Data da revisão: 2026-11-16. Esta seção revisa a implementação em `crates/tyrus-core/src/web/web.rs`, o runtime JavaScript e o emissor em `src/main/build/web.rs`, a ponte do codegen Web em `crates/tyrus-codegen/src/expressions/web_calls/web_calls.rs` e o projeto de exemplo em `../tyrus-web`.
 
 ### Avaliação
 
-`tyrus:web` já tem uma superfície de API útil para o compilador e uma demonstração ampla no navegador, mas o runtime ainda se comporta como um protótipo inicial: propriedade e descarte estão incompletos, várias semânticas anunciadas não correspondem à implementação e não há cobertura visível no repositório que comprove a conformidade de muitas APIs do navegador.
+`tyrus:web` tem uma superfície ampla e agora inclui owners hierárquicos, reconciliação keyed de listas e descarte de vários recursos do navegador. Permanecem lacunas em renderização de VNodes, contexto assíncrono de owners e testes em navegador real para as APIs dependentes do DOM.
 
-Considere a reatividade granular, o ciclo de vida dos componentes, `Suspense`, `createRoot`, SSR e a completude das APIs do navegador como recursos em andamento. As afirmações deste documento de que o catálogo de APIs está completo e de que `For`/`Show` fazem atualizações cirúrgicas no DOM devem ser removidas até que as correções e evidências abaixo existam.
+Considere SSR, o diff interno de VNodes e a completude das APIs do navegador como recursos em andamento. `createRoot` e `Suspense` já têm implementação e contratos documentados; `For` preserva e move slots keyed, mas recria o conteúdo de itens alterados e dos renderers que recebem um índice alterado; `Show` e `Switch` descartam o ramo atual e criam o selecionado novamente.
 
 A revisão inicial foi estática; durante a implementação, achados corrigidos foram reclassificados como resolvidos e acompanhados por testes focados. Os itens ainda pendentes abaixo continuam sendo hipóteses derivadas da implementação até receberem os testes de navegador e os exemplos de conformidade previstos no plano.
 
@@ -1119,15 +1129,13 @@ A revisão inicial foi estática; durante a implementação, achados corrigidos 
 
 A solução implementada usa escopos proprietários, dependências explícitas por efeito, descarte idempotente e remoção dos leitores do registro global quando o proprietário termina.
 
-A renderização de componentes funcionais agora cria owners filhos, e a troca de ramo em `Show` descarta o componente e seus effects descendentes. Owners persistentes por item de lista, testes de navegação de rota e ciclo de vida do portal ainda estão pendentes na Fase 1.
+Componentes funcionais recebem owners filhos; `Show` e `Switch` descartam o ramo anterior; `For` mantém slots por `keyBy`; e navegação de rota e remoção de portal agora têm testes de descarte. Callbacks de animação, EventSource, áudio espacial, anúncios acessíveis e operações principais de worker também encerram recursos com seus owners.
 
-#### P1: O ciclo de vida das subárvores ainda depende de um único escopo raiz
+#### Resolvido: o helper interno `render()` não é uma API pública de montagem
 
-`mount` cria um escopo proprietário raiz, descarta a montagem anterior no mesmo contêiner e retorna um `unmount` idempotente que limpa o escopo e o DOM. Cada componente funcional renderizado agora recebe um owner filho; trocar o componente ativo em `Show` descarta seu `onCleanup` e effects aninhados, validado pelo teste `show_branch_disposal_cleans_component_owner_and_nested_effects`. A lista `For` ainda reconstrói o conjunto todo e não mantém owners estáveis por chave, enquanto testes de navegação de rota e portal continuam pendentes.
+`render(vnode)` é um detalhe interno do runtime JavaScript e não é exportado pelo módulo `tyrus:web`. A API pública para inserir uma árvore no DOM é `mount`, que cria um owner raiz e retorna um descartador idempotente; `createRoot` cobre escopos reativos que não montam DOM. Assim, o chamador não pode criar acidentalmente uma árvore pública sem disposer via `render()`.
 
-Solução: associe cada subárvore dinâmica a um proprietário filho e descarte seus efeitos, callbacks e recursos ao remover exatamente aquela subárvore. Componentes funcionais têm owners filhos, e branches reativos como `Show` já descartam seus componentes substituídos. Disposers de subscriptions, observers e listeners se registram no proprietário ativo; `createWebSocket` e `createWorker` encerram suas conexões e workers com o proprietário ativo, o sender de worker fica inativo após o descarte, e `createWorkerPool` encerra workers ocupados e rejeita tarefas pendentes, em execução ou sem worker disponível. Owners persistentes por item `For`, ciclo de vida de rota/portal e APIs restantes continuam pendentes.
-
-Testes pendentes: descarte granular de item `For`, mudança de rota, descarte de portal, APIs restantes de workers e sockets, descarte repetido e ausência de atualizações no DOM removido.
+Não é necessário expor o helper interno. `mount` e `createRoot` possuem testes focados de descarte; os itens pendentes de DOM real e APIs restantes continuam na Fase 1.
 
 #### P1: `onCleanup` não mantém o proprietário atual após um `await`
 
@@ -1135,7 +1143,7 @@ Testes pendentes: descarte granular de item `For`, mudança de rota, descarte de
 
 Solução: forneça contexto de proprietário assíncrono suportado pelo runtime Tyrus ou uma API que receba explicitamente o proprietário; enquanto isso não existir, callbacks assíncronos devem retornar suas funções de limpeza e chamar `onCleanup` antes do primeiro `await`.
 
-Timers e callbacks registrados sincronamente em `onMount` agora pertencem ao proprietário capturado e são descartados quando ele termina. A navegação ainda não cria um proprietário por rota, e `DynamicPage.tyr` continua demonstrando uma raiz vazia com o `effect` fora dela; valide e corrija esses dois casos ao implementar escopos de rota e componente.
+Timers e callbacks registrados sincronamente em `onMount` agora pertencem ao proprietário capturado e são descartados quando ele termina. A navegação por rota já descarta o componente anterior, validada por `route_changes_dispose_previous_component_owners`; `DynamicPage.tyr` ainda precisa ser revista para confirmar que seus effects e resources são criados sob o owner correto.
 
 #### Resolvido: armazenar funções diretamente em signals
 
@@ -1149,13 +1157,13 @@ O helper explícito `setSignalValue` implementa essa distinção sem mudar a for
 
 Solução: implemente invalidação sob demanda (lazy) com leituras em cache e descarte pelo escopo proprietário, ou especifique e nomeie explicitamente o comportamento imediato (eager). Mantenha a documentação pública e os textos do exemplo alinhados com a decisão.
 
-#### P1: `For`, `Show`, `Switch` e `Dynamic` substituem subárvores inteiras
+#### P1: `For` ainda não aplica diff interno aos VNodes de itens keyed
 
-`For` percorre a coleção completa a cada atualização e passa o array resultante ao renderizador dinâmico; `Show` e `Switch` também renderizam novamente o ramo escolhido (`src/main/build/web.rs:5672-5714`). Isso não é reconciliação de listas por chave nem alternância de visibilidade com preservação dos nós. Nós existentes, foco, seleção, estado local de componentes e manipuladores de eventos podem ser descartados, enquanto efeitos antigos permanecem ativos.
+`For` aceita `keyBy`, preserva e move slots DOM de itens retidos e descarta owners quando os itens são removidos. Um item com a mesma referência e chave mantém o conteúdo e seu owner ao reordenar quando o renderer omite o parâmetro `index`; valores alterados e renderers que recebem índice atualizam o conteúdo descartando seu owner anterior. Ainda não há diff de VNodes para atualizar propriedades, texto e filhos sem recriar o conteúdo do item. `Show`, `Switch` e `Dynamic` descartam o ramo ativo e montam o selecionado novamente, conforme contrato documentado.
 
-Solução: primeiro defina a semântica desejada. Para listas por chave, aceite uma chave estável e preserve/mova os intervalos dos itens existentes; defina o comportamento para chaves duplicadas e alteradas. Para controles condicionais, documente o descarte e a recriação dos ramos ou implemente a retenção deles. Remova as afirmações atuais sobre atualizações cirúrgicas de listas e ramos até implementar e testar esses comportamentos.
+Solução restante: implemente diff interno de VNodes para conteúdo de itens keyed atualizado, preservando foco, seleção, estado local dos componentes e manipuladores de eventos durante mudanças de propriedades e reordenações.
 
-A descrição de `ListPage` chama a renderização de listas de granular (`../tyrus-web/src/pages/ListPage.tyr`), mas o runtime reconstrói a lista inteira. Até existirem atualizações por chave, a demonstração deve descrever o comportamento real.
+A página `ListPage` agora usa IDs de item e `keyBy="id"` (`../tyrus-web/src/pages/ListPage.tyr`), demonstrando a preservação dos slots ao inverter a ordem e a limpeza dos itens removidos.
 
 #### P1: `startTransition` não agenda nem adia trabalho
 
@@ -1165,11 +1173,11 @@ Solução: implemente um agendador com prioridades, suspensão, cancelamento e d
 
 #### P1: `Suspense` e `resource` ainda precisam de contratos completos de estado e ciclo de vida
 
-Resolvido nesta fatia: `resource` agora dá precedência à solicitação mais recente, ignora conclusões depois do descarte do escopo e permite que `Suspense` acompanhe a carga inicial e chamadas explícitas a `refetch`; a conclusão ou rejeição é registrada sem criar uma rejeição secundária não tratada (`src/main/build/web.rs`, teste `resource_ignores_stale_results_and_results_after_owner_disposal`). O componente que cria o recurso precisa estar dentro do limite para que o contexto de `Suspense` seja capturado.
+Resolvido nesta fatia: `resource` agora dá precedência à solicitação mais recente, aborta a requisição anterior em `refetch`, aborta a requisição ativa ao descartar o escopo e permite que `Suspense` acompanhe a carga inicial e chamadas explícitas a `refetch`; a conclusão ou rejeição é registrada sem criar uma rejeição secundária não tratada (`src/main/build/web.rs`, teste `resource_ignores_stale_results_and_results_after_owner_disposal`). O componente que cria o recurso precisa estar dentro do limite para que o contexto de `Suspense` seja capturado.
 
 Pendente: o tipo público de `resource` ainda não alinha completamente dados, carregamento e erro; operações iniciadas por outros meios depois da renderização inicial não se registram automaticamente; e ainda faltam testes de descarte dos nós de fallback/conteúdo e de boundaries aninhados.
 
-Solução: alinhe os tipos declarados aos estados expostos pelo runtime, defina como operações posteriores podem registrar-se no limite, e garanta que fallback, conteúdo e seus escopos sejam montados e descartados exatamente uma vez. Cancelamento físico de rede permanece um item separado do plano.
+Solução: alinhe os tipos declarados aos estados expostos pelo runtime, defina como operações posteriores podem registrar-se no limite, e garanta que fallback, conteúdo e seus escopos sejam montados e descartados exatamente uma vez. O cancelamento físico usa o valor opaco passado ao fetcher, que pode ser repassado aos helpers HTTP; ambientes sem `AbortController` ainda ignoram resultados obsoletos, mas não conseguem cancelar a operação subjacente.
 
 Testes pendentes: estado inicial pendente, resolução, rejeição, nova busca, operações sobrepostas, desmontagem durante uma requisição, boundaries aninhados e registro de rejeições não tratadas.
 
@@ -1281,25 +1289,28 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Remover assinaturas antigas de cada effect antes de recalculá-lo e coletar novamente as dependências realmente lidas.
 - [x] Implementar escopos proprietários hierárquicos e descartadores idempotentes para efeitos, valores computed e callbacks de limpeza.
 - [x] Criar um owner filho por componente funcional renderizado e descartar o owner e seus effects aninhados quando `Show` substitui o ramo; validar callbacks de limpeza e ausência de novas execuções após a remoção.
-- [ ] Fazer cada componente renderizado ter um escopo de vida; descartar seus filhos e recursos quando a árvore ou a rota forem removidas.
+- [x] Fazer cada componente renderizado ter um escopo de vida; descartar seus filhos e recursos quando a árvore, o ramo ou a rota forem removidos, com testes focados de `Show`, `Switch`, `For`, rotas e portais.
 - [x] Fazer `mount` retornar uma função de descarte idempotente, limpar a árvore montada e descartar a montagem anterior antes de substituí-la; validar falhas de renderização e remontagem com teste focado.
 - [x] Executar o trecho síncrono de `onMount` sob o proprietário capturado e registrar nele a função de limpeza retornada por callbacks síncronos ou assíncronos.
 - [x] Cancelar automaticamente timers registrados enquanto um escopo está ativo, remover timers cancelados manualmente da lista de limpeza e liberar a propriedade de timeouts executados; validar descarte repetido e cancelamento explícito com teste focado.
 - [x] Registrar no proprietário ativo os disposers de `broadcastSubscribe`, observers, listeners de ciclo de vida e listeners de DOM; permitir descarte manual antecipado e repetido, validado por teste focado.
 - [x] Associar `createWebSocket`, `createWorker` e `createWorkerPool` ao proprietário ativo; encerrar conexões e workers, incluindo os ocupados, tornar inativo o sender de worker e rejeitar tarefas do pool no descarte ou quando nenhum worker puder ser criado, com teste focado.
-- [ ] Associar as demais APIs de eventos, workers, sockets e portais ao proprietário ativo e remover seus recursos ao descartar o escopo.
+- [x] Vincular callbacks pendentes de `requestAnimationFrame` e `requestIdleCallback`, conexões `createEventSource`, animações `animateElement`, contextos `createSpatialAudio` e anúncios acessíveis ao owner; encerrar recursos ao descartar e liberar registros quando callbacks terminarem, com teste focado.
+- [ ] Auditar as APIs restantes de eventos, workers e sockets e associar seus recursos ao proprietário ativo; portais e os demais recursos verificados nesta fase já têm descarte coberto.
 - [x] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
-- [ ] Cobrir com testes a mudança de dependências condicionais, descarte granular de itens `For`, desmontagem de rota e portal, descarte repetido e ausência de atualizações em DOM removido.
+- [x] Cobrir com testes a troca de dependências condicionais, descarte de itens `For`, desmontagem de rota e portal, descarte repetido e ausência de novas execuções em um ramo removido.
+- [ ] Cobrir testes de navegador real para ciclo de vida e APIs dependentes do DOM.
 
 ### Fase 2: Semântica reativa consistente e controle de fluxo
 
 - [x] Definir `computed` como eager, com avaliação inicial e atualizações síncronas, e cobrir esse contrato com teste de regressão e documentação nos três idiomas.
-- [ ] Implementar `For` incremental por chave estável, preservação de nós e regras testadas para chaves duplicadas e alteradas.
-- [ ] Definir e testar se `Show` e `Switch` descartam ramos inativos ou os mantêm montados; garantir limpeza correta em ambos os casos.
+- [x] Implementar reconciliação keyed em `For` com `keyBy` de propriedade própria, preservação e movimentação de slots, validação de chaves únicas, descarte de owners removidos/alterados e fallback vazio, com teste focado.
+- [ ] Implementar diff interno de VNodes para preservar estado local, foco, seleção e manipuladores dos componentes keyed quando os dados ou a ordem mudarem.
+- [x] Definir e testar o contrato de descarte e recriação dos ramos ativos de `Show` e `Switch`; garantir limpeza correta dos owners em cada troca.
 - [ ] Alinhar o contrato de `resource` com os estados de dados, carregamento e erro expostos pelo runtime.
-- [x] Fazer com que somente a solicitação mais recente de `resource` possa atualizar dados e erros; ignorar resultados após o descarte do escopo proprietário, sem prometer o aborto da requisição de rede.
+- [x] Fazer com que somente a solicitação mais recente de `resource` possa atualizar dados e erros, abortar a anterior em `refetch` e abortar a ativa no descarte do owner quando há `AbortController`.
 - [x] Manter o exemplo de `<Suspense>` em `web.md` consistente com o contrato: criar o `resource` num componente filho renderizado dentro do limite e documentar o acompanhamento de `refetch` e o descarte lógico.
-- [ ] Permitir o aborto efetivo de requisições de `resource` ao descartar o escopo proprietário, definindo suporte a `AbortSignal` ou contrato equivalente.
+- [x] Permitir o aborto efetivo de requisições de `resource` ao iniciar uma nova busca ou descartar o escopo proprietário, passando valor opaco ao fetcher e aos helpers `fetchJson`/`postJson`, com teste focado e documentação nos três idiomas.
 - [x] Fazer `Suspense` acompanhar a criação inicial de recursos e suas chamadas posteriores de `refetch`, consumindo rejeições sem criar rejeições não tratadas; documentar que o componente que cria o recurso deve ser filho do limite.
 - [ ] Fazer `Suspense` acompanhar operações criadas depois da renderização inicial sem uma chamada direta a `refetch` e descartar fallback e conteúdo sem vazamentos.
 - [ ] Definir os limites de captura e reset de `ErrorBoundary`, incluindo erros assíncronos, falhas de recursos e rejeições de manipuladores de eventos.

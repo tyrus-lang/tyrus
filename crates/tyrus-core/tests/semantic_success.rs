@@ -1229,6 +1229,18 @@ fn accepts_contextually_typed_callbacks_and_functional_array_methods() {
 }
 
 #[test]
+fn accepts_callbacks_that_ignore_trailing_parameters() {
+    assert_well_typed(
+        r#"
+            const ignoresValue: (value: i32) => void = (): void => {};
+            const acceptsOptionalValue: (value: i32?) => void = (value: i32?) => {};
+            const acceptsAbortSignal: (signal: unknown) => Promise<string> =
+                (): Promise<string> => Promise.resolve("done");
+        "#,
+    );
+}
+
+#[test]
 fn accepts_string_length_and_methods() {
     assert_well_typed(
         r#"

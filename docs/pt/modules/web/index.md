@@ -23,12 +23,12 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Executa uma função lendo sinais sem registrar dependências no escopo reativo chamador. |
 | [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Cria uma raiz de computacao isolada com callback de descarte manual. |
 | [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Renderização condicional declarativa sem desmontar toda a árvore. |
-| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderização de listas reativas com mapeamento item a item e fallback. |
+| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderização de listas com reconciliação opcional por `keyBy`, escopos por item e fallback. |
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Contêiner condicional exclusivo que renderiza a primeira ramificação verdadeira. |
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Ramo condicional avaliado sequencialmente dentro de `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura exceções em subárvores de componentes e exibe interface de contingência. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordena recursos assíncronos e renderiza interface de fallback durante o carregamento. |
-| [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados de carregamento e erro. |
+| [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados de carregamento e erro e cancela requisições obsoletas ou descartadas quando possível. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordena transições de interface sem bloqueio com sinal de pendência local. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marca atualizações de estado dentro do callback como transições adiadas. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza uma árvore de componentes virtual DOM para uma string HTML estática. |
@@ -47,8 +47,8 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`navigate`](./navigate.md) | `(to: string) => void` | Dispara transições de rota no cliente via código. |
 | [`params`](./router-primitives.md) | `() => Signal<any>` | Retorna um sinal reativo com os parâmetros extraídos da rota ativa. |
 | [`location`](./router-primitives.md) | `() => LocationInfo` | Retorna acessores para caminho atual, busca e hash da URL. |
-| [`fetchJson`](./index.md) | `<T>(url: string) => Promise<T>` | Executa requisição HTTP GET no navegador e parseia a resposta como JSON. |
-| [`postJson`](./index.md) | `<T>(url: string, body: unknown) => Promise<T>` | Executa requisição HTTP POST com corpo JSON e parseia o retorno. |
+| [`fetchJson`](./index.md) | `<T>(url: string, signal?: unknown) => Promise<T>` | Executa requisição HTTP GET no navegador, opcionalmente com sinal de cancelamento, e interpreta a resposta como JSON. |
+| [`postJson`](./index.md) | `<T>(url: string, body: unknown, signal?: unknown) => Promise<T>` | Executa requisição HTTP POST com corpo JSON e sinal opcional de cancelamento, e interpreta a resposta como JSON. |
 | [`setTitle`](./lifecycle.md) | `(title: string) => void` | Atualiza o título da aba do documento no navegador. |
 | [`getStorageItem`](./lifecycle.md) | `(key: string) => string?` | Lê uma chave do localStorage do navegador. |
 | [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Salva um par chave-valor no localStorage do navegador. |

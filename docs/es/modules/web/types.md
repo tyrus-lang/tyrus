@@ -170,6 +170,9 @@ Propiedades aceptadas por el componente de renderizado de listas reactivas `<For
 |-------|------|-------------|
 | `each` | `unknown` | Una matriz o descriptor reactivo que devuelve una colección de elementos. |
 | `fallback` | `unknown?` | Nodo o componente opcional renderizado cuando la colección está vacía. |
+| `keyBy` | `string?` | Propiedad propia del elemento que contiene una clave única de texto o numérica finita. |
+
+Cuando se omite `keyBy`, `<For>` usa la posición del elemento como clave. Indica `keyBy` para listas de objetos que puedan reordenarse o filtrarse. Las claves deben ser únicas y estar presentes en cada elemento; las claves no válidas o duplicadas se informan en la consola y se conserva la lista renderizada anterior. Los slots reutilizados se mueven con sus claves. Los valores modificados vuelven a renderizar el contenido del elemento y descartan su ámbito de renderizado anterior; si el renderer declara un parámetro `index`, un cambio de posición también vuelve a renderizar el elemento para mantener actualizado el índice.
 
 ## SwitchProps
 
@@ -214,7 +217,7 @@ Propiedades aceptadas por el componente de coordinación asíncrona [`<Suspense>
 
 ## Resource
 
-`Resource<T>` representa un recurso reactivo asíncrono gestionado por `resource()`. Proporciona un descriptor de acceso reactivo a los datos junto con señales de carga y error.
+`Resource<T>` representa un recurso reactivo asíncrono gestionado por `resource()`. Proporciona un descriptor de acceso reactivo a los datos junto con señales de carga y error. Su fetcher recibe un valor opaco `unknown` que puede pasarse como señal de cancelación; `refetch` cancela la solicitud anterior y el descarte del ámbito propietario cancela la solicitud activa cuando el navegador admite `AbortController`.
 
 Las solicitudes simultáneas siguen la semántica de prevalencia de la solicitud más reciente, y se ignoran los resultados que se completan después de descartar el ámbito reactivo propietario. El descarte no cancela la solicitud de red subyacente.
 

@@ -56,6 +56,10 @@ Disposers returned by `broadcastSubscribe`, `createIntersectionObserver`, `creat
 
 Each function component rendered by `tyrus:web` runs under a child owner. Effects, resources, and `onCleanup` callbacks created during that component call belong to it. When a reactive branch such as `Show` replaces the component, its owner and nested effects are disposed before the replacement is rendered.
 
+`Show` and `Switch` dispose the active branch whenever its condition changes, then create a fresh owner for the selected branch. Selecting a previously visible branch later creates new component instances and runs their mount callbacks again.
+
+`requestAnimationFrame`, `requestIdleCallback`, `createEventSource`, `animateElement`, `createSpatialAudio`, and `createA11yAnnouncer` also bind their browser resources to the active owner. Completed frame callbacks release their cleanup records; disposal cancels pending callbacks, closes event streams and audio contexts, cancels animations, and disables announcements. The shared accessibility live region is removed only when Tyrus created it and its last owning announcer is disposed.
+
 ## onCleanup
 
 `onCleanup` registers a disposal callback that executes when the enclosing reactive scope (such as an `effect`) re-runs or when the component unmounts.

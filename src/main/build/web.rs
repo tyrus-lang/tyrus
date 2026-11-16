@@ -11,6 +11,8 @@ let isBatching = false;
 const batchedSubscribers = new Set();
 const __tyrus_signal_registry = new Set();
 const __tyrus_owned_timers = new Map();
+let __tyrus_owned_a11y_region = null;
+let __tyrus_owned_a11y_region_refs = 0;
 
 export function batch(fn) {
     if (isBatching) {
@@ -192,8 +194,8 @@ export function onCleanup(fn) {
     if (typeof fn === "function" && currentOwner && !currentOwner.disposed) currentOwner.cleanups.push(fn);
 }
 
-function registerOwnedCleanup(fn) {
-    const owner = currentOwner && !currentOwner.disposed ? currentOwner : null;
+function registerOwnedCleanup(fn, owner = currentOwner) {
+    owner = owner && !owner.disposed ? owner : null;
     let active = true;
     const dispose = () => {
         if (!active) return;
@@ -217,6 +219,8 @@ function registerOwnedTimer(kind, id) {
         __tyrus_owned_timers.delete(key);
         if (typeof window !== "undefined") {
             if (kind === "interval") window.clearInterval(id);
+            else if (kind === "animation") window.cancelAnimationFrame(id);
+            else if (kind === "idle" && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(id);
             else window.clearTimeout(id);
         }
     };
@@ -240,6 +244,8 @@ function clearOwnedTimer(kind, id) {
     releaseOwnedTimer(kind, id);
     if (typeof window !== "undefined") {
         if (kind === "interval") window.clearInterval(id);
+        else if (kind === "animation") window.cancelAnimationFrame(id);
+        else if (kind === "idle" && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(id);
         else window.clearTimeout(id);
     }
 }
@@ -400,15 +406,18 @@ export async function clipboardReadText() {
 
 export function requestAnimationFrame(fn) {
     if (typeof window !== "undefined") {
-        return window.requestAnimationFrame(fn);
+        let id;
+        id = window.requestAnimationFrame((time) => {
+            releaseOwnedTimer("animation", id);
+            fn(time);
+        });
+        return registerOwnedTimer("animation", id);
     }
     return 0;
 }
 
 export function cancelAnimationFrame(id) {
-    if (typeof window !== "undefined") {
-        window.cancelAnimationFrame(id);
-    }
+    clearOwnedTimer("animation", id);
 }
 
 export function performanceNow() {
@@ -496,14 +505,19 @@ export function isFullscreen() {
 
 export function requestIdleCallback(fn) {
     if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-        return window.requestIdleCallback(fn);
+        let id;
+        id = window.requestIdleCallback((deadline) => {
+            releaseOwnedTimer("idle", id);
+            fn(deadline);
+        });
+        return registerOwnedTimer("idle", id);
     }
     return setTimeout(fn, 1);
 }
 
 export function cancelIdleCallback(id) {
-    if (typeof window !== "undefined" && typeof window.cancelIdleCallback === "function") {
-        window.cancelIdleCallback(id);
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function" && typeof window.cancelIdleCallback === "function") {
+        clearOwnedTimer("idle", id);
     } else {
         clearTimeout(id);
     }
@@ -1031,7 +1045,7 @@ export function createEventSource(url, onMessage) {
         if (typeof onMessage === "function") {
             es.onmessage = (event) => onMessage(String(event.data));
         }
-        return () => es.close();
+        return registerOwnedCleanup(() => es.close());
     } catch (e) {
         return () => {};
     }
@@ -1505,7 +1519,7 @@ export function animateElement(selector, keyframesJson, optionsJson) {
                 const kf = JSON.parse(keyframesJson);
                 const opt = optionsJson ? JSON.parse(optionsJson) : undefined;
                 const anim = el.animate(kf, opt);
-                return () => anim.cancel();
+                return registerOwnedCleanup(() => anim.cancel());
             } catch (e) {
                 return () => {};
             }
@@ -4207,8 +4221,9 @@ export function createSpatialAudio(audioSelector, x, y, z) {
     if (!AudioContextClass) return () => {};
 
     let panner = null;
+    let ctx = null;
     try {
-        const ctx = new AudioContextClass();
+        ctx = new AudioContextClass();
         const source = ctx.createMediaElementSource(audioEl);
         panner = ctx.createPanner();
         panner.panningModel = "HRTF";
@@ -4218,10 +4233,23 @@ export function createSpatialAudio(audioSelector, x, y, z) {
         panner.positionZ.value = Number(z) || 0;
         source.connect(panner);
         panner.connect(ctx.destination);
-    } catch (e) {}
+    } catch (e) {
+        if (ctx) {
+            try { ctx.close(); } catch (closeError) {}
+        }
+        return () => {};
+    }
+
+    let active = true;
+    registerOwnedCleanup(() => {
+        active = false;
+        if (ctx) {
+            try { ctx.close(); } catch (e) {}
+        }
+    });
 
     return (newX, newY, newZ) => {
-        if (panner) {
+        if (active && panner) {
             panner.positionX.value = Number(newX);
             panner.positionY.value = Number(newY);
             panner.positionZ.value = Number(newZ);
@@ -4410,7 +4438,8 @@ export function getRoundTripTime() {
 
 export function createA11yAnnouncer() {
     if (typeof document === "undefined") return () => {};
-    let liveRegion = document.getElementById("tyrus-a11y-live");
+    const owner = currentOwner;
+    let liveRegion = document.getElementById("tyrus-a11y-live") || (__tyrus_owned_a11y_region && __tyrus_owned_a11y_region.parentNode ? __tyrus_owned_a11y_region : null);
     if (!liveRegion) {
         liveRegion = document.createElement("div");
         liveRegion.id = "tyrus-a11y-live";
@@ -4423,17 +4452,39 @@ export function createA11yAnnouncer() {
         liveRegion.style.overflow = "hidden";
         liveRegion.style.clip = "rect(0, 0, 0, 0)";
         document.body.appendChild(liveRegion);
+        __tyrus_owned_a11y_region = liveRegion;
     }
+    const ownsLiveRegion = liveRegion === __tyrus_owned_a11y_region;
+    if (ownsLiveRegion) __tyrus_owned_a11y_region_refs++;
+
+    let active = true;
+    const pendingAnnouncements = new Set();
+    registerOwnedCleanup(() => {
+        active = false;
+        for (const timerId of pendingAnnouncements) window.clearTimeout(timerId);
+        pendingAnnouncements.clear();
+        if (ownsLiveRegion) {
+            __tyrus_owned_a11y_region_refs = Math.max(0, __tyrus_owned_a11y_region_refs - 1);
+            if (__tyrus_owned_a11y_region_refs === 0) {
+                if (liveRegion && liveRegion.parentNode) liveRegion.parentNode.removeChild(liveRegion);
+                __tyrus_owned_a11y_region = null;
+            }
+        }
+    }, owner);
 
     return (message, politeness) => {
-        if (!liveRegion) return;
+        if (!active || !liveRegion) return;
         if (politeness === "assertive") {
             liveRegion.setAttribute("aria-live", "assertive");
         } else {
             liveRegion.setAttribute("aria-live", "polite");
         }
         liveRegion.textContent = "";
-        setTimeout(() => { liveRegion.textContent = String(message); }, 50);
+        const timerId = window.setTimeout(() => {
+            pendingAnnouncements.delete(timerId);
+            if (active && liveRegion) liveRegion.textContent = String(message);
+        }, 50);
+        pendingAnnouncements.add(timerId);
     };
 }
 
@@ -5448,25 +5499,34 @@ export function resource(fetcher, initial) {
     const suspense = currentSuspense;
     let generation = 0;
     let active = true;
+    let activeController = null;
 
     if (owner && !owner.disposed) {
         owner.cleanups.push(() => {
             active = false;
             generation += 1;
+            if (activeController) {
+                activeController.abort();
+                activeController = null;
+            }
         });
     }
 
     const startRequest = () => {
         if (!active) return Promise.resolve(data());
         const requestGeneration = ++generation;
+        if (activeController) activeController.abort();
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        activeController = controller;
         setLoading(true);
         setError(null);
 
         let result;
         try {
-            result = typeof fetcher === "function" ? fetcher() : fetcher;
+            result = typeof fetcher === "function" ? fetcher(controller ? controller.signal : undefined) : fetcher;
         } catch (err) {
             if (active && requestGeneration === generation) {
+                activeController = null;
                 setError(err);
                 setLoading(false);
             }
@@ -5475,6 +5535,7 @@ export function resource(fetcher, initial) {
 
         if (!result || typeof result.then !== "function") {
             if (active && requestGeneration === generation) {
+                activeController = null;
                 setData(result);
                 setLoading(false);
             }
@@ -5483,12 +5544,14 @@ export function resource(fetcher, initial) {
 
         const request = Promise.resolve(result).then((value) => {
             if (active && requestGeneration === generation) {
+                activeController = null;
                 setData(value);
                 setLoading(false);
             }
             return value;
         }, (err) => {
             if (active && requestGeneration === generation) {
+                activeController = null;
                 setError(err);
                 setLoading(false);
             }
@@ -5523,8 +5586,9 @@ export function resource(fetcher, initial) {
     return [reader, refetch];
 }
 
-export async function fetchJson(url) {
-    const res = await window.fetch(url);
+export async function fetchJson(url, signal) {
+    const options = signal === undefined ? undefined : { signal };
+    const res = await window.fetch(url, options);
     if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     }
@@ -5730,11 +5794,12 @@ export function renderToString(vnode) {
     return `<${tag}${attrStr}>${childrenStr}</${tag}>`;
 }
 
-export async function postJson(url, body) {
+export async function postJson(url, body, signal) {
     const res = await window.fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        signal,
     });
     if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
@@ -5829,18 +5894,121 @@ export function render(vnode) {
     if (vnode.tag === For || vnode.__isFor) {
         const eachProp = vnode.props ? vnode.props.each : [];
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
+        const keyBy = vnode.props ? vnode.props.keyBy : null;
         const renderItem = typeof vnode.children[0] === "function" ? vnode.children[0] : null;
-        return render(() => {
+        const listOwner = createOwner(currentOwner);
+        const wrapper = document.createElement("span");
+        wrapper.className = "tyrus-list-slot";
+        wrapper.style.display = "contents";
+        let records = new Map();
+        let fallbackOwner = null;
+        let isEmpty = null;
+
+        const renderRecord = (record, item, index) => {
+            const renderOwner = createOwner(record.owner);
+            const prevOwner = currentOwner;
+            const prevEffect = currentEffect;
+            currentOwner = renderOwner;
+            currentEffect = null;
+            try {
+                const itemVNode = renderItem ? renderItem(item, index) : item;
+                const renderedItem = render(itemVNode);
+                if (record.renderOwner) disposeOwner(record.renderOwner);
+                record.slot.replaceChildren(renderedItem);
+                record.item = item;
+                record.index = index;
+                record.renderOwner = renderOwner;
+            } catch (error) {
+                disposeOwner(renderOwner);
+                throw error;
+            } finally {
+                currentOwner = prevOwner;
+                currentEffect = prevEffect;
+            }
+        };
+
+        effect(() => {
             const raw = typeof eachProp === "function" ? eachProp() : eachProp;
             const items = Array.isArray(raw) ? raw : [];
+            const keys = items.map((item, index) => {
+                if (keyBy === undefined || keyBy === null || keyBy === "") return `index:${index}`;
+                if (item === null || typeof item !== "object" || !Object.prototype.hasOwnProperty.call(item, keyBy)) {
+                    throw new Error(`For keyBy '${String(keyBy)}' requires every item to have that own property`);
+                }
+                const value = item[keyBy];
+                if (typeof value !== "string" && !(typeof value === "number" && Number.isFinite(value))) {
+                    throw new Error(`For keyBy '${String(keyBy)}' values must be strings or finite numbers`);
+                }
+                return `${typeof value}:${String(value)}`;
+            });
+            if (new Set(keys).size !== keys.length) {
+                throw new Error(`For keyBy '${String(keyBy)}' values must be unique`);
+            }
+
             if (items.length === 0) {
-                return fallbackProp !== undefined ? fallbackProp : null;
+                for (const record of records.values()) disposeOwner(record.owner);
+                records.clear();
+                if (isEmpty !== true) {
+                    if (fallbackOwner) disposeOwner(fallbackOwner);
+                    fallbackOwner = createOwner(listOwner);
+                    const prevOwner = currentOwner;
+                    const prevEffect = currentEffect;
+                    currentOwner = fallbackOwner;
+                    currentEffect = null;
+                    try {
+                        const fallback = fallbackProp !== undefined ? fallbackProp : null;
+                        wrapper.replaceChildren(render(fallback));
+                    } finally {
+                        currentOwner = prevOwner;
+                        currentEffect = prevEffect;
+                    }
+                }
+                isEmpty = true;
+                return;
             }
-            if (!renderItem) {
-                return items.map(render);
+
+            if (isEmpty !== false && fallbackOwner) {
+                disposeOwner(fallbackOwner);
+                fallbackOwner = null;
             }
-            return items.map((item, index) => renderItem(item, index));
+            const nextRecords = new Map();
+            const orderedSlots = [];
+            for (let index = 0; index < items.length; index++) {
+                const key = keys[index];
+                const item = items[index];
+                let record = records.get(key);
+                if (!record) {
+                    const slot = document.createElement("span");
+                    slot.style.display = "contents";
+                    record = { key, item, index, slot, owner: createOwner(listOwner), renderOwner: null };
+                    try {
+                        renderRecord(record, item, index);
+                    } catch (error) {
+                        disposeOwner(record.owner);
+                        throw error;
+                    }
+                } else if (!Object.is(record.item, item) || (record.index !== index && renderItem && renderItem.length > 1)) {
+                    renderRecord(record, item, index);
+                } else {
+                    record.index = index;
+                }
+                nextRecords.set(key, record);
+                orderedSlots.push(record.slot);
+            }
+            for (const [key, record] of records) {
+                if (!nextRecords.has(key)) disposeOwner(record.owner);
+            }
+            records = nextRecords;
+            for (let index = 0; index < orderedSlots.length; index++) {
+                const current = wrapper.childNodes[index] || null;
+                if (current !== orderedSlots[index]) wrapper.insertBefore(orderedSlots[index], current);
+            }
+            while (wrapper.childNodes.length > orderedSlots.length) {
+                wrapper.removeChild(wrapper.lastChild);
+            }
+            isEmpty = false;
         });
+        return wrapper;
     }
     if (vnode.tag === Switch || vnode.__isSwitch) {
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
@@ -8145,20 +8313,23 @@ const deferred = () => {{
   return {{ promise, resolve, reject }};
 }};
 const requests = [];
+const signals = [];
 let unhandledRejections = 0;
 process.on("unhandledRejection", () => {{ unhandledRejections += 1; }});
 let read;
 let reload;
 const dispose = createRoot((disposeRoot) => {{
-  [read, reload] = resource(() => {{
+  [read, reload] = resource((signal) => {{
     const request = deferred();
     requests.push(request);
+    signals.push(signal);
     return request.promise;
   }});
   return disposeRoot;
 }});
 const obsolete = requests[0];
 reload();
+const firstAbortedAfterReload = signals[0].aborted;
 requests[1].resolve("latest");
 await Promise.resolve();
 obsolete.reject(new Error("obsolete"));
@@ -8166,20 +8337,38 @@ await Promise.resolve();
 const valueAfterRace = read();
 const pendingAfterRace = read.loading;
 reload();
+const secondAbortedAfterReload = signals[1].aborted;
 requests[2].reject(new Error("current failure"));
 await Promise.resolve();
 const currentFailure = read.error && read.error.message;
 const pendingAfterFailure = read.loading;
 reload();
 dispose();
+const thirdAbortedAfterDispose = signals[3].aborted;
 requests[3].resolve("after-dispose");
 await Promise.resolve();
+const fetchOptions = [];
+globalThis.window = {{
+  fetch: async (_url, options) => {{
+    fetchOptions.push(options);
+    return {{ ok: true, json: async () => "ok" }};
+  }}
+}};
+const forwardedSignal = new AbortController().signal;
+const getValue = await fetchJson("/resource", forwardedSignal);
+const postValue = await postJson("/resource", {{ value: 1 }}, forwardedSignal);
 console.log(JSON.stringify({{
   valueAfterRace,
   errorAfterRace: read.error === null,
   pendingAfterRace,
   currentFailure,
   pendingAfterFailure,
+  firstAbortedAfterReload,
+  secondAbortedAfterReload,
+  thirdAbortedAfterDispose,
+  fetchJsonForwardsSignal: fetchOptions[0].signal === forwardedSignal,
+  postJsonForwardsSignal: fetchOptions[1].signal === forwardedSignal,
+  fetchHelpersReturnJson: getValue === "ok" && postValue === "ok",
   valueAfterDispose: read(),
   unhandledRejections
 }}));
@@ -8199,7 +8388,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"valueAfterDispose":"latest","unhandledRejections":0}"#
+            r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"firstAbortedAfterReload":true,"secondAbortedAfterReload":false,"thirdAbortedAfterDispose":true,"fetchJsonForwardsSignal":true,"postJsonForwardsSignal":true,"fetchHelpersReturnJson":true,"valueAfterDispose":"latest","unhandledRejections":0}"#
         );
     }
 
@@ -8617,6 +8806,631 @@ console.log(JSON.stringify({{
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"initialText":"active","textAfterBranchRemoval":"hidden","cleanupCount":1,"branchEffectRunsAfterRemoval":1}"#
+        );
+    }
+
+    #[test]
+    fn switch_replacement_disposes_inactive_match_owners() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeNode(nodeType, value) {{
+  return {{
+    nodeType,
+    nodeValue: value,
+    children: [],
+    parentNode: null,
+    appendChild(node) {{ this.children.push(node); node.parentNode = this; }},
+    replaceChild(next, previous) {{
+      const index = this.children.indexOf(previous);
+      if (index < 0) throw new Error("child not found");
+      this.children[index] = next;
+      previous.parentNode = null;
+      next.parentNode = this;
+    }},
+    removeChild(node) {{ this.children.splice(this.children.indexOf(node), 1); node.parentNode = null; }},
+    replaceChildren(...nodes) {{
+      for (const node of this.children) node.parentNode = null;
+      this.children = [];
+      for (const node of nodes) this.appendChild(node);
+    }}
+  }};
+}}
+const container = makeNode(1, null);
+const document = {{
+  querySelector(selector) {{ return selector === "#switch" ? container : null; }},
+  createTextNode(value) {{ return makeNode(3, value); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const [firstSelected, setFirstSelected] = signal(true);
+let firstCleanupCount = 0;
+let secondCleanupCount = 0;
+const First = () => {{ onCleanup(() => firstCleanupCount++); return "first"; }};
+const Second = () => {{ onCleanup(() => secondCleanupCount++); return "second"; }};
+const vnode = Switch({{ fallback: "none" }}, [
+  Match({{ when: firstSelected }}, [{{ tag: First, props: {{}}, children: [], __isVNode: true }}]),
+  Match({{ when: () => !firstSelected() }}, [{{ tag: Second, props: {{}}, children: [], __isVNode: true }}])
+]);
+const unmount = mount("#switch", vnode);
+const firstText = container.children[0].nodeValue;
+setFirstSelected(false);
+const secondText = container.children[0].nodeValue;
+const firstDisposedOnSwitch = firstCleanupCount;
+unmount();
+console.log(JSON.stringify({{
+  firstText,
+  secondText,
+  firstDisposedOnSwitch,
+  secondDisposedOnUnmount: secondCleanupCount
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"firstText":"first","secondText":"second","firstDisposedOnSwitch":1,"secondDisposedOnUnmount":1}"#
+        );
+    }
+
+    #[test]
+    fn for_reconciles_keyed_items_and_disposes_removed_item_scopes() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeNode(nodeType, name, value) {{
+  return {{
+    nodeType,
+    tagName: name,
+    nodeValue: value,
+    children: [],
+    get childNodes() {{ return this.children; }},
+    get lastChild() {{ return this.children[this.children.length - 1] || null; }},
+    parentNode: null,
+    style: {{}},
+    setAttribute() {{}},
+    removeAttribute() {{}},
+    appendChild(node) {{
+      if (node.nodeType === 11) {{
+        for (const child of [...node.children]) this.appendChild(child);
+        return node;
+      }}
+      if (node.parentNode) node.parentNode.removeChild(node);
+      this.children.push(node);
+      node.parentNode = this;
+      return node;
+    }},
+    insertBefore(node, reference) {{
+      if (node.parentNode) node.parentNode.removeChild(node);
+      const index = reference ? this.children.indexOf(reference) : this.children.length;
+      this.children.splice(index < 0 ? this.children.length : index, 0, node);
+      node.parentNode = this;
+      return node;
+    }},
+    replaceChild(next, previous) {{
+      const index = this.children.indexOf(previous);
+      if (index < 0) throw new Error("child not found");
+      if (next.parentNode) next.parentNode.removeChild(next);
+      this.children[index] = next;
+      previous.parentNode = null;
+      next.parentNode = this;
+      return previous;
+    }},
+    removeChild(node) {{
+      const index = this.children.indexOf(node);
+      if (index >= 0) this.children.splice(index, 1);
+      node.parentNode = null;
+      return node;
+    }},
+    replaceChildren(...nodes) {{
+      for (const node of this.children) node.parentNode = null;
+      this.children = [];
+      for (const node of nodes) this.appendChild(node);
+    }}
+  }};
+}}
+const container = makeNode(1, "main");
+const document = {{
+  querySelector(selector) {{ return selector === "#app" ? container : null; }},
+  createElement(name) {{ return makeNode(1, name); }},
+  createTextNode(value) {{ return makeNode(3, null, value); }},
+  createDocumentFragment() {{ return makeNode(11, null); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const first = {{ id: "first", label: "First" }};
+const second = {{ id: "second", label: "Second" }};
+const [items, setItems] = signal([first, second]);
+const disposedItems = [];
+const originalConsoleError = console.error;
+const runtimeErrors = [];
+console.error = (...args) => runtimeErrors.push(args.map(String).join(" "));
+const Row = (props) => {{
+  onCleanup(() => disposedItems.push(props.item.id));
+  return {{
+    tag: "li",
+    props: {{}},
+    children: [`${{props.item.label}}:${{String(props.index)}}`],
+    __isVNode: true
+  }};
+}};
+const list = For(
+  {{ each: items, keyBy: "id", fallback: "empty" }},
+  [(item, index) => ({{ tag: Row, props: {{ item, index }}, children: [], __isVNode: true }})]
+);
+const dispose = mount("#app", list);
+const wrapper = container.children[0];
+const firstSlot = wrapper.children[0];
+const secondSlot = wrapper.children[1];
+setItems([second, first]);
+const reorderedSlotsStable = wrapper.children[0] === secondSlot && wrapper.children[1] === firstSlot;
+setItems([first]);
+const retainedSlotStable = wrapper.children[0] === firstSlot && wrapper.children.length === 1;
+setItems([]);
+const fallbackText = wrapper.children[0].nodeValue;
+const cleanupBeforeInvalidKeys = [...disposedItems].sort().join(",");
+setItems([{{ id: "duplicate", label: "One" }}, {{ id: "duplicate", label: "Two" }}]);
+const invalidKeysPreserveFallback = wrapper.children[0].nodeValue === "empty";
+dispose();
+console.error = originalConsoleError;
+console.log(JSON.stringify({{
+  reorderedSlotsStable,
+  retainedSlotStable,
+  fallbackText,
+  cleanupBeforeInvalidKeys,
+  invalidKeysPreserveFallback,
+  invalidKeyReported: runtimeErrors.some((message) => message.includes("must be unique"))
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"reorderedSlotsStable":true,"retainedSlotStable":true,"fallbackText":"empty","cleanupBeforeInvalidKeys":"first,first,first,second,second","invalidKeysPreserveFallback":true,"invalidKeyReported":true}"#
+        );
+    }
+
+    #[test]
+    fn owner_disposal_cancels_frames_and_closes_event_sources_and_animations() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"let nextId = 1;
+const frames = new Map();
+const idleTasks = new Map();
+const canceledFrames = [];
+const canceledIdleTasks = [];
+const window = {{
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  requestAnimationFrame(callback) {{ const id = nextId++; frames.set(id, callback); return id; }},
+  cancelAnimationFrame(id) {{ frames.delete(id); canceledFrames.push(id); }},
+  requestIdleCallback(callback) {{ const id = nextId++; idleTasks.set(id, callback); return id; }},
+  cancelIdleCallback(id) {{ idleTasks.delete(id); canceledIdleTasks.push(id); }},
+  setTimeout() {{ return nextId++; }},
+  clearTimeout() {{}},
+  setInterval() {{ return nextId++; }},
+  clearInterval() {{}}
+}};
+const eventSources = [];
+class EventSource {{
+  constructor(url) {{ this.url = url; this.closed = false; eventSources.push(this); }}
+  close() {{ this.closed = true; }}
+}}
+let animationCancelCount = 0;
+const animatedElement = {{
+  animate() {{ return {{ cancel() {{ animationCancelCount++; }} }}; }}
+}};
+const document = {{ querySelector(selector) {{ return selector === "#animated" ? animatedElement : null; }} }};
+{WEB_RUNTIME_PREAMBLE}
+let firedFrames = 0;
+let manualFrame;
+let pendingFrame;
+let idleId;
+const disposeFirst = createRoot((disposeRoot) => {{
+  const earlyFrame = requestAnimationFrame(() => {{}});
+  cancelAnimationFrame(earlyFrame);
+  const firedFrame = requestAnimationFrame(() => firedFrames++);
+  pendingFrame = requestAnimationFrame(() => {{}});
+  idleId = requestIdleCallback(() => {{}});
+  createEventSource("https://example.test/events", () => {{}});
+  animateElement("#animated", "[]", "");
+  manualFrame = firedFrame;
+  return disposeRoot;
+}});
+const firedCallback = frames.get(manualFrame);
+frames.delete(manualFrame);
+firedCallback(16);
+disposeFirst();
+const dispose = createRoot((disposeRoot) => {{
+  requestAnimationFrame(() => {{}});
+  requestIdleCallback(() => {{}});
+  createEventSource("https://example.test/second", () => {{}});
+  return disposeRoot;
+}});
+dispose();
+dispose();
+console.log(JSON.stringify({{
+  firedFrames,
+  canceledFrames,
+  canceledIdleTasks,
+  allEventSourcesClosed: eventSources.every((source) => source.closed),
+  animationCancelCount,
+  pendingFrame,
+  idleId
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(result["firedFrames"], 1);
+        assert_eq!(result["canceledFrames"], serde_json::json!([1, 3, 5]));
+        assert_eq!(result["canceledIdleTasks"], serde_json::json!([4, 6]));
+        assert_eq!(result["allEventSourcesClosed"], true);
+        assert_eq!(result["animationCancelCount"], 1);
+    }
+
+    #[test]
+    fn shared_accessibility_region_and_spatial_audio_follow_owner_lifetimes() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"let nextTimerId = 1;
+const clearedTimeouts = [];
+const window = {{
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  setTimeout() {{ return nextTimerId++; }},
+  clearTimeout(id) {{ clearedTimeouts.push(id); }},
+  setInterval() {{ return nextTimerId++; }},
+  clearInterval() {{}}
+}};
+const audioContexts = [];
+class AudioContextMock {{
+  constructor() {{ this.closed = false; this.destination = {{}}; this.panner = null; audioContexts.push(this); }}
+  createMediaElementSource() {{ return {{ connect() {{}} }}; }}
+  createPanner() {{
+    this.panner = {{ positionX: {{ value: 0 }}, positionY: {{ value: 0 }}, positionZ: {{ value: 0 }}, connect() {{}} }};
+    return this.panner;
+  }}
+  close() {{ this.closed = true; return Promise.resolve(); }}
+}}
+window.AudioContext = AudioContextMock;
+function makeNode() {{
+  return {{
+    children: [], parentNode: null, style: {{}}, attributes: {{}}, textContent: "",
+    setAttribute(key, value) {{ this.attributes[key] = value; }},
+    appendChild(node) {{ this.children.push(node); node.parentNode = this; }},
+    removeChild(node) {{ this.children.splice(this.children.indexOf(node), 1); node.parentNode = null; }}
+  }};
+}}
+const body = makeNode();
+const audioElement = {{}};
+const document = {{
+  body,
+  getElementById(id) {{ return body.children.find((node) => node.id === id) || null; }},
+  createElement() {{ return makeNode(); }},
+  querySelector(selector) {{ return selector === "#audio" ? audioElement : null; }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+let announceFirst;
+let disposeAudioOwner;
+const disposeFirst = createRoot((disposeRoot) => {{
+  announceFirst = createA11yAnnouncer();
+  announceFirst("first announcement", "polite");
+  const setPosition = createSpatialAudio("#audio", 1, 2, 3);
+  disposeAudioOwner = () => {{
+    setPosition(8, 9, 10);
+    return audioContexts[0].panner.positionX.value;
+  }};
+  return disposeRoot;
+}});
+let announceSecond;
+const disposeSecond = createRoot((disposeRoot) => {{
+  announceSecond = createA11yAnnouncer();
+  announceSecond("second announcement", "assertive");
+  return disposeRoot;
+}});
+disposeFirst();
+const regionRetainedAfterFirstDispose = body.children.length === 1;
+announceFirst("ignored after disposal", "polite");
+const firstAudioContextClosed = audioContexts[0].closed;
+const audioSetterInactiveAfterDispose = disposeAudioOwner() === 1;
+disposeSecond();
+const regionRemovedAfterLastDispose = body.children.length === 0;
+announceSecond("ignored after disposal", "polite");
+console.log(JSON.stringify({{
+  regionRetainedAfterFirstDispose,
+  regionRemovedAfterLastDispose,
+  firstAudioContextClosed,
+  audioSetterInactiveAfterDispose,
+  clearedTimeoutCount: clearedTimeouts.length,
+  noTimersAfterDisposal: clearedTimeouts.length === 2
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(result["regionRetainedAfterFirstDispose"], true);
+        assert_eq!(result["regionRemovedAfterLastDispose"], true);
+        assert_eq!(result["firstAudioContextClosed"], true);
+        assert_eq!(result["audioSetterInactiveAfterDispose"], true);
+        assert_eq!(result["noTimersAfterDisposal"], true);
+    }
+
+    #[test]
+    fn portal_scope_cleans_child_resources_and_external_dom() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeNode(nodeType, name, value) {{
+  return {{
+    nodeType,
+    tagName: name,
+    nodeValue: value,
+    children: [],
+    parentNode: null,
+    style: {{}},
+    appendChild(node) {{
+      if (node.parentNode) node.parentNode.removeChild(node);
+      this.children.push(node);
+      node.parentNode = this;
+      return node;
+    }},
+    removeChild(node) {{
+      const index = this.children.indexOf(node);
+      if (index >= 0) this.children.splice(index, 1);
+      node.parentNode = null;
+      return node;
+    }},
+    replaceChildren(...nodes) {{
+      for (const node of this.children) node.parentNode = null;
+      this.children = [];
+      for (const node of nodes) this.appendChild(node);
+    }}
+  }};
+}}
+const app = makeNode(1, "main");
+const overlayTarget = makeNode(1, "aside");
+const document = {{
+  body: overlayTarget,
+  querySelector(selector) {{ return selector === "#app" ? app : selector === "#overlay" ? overlayTarget : null; }},
+  createElement(name) {{ return makeNode(1, name); }},
+  createTextNode(value) {{ return makeNode(3, null, value); }},
+  createComment(value) {{ return makeNode(8, null, value); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+let childCleanupCount = 0;
+const PortalChild = () => {{
+  onCleanup(() => childCleanupCount++);
+  return "portal content";
+}};
+const unmount = mount("#app", Portal({{ mount: "#overlay" }}, [{{
+  tag: PortalChild,
+  props: {{}},
+  children: [],
+  __isVNode: true
+}}]));
+const portalAttached = overlayTarget.children.length === 1;
+const appMarkerRetained = app.children.length === 1;
+unmount();
+unmount();
+console.log(JSON.stringify({{
+  portalAttached,
+  appMarkerRetained,
+  portalRemoved: overlayTarget.children.length === 0,
+  appCleared: app.children.length === 0,
+  childCleanupCount
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"portalAttached":true,"appMarkerRetained":true,"portalRemoved":true,"appCleared":true,"childCleanupCount":1}"#
+        );
+    }
+
+    #[test]
+    fn route_changes_dispose_previous_component_owners() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeNode(nodeType, name, value) {{
+  return {{
+    nodeType,
+    tagName: name,
+    nodeValue: value,
+    children: [],
+    parentNode: null,
+    style: {{}},
+    setAttribute() {{}},
+    appendChild(node) {{
+      if (node.parentNode) node.parentNode.removeChild(node);
+      this.children.push(node);
+      node.parentNode = this;
+      return node;
+    }},
+    replaceChild(next, previous) {{
+      const index = this.children.indexOf(previous);
+      if (index < 0) throw new Error("child not found");
+      if (next.parentNode) next.parentNode.removeChild(next);
+      this.children[index] = next;
+      previous.parentNode = null;
+      next.parentNode = this;
+      return previous;
+    }},
+    removeChild(node) {{
+      const index = this.children.indexOf(node);
+      if (index >= 0) this.children.splice(index, 1);
+      node.parentNode = null;
+      return node;
+    }},
+    replaceChildren(...nodes) {{
+      for (const node of this.children) node.parentNode = null;
+      this.children = [];
+      for (const node of nodes) this.appendChild(node);
+    }}
+  }};
+}}
+const app = makeNode(1, "main");
+const window = {{
+  location: {{ hash: "", pathname: "/first", protocol: "http:", search: "" }},
+  history: {{ pushState(_state, _title, path) {{ window.location.pathname = path; }} }},
+  listeners: new Map(),
+  addEventListener(name, callback) {{ this.listeners.set(name, callback); }}
+}};
+const document = {{
+  querySelector(selector) {{ return selector === "#app" ? app : null; }},
+  createElement(name) {{ return makeNode(1, name); }},
+  createTextNode(value) {{ return makeNode(3, null, value); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+let firstCleanupCount = 0;
+let secondCleanupCount = 0;
+const FirstRoute = () => {{ onCleanup(() => firstCleanupCount++); return h("span", {{}}, "first"); }};
+const SecondRoute = () => {{ onCleanup(() => secondCleanupCount++); return h("span", {{}}, "second"); }};
+const routeTree = Routes({{}}, [
+  Route({{ path: "/first", component: FirstRoute }}, []),
+  Route({{ path: "/second", component: SecondRoute }}, [])
+]);
+const unmount = mount("#app", h(Router, {{}}, routeTree));
+const initialRoute = app.children[0].children[0].children[0].nodeValue;
+navigate("/second");
+const updatedRoute = app.children[0].children[0].children[0].nodeValue;
+const cleanupAfterNavigation = firstCleanupCount;
+unmount();
+console.log(JSON.stringify({{
+  initialRoute,
+  updatedRoute,
+  cleanupAfterNavigation,
+  secondCleanupAfterUnmount: secondCleanupCount,
+  appCleared: app.children.length === 0
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"initialRoute":"first","updatedRoute":"second","cleanupAfterNavigation":1,"secondCleanupAfterUnmount":1,"appCleared":true}"#
         );
     }
 }

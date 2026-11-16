@@ -56,6 +56,10 @@ Os descartadores retornados por `broadcastSubscribe`, `createIntersectionObserve
 
 Cada componente funcional renderizado por `tyrus:web` executa sob um escopo filho. Effects, recursos e callbacks de `onCleanup` criados durante a chamada do componente pertencem a esse escopo. Quando um ramo reativo como `Show` substitui o componente, seu escopo e seus effects internos são descartados antes da renderização da substituição.
 
+`Show` e `Switch` descartam o ramo ativo sempre que sua condição muda e criam um escopo novo para o ramo selecionado. Selecionar depois um ramo que já foi exibido cria novas instâncias de componentes e executa novamente seus callbacks de montagem.
+
+`requestAnimationFrame`, `requestIdleCallback`, `createEventSource`, `animateElement`, `createSpatialAudio` e `createA11yAnnouncer` também vinculam seus recursos do navegador ao escopo ativo. Callbacks de frame executados liberam seus registros de limpeza; o descarte cancela callbacks pendentes, fecha fluxos de eventos e contextos de áudio, cancela animações e desativa anúncios. A região compartilhada de acessibilidade só é removida quando foi criada pelo Tyrus e seu último announcer proprietário é descartado.
+
 ## onCleanup
 
 O `onCleanup` registra um callback de descarte que executa quando o escopo reativo circundante (como um `effect`) roda novamente ou quando o componente sai de tela.

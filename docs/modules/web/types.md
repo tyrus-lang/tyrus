@@ -170,6 +170,9 @@ Properties accepted by the fine-grained list rendering component `<For>`:
 |-------|------|-------------|
 | `each` | `unknown` | An array or reactive accessor returning an array of items to iterate over. |
 | `fallback` | `unknown?` | Optional node or component rendered when the collection is empty. |
+| `keyBy` | `string?` | Own item property containing a unique string or finite numeric key. |
+
+When `keyBy` is omitted, `<For>` uses the item position as its key. Provide `keyBy` for object lists that can be reordered or filtered. Keys must be unique and present on every item; invalid or duplicate keys are reported to the console and the previous rendered list remains in place. Reused item slots move with their keys. Changed item values rerender that item's content and dispose its previous render scope; when the renderer declares an `index` parameter, a position change also rerenders that item so the index stays current.
 
 ## SwitchProps
 
@@ -214,7 +217,7 @@ Properties accepted by the asynchronous coordination container component [`<Susp
 
 ## Resource
 
-`Resource<T>` represents an asynchronous reactive resource managed by `resource()`. It provides a reactive accessor to data alongside loading and error signals.
+`Resource<T>` represents an asynchronous reactive resource managed by `resource()`. It provides a reactive accessor to data alongside loading and error signals. Its fetcher receives an opaque `unknown` value that can be passed as an abort signal; refetch aborts the previous request, and disposing the owning scope aborts the active request when the browser supports `AbortController`.
 
 Overlapping requests use latest-request-wins semantics, and results that settle after the owning reactive scope is disposed are ignored. Disposal does not abort the underlying network request.
 

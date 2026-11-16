@@ -23,12 +23,12 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Evaluates a function without registering dependencies in the calling reactive scope. |
 | [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Runs an isolated computation root with a manual disposal callback. |
 | [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Declarative conditional rendering without unmounting the entire tree. |
-| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Fine-grained list rendering with individual item mapping and fallback. |
+| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | List rendering with optional `keyBy` reconciliation, item scopes, and fallback. |
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Multi-branch conditional container rendering the first matching branch. |
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Conditional branch evaluated sequentially inside `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Catches exceptions in child component subtrees and displays fallback UI. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates asynchronous resources and renders fallback UI while pending. |
-| [`resource`](./suspense.md) | `<T>(fetcher: () => Promise<T>) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with loading and error states. |
+| [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with loading and error states and cancels stale or disposed requests when supported. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordinates non-blocking UI transitions with scoped pending signals. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marks state updates inside callback as low-priority transitions. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renders a virtual DOM component tree to a static HTML string. |
@@ -47,8 +47,8 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`navigate`](./navigate.md) | `(to: string) => void` | Programmatically triggers client-side router navigation. |
 | [`params`](./router-primitives.md) | `() => Signal<any>` | Returns a reactive signal with parameters extracted from route patterns. |
 | [`location`](./router-primitives.md) | `() => LocationInfo` | Returns accessors for current pathname, search query, and hash. |
-| [`fetchJson`](./index.md) | `<T>(url: string) => Promise<T>` | Performs an HTTP GET fetch in the browser and parses JSON response. |
-| [`postJson`](./index.md) | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP POST fetch with JSON body and parses JSON response. |
+| [`fetchJson`](./index.md) | `<T>(url: string, signal?: unknown) => Promise<T>` | Performs an HTTP GET fetch in the browser, optionally using an abort signal, and parses JSON response. |
+| [`postJson`](./index.md) | `<T>(url: string, body: unknown, signal?: unknown) => Promise<T>` | Performs an HTTP POST fetch with JSON body and optional abort signal, then parses JSON response. |
 | [`setTitle`](./lifecycle.md) | `(title: string) => void` | Sets the browser document title reactively or imperatively. |
 | [`getStorageItem`](./lifecycle.md) | `(key: string) => string?` | Reads an item from browser localStorage. |
 | [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Writes a key-value pair to browser localStorage. |

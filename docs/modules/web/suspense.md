@@ -22,8 +22,8 @@ interface UserProfileData {
 }
 
 const UserCardContent = () => {
-    const [user] = resource((): Promise<UserProfileData> => {
-        return fetchJson<UserProfileData>("/api/user");
+    const [user] = resource((signal: unknown): Promise<UserProfileData> => {
+        return fetchJson<UserProfileData>("/api/user", signal);
     });
 
     return (
@@ -49,7 +49,7 @@ export const UserCard = () => {
 2. The boundary tracks pending promises and displays the `fallback` UI while the pending count is greater than zero.
 3. Once all asynchronous requests complete, the boundary displays the rendered component tree seamlessly.
 
-Create the component that calls `resource()` as a child of `<Suspense>`, as in the example, so the boundary is active during resource creation. Its refetch requests are tracked too, and pending UI is shown again. When requests overlap, only the newest request may update the resource value or error; older completions are ignored. Disposing the resource's owner prevents later results from updating its signals, but it does not abort the underlying network request.
+Create the component that calls `resource()` as a child of `<Suspense>`, as in the example, so the boundary is active during resource creation. Its refetch requests are tracked too, and pending UI is shown again. When requests overlap, only the newest request may update the resource value or error; the earlier request receives an abort signal. Disposing the resource's owner aborts the active request and prevents later results from updating its signals. Existing zero-argument fetchers remain supported; declare one `unknown` parameter to pass the signal to `fetchJson`, `postJson`, or custom asynchronous work that supports cancellation. If `AbortController` is unavailable, the value passed to the fetcher has no signal and stale results are still ignored, but the operation cannot be canceled.
 
 ## Interface Reference
 

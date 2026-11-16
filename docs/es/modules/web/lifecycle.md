@@ -56,6 +56,10 @@ Los descartadores devueltos por `broadcastSubscribe`, `createIntersectionObserve
 
 Cada componente funcional renderizado por `tyrus:web` se ejecuta bajo un ámbito hijo. Los effects, recursos y callbacks de `onCleanup` creados durante la llamada del componente pertenecen a ese ámbito. Cuando una rama reactiva como `Show` reemplaza el componente, su ámbito y sus effects anidados se descartan antes de renderizar el reemplazo.
 
+`Show` y `Switch` descartan la rama activa cada vez que cambia su condición y crean un ámbito nuevo para la rama seleccionada. Al volver a seleccionar una rama ya mostrada, se crean nuevas instancias de componentes y se ejecutan de nuevo sus callbacks de montaje.
+
+`requestAnimationFrame`, `requestIdleCallback`, `createEventSource`, `animateElement`, `createSpatialAudio` y `createA11yAnnouncer` también vinculan sus recursos del navegador al ámbito activo. Los callbacks de frame ejecutados liberan sus registros de limpieza; el descarte cancela callbacks pendientes, cierra flujos de eventos y contextos de audio, cancela animaciones y desactiva los anuncios. La región de accesibilidad compartida solo se elimina si la creó Tyrus y se descarta su último announcer propietario.
+
 ## onCleanup
 
 `onCleanup` registra una devolución de llamada de descarte que se ejecuta cuando el ámbito reactivo circundante (como un `effect`) se vuelve a ejecutar o cuando el componente se desmonta.

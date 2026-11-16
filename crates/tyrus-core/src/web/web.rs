@@ -898,11 +898,12 @@ pub fn show_props_fields() -> Vec<Field> {
     ]
 }
 
-/// Fields for the `ForProps` interface: `{ each: unknown, fallback?: unknown }`.
+/// Fields for the `ForProps` interface: `{ each: unknown, fallback?: unknown, keyBy?: string }`.
 pub fn for_props_fields() -> Vec<Field> {
     vec![
         web_field("each", Type::Unknown),
         web_optional_field("fallback", Type::Unknown),
+        web_optional_field("keyBy", Type::Str),
     ]
 }
 
@@ -954,7 +955,7 @@ fn create_root_type() -> Type {
     }
 }
 
-/// The `resource` function type: `<T>(fetcher: () => Promise<T>) -> [T, () => void]`.
+/// The `resource` function type: `<T>(fetcher: (signal: unknown) => Promise<T>) -> [T, () => void]`.
 fn resource_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
@@ -962,7 +963,7 @@ fn resource_type() -> Type {
             constraint: None,
         }],
         params: vec![Type::Function {
-            params: Vec::new(),
+            params: vec![Type::Unknown],
             ret: Box::new(Type::Apply {
                 name: "Promise".to_string(),
                 args: vec![Type::Generic("T".to_string())],
@@ -978,14 +979,14 @@ fn resource_type() -> Type {
     }
 }
 
-/// The `fetchJson` function type: `<T>(url: string) -> Promise<T>`.
+/// The `fetchJson` function type: `<T>(url: string, signal?: unknown) -> Promise<T>`.
 fn fetch_json_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
             name: "T".to_string(),
             constraint: None,
         }],
-        params: vec![Type::Str],
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Unknown))],
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
             args: vec![Type::Generic("T".to_string())],
@@ -993,14 +994,18 @@ fn fetch_json_type() -> Type {
     }
 }
 
-/// The `postJson` function type: `<T>(url: string, body: unknown) -> Promise<T>`.
+/// The `postJson` function type: `<T>(url: string, body: unknown, signal?: unknown) -> Promise<T>`.
 fn post_json_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
             name: "T".to_string(),
             constraint: None,
         }],
-        params: vec![Type::Str, Type::Unknown],
+        params: vec![
+            Type::Str,
+            Type::Unknown,
+            Type::Optional(Box::new(Type::Unknown)),
+        ],
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
             args: vec![Type::Generic("T".to_string())],

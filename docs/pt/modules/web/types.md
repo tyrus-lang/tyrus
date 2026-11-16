@@ -170,6 +170,9 @@ Propriedades aceitas pelo componente de renderização de listas reativas `<For>
 |-------|------|-----------|
 | `each` | `unknown` | Um array ou acessor reativo que retorna uma coleção de itens para iteração. |
 | `fallback` | `unknown?` | Nó ou componente opcional exibido quando a coleção estiver vazia. |
+| `keyBy` | `string?` | Propriedade própria do item que contém uma chave única de texto ou numérica finita. |
+
+Quando `keyBy` é omitido, `<For>` usa a posição do item como chave. Informe `keyBy` para listas de objetos que podem ser reordenadas ou filtradas. As chaves devem ser únicas e estar presentes em todos os itens; chaves inválidas ou duplicadas são reportadas no console e a lista renderizada anterior permanece. Slots de itens reutilizados se movem com suas chaves. Valores de item alterados renderizam novamente o conteúdo e descartam seu escopo de renderização anterior; quando o renderer declara um parâmetro `index`, uma mudança de posição também renderiza novamente o item para manter o índice atualizado.
 
 ## SwitchProps
 
@@ -214,7 +217,7 @@ Propriedades aceitas pelo componente de coordenação assíncrona [`<Suspense>`]
 
 ## Resource
 
-`Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Fornece um acessor reativo aos dados juntamente com sinais de carregamento e erro.
+`Resource<T>` representa um recurso reativo assíncrono gerenciado por `resource()`. Fornece um acessor reativo aos dados juntamente com sinais de carregamento e erro. Seu fetcher recebe um valor opaco `unknown` que pode ser passado como sinal de cancelamento; `refetch` aborta a requisição anterior, e o descarte do escopo proprietário aborta a requisição ativa quando o navegador oferece suporte a `AbortController`.
 
 Requisições simultâneas seguem a semântica de prevalência da solicitação mais recente, e resultados concluídos após o descarte do escopo reativo proprietário são ignorados. O descarte não aborta a requisição de rede subjacente.
 

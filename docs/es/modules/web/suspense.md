@@ -22,8 +22,8 @@ interface UserProfileData {
 }
 
 const UserCardContent = () => {
-    const [user] = resource((): Promise<UserProfileData> => {
-        return fetchJson<UserProfileData>("/api/user");
+    const [user] = resource((signal: unknown): Promise<UserProfileData> => {
+        return fetchJson<UserProfileData>("/api/user", signal);
     });
 
     return (
@@ -49,7 +49,7 @@ export const UserCard = () => {
 2. El límite rastrea promesas pendientes y muestra la interfaz de `fallback` mientras la cuenta de operaciones pendientes sea mayor que cero.
 3. Una vez completadas todas las peticiones asíncronas, el límite muestra el árbol de componentes renderizado sin interrupciones.
 
-Define el componente que llama a `resource()` como hijo de `<Suspense>`, como en el ejemplo, para que el límite esté activo durante la creación del recurso. Las llamadas de actualización (`refetch`) también se rastrean y la interfaz pendiente vuelve a mostrarse. Cuando varias solicitudes se solapan, solo la más reciente puede actualizar el valor o el error del recurso; las finalizaciones anteriores se ignoran. Al descartar el ámbito propietario del recurso, se evita que los resultados posteriores actualicen sus señales, pero no se cancela la solicitud de red subyacente.
+Define el componente que llama a `resource()` como hijo de `<Suspense>`, como en el ejemplo, para que el límite esté activo durante la creación del recurso. Las llamadas de actualización (`refetch`) también se rastrean y la interfaz pendiente vuelve a mostrarse. Cuando varias solicitudes se solapan, solo la más reciente puede actualizar el valor o el error del recurso; la solicitud anterior recibe una señal de cancelación. Al descartar el ámbito propietario del recurso, se cancela la solicitud activa y se impide que resultados posteriores actualicen sus señales. Los fetchers existentes sin parámetros siguen siendo compatibles; declara un parámetro `unknown` para pasar la señal a `fetchJson`, `postJson` o al trabajo asíncrono personalizado que admita cancelación. Si `AbortController` no está disponible, el valor enviado al fetcher no contiene señal y los resultados obsoletos se siguen ignorando, pero la operación no se puede cancelar.
 
 ## Referencia de Interfaz
 
