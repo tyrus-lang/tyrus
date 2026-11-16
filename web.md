@@ -1091,11 +1091,11 @@ Primitivas de nível industrial para observação contínua de renderização, f
 - `createCssClassToggle(selector: string, className: string, when: bool): void`: Ativação ou desativação declarativa de classe CSS baseada em condição booleana.
 - `createHoverCard(targetSelector: string, cardSelector: string, delayMs?: i32): () => void`: Gestão automatizada de hover cards com atraso configurável de abertura e fechamento.
 - `createLongPressListener(selector: string, delayMs: i32, onLongPress: () => void): () => void`: Detecta pressionamentos prolongados de mouse ou toque, aceita atraso zero e cancela ao mover, soltar ou cancelar o gesto; listeners e temporizadores são descartados com o owner.
-- `createClickAwayListener(targetSelector: string, onClickAway: () => void): () => void`: Notificação reativa quando o usuário clica em qualquer região externa ao elemento especificado.
+- `createClickAwayListener(targetSelector: string, onClickAway: () => void): () => void`: Notifica quando o usuário clica fora do alvo e respeita o caminho composto de eventos em Shadow DOM aberto.
 - `createSessionStorageStore(key: string, initialValue: string): (action: string, val?: string) => string`: Armazenamento isolado de sessão com ações get, set, delete e clear.
 - `createLocalStorageStore(key: string, initialValue: string): (action: string, val?: string) => string`: Armazenamento persistente local com ações get, set, delete e clear.
 - `createFpsMeter(onFpsUpdate: (fps: i32) => void): () => void`: Medidor de taxa de quadros por segundo em tempo real via requestAnimationFrame.
-- `createFocusTrapContainer(containerSelector: string): () => void`: Aprisionamento estrito da navegação por foco de teclado dentro de contêineres e modais.
+- `createFocusTrapContainer(containerSelector: string): () => void`: Move o foco para o contêiner, mantém Tab e Shift+Tab entre os elementos focáveis, trata contêineres vazios, restaura o foco anterior e remove o listener no descarte.
 - `createSmoothScrollTop(smooth?: bool): void`: Rolagem imediata ou suave até o topo absoluto do documento.
 - `createSmoothScrollBottom(smooth?: bool): void`: Rolagem imediata ou suave até a base absoluta do documento.
 - `createDynamicFavicon(emojiOrUrl: string): void`: Alteração dinâmica do favicon da aba com ícone de imagem ou emoji renderizado em canvas.
@@ -1303,6 +1303,8 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Vincular callbacks pendentes de `requestAnimationFrame` e `requestIdleCallback`, conexões `createEventSource`, animações `animateElement`, contextos `createSpatialAudio` e anúncios acessíveis ao owner; encerrar recursos ao descartar e liberar registros quando callbacks terminarem, com teste focado.
 - [ ] Auditar as APIs restantes de eventos, workers e sockets e associar seus recursos ao proprietário ativo; portais e os demais recursos verificados nesta fase já têm descarte coberto.
 - [x] Fazer `createLongPressListener` aceitar atraso zero, cancelar o temporizador em movimento e cancelamentos de toque/ponteiro, e remover listeners no descarte do owner; validar com teste focado do runtime.
+- [x] Fazer `createClickAwayListener` respeitar caminhos de evento compostos em Shadow DOM e resolver o alvo uma vez; validar cliques internos, externos e descarte.
+- [x] Fazer `createFocusTrapContainer` focar inicialmente um descendente, manter Tab/Shift+Tab dentro do contêiner, tratar a ausência de descendentes focáveis e restaurar foco e atributos temporários no descarte; validar com teste focado do runtime.
 - [x] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
 - [x] Cobrir com testes a troca de dependências condicionais, descarte de itens `For`, desmontagem de rota e portal, descarte repetido e ausência de novas execuções em um ramo removido.
 - [ ] Cobrir testes de navegador real para ciclo de vida e APIs dependentes do DOM.

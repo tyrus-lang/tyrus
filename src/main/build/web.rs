@@ -5306,9 +5306,12 @@ export function createLongPressListener(selector, delayMs, onLongPress) {
 
 export function createClickAwayListener(targetSelector, onClickAway) {
     if (typeof document === "undefined" || !targetSelector || typeof onClickAway !== "function") return () => {};
+    const el = document.querySelector(targetSelector);
+    if (!el) return () => {};
     const handler = (e) => {
-        const el = document.querySelector(targetSelector);
-        if (el && !el.contains(e.target)) {
+        const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+        const isInside = path.length > 0 ? path.includes(el) : el.contains(e.target);
+        if (!isInside) {
             onClickAway();
         }
     };
@@ -5383,13 +5386,24 @@ export function createFocusTrapContainer(containerSelector) {
     const container = document.querySelector(containerSelector);
     if (!container) return () => {};
     const focusableSelectors = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const previousFocus = document.activeElement;
+    const hadTabIndex = container.hasAttribute("tabindex");
+    let addedTabIndex = false;
+    const focusables = () => Array.from(container.querySelectorAll(focusableSelectors));
     const handler = (e) => {
         if (e.key !== "Tab") return;
-        const focusables = Array.from(container.querySelectorAll(focusableSelectors));
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const items = focusables();
+        if (items.length === 0) {
+            e.preventDefault();
+            container.focus();
+            return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (!items.includes(document.activeElement)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && document.activeElement === first) {
             e.preventDefault();
             last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -5398,7 +5412,26 @@ export function createFocusTrapContainer(containerSelector) {
         }
     };
     container.addEventListener("keydown", handler);
-    const teardown = () => container.removeEventListener("keydown", handler);
+    const items = focusables();
+    if (items.length > 0) {
+        if (!items.includes(document.activeElement)) items[0].focus();
+    } else {
+        if (!hadTabIndex) {
+            container.setAttribute("tabindex", "-1");
+            addedTabIndex = true;
+        }
+        container.focus();
+    }
+    let active = true;
+    const teardown = () => {
+        if (!active) return;
+        active = false;
+        container.removeEventListener("keydown", handler);
+        if (addedTabIndex) container.removeAttribute("tabindex");
+        if (previousFocus && previousFocus.isConnected !== false && typeof previousFocus.focus === "function") {
+            previousFocus.focus();
+        }
+    };
     onCleanup(teardown);
     return teardown;
 }
@@ -8473,6 +8506,99 @@ mod reactive_runtime_tests {
     use std::collections::HashMap;
     use std::io::Write;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn click_away_respects_composed_paths_and_focus_trap_restores_focus() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const window = {{ location: {{ pathname: "/", search: "", hash: "" }}, history: {{ pushState() {{}} }}, addEventListener() {{}}, removeEventListener() {{}} }};
+const clickListeners = new Set();
+const inside = {{ contains(target) {{ return target === this || target.parent === this; }} }};
+const outside = {{}};
+const previousFocus = {{ isConnected: true, focus() {{ document.activeElement = this; }} }};
+const first = {{ focus() {{ document.activeElement = this; }} }};
+const last = {{ focus() {{ document.activeElement = this; }} }};
+let focusables = [first, last];
+const trapListeners = new Map();
+const attributes = new Set();
+const container = {{
+  addEventListener(name, callback) {{ trapListeners.set(name, callback); }},
+  removeEventListener(name, callback) {{ if (trapListeners.get(name) === callback) trapListeners.delete(name); }},
+  querySelectorAll() {{ return focusables; }},
+  hasAttribute(name) {{ return attributes.has(name); }},
+  setAttribute(name) {{ attributes.add(name); }},
+  removeAttribute(name) {{ attributes.delete(name); }},
+  focus() {{ document.activeElement = this; }}
+}};
+const document = {{
+  activeElement: previousFocus,
+  querySelector(selector) {{ return selector === "#inside" ? inside : (selector === "#trap" ? container : null); }},
+  addEventListener(name, callback) {{ if (name === "click") clickListeners.add(callback); }},
+  removeEventListener(name, callback) {{ if (name === "click") clickListeners.delete(callback); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+let clickAwayCount = 0;
+const disposeClickAway = createClickAwayListener("#inside", () => clickAwayCount++);
+for (const listener of clickListeners) listener({{ target: outside, composedPath: () => [outside] }});
+for (const listener of clickListeners) listener({{ target: outside, composedPath: () => [outside, inside] }});
+for (const listener of clickListeners) listener({{ target: {{ parent: inside }} }});
+disposeClickAway();
+const clickAwayCountCorrect = clickAwayCount === 1 && clickListeners.size === 0;
+const disposeTrap = createFocusTrapContainer("#trap");
+const initialFocusIsInside = document.activeElement === first;
+const preventable = () => ({{ prevented: false, preventDefault() {{ this.prevented = true; }} }});
+document.activeElement = first;
+const shiftAtFirst = preventable();
+trapListeners.get("keydown")({{ ...shiftAtFirst, key: "Tab", shiftKey: true }});
+const shiftWrapsToLast = document.activeElement === last;
+document.activeElement = outside;
+const outsideTab = preventable();
+trapListeners.get("keydown")({{ ...outsideTab, key: "Tab", shiftKey: false }});
+const outsideFocusReturnsInside = document.activeElement === first;
+disposeTrap();
+const focusRestored = document.activeElement === previousFocus;
+focusables = [];
+const disposeEmptyTrap = createFocusTrapContainer("#trap");
+const emptyTrapIsFocusable = document.activeElement === container && attributes.has("tabindex");
+disposeEmptyTrap();
+console.log(JSON.stringify({{
+  clickAwayCountCorrect,
+  initialFocusIsInside,
+  shiftWrapsToLast,
+  outsideFocusReturnsInside,
+  focusRestored,
+  emptyTrapIsFocusable,
+  temporaryTabIndexRemoved: !attributes.has("tabindex")
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"clickAwayCountCorrect":true,"initialFocusIsInside":true,"shiftWrapsToLast":true,"outsideFocusReturnsInside":true,"focusRestored":true,"emptyTrapIsFocusable":true,"temporaryTabIndexRemoved":true}"#
+        );
+    }
 
     #[test]
     fn long_press_cancels_on_movement_and_cleans_up_owned_listeners() {

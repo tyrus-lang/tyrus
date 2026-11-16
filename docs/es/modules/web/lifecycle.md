@@ -452,11 +452,11 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createCssClassToggle` | `(selector: string, className: string, when: boolean) => void` | Alterna condicionalmente clase CSS en elemento DOM correspondiente segun booleano. |
 | `createHoverCard` | `(targetSelector: string, cardSelector: string, delayMs?: i32) => () => void` | Controla visibilidad de tarjeta emergente al pasar el cursor con retraso configurable. |
 | `createLongPressListener` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detecta una pulsación sostenida del mouse o táctil; el movimiento, la liberación, la cancelación táctil, la cancelación del puntero, la eliminación del owner o la función devuelta cancelan el trabajo pendiente. Se admite un retraso de `0`. |
-| `createClickAwayListener` | `(targetSelector: string, onClickAway: () => void) => () => void` | Ejecuta callback cuando el usuario hace clic fuera de los limites del elemento objetivo. |
+| `createClickAwayListener` | `(targetSelector: string, onClickAway: () => void) => () => void` | Ejecuta el callback al hacer clic fuera del objetivo y respeta las rutas compuestas de eventos en Shadow DOM abierto. |
 | `createSessionStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Crea descriptor de acceso reactivo a session storage con acciones get, set, delete y clear. |
 | `createLocalStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Crea descriptor de acceso reactivo a local storage con acciones get, set, delete y clear. |
 | `createFpsMeter` | `(onFpsUpdate: (fps: i32) => void) => () => void` | Mide tasa de fotogramas de renderizado mediante requestAnimationFrame emitiendo fotogramas por segundo. |
-| `createFocusTrapContainer` | `(containerSelector: string) => () => void` | Atrapa el foco de teclado tab dentro del contenedor ciclando por elementos enfocables. |
+| `createFocusTrapContainer` | `(containerSelector: string) => () => void` | Mueve el foco al contenedor, recorre los elementos enfocables actuales con Tab y Shift+Tab, hace enfocable temporalmente un contenedor vacío, restaura el foco anterior al descartarlo y elimina su listener con el owner. |
 | `createSmoothScrollTop` | `(smooth?: boolean) => void` | Desplaza ventana o documento principal suave o instantaneamente hacia la parte superior. |
 | `createSmoothScrollBottom` | `(smooth?: boolean) => void` | Desplaza ventana o documento principal suave o instantaneamente hacia la parte inferior. |
 | `createDynamicFavicon` | `(emojiOrUrl: string) => void` | Actualiza dinamicamente el favicon del documento con URL de imagen o emoji renderizado en canvas. |

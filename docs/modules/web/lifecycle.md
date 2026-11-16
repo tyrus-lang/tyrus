@@ -452,11 +452,11 @@ export const WindowTracker = () => {
 | `createCssClassToggle` | `(selector: string, className: string, when: boolean) => void` | Conditionally toggles CSS class name on matching DOM element based on boolean condition. |
 | `createHoverCard` | `(targetSelector: string, cardSelector: string, delayMs?: i32) => () => void` | Controls popover card visibility on hover with configurable entry and exit delay. |
 | `createLongPressListener` | `(selector: string, delayMs: i32, onLongPress: () => void) => () => void` | Detects a sustained mouse or touch press; movement, release, touch cancellation, pointer cancellation, owner disposal, or the returned disposer cancels pending work. A delay of `0` is supported. |
-| `createClickAwayListener` | `(targetSelector: string, onClickAway: () => void) => () => void` | Invokes callback when user clicks outside specified target element boundary. |
+| `createClickAwayListener` | `(targetSelector: string, onClickAway: () => void) => () => void` | Invokes the callback for clicks outside the target and respects composed event paths through open Shadow DOM. |
 | `createSessionStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Creates reactive session storage accessor with get, set, delete, and clear actions. |
 | `createLocalStorageStore` | `(key: string, initialValue: string) => (action: string, val?: string) => string` | Creates reactive local storage accessor with get, set, delete, and clear actions. |
 | `createFpsMeter` | `(onFpsUpdate: (fps: i32) => void) => () => void` | Measures rendering frame rate via requestAnimationFrame emitting frames per second. |
-| `createFocusTrapContainer` | `(containerSelector: string) => () => void` | Traps keyboard tab focus inside container cycling through focusable child elements. |
+| `createFocusTrapContainer` | `(containerSelector: string) => () => void` | Moves focus into the container, cycles Tab and Shift+Tab through current focusable children, makes an empty container temporarily focusable, restores prior focus on disposal, and removes its listener with the owner. |
 | `createSmoothScrollTop` | `(smooth?: boolean) => void` | Scrolls window or main document smoothly or instantly to top offset position. |
 | `createSmoothScrollBottom` | `(smooth?: boolean) => void` | Scrolls window or main document smoothly or instantly to bottom offset position. |
 | `createDynamicFavicon` | `(emojiOrUrl: string) => void` | Dynamically updates document favicon link with image URL or rendered canvas emoji. |
