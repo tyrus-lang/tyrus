@@ -419,6 +419,8 @@ pub(super) fn reserved_keyword_ranges(source: &str) -> Vec<std::ops::Range<usize
     let mut previous: Option<&Token> = None;
     let mut in_jsx_tag = false;
     let mut jsx_brace_depth = 0usize;
+    let mut jsx_depth = 0usize;
+    let mut closing_jsx_tag = false;
 
     for i in 0..tokens.len() {
         let (token, range) = &tokens[i];
@@ -426,37 +428,56 @@ pub(super) fn reserved_keyword_ranges(source: &str) -> Vec<std::ops::Range<usize
 
         match token {
             Token::Lt => {
-                if let Some(Token::Ident(_)) = next_token {
+                let is_closing = matches!(next_token, Some(Token::Slash));
+                let has_tag_name = if is_closing {
+                    matches!(
+                        tokens.get(i + 2).map(|(token, _)| token),
+                        Some(Token::Ident(_))
+                    )
+                } else {
+                    matches!(next_token, Some(Token::Ident(_)))
+                };
+                if has_tag_name {
                     in_jsx_tag = true;
                     jsx_brace_depth = 0;
+                    closing_jsx_tag = is_closing;
                 }
             }
             Token::Gt => {
                 if in_jsx_tag && jsx_brace_depth == 0 {
                     in_jsx_tag = false;
+                    if closing_jsx_tag {
+                        jsx_depth = jsx_depth.saturating_sub(1);
+                    } else if !matches!(previous, Some(Token::Slash)) {
+                        jsx_depth = jsx_depth.saturating_add(1);
+                    }
+                    closing_jsx_tag = false;
                 }
             }
             Token::Slash => {
                 if in_jsx_tag && jsx_brace_depth == 0 && matches!(next_token, Some(Token::Gt)) {
                     in_jsx_tag = false;
+                    closing_jsx_tag = false;
                 }
             }
             Token::LBrace => {
-                if in_jsx_tag {
+                if in_jsx_tag || jsx_depth > 0 {
                     jsx_brace_depth += 1;
                 }
             }
             Token::RBrace => {
-                if in_jsx_tag && jsx_brace_depth > 0 {
+                if (in_jsx_tag || jsx_depth > 0) && jsx_brace_depth > 0 {
                     jsx_brace_depth -= 1;
                 }
             }
             Token::Ident(name) => {
                 let is_member = matches!(previous, Some(Token::Dot | Token::OptChain));
                 let is_jsx_attr = in_jsx_tag && jsx_brace_depth == 0;
+                let is_jsx_text = jsx_depth > 0 && !in_jsx_tag && jsx_brace_depth == 0;
                 let is_property = matches!(next_token, Some(Token::Colon));
                 if !is_member
                     && !is_jsx_attr
+                    && !is_jsx_text
                     && !is_property
                     && tyrus_core::keywords::is_reserved_future(name)
                 {
@@ -622,4 +643,31 @@ pub(super) fn position_to_byte_offset_checked(source: &str, position: Position) 
     let index = LineIndex::new(source);
     let offset = index.position_to_byte_offset(source, position);
     (index.byte_offset_to_position(source, offset) == position).then_some(offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reserved_keyword_ranges;
+
+    #[test]
+    fn reserved_keywords_in_jsx_text_are_not_semantic_keywords() {
+        let source = "const view = <p>when this is ready, with care</p>; const value = with;";
+        let ranges = reserved_keyword_ranges(source);
+        let word_range = |word: &str, from: usize| {
+            let start = source[from..].find(word).unwrap() + from;
+            start..start + word.len()
+        };
+
+        assert!(!ranges.contains(&word_range("when", 0)));
+        assert!(!ranges.contains(&word_range("with", 0)));
+        assert!(ranges.contains(&word_range("with", source.find("</p>").unwrap())));
+    }
+
+    #[test]
+    fn reserved_keywords_inside_jsx_expressions_remain_semantic_keywords() {
+        let source = "const view = <p>{with}</p>;";
+        let ranges = reserved_keyword_ranges(source);
+        let start = source.find("with").unwrap();
+        assert!(ranges.contains(&(start..start + "with".len())));
+    }
 }
