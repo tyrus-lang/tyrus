@@ -1185,11 +1185,11 @@ Solução: alinhe os tipos declarados aos estados expostos pelo runtime, defina 
 
 Testes pendentes: estado inicial pendente, resolução, rejeição, nova busca, operações sobrepostas, desmontagem durante uma requisição, boundaries aninhados e registro de rejeições não tratadas.
 
-#### P1: `ErrorBoundary` não cobre as falhas prometidas em sua descrição
+#### P2: Falhas destacadas e boundaries aninhados ainda exigem cobertura explícita
 
-O boundary captura exceções síncronas durante a renderização e erros informados por efeitos, mas não intercepta promises rejeitadas por manipuladores de eventos nem trabalho assíncrono arbitrário. Falhas de recursos ficam armazenadas separadamente e não são encaminhadas automaticamente ao boundary (`src/main/build/web.rs:5716-5742,5321-5400`). O callback de reset apenas limpa o erro registrado; não reinicia nem executa novamente o escopo proprietário da subárvore que falhou.
+O boundary captura falhas síncronas durante renderização, effects e manipuladores de eventos, promises rejeitadas retornadas por manipuladores e promises rejeitadas por fetchers de `resource()` criados na subárvore filha. O fallback substitui o conteúdo e seu callback de reset limpa o erro e reconstrói a subárvore. Valores `Err`, como falhas HTTP retornadas por `tyrus:web`, não são exceções e continuam sendo tratados explicitamente com `onfail` ou `match`. Trabalho assíncrono destacado, que não retorna uma Promise ao manipulador, e callbacks posteriores sem vínculo com o escopo não são observados.
 
-Solução: defina precisamente quais falhas o boundary captura, adicione um ciclo de vida `reset` documentado que descarte e reconstrua a subárvore com falha, e exponha uma forma explícita para recursos assíncronos e manipuladores de eventos informarem falhas. Defina um comportamento determinístico para rejeições de manipuladores de eventos e não dê a entender que todas as exceções do runtime são capturadas.
+Pendente: testes de boundaries aninhados e a integração de falhas que não sejam promises retornadas ainda precisam de cobertura. Mantenha explícito que trabalho assíncrono destacado exige tratamento pelo próprio código e que resultados `Err` não acionam o boundary.
 
 #### P1: `rawHtml` é um ponto de injeção de HTML sem escape
 
@@ -1318,7 +1318,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Permitir o aborto efetivo de requisições de `resource` ao iniciar uma nova busca ou descartar o escopo proprietário, passando valor opaco ao fetcher e aos helpers `fetchJson`/`postJson`, com teste focado e documentação nos três idiomas.
 - [x] Fazer `Suspense` acompanhar a criação inicial de recursos e suas chamadas posteriores de `refetch`, consumindo rejeições sem criar rejeições não tratadas; documentar que o componente que cria o recurso deve ser filho do limite.
 - [ ] Fazer `Suspense` acompanhar operações criadas depois da renderização inicial sem uma chamada direta a `refetch` e descartar fallback e conteúdo sem vazamentos.
-- [ ] Definir os limites de captura e reset de `ErrorBoundary`, incluindo erros assíncronos, falhas de recursos e rejeições de manipuladores de eventos.
+- [x] Definir e testar os limites de captura e reset de `ErrorBoundary` para renderização, effects, manipuladores síncronos, promises retornadas por manipuladores e rejeições de fetchers de recursos; documentar que trabalho destacado e valores `Err` exigem tratamento explícito.
 - [ ] Implementar agendamento real para `transition` ou renomear e documentar a API como indicador de trabalho assíncrono pendente.
 - [ ] Definir uma API explícita e segura para HTML bruto, com sanitização ou um tipo que identifique conteúdo confiável.
 

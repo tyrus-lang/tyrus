@@ -5,7 +5,7 @@ description: Capture errores de runtime en subárboles de componentes y muestre 
 
 # ErrorBoundary
 
-`<ErrorBoundary>` captura excepciones en tiempo de ejecución y errores no controlados ocurridos durante el renderizado de componentes secundarios o en efectos reactivos, mostrando una interfaz de respaldo amigable en lugar de detener toda la aplicación.
+`<ErrorBoundary>` captura errores síncronos durante el renderizado de componentes hijos, en efectos reactivos y en controladores de eventos, además de Promises rechazadas devueltas directamente por controladores de eventos y por fetchers de `resource()` creados en su subárbol hijo. Muestra la interfaz alternativa para estos fallos. Los errores representados por valores `Err`, incluidos los fallos de los helpers HTTP, siguen siendo datos explícitos de la aplicación y no activan el boundary.
 
 <SignatureBlock label="Firma">&lt;ErrorBoundary fallback={fallbackNode | ((err: WebError, reset: () =&gt; void) =&gt; VNode)}&gt;{children}&lt;/ErrorBoundary&gt;</SignatureBlock>
 
@@ -36,10 +36,7 @@ export const SafeSection = () => {
 
 ## Recuperación de Errores
 
-Cuando se produce una excepción:
-1. El ErrorBoundary intercepta el fallo y lo aísla del resto de la página.
-2. La vista de `fallback` se renderiza en lugar del subárbol afectado.
-3. Invocar la función `reset` borra el estado de error y realiza un nuevo intento de renderizado de los componentes secundarios.
+El boundary captura una Promise rechazada que devuelve un controlador de eventos, pero no puede observar trabajo separado, como una Promise que el controlador inicia y no devuelve, una llamada posterior de temporizador o callbacks del navegador no relacionados. Maneja esos fallos explícitamente o comunícalos mediante una Promise devuelta. Cuando captura un fallo, `fallback` sustituye el subárbol hijo. Al llamar a `reset`, se borra el error y se vuelven a renderizar los hijos, recreando el subárbol con errores. Los valores `Err` no se lanzan y deben manejarse con `onfail` o `match`.
 
 ## Referencia de Interfaz
 

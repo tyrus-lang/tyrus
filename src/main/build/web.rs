@@ -123,6 +123,7 @@ export function computed(fn) {
 
 export function effect(fn) {
     const parent = currentOwner;
+    const errorBoundary = currentErrorBoundary;
     const lifetime = createOwner(parent);
     const computation = { dependencies: new Set(), owner: null, run: null, disposed: false };
     const dispose = () => {
@@ -147,8 +148,8 @@ export function effect(fn) {
             const cleanup = fn();
             if (typeof cleanup === "function") computation.owner.cleanups.push(cleanup);
         } catch (err) {
-            if (currentErrorBoundary) {
-                currentErrorBoundary(err);
+            if (errorBoundary) {
+                errorBoundary(err);
             } else {
                 console.error("Effect error:", err);
             }
@@ -5479,6 +5480,7 @@ export function resource(fetcher, initial) {
     const [error, setError] = signal(null);
     const owner = currentOwner;
     const suspense = currentSuspense;
+    const errorBoundary = currentErrorBoundary;
     let generation = 0;
     let active = true;
     let activeController = null;
@@ -5511,6 +5513,7 @@ export function resource(fetcher, initial) {
                 activeController = null;
                 setError(err);
                 setLoading(false);
+                if (errorBoundary) errorBoundary(err);
             }
             return Promise.reject(err);
         }
@@ -5536,6 +5539,7 @@ export function resource(fetcher, initial) {
                 activeController = null;
                 setError(err);
                 setLoading(false);
+                if (errorBoundary) errorBoundary(err);
             }
             throw err;
         });
@@ -5873,35 +5877,43 @@ export function render(vnode) {
     if (typeof vnode === "function") {
         let currentDom = null;
         effect(() => {
-            const next = vnode();
-            if (next && next.__isVNode) {
-                const nextDom = render(next);
-                if (currentDom && currentDom.parentNode) {
-                    currentDom.parentNode.replaceChild(nextDom, currentDom);
-                }
-                currentDom = nextDom;
-            } else if (Array.isArray(next)) {
-                const container = document.createElement("span");
-                container.className = "tyrus-list-slot";
-                container.style.display = "contents";
-                for (const item of next) {
-                    container.appendChild(render(item));
-                }
-                if (currentDom && currentDom.parentNode) {
-                    currentDom.parentNode.replaceChild(container, currentDom);
-                }
-                currentDom = container;
-            } else {
-                const textVal = String(next ?? "");
-                if (currentDom && currentDom.nodeType === 3) {
-                    currentDom.nodeValue = textVal;
-                } else {
-                    const textNode = document.createTextNode(textVal);
+            const previousBoundary = currentErrorBoundary;
+            if (typeof vnode.__tyrusErrorBoundary === "function") {
+                currentErrorBoundary = vnode.__tyrusErrorBoundary;
+            }
+            try {
+                const next = vnode();
+                if (next && next.__isVNode) {
+                    const nextDom = render(next);
                     if (currentDom && currentDom.parentNode) {
-                        currentDom.parentNode.replaceChild(textNode, currentDom);
+                        currentDom.parentNode.replaceChild(nextDom, currentDom);
                     }
-                    currentDom = textNode;
+                    currentDom = nextDom;
+                } else if (Array.isArray(next)) {
+                    const container = document.createElement("span");
+                    container.className = "tyrus-list-slot";
+                    container.style.display = "contents";
+                    for (const item of next) {
+                        container.appendChild(render(item));
+                    }
+                    if (currentDom && currentDom.parentNode) {
+                        currentDom.parentNode.replaceChild(container, currentDom);
+                    }
+                    currentDom = container;
+                } else {
+                    const textVal = String(next ?? "");
+                    if (currentDom && currentDom.nodeType === 3) {
+                        currentDom.nodeValue = textVal;
+                    } else {
+                        const textNode = document.createTextNode(textVal);
+                        if (currentDom && currentDom.parentNode) {
+                            currentDom.parentNode.replaceChild(textNode, currentDom);
+                        }
+                        currentDom = textNode;
+                    }
                 }
+            } finally {
+                currentErrorBoundary = previousBoundary;
             }
         });
         return currentDom || document.createTextNode("");
@@ -6065,7 +6077,8 @@ export function render(vnode) {
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
         const childrenList = vnode.children || [];
         const [error, setError] = signal(null);
-        return render(() => {
+        const boundary = (caught) => setError(caught);
+        const boundaryRender = () => {
             const err = error();
             if (err) {
                 if (typeof fallbackProp === "function") {
@@ -6078,7 +6091,7 @@ export function render(vnode) {
                 return fallbackProp !== undefined ? fallbackProp : document.createTextNode(String(err));
             }
             const prevBoundary = currentErrorBoundary;
-            currentErrorBoundary = (caught) => setError(caught);
+            currentErrorBoundary = boundary;
             try {
                 return childrenList.length === 1 ? childrenList[0] : childrenList;
             } catch (caught) {
@@ -6087,7 +6100,9 @@ export function render(vnode) {
             } finally {
                 currentErrorBoundary = prevBoundary;
             }
-        });
+        };
+        boundaryRender.__tyrusErrorBoundary = boundary;
+        return render(boundaryRender);
     }
     if (vnode.tag === Suspense || vnode.__isSuspense) {
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
@@ -6229,7 +6244,22 @@ export function render(vnode) {
             }
         } else if (key.startsWith("on") && typeof value === "function") {
             const eventName = key.slice(2).toLowerCase();
-            dom.addEventListener(eventName, value);
+            const boundary = currentErrorBoundary;
+            dom.addEventListener(eventName, function (...args) {
+                try {
+                    const result = value.apply(this, args);
+                    if (result && typeof result.then === "function") {
+                        Promise.resolve(result).catch((error) => {
+                            if (boundary) boundary(error);
+                            else console.error("Event handler error:", error);
+                        });
+                    }
+                    return result;
+                } catch (error) {
+                    if (boundary) boundary(error);
+                    else console.error("Event handler error:", error);
+                }
+            });
         } else if (typeof value === "function") {
             effect(() => {
                 const val = value();
@@ -8570,6 +8600,76 @@ console.log(JSON.stringify({{
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"firstAbortedAfterReload":true,"secondAbortedAfterReload":false,"thirdAbortedAfterDispose":true,"fetchJsonForwardsSignal":true,"postJsonForwardsSignal":true,"putJsonForwardsSignal":true,"patchJsonForwardsSignal":true,"deleteJsonForwardsSignal":true,"fetchTextForwardsSignal":true,"fetchHelpersReturnResult":true,"httpFailure":true,"putHttpFailure":true,"textHttpFailure":true,"networkFailure":true,"jsonFailure":true,"serializationFailure":true,"abortedFailure":true,"valueAfterDispose":"latest","unhandledRejections":0}"#
+        );
+    }
+
+    #[test]
+    fn error_boundary_captures_sync_and_returned_async_event_failures() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"
+class Node {{
+  constructor(name, text = "", type = 1) {{ this.nodeName = name; this.nodeValue = text; this.nodeType = type; this.childNodes = []; this.parentNode = null; this.listeners = {{}}; this.style = {{}}; this.classList = {{ toggle() {{}} }}; }}
+  appendChild(node) {{ if (node.nodeType === 11) {{ for (const child of [...node.childNodes]) this.appendChild(child); node.childNodes = []; return node; }} this.childNodes.push(node); node.parentNode = this; return node; }}
+  replaceChildren(...nodes) {{ for (const child of this.childNodes) child.parentNode = null; this.childNodes = []; for (const node of nodes) this.appendChild(node); }}
+  replaceChild(next, old) {{ const index = this.childNodes.indexOf(old); if (index >= 0) {{ this.childNodes[index] = next; old.parentNode = null; next.parentNode = this; }} return old; }}
+  addEventListener(name, handler) {{ this.listeners[name] = handler; }}
+  dispatch(name) {{ return this.listeners[name] && this.listeners[name]({{ type: name, target: this }}); }}
+  setAttribute() {{}} removeAttribute() {{}}
+  get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.childNodes.map(child => child.textContent).join(""); }}
+}}
+const container = new Node("root");
+const document = {{ querySelector() {{ return container; }}, createElement(name) {{ return new Node(name); }}, createTextNode(text) {{ return new Node("#text", String(text), 3); }}, createDocumentFragment() {{ return new Node("#fragment", "", 11); }} }};
+{WEB_RUNTIME_PREAMBLE}
+let fail = true;
+const childView = () => ({{ tag: "button", props: {{ onClick: () => {{ if (fail) throw new Error("sync event failure"); }} }}, children: ["child"], __isVNode: true }});
+let resetBoundary;
+const boundaryView = () => ErrorBoundary({{ fallback: (error, reset) => {{ resetBoundary = reset; return {{ tag: "button", props: {{ onClick: reset }}, children: [error.message], __isVNode: true }}; }} }}, [childView()]);
+const unmount = mount(container, boundaryView());
+container.childNodes[0].dispatch("click");
+const syncCaptured = container.textContent === "sync event failure";
+fail = false;
+resetBoundary();
+const resetRestoredChildren = container.textContent === "child";
+unmount();
+const asyncBoundary = ErrorBoundary({{ fallback: (error) => ({{ tag: "p", props: {{}}, children: [error.message], __isVNode: true }}) }}, [{{ tag: "button", props: {{ onClick: () => Promise.reject(new Error("async event failure")) }}, children: ["async"], __isVNode: true }}]);
+mount(container, asyncBoundary);
+container.childNodes[0].dispatch("click");
+await Promise.resolve();
+await Promise.resolve();
+const asyncCaptured = container.textContent === "async event failure";
+const ResourceChild = () => {{ resource(() => Promise.reject(new Error("resource failure"))); return "pending"; }};
+mount(container, ErrorBoundary({{ fallback: (error) => ({{ tag: "p", props: {{}}, children: [error.message], __isVNode: true }}) }}, [{{ tag: ResourceChild, props: {{}}, children: [], __isVNode: true }}]));
+await Promise.resolve();
+await Promise.resolve();
+console.log(JSON.stringify({{ syncCaptured, resetRestoredChildren, asyncCaptured, resourceCaptured: container.textContent === "resource failure" }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"syncCaptured":true,"resetRestoredChildren":true,"asyncCaptured":true,"resourceCaptured":true}"#
         );
     }
 

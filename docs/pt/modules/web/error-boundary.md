@@ -5,7 +5,7 @@ description: Capture erros de runtime em subárvores de componentes e exiba fall
 
 # ErrorBoundary
 
-`<ErrorBoundary>` captura exceções de tempo de execução e erros não tratados ocorridos durante a renderização de componentes filhos ou em efeitos reativos, exibindo uma interface de contingência amigável em vez de interromper toda a aplicação.
+`<ErrorBoundary>` captura erros síncronos durante a renderização de componentes filhos, em efeitos reativos e em manipuladores de eventos, além de Promises rejeitadas retornadas diretamente por manipuladores de eventos e por fetchers de `resource()` criados na subárvore filha. Para essas falhas, exibe a interface de contingência. Erros representados por valores `Err`, incluindo falhas dos helpers HTTP, continuam sendo dados explícitos da aplicação e não ativam o boundary.
 
 <SignatureBlock label="Assinatura">&lt;ErrorBoundary fallback={fallbackNode | ((err: WebError, reset: () =&gt; void) =&gt; VNode)}&gt;{children}&lt;/ErrorBoundary&gt;</SignatureBlock>
 
@@ -36,10 +36,7 @@ export const SafeSection = () => {
 
 ## Recuperação de Erros
 
-Quando uma falha ocorre:
-1. O ErrorBoundary intercepta a exceção e isola a falha do restante da página.
-2. A visão de `fallback` é renderizada no lugar da subárvore com erro.
-3. Chamar a função `reset` zera o estado de erro e executa uma nova tentativa de renderização dos componentes filhos.
+O boundary captura uma Promise rejeitada retornada por um manipulador de eventos, mas não observa trabalho separado, como uma Promise iniciada e não retornada pelo manipulador, um callback de timer posterior ou callbacks de navegador sem relação com ele. Trate essas falhas explicitamente ou informe-as por uma Promise retornada. Quando captura uma falha, o `fallback` substitui a subárvore filha. Chamar `reset` limpa o erro e renderiza os filhos novamente, recriando a subárvore com falha. Valores `Err` não são lançados e devem ser tratados com `onfail` ou `match`.
 
 ## Referência de Interface
 
