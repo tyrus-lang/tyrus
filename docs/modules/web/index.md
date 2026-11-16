@@ -27,7 +27,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Multi-branch conditional container rendering the first matching branch. |
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Conditional branch evaluated sequentially inside `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Catches child rendering, effect, event handler, and resource fetcher failures and displays fallback UI. |
-| [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates asynchronous resources and renders fallback UI while pending. |
+| [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates resources and Promises returned from descendant event handlers, effects, and `onMount` callbacks. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with loading and error states and cancels stale or disposed requests when supported. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordinates non-blocking UI transitions with scoped pending signals. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marks state updates inside callback as low-priority transitions. |

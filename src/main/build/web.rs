@@ -124,6 +124,7 @@ export function computed(fn) {
 export function effect(fn) {
     const parent = currentOwner;
     const errorBoundary = currentErrorBoundary;
+    const suspense = currentSuspense;
     const lifetime = createOwner(parent);
     const computation = { dependencies: new Set(), owner: null, run: null, disposed: false };
     const dispose = () => {
@@ -146,7 +147,11 @@ export function effect(fn) {
         currentOwner = computation.owner;
         try {
             const cleanup = fn();
-            if (typeof cleanup === "function") computation.owner.cleanups.push(cleanup);
+            if (cleanup && typeof cleanup.then === "function") {
+                if (suspense) suspense.add(cleanup);
+            } else if (typeof cleanup === "function") {
+                computation.owner.cleanups.push(cleanup);
+            }
         } catch (err) {
             if (errorBoundary) {
                 errorBoundary(err);
@@ -165,6 +170,7 @@ export function effect(fn) {
 
 export function onMount(fn) {
     const owner = currentOwner;
+    const suspense = currentSuspense;
     if (typeof window !== "undefined") {
         queueMicrotask(async () => {
             if (!owner || owner.disposed) return;
@@ -178,6 +184,7 @@ export function onMount(fn) {
             } finally {
                 currentOwner = prevOwner;
             }
+            if (result && typeof result.then === "function" && suspense) suspense.add(result);
             try {
                 const cleanup = await result;
                 if (typeof cleanup === "function") {
@@ -6109,39 +6116,78 @@ export function render(vnode) {
         const childrenList = vnode.children || [];
         const [pendingCount, setPendingCount] = signal(0);
         const suspenseCtx = {
+            active: true,
             add(promise) {
+                const request = Promise.resolve(promise);
+                if (!this.active) {
+                    request.catch(() => {});
+                    return;
+                }
                 setPendingCount(c => c + 1);
-                Promise.resolve(promise).then(() => {
-                    setPendingCount(c => Math.max(0, c - 1));
-                }, () => {
-                    setPendingCount(c => Math.max(0, c - 1));
-                });
+                const settle = () => {
+                    if (this.active) setPendingCount(c => Math.max(0, c - 1));
+                };
+                request.then(settle, settle);
             }
         };
-
-        const prevSuspense = currentSuspense;
-        currentSuspense = suspenseCtx;
-        let renderedDom;
-        try {
-            const rawChildren = childrenList.length === 1 ? childrenList[0] : childrenList;
-            renderedDom = render(rawChildren);
-        } finally {
-            currentSuspense = prevSuspense;
-        }
 
         const wrapper = document.createElement("span");
         wrapper.className = "tyrus-suspense-slot";
         wrapper.style.display = "contents";
+        const contentContainer = document.createElement("span");
+        contentContainer.className = "tyrus-suspense-content";
+        contentContainer.style.display = "contents";
+        const prevSuspense = currentSuspense;
+        currentSuspense = suspenseCtx;
+        let disposeContent = () => {};
+        try {
+            const rawChildren = childrenList.length === 1 ? childrenList[0] : childrenList;
+            createRoot((dispose) => {
+                disposeContent = dispose;
+                contentContainer.appendChild(render(rawChildren));
+            });
+        } finally {
+            currentSuspense = prevSuspense;
+        }
+
+        let visibleKind = "";
+        let fallbackContainer = null;
+        let disposeFallback = () => {};
+        const clearFallback = () => {
+            disposeFallback();
+            disposeFallback = () => {};
+            if (fallbackContainer) fallbackContainer.replaceChildren();
+            fallbackContainer = null;
+        };
+        onCleanup(() => {
+            suspenseCtx.active = false;
+            clearFallback();
+            disposeContent();
+            contentContainer.replaceChildren();
+            wrapper.replaceChildren();
+        });
 
         effect(() => {
-            wrapper.innerHTML = "";
             if (pendingCount() > 0) {
-                const fb = typeof fallbackProp === "function" ? fallbackProp() : fallbackProp;
-                if (fb !== undefined && fb !== null) {
-                    wrapper.appendChild(render(fb));
+                if (visibleKind === "fallback") return;
+                if (visibleKind === "content") wrapper.replaceChildren();
+                fallbackContainer = document.createElement("span");
+                fallbackContainer.className = "tyrus-suspense-fallback";
+                fallbackContainer.style.display = "contents";
+                const fallbackNode = typeof fallbackProp === "function" ? fallbackProp() : fallbackProp;
+                if (fallbackNode !== undefined && fallbackNode !== null) {
+                    createRoot((dispose) => {
+                        disposeFallback = dispose;
+                        fallbackContainer.appendChild(render(fallbackNode));
+                    });
                 }
+                wrapper.replaceChildren(fallbackContainer);
+                visibleKind = "fallback";
             } else {
-                wrapper.appendChild(renderedDom);
+                if (visibleKind === "content") return;
+                clearFallback();
+                wrapper.replaceChildren(contentContainer);
+                visibleKind = "content";
             }
         });
         return wrapper;
@@ -6245,10 +6291,12 @@ export function render(vnode) {
         } else if (key.startsWith("on") && typeof value === "function") {
             const eventName = key.slice(2).toLowerCase();
             const boundary = currentErrorBoundary;
+            const suspense = currentSuspense;
             dom.addEventListener(eventName, function (...args) {
                 try {
                     const result = value.apply(this, args);
                     if (result && typeof result.then === "function") {
+                        if (suspense) suspense.add(result);
                         Promise.resolve(result).catch((error) => {
                             if (boundary) boundary(error);
                             else console.error("Event handler error:", error);
@@ -8642,6 +8690,83 @@ console.log(JSON.stringify({{
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"firstAbortedAfterReload":true,"secondAbortedAfterReload":false,"thirdAbortedAfterDispose":true,"fetchJsonForwardsSignal":true,"postJsonForwardsSignal":true,"putJsonForwardsSignal":true,"patchJsonForwardsSignal":true,"deleteJsonForwardsSignal":true,"fetchTextForwardsSignal":true,"fetchHelpersReturnResult":true,"httpFailure":true,"putHttpFailure":true,"textHttpFailure":true,"networkFailure":true,"jsonFailure":true,"serializationFailure":true,"abortedFailure":true,"valueAfterDispose":"latest","unhandledRejections":0}"#
+        );
+    }
+
+    #[test]
+    fn suspense_tracks_late_promises_and_disposes_fallback_and_content_owners() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"
+class Node {{
+  constructor(name, text = "", type = 1) {{ this.nodeName = name; this.nodeValue = text; this.nodeType = type; this.childNodes = []; this.parentNode = null; this.listeners = {{}}; this.style = {{}}; this.classList = {{ toggle() {{}} }}; }}
+  appendChild(node) {{ if (node.nodeType === 11) {{ for (const child of [...node.childNodes]) this.appendChild(child); node.childNodes = []; return node; }} if (node.parentNode) node.parentNode.removeChild(node); this.childNodes.push(node); node.parentNode = this; return node; }}
+  replaceChildren(...nodes) {{ for (const child of this.childNodes) child.parentNode = null; this.childNodes = []; for (const node of nodes) this.appendChild(node); }}
+  replaceChild(next, old) {{ const index = this.childNodes.indexOf(old); if (index >= 0) {{ this.childNodes[index] = next; old.parentNode = null; next.parentNode = this; }} return old; }}
+  removeChild(node) {{ const index = this.childNodes.indexOf(node); if (index >= 0) this.childNodes.splice(index, 1); node.parentNode = null; return node; }}
+  addEventListener(name, handler) {{ this.listeners[name] = handler; }}
+  dispatch(name) {{ return this.listeners[name] && this.listeners[name]({{ type: name, target: this }}); }}
+  setAttribute() {{}} removeAttribute() {{}}
+  get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.childNodes.map(child => child.textContent).join(""); }}
+}}
+const container = new Node("root");
+const document = {{ querySelector() {{ return container; }}, createElement(name) {{ return new Node(name); }}, createTextNode(text) {{ return new Node("#text", String(text), 3); }}, createDocumentFragment() {{ return new Node("#fragment", "", 11); }} }};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "http:", search: "" }}, history: {{ pushState() {{}} }}, addEventListener() {{}}, removeEventListener() {{}} }};
+{WEB_RUNTIME_PREAMBLE}
+const deferred = () => {{ let resolve; const promise = new Promise(done => resolve = done); return {{ promise, resolve }}; }};
+const eventWork = deferred();
+const mountWork = deferred();
+const effectWork = deferred();
+let fallbackCleanups = 0;
+let contentCleanups = 0;
+const Fallback = () => {{ onCleanup(() => fallbackCleanups++); return h("p", {{}}, "waiting"); }};
+const Content = () => {{ const [effectStarted, setEffectStarted] = signal(false); onCleanup(() => contentCleanups++); effect(() => effectStarted() ? effectWork.promise : undefined); onMount(() => mountWork.promise); return h("button", {{ onClick: () => {{ setEffectStarted(true); return eventWork.promise; }} }}, "ready"); }};
+const unmount = mount(container, Suspense({{ fallback: Fallback }}, [h(Content, {{}})]));
+const initialContentVisible = container.textContent === "ready";
+container.childNodes[0].childNodes[0].childNodes[0].dispatch("click");
+const fallbackVisibleAfterEventPromise = container.textContent === "waiting";
+await Promise.resolve();
+eventWork.resolve();
+await Promise.resolve();
+await Promise.resolve();
+mountWork.resolve();
+await Promise.resolve();
+await Promise.resolve();
+const fallbackRemainsWhileEffectWorkPending = container.textContent === "waiting";
+effectWork.resolve();
+await Promise.resolve();
+await Promise.resolve();
+const contentRestored = container.textContent === "ready";
+const fallbackDisposed = fallbackCleanups;
+unmount();
+console.log(JSON.stringify({{ initialContentVisible, fallbackVisibleAfterEventPromise, fallbackRemainsWhileEffectWorkPending, contentRestored, fallbackDisposed, contentDisposed: contentCleanups }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"initialContentVisible":true,"fallbackVisibleAfterEventPromise":true,"fallbackRemainsWhileEffectWorkPending":true,"contentRestored":true,"fallbackDisposed":1,"contentDisposed":1}"#
         );
     }
 

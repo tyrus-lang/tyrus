@@ -27,7 +27,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Contenedor condicional exclusivo que renderiza la primera rama coincidente. |
 | [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Rama condicional evaluada secuencialmente dentro de `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura fallos de renderización, efectos, controladores de eventos y fetchers de recursos hijos, y muestra una interfaz de contingencia. |
-| [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordina recursos asíncronos y muestra una interfaz de fallback durante la carga. |
+| [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordina recursos y Promises devueltas por controladores de eventos, effects y callbacks `onMount` descendientes. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Crea un recurso de datos reactivo asíncrono con estados de carga y error, y cancela solicitudes obsoletas o descartadas cuando es posible. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => void) => void]` | Coordina transiciones de interfaz sin bloqueo con señal de espera local. |
 | [`startTransition`](./transitions.md) | `(fn: () => void) => void` | Marca actualizaciones de estado dentro del callback como transiciones pospuestas. |

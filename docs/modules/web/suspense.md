@@ -5,7 +5,7 @@ description: Coordinate asynchronous resources and display fallback UI while loa
 
 # Suspense
 
-`<Suspense>` coordinates asynchronous resources created by `resource()` within child components, displaying a fallback UI until all pending asynchronous operations resolve.
+`<Suspense>` coordinates resources created by `resource()` and Promises returned from descendant event handlers, effects, and `onMount` callbacks. It displays fallback UI while tracked work is pending.
 
 <SignatureBlock label="Signature">&lt;Suspense fallback={fallbackNode}&gt;{children}&lt;/Suspense&gt;</SignatureBlock>
 
@@ -48,11 +48,11 @@ export const UserCard = () => {
 
 ## How It Works
 
-1. During subtree initialization, any `resource()` calls notify the enclosing `<Suspense>` boundary.
-2. The boundary tracks pending promises and displays the `fallback` UI while the pending count is greater than zero.
-3. Once all asynchronous requests complete, the boundary displays the rendered component tree seamlessly.
+1. During child initialization, `resource()` registers its initial request with the nearest `<Suspense>` boundary.
+2. Returned Promises from descendant event handlers, effects, and `onMount` callbacks are also tracked, including operations started after the initial render.
+3. The boundary displays `fallback` while any tracked operation is pending, then restores the existing child tree when all tracked operations settle. The child owner remains active while hidden so resources are not destroyed by the fallback transition; the fallback owner is disposed when it is removed, and the child owner is disposed when the boundary is removed.
 
-Create the component that calls `resource()` as a child of `<Suspense>`, as in the example, so the boundary is active during resource creation. Its refetch requests are tracked too, and pending UI is shown again. When requests overlap, only the newest request may update the resource value or error; the earlier request receives an abort signal. Disposing the resource's owner aborts the active request and prevents later results from updating its signals. Fetchers that return `Promise<Result<T, WebError>>`, including `fetchJson` and `postJson`, resolve the resource with a `Result`; use `onfail` on the resource accessor to render a request failure. Existing zero-argument fetchers remain supported; declare one `unknown` parameter to pass the signal to `fetchJson`, `postJson`, or custom asynchronous work that supports cancellation. If `AbortController` is unavailable, the value passed to the fetcher has no signal and stale results are still ignored, but the operation cannot be canceled.
+Create the component that calls `resource()` as a child of `<Suspense>`, as in the example, so the boundary is active during resource creation. Its refetch requests are tracked too. Detached Promises that are neither returned from an event handler/effect/`onMount` callback nor registered through `resource()` cannot be observed by the boundary and must be handled explicitly. When requests overlap, only the newest request may update the resource value or error; the earlier request receives an abort signal. Disposing the resource's owner aborts the active request and prevents later results from updating its signals. Fetchers that return `Promise<Result<T, WebError>>`, including `fetchJson` and `postJson`, resolve the resource with a `Result`; use `onfail` on the resource accessor to render a request failure. Existing zero-argument fetchers remain supported; declare one `unknown` parameter to pass the signal to `fetchJson`, `postJson`, or custom asynchronous work that supports cancellation. If `AbortController` is unavailable, the value passed to the fetcher has no signal and stale results are still ignored, but the operation cannot be canceled.
 
 ## Interface Reference
 

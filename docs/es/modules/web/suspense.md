@@ -5,7 +5,7 @@ description: Coordina recursos asíncronos y muestra una interfaz de fallback du
 
 # Suspense
 
-`<Suspense>` coordina recursos asíncronos creados por `resource()` en componentes hijos, mostrando una interfaz de fallback hasta que se resuelvan todas las operaciones asíncronas pendientes.
+`<Suspense>` coordina los recursos creados por `resource()` y las Promises devueltas por controladores de eventos, effects y callbacks `onMount` descendientes. Muestra la interfaz alternativa mientras haya trabajo pendiente registrado.
 
 <SignatureBlock label="Firma">&lt;Suspense fallback={fallbackNode}&gt;{children}&lt;/Suspense&gt;</SignatureBlock>
 
@@ -48,11 +48,11 @@ export const UserCard = () => {
 
 ## Cómo Funciona
 
-1. Durante la inicialización del subárbol, cualquier llamada a `resource()` notifica al límite `<Suspense>` envolvente.
-2. El límite rastrea promesas pendientes y muestra la interfaz de `fallback` mientras la cuenta de operaciones pendientes sea mayor que cero.
-3. Una vez completadas todas las peticiones asíncronas, el límite muestra el árbol de componentes renderizado sin interrupciones.
+1. Durante la inicialización de los hijos, `resource()` registra su solicitud inicial en el límite `<Suspense>` más cercano.
+2. También se registran las Promises devueltas por controladores de eventos, effects y callbacks `onMount` descendientes, incluidas las operaciones iniciadas después del renderizado inicial.
+3. El límite muestra `fallback` mientras haya operaciones registradas pendientes y restaura el árbol hijo existente cuando todas terminan. El owner hijo permanece activo mientras está oculto para que la transición del fallback no destruya recursos; el owner del fallback se descarta cuando se elimina y el owner hijo se descarta al eliminar el límite.
 
-Define el componente que llama a `resource()` como hijo de `<Suspense>`, como en el ejemplo, para que el límite esté activo durante la creación del recurso. Las llamadas de actualización (`refetch`) también se rastrean y la interfaz pendiente vuelve a mostrarse. Cuando varias solicitudes se solapan, solo la más reciente puede actualizar el valor o el error del recurso; la solicitud anterior recibe una señal de cancelación. Al descartar el ámbito propietario del recurso, se cancela la solicitud activa y se impide que resultados posteriores actualicen sus señales. Los fetchers que devuelven `Promise<Result<T, WebError>>`, incluidos `fetchJson` y `postJson`, resuelven el recurso con un `Result`; usa `onfail` en el descriptor de acceso al recurso para mostrar un error de solicitud. Los fetchers existentes sin parámetros siguen siendo compatibles; declara un parámetro `unknown` para pasar la señal a `fetchJson`, `postJson` o al trabajo asíncrono personalizado que admita cancelación. Si `AbortController` no está disponible, el valor enviado al fetcher no contiene señal y los resultados obsoletos se siguen ignorando, pero la operación no se puede cancelar.
+Define el componente que llama a `resource()` como hijo de `<Suspense>`, como en el ejemplo, para que el límite esté activo durante la creación del recurso. También se registran sus llamadas a `refetch`. Las Promises separadas que no se devuelven desde un controlador de eventos, effect o callback `onMount` ni se registran mediante `resource()` no pueden observarse desde el límite y deben manejarse explícitamente. Cuando varias solicitudes se solapan, solo la más reciente puede actualizar el valor o el error del recurso; la solicitud anterior recibe una señal de cancelación. Al descartar el ámbito propietario del recurso, se cancela la solicitud activa y se impide que resultados posteriores actualicen sus señales. Los fetchers que devuelven `Promise<Result<T, WebError>>`, incluidos `fetchJson` y `postJson`, resuelven el recurso con un `Result`; usa `onfail` en el descriptor de acceso al recurso para mostrar un error de solicitud. Los fetchers existentes sin parámetros siguen siendo compatibles; declara un parámetro `unknown` para pasar la señal a `fetchJson`, `postJson` o al trabajo asíncrono personalizado que admita cancelación. Si `AbortController` no está disponible, el valor enviado al fetcher no contiene señal y los resultados obsoletos se siguen ignorando, pero la operación no se puede cancelar.
 
 ## Referencia de Interfaz
 
