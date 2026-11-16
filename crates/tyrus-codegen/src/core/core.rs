@@ -7647,7 +7647,12 @@ fn async_ref_counted_native_handle(ty: &Type) -> bool {
 fn async_frame_ownable_shape(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Named(_) | Type::Object(_) | Type::Result { .. } | Type::Union(_) | Type::Tuple(_)
+        Type::Named(_)
+            | Type::Object(_)
+            | Type::Array(_)
+            | Type::Result { .. }
+            | Type::Union(_)
+            | Type::Tuple(_)
     )
 }
 

@@ -14,7 +14,7 @@ description: Coordene recursos assíncronos e exiba interface de fallback durant
 Envolva subárvores assíncronas dentro de `<Suspense>` e forneça um elemento `fallback` para exibição enquanto os dados são carregados:
 
 ```tyrus
-import { Suspense, resource, fetchJson } from "tyrus:web";
+import { Suspense, WebError, fetchJson, resource } from "tyrus:web";
 
 interface UserProfileData {
     name: string;
@@ -22,9 +22,12 @@ interface UserProfileData {
 }
 
 const UserCardContent = () => {
-    const [user] = resource((signal: unknown): Promise<UserProfileData> => {
+    const [userResult] = resource((signal: unknown) => {
         return fetchJson<UserProfileData>("/api/user", signal);
     });
+    const user: UserProfileData = userResult() onfail {
+        return <p class="error">{user.message}</p>;
+    };
 
     return (
         <div class="user-card">
@@ -49,7 +52,7 @@ export const UserCard = () => {
 2. O limite rastreia promessas pendentes e exibe a interface de `fallback` enquanto a contagem de pendências for maior que zero.
 3. Assim que todas as requisições assíncronas são concluídas, o limite exibe a árvore de componentes renderizada sem interrupções.
 
-Crie o componente que chama `resource()` como filho de `<Suspense>`, como no exemplo, para que o limite esteja ativo durante a criação do recurso. As chamadas de atualização (`refetch`) também são rastreadas e a interface pendente é exibida novamente. Quando há requisições simultâneas, somente a mais recente pode atualizar o valor ou o erro do recurso; a requisição anterior recebe um sinal de cancelamento. Descartar o escopo dono do recurso aborta a requisição ativa e impede que resultados posteriores atualizem seus sinais. Fetchers existentes sem parâmetros continuam compatíveis; declare um parâmetro `unknown` para passar o sinal a `fetchJson`, `postJson` ou a trabalhos assíncronos personalizados que oferecem cancelamento. Se `AbortController` não estiver disponível, o valor enviado ao fetcher não contém sinal e resultados obsoletos ainda são ignorados, mas a operação não pode ser cancelada.
+Crie o componente que chama `resource()` como filho de `<Suspense>`, como no exemplo, para que o limite esteja ativo durante a criação do recurso. As chamadas de atualização (`refetch`) também são rastreadas e a interface pendente é exibida novamente. Quando há requisições simultâneas, somente a mais recente pode atualizar o valor ou o erro do recurso; a requisição anterior recebe um sinal de cancelamento. Descartar o escopo dono do recurso aborta a requisição ativa e impede que resultados posteriores atualizem seus sinais. Fetchers que retornam `Promise<Result<T, WebError>>`, incluindo `fetchJson` e `postJson`, cumprem o recurso com um `Result`; use `onfail` no acessor do recurso para exibir uma falha de requisição. Fetchers existentes sem parâmetros continuam compatíveis; declare um parâmetro `unknown` para passar o sinal a `fetchJson`, `postJson` ou a trabalhos assíncronos personalizados que oferecem cancelamento. Se `AbortController` não estiver disponível, o valor enviado ao fetcher não contém sinal e resultados obsoletos ainda são ignorados, mas a operação não pode ser cancelada.
 
 ## Referência de Interface
 

@@ -611,6 +611,31 @@ pub(super) fn clones_and_drops_arrays_of_owned_objects_in_async_payloads_and_par
 }
 
 #[test]
+pub(super) fn preserves_owned_object_arrays_from_async_result_onfail() {
+    let ir = compile_to_ir(
+        r#"
+            interface Post { title: string; }
+            interface WebError { code: string; message: string; }
+            async function fetchPosts(): Promise<Result<Post[], WebError>> {
+                return Ok([{ title: "Hello" }]);
+            }
+            async function load(): Promise<void> {
+                const posts: Post[] = await fetchPosts() onfail {
+                    console.log(posts.message);
+                    return;
+                };
+                console.log(posts.length);
+            }
+            function main(): void {}
+        "#,
+        "async_result_onfail_owned_object_array",
+    );
+    assert!(ir.contains("async.frame.local.posts"));
+    assert!(ir.contains("async.drop.posts"));
+    assert!(ir.contains("tyrus_array_drop_owned_contents"));
+}
+
+#[test]
 pub(super) fn stores_and_releases_const_array_literals_across_awaits() {
     let source = r#"
         async function load(): Promise<void> {}

@@ -47,8 +47,8 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`navigate`](./navigate.md) | `(to: string) => void` | Programmatically triggers client-side router navigation. |
 | [`params`](./router-primitives.md) | `() => Signal<any>` | Returns a reactive signal with parameters extracted from route patterns. |
 | [`location`](./router-primitives.md) | `() => LocationInfo` | Returns accessors for current pathname, search query, and hash. |
-| [`fetchJson`](./index.md) | `<T>(url: string, signal?: unknown) => Promise<T>` | Performs an HTTP GET fetch in the browser, optionally using an abort signal, and parses JSON response. |
-| [`postJson`](./index.md) | `<T>(url: string, body: unknown, signal?: unknown) => Promise<T>` | Performs an HTTP POST fetch with JSON body and optional abort signal, then parses JSON response. |
+| [`fetchJson`](./index.md) | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Performs an HTTP GET fetch in the browser and returns parsed JSON or a structured error. |
+| [`postJson`](./index.md) | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Performs an HTTP POST fetch with a JSON body and returns parsed JSON or a structured error. |
 | [`setTitle`](./lifecycle.md) | `(title: string) => void` | Sets the browser document title reactively or imperatively. |
 | [`getStorageItem`](./lifecycle.md) | `(key: string) => string?` | Reads an item from browser localStorage. |
 | [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Writes a key-value pair to browser localStorage. |
@@ -110,3 +110,26 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 - [WebAssembly](./wasm.md): build and consume high-performance native `.wasm` modules directly from `src/wasm/`.
 - [Virtual DOM (`VNode`)](./vnode.md): opaque element representation with automatic compiler type inference.
 - [Types and Errors](./types.md): structured representations for route properties, links, and errors.
+
+## Handling JSON Results
+
+`fetchJson` and `postJson` resolve with `Ok(value)` on success or `Err(WebError)` on request, HTTP status, cancellation, serialization, or JSON parsing failure. Handle the error with `onfail`; the generic type describes the expected JSON shape and is not runtime schema validation.
+
+```tyrus
+import { WebError, fetchJson, signal } from "tyrus:web";
+
+interface Post {
+    id: usize;
+    title: string;
+}
+
+async function loadPosts(): Promise<void> {
+    let [failureCode, setFailureCode] = signal<string>("");
+    const posts: Post[] = await fetchJson<Post[]>("/api/posts") onfail {
+        setFailureCode(posts.code);
+        return;
+    };
+}
+```
+
+`WebError.code` is stable and suitable for programmatic handling. `fetchJson` uses `ERR_WEB_FETCH_REQUEST`, `ERR_WEB_FETCH_HTTP`, `ERR_WEB_FETCH_ABORTED`, or `ERR_WEB_FETCH_JSON`; `postJson` uses the corresponding `ERR_WEB_POST_*` codes, including `ERR_WEB_POST_SERIALIZE` when its body cannot be serialized.

@@ -2034,6 +2034,26 @@ fn exposes_native_module_signatures() {
         Some("() => HttpRouter")
     );
     assert_eq!(
+        native_import_detail("tyrus:web", "fetchJson"),
+        Some("<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:web", "postJson"),
+        Some("<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>")
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("tyrus:web", "fetchJson"),
+        Some(vec!["url".to_string(), "signal".to_string()])
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("tyrus:web", "postJson"),
+        Some(vec![
+            "url".to_string(),
+            "body".to_string(),
+            "signal".to_string()
+        ])
+    );
+    assert_eq!(
         native_import_type("tyrus:http", "HttpStatus")
             .unwrap()
             .to_string(),

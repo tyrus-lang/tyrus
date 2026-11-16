@@ -979,7 +979,7 @@ fn resource_type() -> Type {
     }
 }
 
-/// The `fetchJson` function type: `<T>(url: string, signal?: unknown) -> Promise<T>`.
+/// The `fetchJson` function type: `<T>(url: string, signal?: unknown) -> Promise<Result<T, WebError>>`.
 fn fetch_json_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
@@ -989,12 +989,15 @@ fn fetch_json_type() -> Type {
         params: vec![Type::Str, Type::Optional(Box::new(Type::Unknown))],
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Generic("T".to_string())],
+            args: vec![Type::Result {
+                success: Box::new(Type::Generic("T".to_string())),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
         }),
     }
 }
 
-/// The `postJson` function type: `<T>(url: string, body: unknown, signal?: unknown) -> Promise<T>`.
+/// The `postJson` function type: `<T>(url: string, body: unknown, signal?: unknown) -> Promise<Result<T, WebError>>`.
 fn post_json_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
@@ -1008,7 +1011,10 @@ fn post_json_type() -> Type {
         ],
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Generic("T".to_string())],
+            args: vec![Type::Result {
+                success: Box::new(Type::Generic("T".to_string())),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
         }),
     }
 }

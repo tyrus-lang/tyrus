@@ -517,6 +517,30 @@ fn web_module_exports_signals_and_router_primitives() {
 }
 
 #[test]
+fn web_json_fetch_helpers_return_promise_result_with_web_error() {
+    for name in ["fetchJson", "postJson"] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:web", name)
+            .expect("JSON fetch helper export");
+        let Type::GenericFunction { ret, .. } = info.ty else {
+            panic!("{name} must be generic");
+        };
+        let Type::Apply {
+            name: promise,
+            args,
+        } = ret.as_ref()
+        else {
+            panic!("{name} must return Promise");
+        };
+        assert_eq!(promise, "Promise");
+        assert!(matches!(
+            args.as_slice(),
+            [Type::Result { success: _, error }]
+                if **error == Type::Named("WebError".to_string())
+        ));
+    }
+}
+
+#[test]
 fn web_switch_and_match_props_interfaces() {
     let switch_props =
         crate::module_loader::native_export_analysis_info("tyrus:web", "SwitchProps")

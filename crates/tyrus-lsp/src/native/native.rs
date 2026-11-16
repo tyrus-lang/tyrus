@@ -1430,8 +1430,12 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "SwitchProps") => Some("interface SwitchProps"),
         ("tyrus:web", "Match") => Some("(props: MatchProps, children?: unknown[]) => VNode"),
         ("tyrus:web", "MatchProps") => Some("interface MatchProps"),
-        ("tyrus:web", "fetchJson") => Some("<T>(url: string) => Promise<T>"),
-        ("tyrus:web", "postJson") => Some("<T>(url: string, body: unknown) => Promise<T>"),
+        ("tyrus:web", "fetchJson") => {
+            Some("<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>")
+        }
+        ("tyrus:web", "postJson") => Some(
+            "<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>",
+        ),
         ("tyrus:web", "ErrorBoundary") => {
             Some("(props: ErrorBoundaryProps, children?: unknown[]) => VNode")
         }
@@ -2299,8 +2303,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:web", "setTitle") => &["title"][..],
         ("tyrus:web", "getStorageItem" | "removeStorageItem") => &["key"][..],
         ("tyrus:web", "setStorageItem") => &["key", "value"][..],
-        ("tyrus:web", "fetchJson") => &["url"][..],
-        ("tyrus:web", "postJson") => &["url", "body"][..],
+        ("tyrus:web", "fetchJson") => &["url", "signal"][..],
+        ("tyrus:web", "postJson") => &["url", "body", "signal"][..],
         ("tyrus:web", _) => &[][..],
         _ => return None,
     };
@@ -2646,8 +2650,8 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:web", "For") => Some(format!("<{local} each={{items}} fallback={{<span>Empty</span>}}>{{\n    (item) => <div>{{item}}</div>\n}}</{local}>")),
         ("tyrus:web", "Switch") => Some(format!("<{local} fallback={{<span>Default</span>}}><Match when={{count === 1}}><span>One</span></Match></{local}>")),
         ("tyrus:web", "Match") => Some(format!("<{local} when={{count === 1}}><span>One</span></{local}>")),
-        ("tyrus:web", "fetchJson") => Some(format!("const data = await {local}<Post[]>(\"https://api.example.com/posts\");")),
-        ("tyrus:web", "postJson") => Some(format!("const res = await {local}<Response>(\"https://api.example.com/posts\", newPost);")),
+        ("tyrus:web", "fetchJson") => Some(format!("const data: Post[] = await {local}<Post[]>(\"https://api.example.com/posts\") onfail {{ return; }};")),
+        ("tyrus:web", "postJson") => Some(format!("const res: Response = await {local}<Response>(\"https://api.example.com/posts\", newPost) onfail {{ return; }};")),
         ("tyrus:web", "Dynamic") => Some(format!("<{local} component={{activeComponent}} />")),
         ("tyrus:web", "createRoot") => Some(format!("const dispose = {local}((dispose) => {{\n    return dispose;\n}});")),
         _ => None,

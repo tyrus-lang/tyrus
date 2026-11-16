@@ -47,8 +47,8 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`navigate`](./navigate.md) | `(to: string) => void` | Dispara transições de rota no cliente via código. |
 | [`params`](./router-primitives.md) | `() => Signal<any>` | Retorna um sinal reativo com os parâmetros extraídos da rota ativa. |
 | [`location`](./router-primitives.md) | `() => LocationInfo` | Retorna acessores para caminho atual, busca e hash da URL. |
-| [`fetchJson`](./index.md) | `<T>(url: string, signal?: unknown) => Promise<T>` | Executa requisição HTTP GET no navegador, opcionalmente com sinal de cancelamento, e interpreta a resposta como JSON. |
-| [`postJson`](./index.md) | `<T>(url: string, body: unknown, signal?: unknown) => Promise<T>` | Executa requisição HTTP POST com corpo JSON e sinal opcional de cancelamento, e interpreta a resposta como JSON. |
+| [`fetchJson`](./index.md) | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP GET no navegador e retorna o JSON interpretado ou um erro estruturado. |
+| [`postJson`](./index.md) | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP POST com corpo JSON e retorna o JSON interpretado ou um erro estruturado. |
 | [`setTitle`](./lifecycle.md) | `(title: string) => void` | Atualiza o título da aba do documento no navegador. |
 | [`getStorageItem`](./lifecycle.md) | `(key: string) => string?` | Lê uma chave do localStorage do navegador. |
 | [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Salva um par chave-valor no localStorage do navegador. |
@@ -110,3 +110,26 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 - [WebAssembly](./wasm.md): compile e execute módulos `.wasm` de alto desempenho diretamente de `src/wasm/`.
 - [Virtual DOM (`VNode`)](./vnode.md): representação de nós virtuais com inferência automática de tipo pelo compilador.
 - [Tipos e Erros](./types.md): interfaces estruturadas para propriedades de rota, links e erros.
+
+## Tratamento de Resultados JSON
+
+`fetchJson` e `postJson` são cumpridas com `Ok(value)` em caso de sucesso ou `Err(WebError)` em caso de falha de requisição, status HTTP, cancelamento, serialização ou interpretação do JSON. Trate o erro com `onfail`; o tipo genérico descreve o formato JSON esperado, mas não faz validação de esquema em runtime.
+
+```tyrus
+import { WebError, fetchJson, signal } from "tyrus:web";
+
+interface Post {
+    id: usize;
+    title: string;
+}
+
+async function loadPosts(): Promise<void> {
+    let [failureCode, setFailureCode] = signal<string>("");
+    const posts: Post[] = await fetchJson<Post[]>("/api/posts") onfail {
+        setFailureCode(posts.code);
+        return;
+    };
+}
+```
+
+`WebError.code` é estável e pode ser usado em lógica do programa. `fetchJson` usa `ERR_WEB_FETCH_REQUEST`, `ERR_WEB_FETCH_HTTP`, `ERR_WEB_FETCH_ABORTED` ou `ERR_WEB_FETCH_JSON`; `postJson` usa os códigos correspondentes `ERR_WEB_POST_*`, incluindo `ERR_WEB_POST_SERIALIZE` quando não é possível serializar o corpo.

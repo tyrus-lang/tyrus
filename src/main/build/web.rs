@@ -5586,13 +5586,40 @@ export function resource(fetcher, initial) {
     return [reader, refetch];
 }
 
+const __tyrusWebOk = (value) => ({ tag: 0, value });
+const __tyrusWebErr = (error) => ({ tag: 1, error });
+const __tyrusWebErrorMessage = (error) => {
+    try {
+        const message = error instanceof Error ? String(error.message) : String(error);
+        return message.length > 512 ? message.slice(0, 512) : message;
+    } catch (_) {
+        return "The browser request failed.";
+    }
+};
+const __tyrusWebErrorCode = (error, fallback, aborted) => {
+    try {
+        return error && error.name === "AbortError" ? aborted : fallback;
+    } catch (_) {
+        return fallback;
+    }
+};
+
 export async function fetchJson(url, signal) {
     const options = signal === undefined ? undefined : { signal };
-    const res = await window.fetch(url, options);
-    if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    let res;
+    try {
+        res = await window.fetch(url, options);
+    } catch (error) {
+        return __tyrusWebErr({ code: __tyrusWebErrorCode(error, "ERR_WEB_FETCH_REQUEST", "ERR_WEB_FETCH_ABORTED"), message: __tyrusWebErrorMessage(error) });
     }
-    return await res.json();
+    if (!res.ok) {
+        return __tyrusWebErr({ code: "ERR_WEB_FETCH_HTTP", message: __tyrusWebErrorMessage(`HTTP ${res.status}: ${res.statusText}`) });
+    }
+    try {
+        return __tyrusWebOk(await res.json());
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_FETCH_JSON", message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 let currentTransitionCount = 0;
@@ -5795,16 +5822,34 @@ export function renderToString(vnode) {
 }
 
 export async function postJson(url, body, signal) {
-    const res = await window.fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-    });
-    if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    let serialized;
+    try {
+        serialized = JSON.stringify(body);
+        if (typeof serialized !== "string") {
+            return __tyrusWebErr({ code: "ERR_WEB_POST_SERIALIZE", message: "The request body is not JSON-serializable." });
+        }
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_POST_SERIALIZE", message: __tyrusWebErrorMessage(error) });
     }
-    return await res.json();
+    let res;
+    try {
+        res = await window.fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: serialized,
+            signal,
+        });
+    } catch (error) {
+        return __tyrusWebErr({ code: __tyrusWebErrorCode(error, "ERR_WEB_POST_REQUEST", "ERR_WEB_POST_ABORTED"), message: __tyrusWebErrorMessage(error) });
+    }
+    if (!res.ok) {
+        return __tyrusWebErr({ code: "ERR_WEB_POST_HTTP", message: __tyrusWebErrorMessage(`HTTP ${res.status}: ${res.statusText}`) });
+    }
+    try {
+        return __tyrusWebOk(await res.json());
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_POST_JSON", message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export function h(tag, props, ...children) {
@@ -7183,6 +7228,7 @@ if (typeof document !== 'undefined') {{
                 mutable,
                 name,
                 value,
+                onfail,
                 ..
             } => {
                 let kw = if *mutable { "let" } else { "const" };
@@ -7214,8 +7260,44 @@ if (typeof document !== 'undefined') {{
                     Some(v) => self.emit_expr_to_string(v),
                     None => "undefined".to_string(),
                 };
-                self.output
-                    .push_str(&format!("{indent}{kw} {name} = {val_str};\n"));
+                if let Some(onfail) = onfail {
+                    let result_name = format!("__tyrus_result_at_{}", stmt.span.start);
+                    self.output.push_str(&format!(
+                        "{indent}const {result_name} = {val_str};\n{indent}if ({result_name}.tag === 1) {{\n"
+                    ));
+                    let nested_indent = format!("{indent}  ");
+                    self.output.push_str(&format!(
+                        "{nested_indent}const {name} = {result_name}.error;\n"
+                    ));
+                    match &onfail.handler {
+                        OnFailHandler::Expr(handler) => {
+                            let handler = self.emit_expr_to_string(handler);
+                            self.output
+                                .push_str(&format!("{nested_indent}{handler};\n"));
+                        }
+                        OnFailHandler::Block(handler) => {
+                            for statement in handler {
+                                self.emit_stmt(statement, &nested_indent);
+                            }
+                        }
+                    }
+                    let handler_returns = matches!(
+                        &onfail.handler,
+                        OnFailHandler::Block(statements)
+                            if statements
+                                .last()
+                                .is_some_and(|statement| matches!(statement.kind, StmtKind::Return(_)))
+                    );
+                    if !handler_returns {
+                        self.output.push_str(&format!("{nested_indent}return;\n"));
+                    }
+                    self.output.push_str(&format!(
+                        "{indent}}}\n{indent}{kw} {name} = {result_name}.value;\n"
+                    ));
+                } else {
+                    self.output
+                        .push_str(&format!("{indent}{kw} {name} = {val_str};\n"));
+                }
             }
 
             StmtKind::ArrayDestructure {
@@ -8271,6 +8353,32 @@ mod reactive_runtime_tests {
     }
 
     #[test]
+    fn web_emitter_unwraps_result_onfail_values() {
+        let source = r#"async function load(): Promise<void> {
+    const data: string = await fetchData() onfail {
+        report(data.message);
+        return;
+    };
+    consume(data);
+}"#;
+        let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+        let program = tyrus_core::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("source should parse");
+        let mut emitter = WebEmitter::new(HashMap::new(), String::new());
+        emitter.emit_program(&program);
+
+        assert!(emitter.output.contains("const __tyrus_result_at_"));
+        assert!(emitter.output.contains(".tag === 1"));
+        assert!(emitter.output.contains("const data = __tyrus_result_at_"));
+        assert!(emitter.output.contains(".error;"));
+        assert!(emitter.output.contains("report(data.message);"));
+        assert!(emitter.output.contains("const data = __tyrus_result_at_"));
+        assert!(emitter.output.contains(".value;"));
+        assert!(emitter.output.contains("consume(data);"));
+    }
+
+    #[test]
     fn effects_refresh_dependencies_and_dispose_owned_cleanups() {
         let mut child = match Command::new("node")
             .args(["--input-type=module"])
@@ -8412,6 +8520,17 @@ globalThis.window = {{
 const forwardedSignal = new AbortController().signal;
 const getValue = await fetchJson("/resource", forwardedSignal);
 const postValue = await postJson("/resource", {{ value: 1 }}, forwardedSignal);
+window.fetch = async () => ({{ ok: false, status: 503, statusText: "Unavailable" }});
+const httpFailure = await fetchJson("/unavailable");
+window.fetch = async () => {{ throw new Error("offline"); }};
+const networkFailure = await postJson("/offline", {{ value: 1 }});
+window.fetch = async () => ({{ ok: true, json: async () => {{ throw new Error("invalid json"); }} }});
+const jsonFailure = await fetchJson("/invalid-json");
+const circular = {{}};
+circular.self = circular;
+const serializationFailure = await postJson("/circular", circular);
+window.fetch = async () => {{ throw Object.assign(new Error("aborted"), {{ name: "AbortError" }}); }};
+const abortedFailure = await fetchJson("/aborted");
 console.log(JSON.stringify({{
   valueAfterRace,
   errorAfterRace: read.error === null,
@@ -8423,7 +8542,12 @@ console.log(JSON.stringify({{
   thirdAbortedAfterDispose,
   fetchJsonForwardsSignal: fetchOptions[0].signal === forwardedSignal,
   postJsonForwardsSignal: fetchOptions[1].signal === forwardedSignal,
-  fetchHelpersReturnJson: getValue === "ok" && postValue === "ok",
+  fetchHelpersReturnResult: getValue.tag === 0 && getValue.value === "ok" && postValue.tag === 0 && postValue.value === "ok",
+  httpFailure: httpFailure.tag === 1 && httpFailure.error.code === "ERR_WEB_FETCH_HTTP",
+  networkFailure: networkFailure.tag === 1 && networkFailure.error.code === "ERR_WEB_POST_REQUEST",
+  jsonFailure: jsonFailure.tag === 1 && jsonFailure.error.code === "ERR_WEB_FETCH_JSON",
+  serializationFailure: serializationFailure.tag === 1 && serializationFailure.error.code === "ERR_WEB_POST_SERIALIZE",
+  abortedFailure: abortedFailure.tag === 1 && abortedFailure.error.code === "ERR_WEB_FETCH_ABORTED",
   valueAfterDispose: read(),
   unhandledRejections
 }}));
@@ -8443,7 +8567,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"firstAbortedAfterReload":true,"secondAbortedAfterReload":false,"thirdAbortedAfterDispose":true,"fetchJsonForwardsSignal":true,"postJsonForwardsSignal":true,"fetchHelpersReturnJson":true,"valueAfterDispose":"latest","unhandledRejections":0}"#
+            r#"{"valueAfterRace":"latest","errorAfterRace":true,"pendingAfterRace":false,"currentFailure":"current failure","pendingAfterFailure":false,"firstAbortedAfterReload":true,"secondAbortedAfterReload":false,"thirdAbortedAfterDispose":true,"fetchJsonForwardsSignal":true,"postJsonForwardsSignal":true,"fetchHelpersReturnResult":true,"httpFailure":true,"networkFailure":true,"jsonFailure":true,"serializationFailure":true,"abortedFailure":true,"valueAfterDispose":"latest","unhandledRejections":0}"#
         );
     }
 

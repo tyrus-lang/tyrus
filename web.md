@@ -513,10 +513,10 @@ const main = (): void => {
 
 ## 7. Requisições HTTP Frontend
 
-Requisições assíncronas no navegador utilizam métodos HTTP tipados nativos (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`), sem dependência de bibliotecas de terceiros:
+Requisições assíncronas no navegador utilizam métodos HTTP tipados nativos (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`), sem dependência de bibliotecas de terceiros. `fetchJson` e `postJson` retornam `Promise<Result<T, WebError>>` e tratam falhas recuperáveis com `onfail`:
 
 ```tyrus
-import { deleteJson, fetchJson, fetchText, onMount, patchJson, postJson, putJson, signal, VNode } from "tyrus:web";
+import { deleteJson, fetchJson, fetchText, onMount, patchJson, postJson, putJson, signal } from "tyrus:web";
 
 interface Post {
     id: usize;
@@ -524,19 +524,23 @@ interface Post {
     body: string;
 }
 
-export const PostsView = (): VNode => {
+export const PostsView = () => {
     let [posts, setPosts] = signal<Post[]>([]);
     let [rawDoc, setRawDoc] = signal<string>("");
 
     onMount(async (): Promise<void> => {
-        const data: Post[] = await fetchJson<Post[]>("/api/posts");
+        const data: Post[] = await fetchJson<Post[]>("/api/posts") onfail {
+            return;
+        };
         const doc: string = await fetchText("/robots.txt");
         setPosts(data);
         setRawDoc(doc);
     });
 
     const handleCreate = async (): Promise<void> => {
-        const created: Post = await postJson<Post>("/api/posts", { title: "New", body: "Content" });
+        const created: Post = await postJson<Post>("/api/posts", { title: "New", body: "Content" }) onfail {
+            return;
+        };
     };
 
     const handleUpdate = async (id: usize): Promise<void> => {
@@ -620,8 +624,8 @@ export const WasmDemo = (): VNode => {
 | `onCleanup` | Função | Callback de descarte e limpeza de recursos. |
 | `mount` | Função | Monta a árvore no DOM e retorna uma função idempotente que descarta o escopo e os nós montados. |
 | `rawHtml` | Função | Injeção deliberada de HTML confiável não-sanitizado. |
-| `fetchJson` | Função genérica | Requisição HTTP GET no navegador com retorno JSON. |
-| `postJson` | Função genérica | Requisição HTTP POST com corpo serializado em JSON. |
+| `fetchJson` | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Requisição HTTP GET no navegador com resposta JSON ou erro estruturado. |
+| `postJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Requisição HTTP POST com corpo JSON e resposta JSON ou erro estruturado. |
 | `loadWasm` | Função genérica | Carregamento e instanciação de binários WebAssembly. |
 | `setTitle` | Função | Atualização do título do documento HTML. |
 | `setMeta` | Função | Configuração de meta tags no cabeçalho do documento. |
@@ -1308,6 +1312,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [ ] Implementar diff interno de VNodes para preservar estado local, foco, seleção e manipuladores dos componentes keyed quando os dados ou a ordem mudarem.
 - [x] Definir e testar o contrato de descarte e recriação dos ramos ativos de `Show` e `Switch`; garantir limpeza correta dos owners em cada troca.
 - [ ] Alinhar o contrato de `resource` com os estados de dados, carregamento e erro expostos pelo runtime.
+- [x] Migrar `fetchJson` e `postJson` para `Promise<Result<T, WebError>>`, mapear falhas de rede, HTTP, cancelamento e JSON para códigos estáveis, baixar `Result` no `onfail` do alvo web e cobrir o armazenamento async de arrays não `Copy` com testes focados.
 - [x] Fazer com que somente a solicitação mais recente de `resource` possa atualizar dados e erros, abortar a anterior em `refetch` e abortar a ativa no descarte do owner quando há `AbortController`.
 - [x] Manter o exemplo de `<Suspense>` em `web.md` consistente com o contrato: criar o `resource` num componente filho renderizado dentro do limite e documentar o acompanhamento de `refetch` e o descarte lógico.
 - [x] Permitir o aborto efetivo de requisições de `resource` ao iniciar uma nova busca ou descartar o escopo proprietário, passando valor opaco ao fetcher e aos helpers `fetchJson`/`postJson`, com teste focado e documentação nos três idiomas.
