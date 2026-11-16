@@ -50,6 +50,12 @@ export const Clock = () => {
 
 Timers criados enquanto há um escopo reativo ativo são cancelados automaticamente quando esse escopo é descartado. Isso inclui timers criados dentro de `onMount` e `effect`; chamar `clearInterval` ou `clearTimeout` antes também remove o timer da lista de limpeza do escopo, e um timeout libera sua propriedade assim que é executado.
 
+Os descartadores retornados por `broadcastSubscribe`, `createIntersectionObserver`, `createResizeObserver`, `createMutationObserver`, `onShortcut`, `deviceOrientation`, `deviceMotion`, `onVisibilityChange`, `onOnlineChange`, `onClickOutside`, `onHover` e `createInfiniteScroll` são registrados no escopo ativo. Cada descartador é idempotente e pode ser chamado antes do descarte do escopo; chamadas feitas sem um escopo ativo devem ser descartadas explicitamente pelo chamador.
+
+`createWebSocket` fecha a conexão e `createWorker` encerra o worker quando o escopo ativo é descartado; o sender do worker não faz nada após o descarte. `createWorkerPool` encerra todos os workers, inclusive os ocupados, e rejeita as tarefas pendentes e em execução quando seu escopo é descartado. Ele também rejeita tarefas se nenhum worker puder ser criado. Sem um escopo ativo, cabe ao chamador encerrar esses recursos.
+
+Cada componente funcional renderizado por `tyrus:web` executa sob um escopo filho. Effects, recursos e callbacks de `onCleanup` criados durante a chamada do componente pertencem a esse escopo. Quando um ramo reativo como `Show` substitui o componente, seu escopo e seus effects internos são descartados antes da renderização da substituição.
+
 ## onCleanup
 
 O `onCleanup` registra um callback de descarte que executa quando o escopo reativo circundante (como um `effect`) roda novamente ou quando o componente sai de tela.

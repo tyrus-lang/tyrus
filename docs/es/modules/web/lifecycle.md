@@ -50,6 +50,12 @@ export const Clock = () => {
 
 Los temporizadores creados mientras hay un ámbito reactivo activo se cancelan automáticamente al descartar ese ámbito. Esto incluye los temporizadores creados dentro de `onMount` y `effect`; llamar a `clearInterval` o `clearTimeout` antes también quita el temporizador de la lista de limpieza del ámbito, y un timeout libera su propiedad en cuanto se ejecuta.
 
+Los descartadores devueltos por `broadcastSubscribe`, `createIntersectionObserver`, `createResizeObserver`, `createMutationObserver`, `onShortcut`, `deviceOrientation`, `deviceMotion`, `onVisibilityChange`, `onOnlineChange`, `onClickOutside`, `onHover` y `createInfiniteScroll` se registran en el ámbito activo. Cada descartador es idempotente y puede llamarse antes de descartar el ámbito; las llamadas realizadas sin un ámbito activo deben ser descartadas explícitamente por quien las llama.
+
+`createWebSocket` cierra la conexión y `createWorker` termina su worker cuando se descarta el ámbito activo; el emisor del worker no hace nada después del descarte. `createWorkerPool` termina todos los workers, incluidos los ocupados, y rechaza las tareas pendientes y activas cuando se descarta su ámbito. También rechaza tareas si no se pudo crear ningún worker. Sin un ámbito activo, quien llama debe terminar estos recursos.
+
+Cada componente funcional renderizado por `tyrus:web` se ejecuta bajo un ámbito hijo. Los effects, recursos y callbacks de `onCleanup` creados durante la llamada del componente pertenecen a ese ámbito. Cuando una rama reactiva como `Show` reemplaza el componente, su ámbito y sus effects anidados se descartan antes de renderizar el reemplazo.
+
 ## onCleanup
 
 `onCleanup` registra una devolución de llamada de descarte que se ejecuta cuando el ámbito reactivo circundante (como un `effect`) se vuelve a ejecutar o cuando el componente se desmonta.

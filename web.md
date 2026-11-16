@@ -1119,15 +1119,15 @@ A revisão inicial foi estática; durante a implementação, achados corrigidos 
 
 A solução implementada usa escopos proprietários, dependências explícitas por efeito, descarte idempotente e remoção dos leitores do registro global quando o proprietário termina.
 
-A remoção de uma subárvore dinâmica ainda depende de escopos próprios por componente, ramo, item de lista, rota e portal; esse trabalho permanece pendente na Fase 1.
+A renderização de componentes funcionais agora cria owners filhos, e a troca de ramo em `Show` descarta o componente e seus effects descendentes. Owners persistentes por item de lista, testes de navegação de rota e ciclo de vida do portal ainda estão pendentes na Fase 1.
 
 #### P1: O ciclo de vida das subárvores ainda depende de um único escopo raiz
 
-`mount` agora cria um escopo proprietário raiz, descarta a montagem anterior no mesmo contêiner e retorna um `unmount` idempotente que limpa o escopo e o DOM. Ainda não existe um escopo próprio por componente, ramo condicional, item de lista, rota ou portal; remover uma dessas subárvores pode deixar efeitos e recursos ativos enquanto a raiz permanecer montada (`src/main/build/web.rs`, teste `mount_returns_idempotent_disposer_and_releases_replaced_roots`).
+`mount` cria um escopo proprietário raiz, descarta a montagem anterior no mesmo contêiner e retorna um `unmount` idempotente que limpa o escopo e o DOM. Cada componente funcional renderizado agora recebe um owner filho; trocar o componente ativo em `Show` descarta seu `onCleanup` e effects aninhados, validado pelo teste `show_branch_disposal_cleans_component_owner_and_nested_effects`. A lista `For` ainda reconstrói o conjunto todo e não mantém owners estáveis por chave, enquanto testes de navegação de rota e portal continuam pendentes.
 
-Solução: associe cada subárvore dinâmica a um proprietário filho e descarte seus efeitos, callbacks e recursos ao remover exatamente aquela subárvore. Listeners, observadores, inscrições, workers, sockets e portais precisam registrar descarte no proprietário correspondente; timers já registrados por um escopo são cancelados automaticamente.
+Solução: associe cada subárvore dinâmica a um proprietário filho e descarte seus efeitos, callbacks e recursos ao remover exatamente aquela subárvore. Componentes funcionais têm owners filhos, e branches reativos como `Show` já descartam seus componentes substituídos. Disposers de subscriptions, observers e listeners se registram no proprietário ativo; `createWebSocket` e `createWorker` encerram suas conexões e workers com o proprietário ativo, o sender de worker fica inativo após o descarte, e `createWorkerPool` encerra workers ocupados e rejeita tarefas pendentes, em execução ou sem worker disponível. Owners persistentes por item `For`, ciclo de vida de rota/portal e APIs restantes continuam pendentes.
 
-Testes pendentes: atualização após remoção de um ramo, mudança de rota, descarte de portal, limpeza de listeners, descarte repetido e ausência de atualizações no DOM removido.
+Testes pendentes: descarte granular de item `For`, mudança de rota, descarte de portal, APIs restantes de workers e sockets, descarte repetido e ausência de atualizações no DOM removido.
 
 #### P1: `onCleanup` não mantém o proprietário atual após um `await`
 
@@ -1280,13 +1280,16 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 
 - [x] Remover assinaturas antigas de cada effect antes de recalculá-lo e coletar novamente as dependências realmente lidas.
 - [x] Implementar escopos proprietários hierárquicos e descartadores idempotentes para efeitos, valores computed e callbacks de limpeza.
+- [x] Criar um owner filho por componente funcional renderizado e descartar o owner e seus effects aninhados quando `Show` substitui o ramo; validar callbacks de limpeza e ausência de novas execuções após a remoção.
 - [ ] Fazer cada componente renderizado ter um escopo de vida; descartar seus filhos e recursos quando a árvore ou a rota forem removidas.
 - [x] Fazer `mount` retornar uma função de descarte idempotente, limpar a árvore montada e descartar a montagem anterior antes de substituí-la; validar falhas de renderização e remontagem com teste focado.
 - [x] Executar o trecho síncrono de `onMount` sob o proprietário capturado e registrar nele a função de limpeza retornada por callbacks síncronos ou assíncronos.
 - [x] Cancelar automaticamente timers registrados enquanto um escopo está ativo, remover timers cancelados manualmente da lista de limpeza e liberar a propriedade de timeouts executados; validar descarte repetido e cancelamento explícito com teste focado.
-- [ ] Encerrar listeners de eventos, observadores, inscrições, workers, sockets e portais registrados por um escopo ao descartá-lo.
+- [x] Registrar no proprietário ativo os disposers de `broadcastSubscribe`, observers, listeners de ciclo de vida e listeners de DOM; permitir descarte manual antecipado e repetido, validado por teste focado.
+- [x] Associar `createWebSocket`, `createWorker` e `createWorkerPool` ao proprietário ativo; encerrar conexões e workers, incluindo os ocupados, tornar inativo o sender de worker e rejeitar tarefas do pool no descarte ou quando nenhum worker puder ser criado, com teste focado.
+- [ ] Associar as demais APIs de eventos, workers, sockets e portais ao proprietário ativo e remover seus recursos ao descartar o escopo.
 - [x] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
-- [ ] Cobrir com testes a mudança de dependências condicionais, descarte de effect, desmontagem de rota, descarte repetido e ausência de atualizações em DOM removido.
+- [ ] Cobrir com testes a mudança de dependências condicionais, descarte granular de itens `For`, desmontagem de rota e portal, descarte repetido e ausência de atualizações em DOM removido.
 
 ### Fase 2: Semântica reativa consistente e controle de fluxo
 

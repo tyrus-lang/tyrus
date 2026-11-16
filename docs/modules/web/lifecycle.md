@@ -50,6 +50,12 @@ export const Clock = () => {
 
 Timers created while a reactive owner is active are canceled automatically when that owner is disposed. This includes timers created inside `onMount` and `effect`; calling `clearInterval` or `clearTimeout` early also removes the timer from its owner's cleanup list, and a timeout releases its ownership as soon as it fires.
 
+Disposers returned by `broadcastSubscribe`, `createIntersectionObserver`, `createResizeObserver`, `createMutationObserver`, `onShortcut`, `deviceOrientation`, `deviceMotion`, `onVisibilityChange`, `onOnlineChange`, `onClickOutside`, `onHover`, and `createInfiniteScroll` are registered with the active owner. Each disposer is idempotent and can be called early; calls made without an active owner must be disposed explicitly by the caller.
+
+`createWebSocket` closes its connection and `createWorker` terminates its worker when the active owner is disposed; a worker sender becomes a no-op after disposal. `createWorkerPool` terminates every worker, including busy workers, and rejects queued and active tasks when its owner is disposed. It also rejects tasks if no worker could be created. Calls made without an active owner remain the caller's responsibility.
+
+Each function component rendered by `tyrus:web` runs under a child owner. Effects, resources, and `onCleanup` callbacks created during that component call belong to it. When a reactive branch such as `Show` replaces the component, its owner and nested effects are disposed before the replacement is rendered.
+
 ## onCleanup
 
 `onCleanup` registers a disposal callback that executes when the enclosing reactive scope (such as an `effect`) re-runs or when the component unmounts.

@@ -192,6 +192,22 @@ export function onCleanup(fn) {
     if (typeof fn === "function" && currentOwner && !currentOwner.disposed) currentOwner.cleanups.push(fn);
 }
 
+function registerOwnedCleanup(fn) {
+    const owner = currentOwner && !currentOwner.disposed ? currentOwner : null;
+    let active = true;
+    const dispose = () => {
+        if (!active) return;
+        active = false;
+        if (owner) {
+            const index = owner.cleanups.indexOf(dispose);
+            if (index !== -1) owner.cleanups.splice(index, 1);
+        }
+        fn();
+    };
+    if (owner) owner.cleanups.push(dispose);
+    return dispose;
+}
+
 function registerOwnedTimer(kind, id) {
     if (!currentOwner || currentOwner.disposed) return id;
     const key = `${kind}:${String(id)}`;
@@ -654,7 +670,7 @@ export function broadcastSubscribe(channel, handler) {
     if (bc && typeof handler === "function") {
         const listener = (event) => handler(event.data);
         bc.addEventListener("message", listener);
-        return () => bc.removeEventListener("message", listener);
+        return registerOwnedCleanup(() => bc.removeEventListener("message", listener));
     }
     return () => {};
 }
@@ -716,7 +732,7 @@ export function createIntersectionObserver(targetSelector, callback) {
         }
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return registerOwnedCleanup(() => observer.disconnect());
 }
 
 export function createResizeObserver(targetSelector, callback) {
@@ -732,7 +748,7 @@ export function createResizeObserver(targetSelector, callback) {
         }
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return registerOwnedCleanup(() => observer.disconnect());
 }
 
 export function getScreenInfo() {
@@ -882,7 +898,7 @@ export function onShortcut(keyCombo, handler) {
         }
     };
     window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
+    return registerOwnedCleanup(() => window.removeEventListener("keydown", listener));
 }
 
 const __TYRUS_IDB_NAME = "tyrus_storage_db";
@@ -995,6 +1011,7 @@ export function createWebSocket(url, onMessage) {
         if (typeof onMessage === "function") {
             ws.onmessage = (event) => onMessage(String(event.data));
         }
+        registerOwnedCleanup(() => ws.close());
         return (data) => {
             if (ws.readyState === WebSocket.OPEN) {
                 ws.send(String(data));
@@ -1029,7 +1046,14 @@ export function createWorker(scriptUrl, onMessage) {
         if (typeof onMessage === "function") {
             worker.onmessage = (event) => onMessage(String(event.data));
         }
-        return (msg) => worker.postMessage(msg);
+        let active = true;
+        registerOwnedCleanup(() => {
+            active = false;
+            worker.terminate();
+        });
+        return (msg) => {
+            if (active) worker.postMessage(msg);
+        };
     } catch (e) {
         return () => {};
     }
@@ -1047,7 +1071,7 @@ export function createMutationObserver(selector, callback) {
         }
     });
     observer.observe(target, { attributes: true, childList: true, subtree: true });
-    return () => observer.disconnect();
+    return registerOwnedCleanup(() => observer.disconnect());
 }
 
 export async function getUserMedia(video, audio) {
@@ -1210,7 +1234,7 @@ export function deviceOrientation(callback) {
         }
     };
     window.addEventListener("deviceorientation", handler);
-    return () => window.removeEventListener("deviceorientation", handler);
+    return registerOwnedCleanup(() => window.removeEventListener("deviceorientation", handler));
 }
 
 export function deviceMotion(callback) {
@@ -1222,7 +1246,7 @@ export function deviceMotion(callback) {
         }
     };
     window.addEventListener("devicemotion", handler);
-    return () => window.removeEventListener("devicemotion", handler);
+    return registerOwnedCleanup(() => window.removeEventListener("devicemotion", handler));
 }
 
 export function getSearchParam(name) {
@@ -1340,7 +1364,7 @@ export function onVisibilityChange(callback) {
         }
     };
     document.addEventListener("visibilitychange", handler);
-    return () => document.removeEventListener("visibilitychange", handler);
+    return registerOwnedCleanup(() => document.removeEventListener("visibilitychange", handler));
 }
 
 export function onOnlineChange(callback) {
@@ -1353,10 +1377,10 @@ export function onOnlineChange(callback) {
     };
     window.addEventListener("online", onlineHandler);
     window.addEventListener("offline", offlineHandler);
-    return () => {
+    return registerOwnedCleanup(() => {
         window.removeEventListener("online", onlineHandler);
         window.removeEventListener("offline", offlineHandler);
-    };
+    });
 }
 
 export function canvasToDataUrl(selector, mimeType) {
@@ -2197,9 +2221,9 @@ export function onClickOutside(selector, handler) {
         }
     };
     document.addEventListener("pointerdown", listener, true);
-    return () => {
+    return registerOwnedCleanup(() => {
         document.removeEventListener("pointerdown", listener, true);
-    };
+    });
 }
 
 export function onHover(selector, onEnter, onLeave) {
@@ -2210,10 +2234,10 @@ export function onHover(selector, onEnter, onLeave) {
     const leave = () => { if (typeof onLeave === "function") onLeave(); };
     el.addEventListener("mouseenter", enter);
     el.addEventListener("mouseleave", leave);
-    return () => {
+    return registerOwnedCleanup(() => {
         el.removeEventListener("mouseenter", enter);
         el.removeEventListener("mouseleave", leave);
-    };
+    });
 }
 
 export function createInfiniteScroll(selector, onLoadMore, distance) {
@@ -2242,9 +2266,9 @@ export function createInfiniteScroll(selector, onLoadMore, distance) {
         }
     };
     target.addEventListener("scroll", checkScroll, { passive: true });
-    return () => {
+    return registerOwnedCleanup(() => {
         target.removeEventListener("scroll", checkScroll);
-    };
+    });
 }
 
 export function escapeHtml(raw) {
@@ -4056,39 +4080,70 @@ export function createWorkerPool(workerScriptUrl, poolSize) {
     if (typeof Worker === "undefined") return async () => "";
     const size = Math.max(1, Number(poolSize) || 4);
     const workers = [];
+    const allWorkers = new Set();
     const queue = [];
+    const activeTasks = new Set();
+    let disposed = false;
 
     for (let i = 0; i < size; i++) {
         try {
             const w = new Worker(String(workerScriptUrl));
             workers.push(w);
+            allWorkers.add(w);
         } catch (e) {}
     }
 
     function dispatchNext() {
-        if (queue.length === 0 || workers.length === 0) return;
+        if (disposed || queue.length === 0 || workers.length === 0) return;
         const w = workers.pop();
         const task = queue.shift();
+        task.worker = w;
+        activeTasks.add(task);
         w.onmessage = (e) => {
+            if (disposed) return;
+            activeTasks.delete(task);
             task.resolve(typeof e.data === "string" ? e.data : JSON.stringify(e.data));
             workers.push(w);
             dispatchNext();
         };
         w.onerror = (err) => {
+            if (disposed) return;
+            activeTasks.delete(task);
             task.reject(err);
             workers.push(w);
             dispatchNext();
         };
-        w.postMessage(task.payload);
+        try {
+            w.postMessage(task.payload);
+        } catch (error) {
+            activeTasks.delete(task);
+            task.reject(error);
+            workers.push(w);
+            dispatchNext();
+        }
     }
 
-    onCleanup(() => {
-        for (const w of workers) {
+    registerOwnedCleanup(() => {
+        disposed = true;
+        const error = new Error("Worker pool owner has been disposed");
+        for (const task of activeTasks) task.reject(error);
+        for (const task of queue) task.reject(error);
+        activeTasks.clear();
+        queue.length = 0;
+        workers.length = 0;
+        for (const w of allWorkers) {
+            w.onmessage = null;
+            w.onerror = null;
             try { w.terminate(); } catch (e) {}
         }
+        allWorkers.clear();
     });
 
     return (payload) => {
+        if (disposed) return Promise.reject(new Error("Worker pool has been disposed"));
+        if (workers.length === 0 && activeTasks.size === 0) {
+            return Promise.reject(new Error("Worker pool has no available workers"));
+        }
         return new Promise((resolve, reject) => {
             const task = { payload, resolve, reject };
             queue.push(task);
@@ -5916,12 +5971,16 @@ export function render(vnode) {
         });
     }
     if (typeof vnode.tag === "function") {
+        const componentOwner = createOwner(currentOwner);
+        const prevOwner = currentOwner;
         const prev = currentEffect;
+        currentOwner = componentOwner;
         currentEffect = null;
         try {
             const nextVNode = vnode.tag(vnode.props, vnode.children);
             return render(nextVNode);
         } catch (thrown) {
+            disposeOwner(componentOwner);
             if (currentErrorBoundary) {
                 currentErrorBoundary(thrown);
                 return document.createTextNode("");
@@ -5929,6 +5988,7 @@ export function render(vnode) {
             throw thrown;
         } finally {
             currentEffect = prev;
+            currentOwner = prevOwner;
         }
     }
     const dom = document.createElement(vnode.tag || "div");
@@ -8283,6 +8343,280 @@ console.log(JSON.stringify({{
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"intervalId":1,"timeoutId":2,"manuallyClearedTimeoutId":3,"activeIntervals":0,"activeTimeouts":0,"clearedIntervals":[1],"clearedTimeouts":[3]}"#
+        );
+    }
+
+    #[test]
+    fn owner_disposal_releases_public_event_and_observer_subscriptions() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeTarget() {{
+  const listeners = new Map();
+  return {{
+    listeners,
+    addEventListener(name, handler) {{
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name).add(handler);
+    }},
+    removeEventListener(name, handler) {{ listeners.get(name)?.delete(handler); }},
+    count(name) {{ return listeners.get(name)?.size || 0; }}
+  }};
+}}
+const window = Object.assign(makeTarget(), {{
+  location: {{ hash: "", pathname: "/", protocol: "http:" }}
+}});
+const element = makeTarget();
+const document = Object.assign(makeTarget(), {{
+  querySelector(selector) {{ return selector === "#observed" ? element : null; }}
+}});
+const resizeObservers = [];
+class ResizeObserver {{
+  constructor(callback) {{ this.callback = callback; this.disconnected = false; resizeObservers.push(this); }}
+  observe() {{}}
+  disconnect() {{ this.disconnected = true; }}
+}}
+window.ResizeObserver = ResizeObserver;
+class BroadcastChannel {{
+  constructor() {{ this.target = makeTarget(); }}
+  addEventListener(name, handler) {{ this.target.addEventListener(name, handler); }}
+  removeEventListener(name, handler) {{ this.target.removeEventListener(name, handler); }}
+  postMessage() {{}}
+}}
+{WEB_RUNTIME_PREAMBLE}
+let disposeVisibility;
+let channel;
+const dispose = createRoot((disposeRoot) => {{
+  disposeVisibility = onVisibilityChange(() => {{}});
+  onOnlineChange(() => {{}});
+  createResizeObserver("#observed", () => {{}});
+  broadcastSubscribe("owner-test", () => {{}});
+  channel = __get_or_create_broadcast("owner-test");
+  return disposeRoot;
+}});
+disposeVisibility();
+disposeVisibility();
+const visibilityAfterManualDispose = document.count("visibilitychange");
+dispose();
+dispose();
+console.log(JSON.stringify({{
+  visibilityAfterManualDispose,
+  visibilityAfterOwnerDispose: document.count("visibilitychange"),
+  onlineAfterOwnerDispose: window.count("online"),
+  offlineAfterOwnerDispose: window.count("offline"),
+  resizeObserverDisconnected: resizeObservers[0].disconnected,
+  broadcastListenersAfterOwnerDispose: channel.target.count("message")
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"visibilityAfterManualDispose":0,"visibilityAfterOwnerDispose":0,"onlineAfterOwnerDispose":0,"offlineAfterOwnerDispose":0,"resizeObserverDisconnected":true,"broadcastListenersAfterOwnerDispose":0}"#
+        );
+    }
+
+    #[test]
+    fn owner_disposal_closes_web_sockets_and_terminates_workers() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const sockets = [];
+class WebSocket {{
+  static OPEN = 1;
+  constructor(url) {{ this.url = url; this.readyState = 1; this.closed = false; sockets.push(this); }}
+  close() {{ this.closed = true; this.readyState = 3; }}
+  send() {{}}
+}}
+const workerInstances = [];
+class Worker {{
+  static failCreation = false;
+  constructor(url) {{ if (Worker.failCreation) throw new Error("worker unavailable"); this.url = url; this.terminated = false; this.postCount = 0; workerInstances.push(this); }}
+  postMessage(payload) {{ this.payload = payload; this.postCount++; }}
+  terminate() {{ this.terminated = true; }}
+}}
+{WEB_RUNTIME_PREAMBLE}
+let sendToWorker;
+const disposeResources = createRoot((disposeRoot) => {{
+  createWebSocket("wss://example.test", () => {{}});
+  sendToWorker = createWorker("worker.js", () => {{}});
+  return disposeRoot;
+}});
+disposeResources();
+disposeResources();
+sendToWorker("after-dispose");
+let resolvePoolDisposal;
+const poolDisposal = createRoot((disposeRoot) => {{
+  const runTask = createWorkerPool("pool-worker.js", 2);
+  const taskResults = [runTask("active-1"), runTask("active-2"), runTask("queued")]
+    .map((promise) => promise.then(() => "fulfilled", () => "rejected"));
+  resolvePoolDisposal = async () => {{
+    disposeRoot();
+    return Promise.all(taskResults);
+  }};
+  return disposeRoot;
+}});
+const poolResults = await resolvePoolDisposal();
+poolDisposal();
+Worker.failCreation = true;
+const unavailablePool = createWorkerPool("unavailable-worker.js", 1);
+const unavailablePoolRejected = await unavailablePool("unavailable")
+  .then(() => false, () => true);
+console.log(JSON.stringify({{
+  socketsClosed: sockets.every((socket) => socket.closed),
+  workerTerminated: workerInstances[0].terminated,
+  workerPostCountAfterDisposal: workerInstances[0].postCount,
+  poolWorkersTerminated: workerInstances.slice(1).every((worker) => worker.terminated),
+  poolWorkerCount: workerInstances.length - 1,
+  poolTaskResults: poolResults,
+  unavailablePoolRejected
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"socketsClosed":true,"workerTerminated":true,"workerPostCountAfterDisposal":0,"poolWorkersTerminated":true,"poolWorkerCount":2,"poolTaskResults":["rejected","rejected","rejected"],"unavailablePoolRejected":true}"#
+        );
+    }
+
+    #[test]
+    fn show_branch_disposal_cleans_component_owner_and_nested_effects() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeNode(nodeType, name, value) {{
+  return {{
+    nodeType,
+    tagName: name,
+    nodeValue: value,
+    children: [],
+    parentNode: null,
+    appendChild(node) {{
+      if (node.parentNode) node.parentNode.removeChild(node);
+      this.children.push(node);
+      node.parentNode = this;
+      return node;
+    }},
+    replaceChild(next, previous) {{
+      const index = this.children.indexOf(previous);
+      if (index < 0) throw new Error("child not found");
+      if (next.parentNode) next.parentNode.removeChild(next);
+      this.children[index] = next;
+      previous.parentNode = null;
+      next.parentNode = this;
+      return previous;
+    }},
+    removeChild(node) {{
+      const index = this.children.indexOf(node);
+      if (index >= 0) this.children.splice(index, 1);
+      node.parentNode = null;
+      return node;
+    }},
+    replaceChildren(...nodes) {{
+      for (const node of this.children) node.parentNode = null;
+      this.children = [];
+      for (const node of nodes) this.appendChild(node);
+    }}
+  }};
+}}
+const container = makeNode(1, "main");
+const document = {{
+  querySelector(selector) {{ return selector === "#app" ? container : null; }},
+  createTextNode(value) {{ return makeNode(3, null, value); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const [visible, setVisible] = signal(true);
+const [observed, setObserved] = signal(0);
+let cleanupCount = 0;
+let branchEffectRuns = 0;
+const Branch = () => {{
+  onCleanup(() => cleanupCount++);
+  effect(() => {{ observed(); branchEffectRuns++; }});
+  return "active";
+}};
+mount("#app", Show({{ when: visible, fallback: "hidden" }}, [{{
+  tag: Branch,
+  props: {{}},
+  children: [],
+  __isVNode: true
+}}]));
+const initialText = container.children[0].nodeValue;
+setVisible(false);
+const textAfterBranchRemoval = container.children[0].nodeValue;
+setObserved(1);
+console.log(JSON.stringify({{
+  initialText,
+  textAfterBranchRemoval,
+  cleanupCount,
+  branchEffectRunsAfterRemoval: branchEffectRuns
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"initialText":"active","textAfterBranchRemoval":"hidden","cleanupCount":1,"branchEffectRunsAfterRemoval":1}"#
         );
     }
 }
