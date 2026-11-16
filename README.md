@@ -28,7 +28,7 @@ tyrus new
 
 The CLI asks for the project name and target, then scaffolds the project from your answers.
 
-Build artifacts go to `target/debug/` by default and `target/release/` with `tyrus build --release`. `tyrus dev` uses `target/debug/`.
+Build artifacts go to `target/debug/` by default and `target/release/` with `tyrus build --release`. `tyrus dev` uses `target/debug/` and clears the terminal before each rebuild so the latest status replaces earlier failures.
 
 The tag-triggered native release workflow is configured for Linux x86_64, macOS Apple Silicon, and Windows x86_64. It packages the CLI, native runtime, and matching LLVM tools after each platform's build and smoke checks pass.
 

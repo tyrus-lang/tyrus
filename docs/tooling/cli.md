@@ -42,7 +42,7 @@ Choosing the API target in the `tyrus new` prompts creates API-oriented structur
 | `tyrus run [<path>\|<script>] [--release] [--rotate-seal-key] [-- <args>...]` | Runs a named `tyrus.json` script, or compiles and runs `src/main.tyr` or a standalone source file; arguments after `--` are passed to the script or program. |
 | `tyrus test [<path>]` | Runs every `*.test.tyr` file and reports the results. |
 | `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Builds again whenever a `.tyr` file or `tyrus.json` changes; `--run` starts the program after each successful build, `--test` runs the tests, and `--command` runs a shell command instead. |
-| `tyrus dev [--debounce <ms>] [--clear]` | Rebuilds and restarts the project after every source change using the same watcher and graceful process replacement as `tyrus watch --run`. |
+| `tyrus dev [--debounce <ms>] [--clear]` | Rebuilds and restarts the project after every source change using the same watcher and graceful process replacement as `tyrus watch --run`, clearing the terminal before each cycle. |
 | `tyrus db introspect` | Reads the configured SQLite, PostgreSQL, or MySQL database in read-only mode and atomically writes `tyrus-db-schema.json`. |
 | `tyrus db check` | Compares the live SQLite, PostgreSQL, or MySQL schema with the snapshot without changing the database. |
 | `tyrus db diff` | Shows differences between the schema snapshot and the live SQL database without writing either schema; all SQL backends also compare project Models with the snapshot. |
@@ -66,7 +66,7 @@ Generated projects include `fmt`, `lint`, and `test` entries under `scripts` in 
 
 `tyrus watch` observes `src/` (and `tests/` with `--test`) and waits `--debounce` milliseconds, 300 by default, so a save that touches several files starts one cycle. A failed build prints its diagnostics and keeps watching. With `--run`, the program from the previous cycle is stopped before the next build, so a server releases its port. `target/` and `.git` are always ignored; list further paths in a `.tyrusignore` file at the project root, one per line, where `src/generated` ignores that directory and a bare name such as `fixtures` ignores any directory with that name. Status lines go to stderr, so the output of the program or command stays on stdout.
 
-`tyrus dev` is the focused development shortcut for `tyrus watch --run`: it accepts only `--debounce` and `--clear`, rebuilds after changes under `src/` or `tyrus.json`, stops the previous program before starting the replacement, and keeps watcher status on stderr.
+`tyrus dev` is the focused development shortcut for `tyrus watch --run`: it accepts only `--debounce` and `--clear`, rebuilds after changes under `src/` or `tyrus.json`, stops the previous program before starting the replacement, clears the terminal before each rebuild, and keeps watcher status on stderr.
 
 ## Database Schema Commands
 

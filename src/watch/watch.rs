@@ -87,8 +87,9 @@ pub(crate) fn parse_watch_args(args: &[String]) -> Result<WatchOptions, String> 
 }
 
 pub(crate) fn parse_dev_args(args: &[String]) -> Result<WatchOptions, String> {
-    let mut forwarded = Vec::with_capacity(args.len() + 1);
+    let mut forwarded = Vec::with_capacity(args.len() + 2);
     forwarded.push("--run".to_string());
+    forwarded.push("--clear".to_string());
     forwarded.extend(args.iter().cloned());
     parse_watch_args(&forwarded)
 }
@@ -638,6 +639,14 @@ mod tests {
 
     #[test]
     fn dev_reuses_the_run_watcher_and_rejects_other_actions() {
+        assert_eq!(
+            parse_dev_args(&[]).unwrap(),
+            WatchOptions {
+                action: WatchAction::Run,
+                debounce: Duration::from_millis(DEFAULT_DEBOUNCE_MILLIS),
+                clear: true,
+            }
+        );
         assert_eq!(
             parse_dev_args(&args(&["--debounce", "150", "--clear"])).unwrap(),
             WatchOptions {

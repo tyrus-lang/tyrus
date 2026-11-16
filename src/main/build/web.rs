@@ -7407,6 +7407,32 @@ if (typeof document !== 'undefined') {{
                 self.output.push_str(&format!("{indent}{expr_str};\n"));
             }
 
+            StmtKind::TryCatch {
+                try_body,
+                catch_binding,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                self.output.push_str(&format!("{indent}try {{\n"));
+                let nested_indent = format!("{indent}  ");
+                for statement in try_body {
+                    self.emit_stmt(statement, &nested_indent);
+                }
+                self.output
+                    .push_str(&format!("{indent}}} catch ({catch_binding}) {{\n"));
+                for statement in catch_body {
+                    self.emit_stmt(statement, &nested_indent);
+                }
+                if let Some(finally_body) = finally_body {
+                    self.output.push_str(&format!("{indent}}} finally {{\n"));
+                    for statement in finally_body {
+                        self.emit_stmt(statement, &nested_indent);
+                    }
+                }
+                self.output.push_str(&format!("{indent}}}\n"));
+            }
+
             StmtKind::While { cond, body } => {
                 let cond_str = self.emit_expr_to_string(cond);
                 self.output
@@ -8211,9 +8237,38 @@ fn scope_component_css(raw_css: &str, component_name: &str) -> String {
 
 #[cfg(test)]
 mod reactive_runtime_tests {
-    use super::WEB_RUNTIME_PREAMBLE;
+    use super::{WEB_RUNTIME_PREAMBLE, WebEmitter};
+    use std::collections::HashMap;
     use std::io::Write;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn web_emitter_preserves_try_catch_and_finally_bodies() {
+        let source = r#"async function load(): Promise<void> {
+    try {
+        await fetchData();
+        setLoading(false);
+    } catch (error: Error) {
+        setLoading(false);
+        report(error.message);
+    } finally {
+        finish();
+    }
+}"#;
+        let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+        let program = tyrus_core::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("source should parse");
+        let mut emitter = WebEmitter::new(HashMap::new(), String::new());
+        emitter.emit_program(&program);
+
+        assert!(emitter.output.contains("await fetchData()"));
+        assert!(emitter.output.contains("setLoading(false);"));
+        assert!(emitter.output.contains("} catch (error) {"));
+        assert!(emitter.output.contains("report(error.message);"));
+        assert!(emitter.output.contains("} finally {"));
+        assert!(emitter.output.contains("finish();"));
+    }
 
     #[test]
     fn effects_refresh_dependencies_and_dispose_owned_cleanups() {

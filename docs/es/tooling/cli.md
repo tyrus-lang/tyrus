@@ -42,7 +42,7 @@ Al elegir el target API en las preguntas de `tyrus new`, la CLI crea una estruct
 | `tyrus run [<path>\|<script>] [--release] [--rotate-seal-key] [-- <args>...]` | Ejecuta por nombre un script de `tyrus.json`, o compila y ejecuta `src/main.tyr` o un archivo fuente independiente; los argumentos después de `--` se pasan al script o al programa. |
 | `tyrus test [<path>]` | Ejecuta todos los archivos `*.test.tyr` e informa los resultados. |
 | `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Compila de nuevo cada vez que cambia un archivo `.tyr` o el `tyrus.json`; `--run` inicia el programa tras cada build exitoso, `--test` ejecuta las pruebas y `--command` ejecuta un comando de shell en su lugar. |
-| `tyrus dev [--debounce <ms>] [--clear]` | Vuelve a compilar y reinicia el proyecto después de cada cambio de fuente usando el mismo watcher y la misma sustitución ordenada de proceso que `tyrus watch --run`. |
+| `tyrus dev [--debounce <ms>] [--clear]` | Vuelve a compilar y reinicia el proyecto después de cada cambio de fuente usando el mismo watcher y la misma sustitución ordenada de proceso que `tyrus watch --run`, y limpia la terminal en cada ciclo. |
 | `tyrus db introspect` | Lee la base SQLite, PostgreSQL o MySQL configurada en modo de solo lectura y escribe `tyrus-db-schema.json` de forma atómica. |
 | `tyrus db check` | Compara el schema SQLite, PostgreSQL o MySQL actual con el snapshot sin modificar la base. |
 | `tyrus db diff` | Muestra diferencias entre el snapshot del schema y la base SQL activa sin escribir en ningún schema; también compara los Models del proyecto con el snapshot en los tres backends SQL. |
@@ -66,7 +66,7 @@ Los proyectos generados incluyen las entradas `fmt`, `lint` y `test` bajo `scrip
 
 `tyrus watch` observa `src/` (y `tests/` con `--test`) y espera `--debounce` milisegundos, 300 por defecto, para que un guardado que toca varios archivos inicie un solo ciclo. Un build que falla imprime sus diagnósticos y sigue observando. Con `--run`, el programa del ciclo anterior se detiene antes del siguiente build, así que un servidor libera su puerto. `target/` y `.git` siempre se ignoran; lista otras rutas en un archivo `.tyrusignore` en la raíz del proyecto, una por línea, donde `src/generated` ignora ese directorio y un nombre suelto como `fixtures` ignora cualquier directorio con ese nombre. Las líneas de estado van a stderr, así que la salida del programa o del comando permanece en stdout.
 
-`tyrus dev` es el atajo enfocado en desarrollo para `tyrus watch --run`: acepta solo `--debounce` y `--clear`, recompila después de cambios en `src/` o en `tyrus.json`, detiene el programa anterior antes de iniciar el reemplazo y mantiene el estado del watcher en stderr.
+`tyrus dev` es el atajo enfocado en desarrollo para `tyrus watch --run`: acepta solo `--debounce` y `--clear`, recompila después de cambios en `src/` o en `tyrus.json`, detiene el programa anterior antes de iniciar el reemplazo, limpia la terminal antes de cada compilación y mantiene el estado del watcher en stderr.
 
 ## Comandos del schema de la base
 
