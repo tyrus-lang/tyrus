@@ -175,12 +175,28 @@ fn the_web_project_generates_the_starter_and_builds() {
             .unwrap()
             .contains("TYRUS_ENV=development")
     );
+    let env = fs::read_to_string(project.join(".env")).unwrap();
+    assert!(env.contains("TYRUS_ENV=development"));
+    assert!(env.contains("TYRUS_PUBLIC_TYRUS_ENV=development"));
+    assert!(
+        fs::read_to_string(project.join(".gitignore"))
+            .unwrap()
+            .lines()
+            .any(|line| line == "dist/")
+    );
     assert!(project.join("public/tyrus-logo.png").is_file());
     assert!(project.join("dist/index.html").is_file());
     assert!(project.join("dist/app.css").is_file());
     let app = fs::read_to_string(project.join("src/main.tyr")).unwrap();
     let counter = fs::read_to_string(project.join("src/counter.tyr")).unwrap();
     assert!(app.contains("https://tyruslang.org/docs/modules/web/"));
+    assert!(app.contains("width=\"96\" height=\"96\""));
+    assert!(app.contains("class=\"docs-card\""));
+    assert!(app.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
+    let stylesheet = fs::read_to_string(project.join("style.css")).unwrap();
+    assert!(stylesheet.contains("justify-content: center"));
+    assert!(stylesheet.contains(".counter-card { width: 100%"));
+    assert!(stylesheet.contains(".docs-card {"));
     assert!(counter.contains("count++"));
     assert!(counter.contains("count--"));
     assert!(counter.contains("setCount(0)"));

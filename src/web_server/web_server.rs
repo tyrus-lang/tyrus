@@ -362,7 +362,7 @@ const DEV_INSPECTOR_SCRIPT: &str = r#"(() => {
   const buttons = new Map();
   for (const view of views) { const button = document.createElement("button"); button.textContent = view; button.addEventListener("click", () => { active = view; render(); }); buttons.set(view, button); tabs.append(button); }
   panel.append(head, filters, tabs, content, foot);
-  const toggle = document.createElement("button"); toggle.className = "toggle"; toggle.textContent = "◉ Tyrus";
+  const toggle = document.createElement("button"); toggle.className = "toggle"; toggle.textContent = "◉"; toggle.title = "Open reactive inspector"; toggle.setAttribute("aria-label", "Open reactive inspector");
   const setOpen = value => { panel.classList.toggle("open", value); toggle.setAttribute("aria-expanded", String(value)); if (value) render(); };
   close.addEventListener("click", () => setOpen(false)); toggle.addEventListener("click", () => setOpen(!panel.classList.contains("open")));
   shadow.append(style, panel, ...(standalone ? [] : [toggle])); document.documentElement.append(host);
@@ -506,6 +506,12 @@ mod tests {
         assert!(DEV_INSPECTOR_SCRIPT.contains("routeFilter"));
         assert!(DEV_INSPECTOR_SCRIPT.contains("window.open(\"/__tyrus/inspector\""));
         assert!(DEV_INSPECTOR_SCRIPT.contains("runtimeWindow.__TYRUS_WEB_DEVTOOLS__"));
+        assert!(DEV_INSPECTOR_SCRIPT.contains("toggle.textContent = \"◉\""));
+        assert!(
+            DEV_INSPECTOR_SCRIPT
+                .contains("toggle.setAttribute(\"aria-label\", \"Open reactive inspector\")")
+        );
+        assert!(!DEV_INSPECTOR_SCRIPT.contains("toggle.textContent = \"◉ Tyrus\""));
         assert!(DEV_INSPECTOR_SCRIPT.contains("item.location.file"));
         assert!(DEV_INSPECTOR_SCRIPT.contains("if (standalone)"));
         assert!(DEV_INSPECTOR_SCRIPT.contains("textContent = label"));
