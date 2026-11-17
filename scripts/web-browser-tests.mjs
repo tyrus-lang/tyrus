@@ -339,10 +339,14 @@ try {
     await waitFor(async () => (await client.evaluate("document.body.innerText.includes('Record Count: 1')")), "IndexedDB second record write");
     await client.evaluate("[...document.querySelectorAll('button')].find(item => item.innerText.includes('Clear IndexedDB Store')).click()");
     await waitFor(async () => (await client.evaluate("document.body.innerText.includes('Record Count: 0') && document.body.innerText.includes('Storage cleared') && document.body.innerText.includes('No keys stored')")), "IndexedDB clear and empty-key fallback");
+    assert((await client.evaluate("document.body.innerText.includes('Profile: Tyrus User')")), "the deep store should render its initial nested value");
+    await client.evaluate("[...document.querySelectorAll('button')].find(item => item.innerText.includes('Mutate Reactive Store')).click()");
+    await waitFor(async () => (await client.evaluate("document.body.innerText.includes('Profile: Grace Hopper')")), "nested store mutation updating the real DOM");
+    assert((await client.evaluate("document.body.innerText.includes('Nested object mutation was observed by the reactive store')")), "the store demo should report the nested mutation");
     assert(!events.some(event => event.method === "Runtime.exceptionThrown" || event.method === "Page.exceptionThrown"), "the browser should not report uncaught exceptions");
 
     const sourceMapSummary = hasDevtoolsRuntime ? "source maps for app and route chunks" : "non-instrumented app path";
-    console.log(`Browser checks passed: signal-driven DOM updates, route owner disposal and remount, keyed list state and index updates, IndexedDB store/read/list/count/delete/clear, ${sourceMapSummary}, initial chunk isolation, prefetch reuse, recoverable failure, retry, and the separate inspector window.`);
+    console.log(`Browser checks passed: signal-driven DOM updates, route owner disposal and remount, keyed list state and index updates, IndexedDB store/read/list/count/delete/clear, nested reactive store mutation in the real DOM, ${sourceMapSummary}, initial chunk isolation, prefetch reuse, recoverable failure, retry, and the separate inspector window.`);
 } finally {
     client?.close();
     server?.close();

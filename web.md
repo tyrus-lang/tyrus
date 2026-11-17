@@ -825,8 +825,8 @@ Adaptação automática ao ambiente do usuário e garantia de conformidade WCAG:
 
 Compartilhamento hierárquico e gerenciamento de modelos de dados complexos com reatividade pura:
 
-- `createContext<T>(defaultValue: T): [() => T, (value: T) => void]`: Cria um par de leitor e gravador de contexto, permitindo injeção de dependências através da árvore de componentes sem prop drilling.
-- `createStore<T>(initialValue: T): [T, (updater: (prev: T) => T) => void]`: Cria um repositório reativo profundo com proxy reativo, viabilizando mutações granulares em árvores de objetos sem reconstruir o estado inteiro.
+- `createContext<T>(defaultValue: T): [() => T, (value: T) => void]`: Cria um getter e setter reativos para um valor, equivalentes a um par de signal; não implementa provedores/consumidores ligados à árvore de componentes.
+- `createStore<T>(initialValue: T): [T, (value: T) => void]`: Aceita objeto simples ou array e retorna um proxy profundo que rastreia leituras e mutações aninhadas; o setter aplica atualizações superficiais em batch.
 - `createSignal<T>(initial: T): [Signal<T>, (value: T) => void]`: Alias canônico compatível para a criação de sinais atômicos.
 - `createEffect(fn: () => void): void`: Alias canônico compatível para efeitos reativos.
 - `createMemo<T>(fn: () => T): Signal<T>`: Alias canônico compatível para sinais derivados computados.
@@ -1109,8 +1109,7 @@ Primitivas de nível industrial para observação contínua de renderização, f
 
 ## 11. Status de Conclusão e Próximos Passos
 
-1. **APIs e Capacidades Nativas de Navegador**:
-   O módulo oferece uma superfície ampla de APIs nativas tipadas, mas o catálogo comportamental permanece em andamento até cada exportação pública ter teste de conformidade específico.
+1. **APIs e Capacidades Nativas de Navegador**: O módulo oferece uma superfície ampla de APIs nativas tipadas. O inventário de assinaturas e exports e os testes focados do runtime estão implementados; APIs dependentes de permissões e hardware ainda exigem validação em navegadores e dispositivos compatíveis.
 2. **Hydration e Server-Side Rendering (SSR)**:
    Renderização antecipada de nós HTML em tempo de compilação ou no backend `tyrus:http` com hidratação de reatividade fina no navegador.
 3. **Suspense e Transições Assíncronas**:
@@ -1126,9 +1125,9 @@ Data da revisão: 2026-11-17. Esta seção revisa a implementação em `crates/t
 
 `tyrus:web` tem uma superfície ampla e agora inclui owners hierárquicos, reconciliação keyed de listas e descarte de vários recursos do navegador. Permanecem lacunas na preservação de estado de componentes de função aninhados, no contexto assíncrono de owners e nos testes comportamentais das APIs dependentes do DOM.
 
-Considere hidratação SSR e a completude dos testes das APIs do navegador como recursos em andamento. `createRoot` e `Suspense` já têm implementação e contratos documentados; `For` preserva e move slots keyed, reconcilia recursivamente elementos HTML compatíveis e mantém os signals locais do componente keyed, enquanto recria componentes de função aninhados; `Show` e `Switch` descartam o ramo atual e criam o selecionado novamente.
+Considere hidratação SSR e a validação em navegadores de APIs que dependem de permissões, hardware ou políticas do dispositivo como trabalho em andamento. `createRoot` e `Suspense` já têm implementação e contratos documentados; `For` preserva e move slots keyed, reconcilia recursivamente elementos HTML compatíveis e mantém os signals locais do componente keyed, enquanto recria componentes de função aninhados; `Show` e `Switch` descartam o ramo atual e criam o selecionado novamente.
 
-A revisão inicial foi estática; durante a implementação, achados corrigidos foram reclassificados como resolvidos e acompanhados por testes focados. Os itens ainda pendentes abaixo continuam sendo hipóteses derivadas da implementação até receberem os testes de navegador e os exemplos de conformidade previstos no plano.
+A revisão começou com inspeção estática; achados corrigidos foram reclassificados como resolvidos e acompanhados por testes focados. Os itens pendentes abaixo descrevem limitações que continuam presentes, não tarefas já encerradas em fases posteriores.
 
 ### Achados por prioridade
 
@@ -1144,7 +1143,7 @@ Componentes funcionais recebem owners filhos; `Show` e `Switch` descartam o ramo
 
 `render(vnode)` é um detalhe interno do runtime JavaScript e não é exportado pelo módulo `tyrus:web`. A API pública para inserir uma árvore no DOM é `mount`, que cria um owner raiz e retorna um descartador idempotente; `createRoot` cobre escopos reativos que não montam DOM. Assim, o chamador não pode criar acidentalmente uma árvore pública sem disposer via `render()`.
 
-Não é necessário expor o helper interno. `mount` e `createRoot` possuem testes focados de descarte; os itens pendentes de DOM real e APIs restantes continuam na Fase 1.
+Não é necessário expor o helper interno. `mount` e `createRoot` possuem testes de descarte no runtime e validação de DOM no navegador; APIs que dependem de permissões e hardware ainda requerem validação em ambiente compatível.
 
 #### Resolvido: handlers DOM não restauravam o contexto proprietário
 
@@ -1170,11 +1169,9 @@ Timers e callbacks registrados sincronamente em `onMount` agora pertencem ao pro
 
 O helper explícito `setSignalValue` implementa essa distinção sem mudar a forma de atualização funcional do setter.
 
-#### P1: `computed` é imediato (eager), não sob demanda (lazy), e não tem contrato de descarte
+#### Resolvido: `computed` tem contrato imediato e descarte associado ao owner
 
-`computed` cria imediatamente um efeito que avalia o callback e grava o resultado em um signal (`src/main/build/web.rs:94-100`). Por isso, ele recalcula de forma imediata (eager) quando as dependências mudam, ao contrário do comportamento sob demanda (lazy) com cache afirmado em `../tyrus-web/src/pages/ComputedPage.tyr` e descrito antes neste documento. Também herda o vazamento de efeitos e não pode parar de recalcular quando seu proprietário é removido.
-
-Solução: implemente invalidação sob demanda (lazy) com leituras em cache e descarte pelo escopo proprietário, ou especifique e nomeie explicitamente o comportamento imediato (eager). Mantenha a documentação pública e os textos do exemplo alinhados com a decisão.
+`computed` avalia inicialmente e recalcula sincronamente quando as dependências mudam. Seu contrato eager está alinhado à documentação e ao exemplo; seu efeito interno acompanha o owner e deixa de recalcular quando o escopo é descartado. Testes focados cobrem a avaliação inicial, atualizações e descarte.
 
 #### Resolvido: `For` aplica diff recursivo à árvore DOM de itens keyed
 
@@ -1222,11 +1219,11 @@ O roteador agora compartilha os listeners `popstate` e `hashchange` entre owners
 
 Pendente: validar rotas aninhadas e wildcard, caminhos base e navegação voltar/avançar em um navegador real; os testes do runtime cobrem descarte de listeners, descarte do owner de rota, normalização, query/hash e escape malformado.
 
-#### P2: `createContext` e `createStore` oferecem muito menos do que seus nomes sugerem
+#### Resolvido parcialmente: `createContext` e `createStore` agora são reativos
 
-`createContext` retorna um getter e setter em torno de uma única closure; seu conjunto `listeners` nunca é preenchido, portanto as atualizações não são reativas e não existe uma árvore de providers/consumers (`src/main/build/web.rs:1045-1054`). `createStore` faz uma cópia e uma junção superficiais do objeto raiz; não é um proxy profundo e mutações aninhadas não são rastreadas (`src/main/build/web.rs:1056-1069`).
+`createContext` usa a primitiva `signal`, portanto suas leituras e atualizações participam do rastreamento reativo. Seu contrato é um getter e setter reativo para um valor; ele não implementa provedores e consumidores associados à árvore de componentes. `createStore` aceita objetos simples e arrays, envolve recursivamente esses valores em proxies e invalida computações quando há leituras ou mutações aninhadas. O setter recebe um valor e aplica uma atualização superficial em batch; valores aninhados que não sejam objetos simples ou arrays permanecem sem proxy. O rastreamento usa uma versão única por store, então mutações podem executar computações que leram outras propriedades da mesma store. O borrow checker agora trata bindings de store como estado reativo ao capturá-los em closures, permitindo mutações aninhadas em handlers; `store_bindings_allow_nested_mutations_from_escaping_closures` cobre esse contrato. Testes de runtime cobrem aninhamento de objetos e arrays, atualizações, rejeição de valores iniciais incompatíveis, proteção contra alteração do protótipo, getter de contexto e descarte das computações. A página `DevicePage.tyr` demonstra a mutação profunda diretamente no handler.
 
-Solução: implemente providers/consumers de contexto associados aos escopos proprietários e rastreamento do store por caminho, ou renomeie esses helpers para explicitar sua semântica simples. Remova as afirmações sobre injeção de contexto ou stores profundamente reativos até que funcionem.
+Próximo passo: se o uso real exigir granularidade por propriedade ou provedores associados à árvore, especificar esses contratos separadamente antes de expandir a API.
 
 #### P2: O escopo de CSS colide com nomes de arquivo iguais e usa um parser parcial
 
@@ -1234,11 +1231,9 @@ Os estilos dos componentes são indexados pelo nome-base do arquivo, não pelo c
 
 Solução: derive um ID de escopo estável a partir do caminho normalizado do módulo do componente e use um parser CSS ou uma gramática deliberadamente limitada que informe sintaxes não suportadas em vez de reescrevê-las incorretamente. Adicione testes para nomes-base repetidos, seletores com vírgulas dentro de `:is()`/`:not()`, at-rules aninhados, comentários, keyframes, seletores globais e source maps ou diagnósticos.
 
-#### P2: A API do módulo nativo, o mapeamento de targets e o runtime JavaScript são mantidos em inventários separados
+#### Resolvido: inventário de exports e validação de runtime de `tyrus:web`
 
-`web.rs` declara 381 constantes de target do runtime e milhares de linhas de tabelas de tipos/exportações, enquanto o runtime gerado exporta separadamente centenas de nomes `__tyrus_web_*` (`crates/tyrus-core/src/web/web.rs`, `src/main/build/web.rs:6267-6411`). Um nome ausente ou divergente pode passar pela checagem de tipos e só falhar no bundle gerado. A árvore visível de testes não contém uma suíte dedicada ao runtime no navegador que valide cada exportação e sua implementação.
-
-Solução: defina um manifesto de API legível por máquina com nomes, assinaturas, targets do runtime, requisitos de capacidade e estabilidade; gere ou valide a tabela de tipos e o mapa de exports do runtime a partir dele. Adicione um teste de conformidade que resolva cada exportação pública, verifique seu target JavaScript e exercite valores representativos em um navegador com DOM real.
+O inventário agora valida as assinaturas e os targets de todos os exports públicos, e os testes comportamentais cobrem as 402 funções exportadas. Os checks de navegador cobrem os fluxos DOM, roteamento, chunks lazy, prefetch, retry e inspetor; APIs sujeitas a permissões e hardware seguem explicitamente na matriz de capacidades e exigem validação em dispositivos compatíveis. O trabalho está registrado nos itens concluídos da Fase 5.
 
 #### Resolvido: os helpers IndexedDB consultavam bancos e lojas diferentes
 
@@ -1401,6 +1396,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 
 ### Fase 5: Documentar e demonstrar os contratos implementados
 
+- [x] Tornar `createContext` reativo via signal e implementar `createStore` como proxy profundo para objetos simples e arrays, com tracking de leituras, mutações, setter por valor em batch e proteção contra valores iniciais incompatíveis e poluição de protótipo; permitir mutação profunda de bindings capturados por closures no borrow checker; cobrir nested state, arrays, context, descarte e captura em testes, corrigir os tipos e documentar limitações nos três locales.
 - [x] Separar `For` como funcionalidade com assinatura e exemplo, documentar `ForProps` como tipo próprio e transformar o catálogo em índice para páginas individuais de tipo nos três locales.
 - [x] Garantir que `tyrus build --release` compacte JavaScript e CSS de `dist/` sem alterar literais, com testes focados para comentários, separadores, regex, template literals e strings CSS.
 - [x] Revisar a linguagem dos exemplos e de `web.md` para não prometer transições agendadas nem modo offline criado apenas por Cache Storage; compilar o projeto de exemplo e manter pendentes as afirmações que ainda carecem de cobertura específica.
@@ -1408,7 +1404,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Emitir no runtime os estados visíveis de carregamento e erro da rota com ação local de nova tentativa, sem usar serviços externos; verificar no Chrome falha recuperável e nova tentativa.
 - [x] Documentar manifesto, layout `app.js`/`chunks/`, referências relativas para subdiretórios, fingerprints e política recomendada de cache; registrar que Tyrus ainda não oferece configuração de caminho-base nem service worker/cache offline.
 - [x] Publicar nos três locales uma matriz inicial para APIs de navegador sujeitas a permissões, contexto seguro e ativação do usuário, com referências à documentação da plataforma; identificar o Chrome 157.0.8103.78 como navegador usado no harness e declarar quais capacidades não foram testadas.
-- [x] Adicionar um teste de inventário que percorre todas as funções públicas de `tyrus:web` e verifica assinatura tipada e target exportado pelo runtime; os testes comportamentais por API continuam sendo ampliados antes de concluir o catálogo.
+- [x] Adicionar um teste de inventário que percorre todas as funções públicas de `tyrus:web` e verifica assinatura tipada e target exportado pelo runtime; concluir a cobertura comportamental das funções públicas e registrar separadamente os limites das APIs que exigem permissões e hardware.
 - [x] Cobrir comportamentalmente utilitários públicos de URL/rota, DOM, formatação, criptografia e capacidades do dispositivo em um teste de runtime; fazer `matchRoute` tratar escapes percentuais malformados como ausência de correspondência e documentar o contrato nos três locales.
 - [x] Cobrir os helpers `idbSet`, `idbGet`, `idbDelete`, `idbClear`, `idbGetAllKeys` e `idbCount` com teste de runtime para uso da mesma loja, encerramento das conexões, CRUD, chaves, contagem e fallbacks sem IndexedDB.
 - [x] Cobrir `compressString` e `decompressString` com teste de round-trip gzip, payload inválido e formato não suportado, validando os fallbacks documentados.

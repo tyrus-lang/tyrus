@@ -488,7 +488,7 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
-                        if self.signal_bindings.contains(name) {
+                        if self.reactive_bindings.contains(name) {
                             continue;
                         }
                         if let Some(v) = self.lookup(name) {
@@ -511,7 +511,7 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
-                        if self.signal_bindings.contains(name) {
+                        if self.reactive_bindings.contains(name) {
                             continue;
                         }
                         if !ty.is_copy() {
@@ -562,7 +562,7 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
-                        if self.signal_bindings.contains(name) {
+                        if self.reactive_bindings.contains(name) {
                             continue;
                         }
                         if !ty.is_copy() {

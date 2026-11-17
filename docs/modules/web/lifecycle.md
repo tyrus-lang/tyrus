@@ -242,8 +242,8 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Stores a text response in Cache Storage; returns `false` when the API is unavailable or the operation fails. |
 | `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Retrieves cached response text, returning an empty string when no entry is found or the API is unavailable. |
 | `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Deletes an entry from Cache Storage and returns `false` when it is absent, unavailable, or the operation fails. |
-| `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Creates a context provider and consumer accessor pair for tree dependency injection. |
-| `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Creates a deeply reactive proxy store for complex state structures. |
+| `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Creates a reactive value getter and setter backed by a signal. It does not provide tree-scoped providers or consumers. |
+| `createStore` | `<T>(initialValue: T) => [T, (value: T) => void]` | Creates a reactive proxy for an object or array. Nested reads are tracked, and nested mutations notify active computations; the setter applies a shallow update. |
 | `windowSize` | `() => [() => i32, () => i32]` | Returns reactive getters for window innerWidth and innerHeight. |
 | `windowScroll` | `() => [() => i32, () => i32]` | Returns reactive getters for window scrollX and scrollY. |
 | `inViewport` | `(selector: string) => () => boolean` | Returns a reactive signal indicating whether element is visible in viewport. |
@@ -514,6 +514,28 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `createSmoothScrollTop` | `(smooth?: boolean) => void` | Scrolls window or main document smoothly or instantly to top offset position. |
 | `createSmoothScrollBottom` | `(smooth?: boolean) => void` | Scrolls window or main document smoothly or instantly to bottom offset position. |
 | `createDynamicFavicon` | `(emojiOrUrl: string) => void` | Dynamically updates document favicon link with image URL or rendered canvas emoji. |
+
+## Reactive Context and Stores
+
+`createContext` returns a reactive getter and setter for one value. It behaves like a signal pair and does not create a provider/consumer tree. `createStore` accepts a plain object or array and returns a deeply wrapped proxy plus a shallow value updater; nested values that are not plain objects or arrays remain unproxied. Reads inside an active computation subscribe to the store, so assignments and deletions at any nesting level notify that computation. Store tracking currently uses one shared version per store, so a mutation can rerun computations that read unrelated properties of the same store.
+
+```tyrus
+import { createContext, createStore, effect } from "tyrus:web";
+
+interface Settings {
+    user: { name: string };
+}
+
+let [theme, setTheme] = createContext("light");
+let [settings] = createStore<Settings>({ user: { name: "Ada" } });
+
+effect((): void => {
+    print(theme() + ": " + settings.user.name);
+});
+
+setTheme("dark");
+settings.user.name = "Grace";
+```
 
 ## Browser API Requirements
 

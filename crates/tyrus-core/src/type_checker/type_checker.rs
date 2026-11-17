@@ -3791,7 +3791,7 @@ impl TypeChecker {
                     .iter()
                     .all(|value| self.is_assignable(element, value)),
                 ValueType::Known(Type::Array(actual)) => {
-                    transparent_type(element) == transparent_type(actual)
+                    self.is_assignable(element, &ValueType::Known((**actual).clone()))
                 }
                 ValueType::Known(Type::Tuple(positions)) => {
                     self.tuple_fills_array(positions, element)
@@ -3838,9 +3838,15 @@ impl TypeChecker {
         }
         if let Type::Object(expected_fields) = transparent_type(expected) {
             return match actual {
+                ValueType::Known(Type::Object(_)) | ValueType::Object(_)
+                    if expected_fields.is_empty() =>
+                {
+                    true
+                }
                 ValueType::Known(Type::Named(name)) => {
                     self.interfaces.get(name).is_some_and(|actual_fields| {
-                        object_type_fields_assignable(expected_fields, actual_fields)
+                        expected_fields.is_empty()
+                            || object_type_fields_assignable(expected_fields, actual_fields)
                     })
                 }
                 ValueType::Known(Type::Object(actual_fields)) => {

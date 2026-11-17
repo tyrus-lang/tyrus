@@ -2457,6 +2457,11 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
     if matches!(expected, Type::Infer | Type::Unknown) {
         return true;
     }
+    if let Type::Union(variants) = expected {
+        return variants
+            .iter()
+            .any(|variant| is_assignable(variant, actual));
+    }
     match actual {
         ValueType::Error | ValueType::Unknown => true,
         ValueType::IntegerLiteral => {
@@ -2515,6 +2520,28 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                     });
             }
             match expected {
+                Type::Object(expected_fields) => match actual {
+                    Type::Object(actual_fields) => expected_fields.iter().all(|expected_field| {
+                        actual_fields
+                            .iter()
+                            .find(|actual_field| actual_field.name == expected_field.name)
+                            .map(|actual_field| {
+                                is_assignable(
+                                    &field_value_type(expected_field),
+                                    &ValueType::Known(field_value_type(actual_field)),
+                                )
+                            })
+                            .unwrap_or(expected_field.optional)
+                    }),
+                    _ => false,
+                },
+                Type::Array(expected_element) => match actual {
+                    Type::Array(actual_element) => is_assignable(
+                        expected_element,
+                        &ValueType::Known((**actual_element).clone()),
+                    ),
+                    _ => false,
+                },
                 Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {
                     match actual {
                         Type::Apply {
@@ -2610,19 +2637,16 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         }
         ValueType::Object(fields) => match expected {
             Type::Object(expected_fields) => {
-                expected_fields.iter().all(|expected_field| {
-                    fields
-                        .iter()
-                        .find(|(actual_name, _)| actual_name == &expected_field.name)
-                        .map(|(_, actual_ty)| {
-                            is_assignable(&field_value_type(expected_field), actual_ty)
-                        })
-                        .unwrap_or(expected_field.optional)
-                }) && fields.iter().all(|(actual_name, _)| {
-                    expected_fields
-                        .iter()
-                        .any(|expected_field| expected_field.name == *actual_name)
-                })
+                expected_fields.is_empty()
+                    || expected_fields.iter().all(|expected_field| {
+                        fields
+                            .iter()
+                            .find(|(actual_name, _)| actual_name == &expected_field.name)
+                            .map(|(_, actual_ty)| {
+                                is_assignable(&field_value_type(expected_field), actual_ty)
+                            })
+                            .unwrap_or(expected_field.optional)
+                    })
             }
             Type::Readonly(inner) => is_assignable(inner, actual),
             _ => false,

@@ -1772,7 +1772,10 @@ fn create_store_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
             name: "T".to_string(),
-            constraint: None,
+            constraint: Some(Type::Union(vec![
+                Type::Object(Vec::new()),
+                Type::Array(Box::new(Type::Unknown)),
+            ])),
         }],
         params: vec![Type::Generic("T".to_string())],
         ret: Box::new(Type::Tuple(vec![

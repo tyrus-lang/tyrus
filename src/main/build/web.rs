@@ -1435,29 +1435,78 @@ export async function cacheDelete(cacheName, url) {
 }
 
 export function createContext(defaultValue) {
-    let currentVal = defaultValue;
-    const listeners = new Set();
-    const getter = () => currentVal;
-    const setter = (nextVal) => {
-        currentVal = nextVal;
-        listeners.forEach(fn => fn(currentVal));
-    };
-    return [getter, setter];
+    return signal(defaultValue);
 }
 
 export function createStore(initial) {
-    const storeTarget = typeof initial === "object" && initial !== null ? { ...initial } : initial;
-    const [storeSignal, setStoreSignal] = signal(storeTarget);
-    const updateProp = (val) => {
-        if (typeof val === "function") {
-            setStoreSignal(val(storeSignal()));
-        } else if (typeof storeSignal() === "object" && storeSignal() !== null && typeof val === "object" && val !== null) {
-            setStoreSignal({ ...storeSignal(), ...val });
-        } else {
-            setStoreSignal(val);
-        }
+    const isStoreValue = (value) => {
+        if (typeof value !== "object" || value === null) return false;
+        if (Array.isArray(value)) return true;
+        const prototype = Object.getPrototypeOf(value);
+        return prototype === Object.prototype || prototype === null;
     };
-    return [storeSignal, updateProp];
+    if (!isStoreValue(initial)) {
+        throw new TypeError("createStore requires a plain object or array initial value");
+    }
+    const [version, setVersion] = signal(0);
+    const proxies = new WeakMap();
+    const wrap = (target) => {
+        if (!isStoreValue(target)) return target;
+        const cached = proxies.get(target);
+        if (cached) return cached;
+        const proxy = new Proxy(target, {
+            get(current, key, receiver) {
+                version();
+                return wrap(Reflect.get(current, key, receiver));
+            },
+            set(current, key, value) {
+                const changed = !Object.is(current[key], value);
+                const success = Array.isArray(current) && key === "length"
+                    ? Reflect.set(current, key, value, current)
+                    : Reflect.defineProperty(current, key, {
+                        value,
+                        writable: true,
+                        enumerable: true,
+                        configurable: true
+                    });
+                if (success && changed) setVersion((previous) => previous + 1);
+                return success;
+            },
+            deleteProperty(current, key) {
+                if (!Reflect.has(current, key)) return true;
+                const success = Reflect.deleteProperty(current, key);
+                if (success) setVersion((previous) => previous + 1);
+                return success;
+            },
+            ownKeys(current) {
+                version();
+                return Reflect.ownKeys(current);
+            },
+            has(current, key) {
+                version();
+                return Reflect.has(current, key);
+            },
+            setPrototypeOf() {
+                return false;
+            }
+        });
+        proxies.set(target, proxy);
+        return proxy;
+    };
+    const store = wrap(initial);
+    const update = (next) => {
+        const value = next;
+        if (value === undefined || value === store) return;
+        if (!isStoreValue(value)) {
+            throw new TypeError("createStore updates must be a plain object or array");
+        }
+        batch(() => {
+            for (const key of Reflect.ownKeys(value)) {
+                store[key] = value[key];
+            }
+        });
+    };
+    return [store, update];
 }
 
 const __tyrus_shared_window_events = new Map();
@@ -12966,10 +13015,20 @@ const dispose = createEffect(() => observed.push(doubled()));
 setCount(2);
 dispose();
 setCount(3);
-const [store, updateStore] = createStore({{ first: 1, second: 2 }});
+const [store, updateStore] = createStore({{ first: 1, second: 2, nested: {{ label: "initial" }}, values: [1, 2] }});
+const storeValues = [];
+const disposeStore = createEffect(() => storeValues.push(`${{store.first}}:${{store.nested.label}}:${{store.values.length}}`));
+store.nested.label = "updated";
+store.values.push(3);
 updateStore({{ second: 4, third: 5 }});
 const [context, setContext] = createContext("outside");
+const contextValues = [];
+const disposeContext = createEffect(() => contextValues.push(context()));
 setContext("inside");
+disposeStore();
+disposeContext();
+store.nested.label = "after-disposal";
+setContext("after-disposal");
 const [history, setHistory, undo, redo, canUndo, canRedo] = createSignalHistory("a", 3);
 setHistory("b");
 setHistory("c");
@@ -12988,9 +13047,17 @@ const snapshot = serializeSignalSnapshot();
 setSnapA("after");
 setSnapB(20);
 restoreSignalSnapshot(snapshot);
+let primitiveStoreRejected = false;
+let classStoreRejected = false;
+try {{ createStore("invalid"); }} catch {{ primitiveStoreRejected = true; }}
+try {{ createStore(new Date()); }} catch {{ classStoreRejected = true; }}
+const [safeStore] = createStore({{}});
+safeStore["__proto__"] = {{ polluted: true }};
+const prototypeSafe = Object.getPrototypeOf(safeStore).polluted !== true
+    && !Reflect.setPrototypeOf(safeStore, {{ polluted: true }});
 console.log(JSON.stringify({{
-  observed, doubled: doubled(), store: store(), context: context(), afterUndo, afterRedo,
-  canUndo: canUndo(), canRedo: canRedo(), machineResults, snapA: snapA(), snapB: snapB()
+  observed, doubled: doubled(), store: {{ first: store.first, second: store.second, third: store.third, nested: store.nested.label, values: store.values }}, storeValues, contextValues, context: context(), afterUndo, afterRedo,
+  canUndo: canUndo(), canRedo: canRedo(), machineResults, snapA: snapA(), snapB: snapB(), primitiveStoreRejected, classStoreRejected, prototypeSafe
 }}));
 "#
         );
@@ -13008,7 +13075,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"observed":[2,4],"doubled":6,"store":{"first":1,"second":4,"third":5},"context":"inside","afterUndo":"b","afterRedo":"c","canUndo":true,"canRedo":false,"machineResults":["idle","running","idle"],"snapA":"before","snapB":10}"#
+            r#"{"observed":[2,4],"doubled":6,"store":{"first":1,"second":4,"third":5,"nested":"after-disposal","values":[1,2,3]},"storeValues":["1:initial:2","1:updated:2","1:updated:3","1:updated:3"],"contextValues":["outside","inside"],"context":"after-disposal","afterUndo":"b","afterRedo":"c","canUndo":true,"canRedo":false,"machineResults":["idle","running","idle"],"snapA":"before","snapB":10,"primitiveStoreRejected":true,"classStoreRejected":true,"prototypeSafe":true}"#
         );
     }
 

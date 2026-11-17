@@ -448,19 +448,21 @@ impl BorrowChecker {
                 bindings,
                 value,
             } => {
-                let is_signal = match &value.kind {
+                let is_reactive_binding = match &value.kind {
                     ExprKind::FnCall { callee, .. } => {
                         callee == "signal"
                             || callee == "__tyrus_web_signal_new"
+                            || callee == "createStore"
+                            || callee == "__tyrus_web_create_store"
                             || matches!(
                                 crate::module_loader::original_global_name(callee),
-                                "signal" | "__tyrus_web_signal_new"
+                                "signal" | "__tyrus_web_signal_new" | "createStore"
                             )
                     }
                     _ => false,
                 };
-                if is_signal && let Some(first) = bindings.first() {
-                    self.signal_bindings.insert(first.name.clone());
+                if is_reactive_binding && let Some(first) = bindings.first() {
+                    self.reactive_bindings.insert(first.name.clone());
                 }
                 self.check_expr_read(value);
                 for binding in bindings {

@@ -242,8 +242,8 @@ Os utilitários de metadados retornam valores das APIs disponíveis no navegador
 | `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Armazena uma resposta de texto no Cache Storage; retorna `false` quando a API não está disponível ou a operação falha. |
 | `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Recupera o texto da resposta armazenada; retorna uma string vazia quando a entrada ou a API não está disponível. |
 | `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Remove uma entrada do Cache Storage e retorna `false` quando ela não existe, a API não está disponível ou a operação falha. |
-| `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Cria par de provedor e consumidor de contexto para injecao na arvore. |
-| `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Cria uma store reativa com proxy para estruturas complexas de estado. |
+| `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Cria um getter e setter reativos para um valor, com base em um signal. Não fornece provedores e consumidores associados à árvore de componentes. |
+| `createStore` | `<T>(initialValue: T) => [T, (value: T) => void]` | Cria um proxy reativo para objeto ou array. Leituras aninhadas são rastreadas, e mutações aninhadas notificam as computações ativas; o setter aplica uma atualização superficial. |
 | `windowSize` | `() => [() => i32, () => i32]` | Retorna leitores reativos para innerWidth e innerHeight da janela. |
 | `windowScroll` | `() => [() => i32, () => i32]` | Retorna leitores reativos para scrollX e scrollY da janela. |
 | `inViewport` | `(selector: string) => () => boolean` | Retorna sinal reativo indicando se o elemento esta visivel no viewport. |
@@ -514,6 +514,28 @@ Os utilitários de metadados retornam valores das APIs disponíveis no navegador
 | `createSmoothScrollTop` | `(smooth?: boolean) => void` | Rola janela ou documento principal de forma suave ou instantanea para o topo. |
 | `createSmoothScrollBottom` | `(smooth?: boolean) => void` | Rola janela ou documento principal de forma suave ou instantanea para o final. |
 | `createDynamicFavicon` | `(emojiOrUrl: string) => void` | Atualiza dinamicamente o favicon do documento com URL de imagem ou emoji renderizado em canvas. |
+
+## Contexto Reativo e Stores
+
+`createContext` retorna um getter e setter reativos para um único valor. Ele funciona como um par de signal e não cria uma árvore de provedores e consumidores. `createStore` aceita um objeto simples ou array e retorna um proxy profundamente encapsulado junto de um atualizador superficial por valor; valores aninhados que não sejam objetos simples ou arrays permanecem sem proxy. Leituras dentro de uma computação ativa assinam a store, então atribuições e exclusões em qualquer nível de aninhamento notificam essa computação. O rastreamento da store usa atualmente uma única versão compartilhada, portanto uma mutação pode executar novamente computações que leem propriedades não relacionadas da mesma store.
+
+```tyrus
+import { createContext, createStore, effect } from "tyrus:web";
+
+interface Settings {
+    user: { name: string };
+}
+
+let [theme, setTheme] = createContext("light");
+let [settings] = createStore<Settings>({ user: { name: "Ada" } });
+
+effect((): void => {
+    print(theme() + ": " + settings.user.name);
+});
+
+setTheme("dark");
+settings.user.name = "Grace";
+```
 
 ## Requisitos das APIs do Navegador
 

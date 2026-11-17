@@ -45,7 +45,7 @@ pub struct BorrowChecker {
     pub(crate) in_non_escaping_callback: bool,
     pub(crate) interface_fields: HashMap<String, Vec<Field>>,
     pub(crate) resolved_bindings: HashMap<String, Type>,
-    pub(crate) signal_bindings: HashSet<String>,
+    pub(crate) reactive_bindings: HashSet<String>,
     pub(crate) current_liveness: Option<HashMap<crate::span::Span, HashSet<String>>>,
 }
 impl Default for BorrowChecker {
@@ -71,7 +71,7 @@ impl BorrowChecker {
             in_non_escaping_callback: false,
             interface_fields: HashMap::default(),
             resolved_bindings: HashMap::default(),
-            signal_bindings: HashSet::default(),
+            reactive_bindings: HashSet::default(),
             current_liveness: None,
         }
     }
