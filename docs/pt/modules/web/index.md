@@ -119,6 +119,17 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 - [Virtual DOM (`VNode`)](./vnode.md): representação de nós virtuais com inferência automática de tipo pelo compilador.
 - [Tipos e Erros](./types.md): interfaces estruturadas para propriedades de rota, links e erros.
 
+## Integração com Tailwind CSS
+
+Defina `project.target` como `web` e a opção de nível superior `tailwind` como `true` em `tyrus.json`. `tyrus new --target web` pergunta se deve ativar essa opção e prepara o CLI standalone oficial do Tailwind CSS 4.3.5; ativá-la manualmente prepara o CLI antes do próximo `tyrus build` ou `tyrus dev`. O executável fica no cache do usuário e seu SHA-256 é conferido com o checksum da release antes da instalação. Se a preparação falhar, o Tyrus informa o erro e tenta novamente após cinco segundos até concluir ou você interromper o processo com Ctrl+C. Os builds web executam o Tailwind para analisar os arquivos `.tyr` e o `index.html`, depois combinam o resultado com o stylesheet da aplicação. O CSS dos componentes continua escopado pelo Tyrus com seletores `data-tyr`.
+
+```json
+{
+  "project": { "target": "web" },
+  "tailwind": true
+}
+```
+
 ## Variáveis de Ambiente no Navegador
 
 Bundles do navegador são arquivos públicos. Um build web inclui como literais JavaScript somente as variáveis declaradas em `security.envFile` cujos nomes começam com `TYRUS_PUBLIC_`; nunca coloque credenciais, chaves de assinatura ou tokens privados nesse prefixo. O ambiente do build tem precedência sobre o valor do arquivo env, exceto quando `security.envSealed` está habilitado, como no runtime nativo. Os valores são interpretados conforme o `@type` declarado e verificados pelos validadores antes da emissão. Acesse-os com `process.env.TYRUS_PUBLIC_API_URL`. O acesso a uma variável privada ou ao objeto `process.env` inteiro interrompe o build web, para que valores privados não sejam inseridos silenciosamente no código do navegador. Considere todo valor `TYRUS_PUBLIC_*` visível para qualquer pessoa que baixe o bundle.

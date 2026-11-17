@@ -1473,7 +1473,8 @@ A primeira auditoria do contrato assíncrono corrigiu o alias `Resource<T>` para
 
 - [x] Manter `web` como target de `tyrus new` e ampliar o template para um starter pequeno com `.env` contendo `TYRUS_ENV=development`, pasta `public/` com o logotipo oficial, página inicial com contador reativo (`+`, `-`, reset), estilos globais e link para a documentação do `tyrus:web`.
 - [x] Adicionar a pergunta interativa em inglês `Configure Tailwind CSS?` para projetos web, com opção explícita não interativa para testes e automação, e registrar `tailwind: true|false` no `tyrus.json` somente para esse target.
-- [ ] Implementar processamento Tailwind no build do `tyrus:web` sem exigir arquivos de configuração ou dependências Node do usuário; descobrir classes usadas no código e CSS, gerar CSS de produção e preservar a ordem/cascade com CSS global e CSS escopado.
-- [ ] Garantir que o CSS escopado dos componentes continue isolado quando o Tailwind estiver ativo, incluindo variantes responsivas/estados sem vazar regras globais para componentes.
-- [ ] Cobrir opções do gerador, conteúdo/layout do starter, compilação do projeto gerado, validação de `tyrus.json`, geração/minificação do CSS e coexistência Tailwind/CSS escopado com testes focados.
-- [ ] Documentar `tyrus new --target web`, o campo `tailwind` e o fluxo de build nos três locales de `docs/`, atualizar README se necessário e manter o exemplo gerado executável.
+- [x] Baixar o CLI standalone oficial do Tailwind CSS 4.3.5 após `tyrus new --target web` com `tailwind: true` ou automaticamente antes do build de um projeto web configurado manualmente, armazenar no cache do usuário e validar SHA-256, HTTPS, plataforma, tamanho e execução do binário.
+- [x] Em falhas recuperáveis de download, exibir o erro e repetir a tentativa após cinco segundos até concluir ou o usuário interromper com Ctrl+C.
+- [x] Executar o CLI oficial no build para processar classes de arquivos `.tyr` e HTML, emitir CSS de produção minificado e manter os seletores de CSS escopado no mesmo bundle sem substituir o mecanismo `data-tyr`.
+- [x] Cobrir opções do gerador, conteúdo/layout do starter, compilação do projeto gerado, validação de `tyrus.json`, invocação Tailwind, retry, checksum e coexistência do CSS escopado com testes focados.
+- [x] Documentar `tyrus new --target web`, o campo `tailwind`, preparação automática e retry nos três locales de `docs/`, atualizar README e manter o exemplo gerado executável.

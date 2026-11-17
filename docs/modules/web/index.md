@@ -119,6 +119,17 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 - [Virtual DOM (`VNode`)](./vnode.md): opaque element representation with automatic compiler type inference.
 - [Types and Errors](./types.md): structured representations for route properties, links, and errors.
 
+## Tailwind CSS
+
+Set `project.target` to `web` and the top-level `tailwind` option to `true` in `tyrus.json`. `tyrus new --target web` asks whether to enable this option and prepares the official standalone Tailwind CSS 4.3.5 CLI; manually enabling it prepares the CLI before the next `tyrus build` or `tyrus dev`. The executable is cached per user and its SHA-256 is checked against the release checksum before installation. If setup fails, Tyrus reports the error and retries after five seconds until it succeeds or you stop the process with Ctrl+C. Web builds invoke Tailwind to scan `.tyr` sources and `index.html`, then combine its output with the app stylesheet. Component CSS remains scoped by Tyrus with its `data-tyr` selectors.
+
+```json
+{
+  "project": { "target": "web" },
+  "tailwind": true
+}
+```
+
 ## Browser Environment Variables
 
 Browser bundles are public files. A web build inlines only variables declared in the configured `security.envFile` whose names begin with `TYRUS_PUBLIC_`; never put credentials, signing keys, or private tokens behind this prefix. The build environment overrides the value from the env file unless `security.envSealed` is enabled, matching native lookup precedence. Values are parsed using their declared `@type` and checked against their validators before being emitted as JavaScript literals. Access them with `process.env.TYRUS_PUBLIC_API_URL`. Access to a private variable or to the whole `process.env` object fails the web build, so private values cannot silently become browser code. Treat every `TYRUS_PUBLIC_*` value as visible to anyone who downloads the bundle.

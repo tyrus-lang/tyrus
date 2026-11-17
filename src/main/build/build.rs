@@ -51,6 +51,16 @@ pub(super) fn cmd_build(
         process::exit(1);
     });
 
+    let tailwind_cli =
+        if config.tailwind && matches!(compile_target, codegen::CompileTarget::Native) {
+            Some(crate::tailwind::ensure_cli().unwrap_or_else(|error| {
+                eprintln!("error: {error}");
+                process::exit(1);
+            }))
+        } else {
+            None
+        };
+
     let project_name = &config.project.name;
     let entry = entry_path.map_or_else(|| dir.join("src/main.tyr"), |path| dir.join(path));
 
@@ -365,6 +375,7 @@ pub(super) fn cmd_build(
             env_sealed,
             optimized,
             dev_web_inspector,
+            tailwind_cli.as_deref(),
         );
     }
 
@@ -754,6 +765,7 @@ fn emit_web_artifacts(
     env_sealed: bool,
     release: bool,
     dev_web_inspector: bool,
+    tailwind_cli: Option<&Path>,
 ) {
     let public_env = match env_schema {
         Some(schema) => {
@@ -769,10 +781,19 @@ fn emit_web_artifacts(
             eprintln!("error: {error}");
             process::exit(1);
         });
-    let (js, css) = if release {
-        (minify_js(&bundle.app_js), minify_css(&bundle.css))
+    let css = if let Some(cli) = tailwind_cli {
+        crate::tailwind::compile_css(cli, dir, &target_dir.join("web"), &bundle.css, release)
+            .unwrap_or_else(|error| {
+                eprintln!("error: {error}");
+                process::exit(1);
+            })
     } else {
-        (bundle.app_js.clone(), bundle.css.clone())
+        bundle.css.clone()
+    };
+    let (js, css) = if release {
+        (minify_js(&bundle.app_js), minify_css(&css))
+    } else {
+        (bundle.app_js.clone(), css)
     };
     let chunks = bundle
         .chunks

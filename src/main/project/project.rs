@@ -370,22 +370,9 @@ pub(super) fn cmd_new(
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("target")).unwrap();
 
-    let mut project_config: serde_json::Value =
-        serde_json::from_str(&project::project_config_json_with_database(
-            name,
-            Some(target.as_str()),
-            database.project_config(),
-        ))
-        .expect("the generated project configuration is valid JSON");
-    if matches!(target, Target::Web) {
-        project_config
-            .as_object_mut()
-            .expect("the generated project configuration is an object")
-            .insert("tailwind".to_string(), serde_json::Value::Bool(tailwind));
-    }
     fs::write(
         root.join("tyrus.json"),
-        serde_json::to_string_pretty(&project_config).unwrap() + "\n",
+        new_project_config(name, target, database, tailwind),
     )
     .unwrap();
     if matches!(database, NewDatabase::Sqlite) {
@@ -435,11 +422,39 @@ pub(super) fn cmd_new(
     )
     .unwrap();
 
+    if matches!(target, Target::Web) && tailwind {
+        println!(
+            "  Preparing Tailwind CSS {}...",
+            crate::tailwind::TAILWIND_VERSION
+        );
+        crate::tailwind::ensure_cli().unwrap_or_else(|error| {
+            eprintln!("error: {error}");
+            process::exit(1);
+        });
+    }
+
     println!("  Created project `{name}` ({} target)", target.as_str());
     println!();
     println!("  Get started:");
     println!("    cd {name}");
     println!("    tyrus run");
+}
+
+fn new_project_config(name: &str, target: Target, database: NewDatabase, tailwind: bool) -> String {
+    let mut config: serde_json::Value =
+        serde_json::from_str(&project::project_config_json_with_database(
+            name,
+            Some(target.as_str()),
+            database.project_config(),
+        ))
+        .expect("the generated project configuration is valid JSON");
+    if matches!(target, Target::Web) {
+        config
+            .as_object_mut()
+            .expect("the generated project configuration is an object")
+            .insert("tailwind".to_string(), serde_json::Value::Bool(tailwind));
+    }
+    serde_json::to_string_pretty(&config).unwrap() + "\n"
 }
 
 pub(super) fn write_test_scaffold(root: &Path, target: Target) {
@@ -805,4 +820,28 @@ pub(super) fn api_lint_config_json() -> String {
         "}\n",
     )
     .to_string()
+}
+
+#[cfg(test)]
+mod web_target_tests {
+    use super::{NewDatabase, Target, new_project_config, resolve_new_tailwind};
+
+    #[test]
+    fn web_template_serializes_the_tailwind_setting() {
+        let config: serde_json::Value = serde_json::from_str(&new_project_config(
+            "app",
+            Target::Web,
+            NewDatabase::None,
+            true,
+        ))
+        .unwrap();
+        assert_eq!(config["project"]["target"], "web");
+        assert_eq!(config["tailwind"], true);
+    }
+
+    #[test]
+    fn tailwind_cli_choice_is_parsed_without_prompting() {
+        assert!(resolve_new_tailwind(Target::Web, Some("true")));
+        assert!(!resolve_new_tailwind(Target::Web, Some("false")));
+    }
 }

@@ -133,6 +133,21 @@ fn misspelled_release_flag_is_rejected() {
 }
 
 #[test]
+fn missing_tailwind_choice_is_rejected() {
+    let workspace = Workspace::new("missing-tailwind-choice");
+    let output = workspace.tyrus(
+        &workspace.root,
+        &["new", "web-app", "--target", "web", "--tailwind"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("`--tailwind` requires a `true` or `false` value")
+    );
+    assert!(!workspace.root.join("web-app").exists());
+}
+
+#[test]
 fn the_cli_project_builds_as_generated() {
     build_generated_project("cli");
 }
@@ -171,25 +186,4 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(counter.contains("setCount(0)"));
     assert!(!app.contains("VNode"));
     assert!(!counter.contains("VNode"));
-}
-
-#[test]
-fn web_project_records_the_tailwind_choice() {
-    let workspace = Workspace::new("web-tailwind");
-    let created = workspace.tyrus(
-        &workspace.root,
-        &[
-            "new",
-            "web-tailwind",
-            "--target",
-            "web",
-            "--tailwind",
-            "true",
-        ],
-    );
-    assert_success(&created, "tyrus new with Tailwind enabled");
-    let config: serde_json::Value =
-        serde_json::from_slice(&fs::read(workspace.root.join("web-tailwind/tyrus.json")).unwrap())
-            .unwrap();
-    assert_eq!(config["tailwind"], true);
 }

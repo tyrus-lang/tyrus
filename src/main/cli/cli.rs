@@ -130,6 +130,10 @@ pub(super) fn run() {
                 .windows(2)
                 .find(|w| w[0] == "--tailwind")
                 .map(|w| w[1].clone());
+            if args.iter().skip(2).any(|arg| arg == "--tailwind") && tailwind_arg.is_none() {
+                eprintln!("error: `--tailwind` requires a `true` or `false` value");
+                process::exit(1);
+            }
             let name_arg = args.iter().enumerate().skip(2).find_map(|(index, arg)| {
                 if arg.starts_with('-')
                     || index > 2

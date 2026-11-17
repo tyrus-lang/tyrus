@@ -21,6 +21,8 @@ mod repl;
 mod repl_transform;
 #[path = "sealed_env/sealed_env.rs"]
 mod sealed_env;
+#[path = "tailwind/tailwind.rs"]
+pub(crate) mod tailwind;
 #[path = "watch/watch.rs"]
 mod watch;
 #[path = "web_server/web_server.rs"]

@@ -38,7 +38,7 @@
     },
     "tailwind": {
       "type": "boolean",
-      "description": "Tailwind CSS selection written by the web project generator."
+      "description": "When true for a web project, Tyrus prepares the official standalone Tailwind CLI and processes the web CSS during builds."
     },
     "build": {
       "type": "object",

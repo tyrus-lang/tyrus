@@ -304,6 +304,8 @@ pub struct ProjectConfig {
     pub development: DevelopmentConfig,
     #[serde(default)]
     pub database: Option<crate::db::DatabaseConfig>,
+    #[serde(default)]
+    pub tailwind: bool,
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -364,6 +366,9 @@ pub fn load_project(dir: &Path) -> Result<ProjectConfig, String> {
 
     let config: ProjectConfig =
         serde_json::from_str(&content).map_err(|e| format!("error: invalid tyrus.json: {e}"))?;
+    if config.tailwind && config.project.target.as_deref() != Some("web") {
+        return Err("error: `tailwind: true` requires `project.target` to be `web`".to_string());
+    }
     if let Some(database) = &config.database {
         database.validate()?;
     }
@@ -620,6 +625,33 @@ mod tests {
         )
         .unwrap();
         assert!(!config.security.unwrap().env_sealed);
+    }
+
+    #[test]
+    fn tailwind_is_web_only_and_defaults_to_disabled() {
+        let disabled: ProjectConfig =
+            serde_json::from_str(r#"{"project":{"name":"app","version":"0.1.0","target":"web"}}"#)
+                .unwrap();
+        assert!(!disabled.tailwind);
+
+        let root =
+            std::env::temp_dir().join(format!("tyrus-tailwind-config-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("tyrus.json"),
+            r#"{"project":{"name":"app","version":"0.1.0","target":"web"},"tailwind":true}"#,
+        )
+        .unwrap();
+        assert!(load_project(&root).unwrap().tailwind);
+        fs::write(
+            root.join("tyrus.json"),
+            r#"{"project":{"name":"app","version":"0.1.0","target":"script"},"tailwind":true}"#,
+        )
+        .unwrap();
+        let error = load_project(&root).expect_err("Tailwind only applies to web projects");
+        assert!(error.contains("project.target` to be `web`"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

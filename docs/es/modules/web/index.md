@@ -119,6 +119,17 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 - [Virtual DOM (`VNode`)](./vnode.md): representación de nodos virtuales con inferencia de tipo automática del compilador.
 - [Tipos y Errores](./types.md): interfaces estructuradas para propiedades de rutas, enlaces y errores.
 
+## Integración con Tailwind CSS
+
+Establece `project.target` en `web` y la opción de nivel superior `tailwind` en `true` en `tyrus.json`. `tyrus new --target web` pregunta si se debe activar esta opción y prepara la CLI standalone oficial de Tailwind CSS 4.3.5; activarla manualmente prepara la CLI antes del siguiente `tyrus build` o `tyrus dev`. El ejecutable se guarda en la caché del usuario y su SHA-256 se comprueba con el checksum de la versión antes de instalarlo. Si la preparación falla, Tyrus informa del error y vuelve a intentarlo después de cinco segundos hasta que tenga éxito o detengas el proceso con Ctrl+C. Los builds web ejecutan Tailwind para analizar los archivos `.tyr` y `index.html`, y luego combinan el resultado con la hoja de estilos de la aplicación. El CSS de los componentes sigue aislado por Tyrus mediante selectores `data-tyr`.
+
+```json
+{
+  "project": { "target": "web" },
+  "tailwind": true
+}
+```
+
 ## Variables de Entorno en el Navegador
 
 Los bundles del navegador son archivos públicos. Una compilación web inserta como literales JavaScript solo las variables declaradas en `security.envFile` cuyos nombres comienzan con `TYRUS_PUBLIC_`; nunca coloques credenciales, claves de firma ni tokens privados bajo este prefijo. El entorno de compilación tiene prioridad sobre el valor del archivo env, salvo cuando está habilitado `security.envSealed`, igual que en el runtime nativo. Los valores se interpretan según el `@type` declarado y se validan antes de emitirse. Accede a ellos con `process.env.TYRUS_PUBLIC_API_URL`. El acceso a una variable privada o al objeto `process.env` completo detiene la compilación web para impedir que los valores privados se filtren silenciosamente al código del navegador. Trata cada valor `TYRUS_PUBLIC_*` como visible para quien descargue el bundle.

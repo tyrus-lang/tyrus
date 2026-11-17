@@ -24,7 +24,7 @@ Choosing the API target in the `tyrus new` prompts creates API-oriented structur
 :::
 
 ::: tip Web projects
-Choosing the web target creates a small `tyrus:web` starter with a signal-based counter, the Tyrus logo under `public/`, a `TYRUS_ENV=development` entry in `.env`, and a link to the web module documentation. The interactive prompt asks `Configure Tailwind CSS?`; `--tailwind true|false` selects the answer without a prompt and the choice is recorded in the generated `tyrus.json`.
+Choosing the web target creates a small `tyrus:web` starter with a signal-based counter, the Tyrus logo under `public/`, a `TYRUS_ENV=development` entry in `.env`, and a link to the web module documentation. The interactive prompt asks `Configure Tailwind CSS?`; `--tailwind true|false` selects the answer without a prompt and the choice is recorded in the generated `tyrus.json`. When enabled, Tyrus downloads the official standalone Tailwind CSS 4.3.5 CLI into the user cache, verifies its SHA-256 checksum, and invokes it during web builds to process `.tyr` and HTML sources. A manually configured web project with `"tailwind": true` is prepared before its next build or `tyrus dev`; failed downloads report the error and retry every five seconds until successful or interrupted with Ctrl+C.
 :::
 
 ## Common Commands
