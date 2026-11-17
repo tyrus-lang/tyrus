@@ -9,7 +9,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Importações
 
-<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, onOnlineChange, params, patchJson, postJson, putJson, deleteJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack, windowScroll, windowSize } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, onOnlineChange, params, patchJson, postJson, putJson, deleteJson, unsafeRawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack, windowScroll, windowSize } from "tyrus:web";</SignatureBlock>
 
 ## Itens Exportados
 
@@ -40,7 +40,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [Formulários](./forms.md) | `createForm` e `createFieldValidator` | Valores reativos, validação, campos repetidos de formulário e estado de envio. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra uma rotina de descarte para limpeza do escopo reativo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => () => void` | Monta uma árvore de virtual DOM e retorna uma função idempotente para descartá-la. |
-| [`rawHtml`](./raw-html.md) | `(html: string) => VNode` | Produz um nó de virtual DOM com HTML não escapado. |
+| [`unsafeRawHtml`](./raw-html.md) | `(html: string) => VNode` | Produz um nó de virtual DOM com HTML não escapado. |
 | [`Router`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Contêiner de roteamento que rastreia navegações do navegador. |
 | [`Routes`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Comutador reativo que atualiza cirurgicamente a visão ativa. |
 | [`Route`](./route.md) | `(props: RouteProps) => VNode` | Declara um padrão de caminho de URL e seu componente associado. |

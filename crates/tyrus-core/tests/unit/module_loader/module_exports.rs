@@ -453,7 +453,7 @@ fn web_module_exports_signals_and_router_primitives() {
         "onMount",
         "onCleanup",
         "mount",
-        "rawHtml",
+        "unsafeRawHtml",
         "VNode",
         "Signal",
         "WebError",

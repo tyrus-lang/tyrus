@@ -11,7 +11,7 @@ Function components return a `VNode`, which is then passed to [`mount`](./index.
 
 ## Internal Structure
 
-`VNode` is intentionally an opaque type to application code. You construct `VNode` trees using standard JSX/HTML syntax or helpers like `rawHtml`, and pass them to `mount`.
+`VNode` is intentionally an opaque type to application code. You construct `VNode` trees using standard JSX/HTML syntax or helpers like `unsafeRawHtml`, and pass them to `mount`.
 
 Internally, the runtime and compiler represent a `VNode` with the following layout:
 
@@ -56,12 +56,12 @@ export const ListItems = () => {
 
 ### Raw HTML
 
-When unescaped HTML must be injected into the virtual DOM tree, use `rawHtml`:
+When unescaped HTML must be injected into the virtual DOM tree, use `unsafeRawHtml`:
 
 ```tyrus
-import { rawHtml } from "tyrus:web";
+import { unsafeRawHtml } from "tyrus:web";
 
-const markup = rawHtml("<p>Trusted <strong>HTML</strong></p>");
+const markup = unsafeRawHtml("<p>Trusted <strong>HTML</strong></p>");
 ```
 
 ## Example

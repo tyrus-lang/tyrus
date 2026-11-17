@@ -11,7 +11,7 @@ Componentes de função retornam um `VNode`, que é então passado para [`mount`
 
 ## Estrutura Interna
 
-O `VNode` é intencionalmente um tipo opaco para o código da aplicação. Você constrói árvores de `VNode` usando a sintaxe padrão JSX/HTML ou helpers como `rawHtml`, e as entrega ao `mount`.
+O `VNode` é intencionalmente um tipo opaco para o código da aplicação. Você constrói árvores de `VNode` usando a sintaxe padrão JSX/HTML ou helpers como `unsafeRawHtml`, e as entrega ao `mount`.
 
 Internamente, o runtime e o compilador representam um `VNode` com o seguinte layout:
 
@@ -56,12 +56,12 @@ export const ListItems = () => {
 
 ### HTML Bruto
 
-Quando for necessário injetar HTML sem escape na árvore do Virtual DOM, utilize `rawHtml`:
+Quando for necessário injetar HTML sem escape na árvore do Virtual DOM, utilize `unsafeRawHtml`:
 
 ```tyrus
-import { rawHtml } from "tyrus:web";
+import { unsafeRawHtml } from "tyrus:web";
 
-const markup = rawHtml("<p>Trusted <strong>HTML</strong></p>");
+const markup = unsafeRawHtml("<p>Trusted <strong>HTML</strong></p>");
 ```
 
 ## Exemplo
