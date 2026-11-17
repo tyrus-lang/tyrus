@@ -305,7 +305,22 @@ pub struct ProjectConfig {
     #[serde(default)]
     pub database: Option<crate::db::DatabaseConfig>,
     #[serde(default)]
+    pub css: CssConfig,
+    #[serde(default, rename = "tailwind", skip_serializing)]
+    pub legacy_tailwind: bool,
+}
+
+#[derive(Deserialize, Serialize, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CssConfig {
+    #[serde(default)]
     pub tailwind: bool,
+}
+
+impl ProjectConfig {
+    pub fn tailwind_enabled(&self) -> bool {
+        self.css.tailwind || self.legacy_tailwind
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -366,8 +381,10 @@ pub fn load_project(dir: &Path) -> Result<ProjectConfig, String> {
 
     let config: ProjectConfig =
         serde_json::from_str(&content).map_err(|e| format!("error: invalid tyrus.json: {e}"))?;
-    if config.tailwind && config.project.target.as_deref() != Some("web") {
-        return Err("error: `tailwind: true` requires `project.target` to be `web`".to_string());
+    if config.tailwind_enabled() && config.project.target.as_deref() != Some("web") {
+        return Err(
+            "error: `css.tailwind: true` requires `project.target` to be `web`".to_string(),
+        );
     }
     if let Some(database) = &config.database {
         database.validate()?;
@@ -628,11 +645,11 @@ mod tests {
     }
 
     #[test]
-    fn tailwind_is_web_only_and_defaults_to_disabled() {
+    fn css_tailwind_is_web_only_and_defaults_to_disabled() {
         let disabled: ProjectConfig =
             serde_json::from_str(r#"{"project":{"name":"app","version":"0.1.0","target":"web"}}"#)
                 .unwrap();
-        assert!(!disabled.tailwind);
+        assert!(!disabled.css.tailwind);
 
         let root =
             std::env::temp_dir().join(format!("tyrus-tailwind-config-test-{}", std::process::id()));
@@ -640,13 +657,21 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(
             root.join("tyrus.json"),
+            r#"{"project":{"name":"app","version":"0.1.0","target":"web"},"css":{"tailwind":true}}"#,
+        )
+        .unwrap();
+        assert!(load_project(&root).unwrap().css.tailwind);
+        fs::write(
+            root.join("tyrus.json"),
             r#"{"project":{"name":"app","version":"0.1.0","target":"web"},"tailwind":true}"#,
         )
         .unwrap();
-        assert!(load_project(&root).unwrap().tailwind);
+        let legacy = load_project(&root).unwrap();
+        assert!(legacy.legacy_tailwind);
+        assert!(legacy.tailwind_enabled());
         fs::write(
             root.join("tyrus.json"),
-            r#"{"project":{"name":"app","version":"0.1.0","target":"script"},"tailwind":true}"#,
+            r#"{"project":{"name":"app","version":"0.1.0","target":"script"},"css":{"tailwind":true}}"#,
         )
         .unwrap();
         let error = load_project(&root).expect_err("Tailwind only applies to web projects");

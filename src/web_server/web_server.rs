@@ -13,7 +13,12 @@ static RUNNING_SERVER: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 static SERVER_ROOT: OnceLock<Mutex<PathBuf>> = OnceLock::new();
 static DEV_INSPECTOR_ENABLED: AtomicBool = AtomicBool::new(false);
 
-pub fn ensure_dev_server_with_inspector(root: &Path, port: u16, dev_inspector: bool) {
+pub fn ensure_dev_server_with_inspector(
+    root: &Path,
+    port: u16,
+    dev_inspector: bool,
+    open_browser: bool,
+) {
     DEV_INSPECTOR_ENABLED.store(dev_inspector, Ordering::Relaxed);
     if let Some(mutex) = SERVER_ROOT.get() {
         if let Ok(mut guard) = mutex.lock() {
@@ -27,34 +32,77 @@ pub fn ensure_dev_server_with_inspector(root: &Path, port: u16, dev_inspector: b
         return;
     }
 
+    let requested_port = port;
+    let (listener, port) = match bind_available_port(requested_port) {
+        Ok(bound) => bound,
+        Err(error) => {
+            eprintln!("[Server]   {error}");
+            return;
+        }
+    };
+    if port != requested_port {
+        eprintln!("[Server]   port {requested_port} is occupied; using {port} instead");
+    }
+
     let running = Arc::new(AtomicBool::new(true));
     let _ = RUNNING_SERVER.set(Arc::clone(&running));
+    eprintln!("[Serving]  http://localhost:{port}");
 
     let root_path = root.to_path_buf();
     thread::Builder::new()
         .name("tyrus-dev-server".to_string())
         .spawn(move || {
-            run_server(&root_path, port, running);
+            run_server(&root_path, listener, running);
         })
         .expect("could not spawn tyrus dev server thread");
+    if open_browser {
+        let url = format!("http://localhost:{port}");
+        if let Err(error) = open::that(&url) {
+            eprintln!("[Browser]  could not open {url}: {error}");
+            eprintln!("[Browser]  open the URL manually in your browser");
+        }
+    }
 }
 
 pub fn serve_blocking(root: &Path, port: u16) {
     DEV_INSPECTOR_ENABLED.store(false, Ordering::Relaxed);
     let running = Arc::new(AtomicBool::new(true));
-    run_server(root, port, running);
+    match bind_available_port(port) {
+        Ok((listener, bound_port)) => {
+            if bound_port != port {
+                eprintln!("[Server]   port {port} is occupied; using {bound_port} instead");
+            }
+            eprintln!("[Serving]  http://localhost:{bound_port} (Press Ctrl+C to stop...)");
+            run_server(root, listener, running);
+        }
+        Err(error) => eprintln!("[Server]   {error}"),
+    }
 }
 
-fn run_server(initial_root: &Path, port: u16, running: Arc<AtomicBool>) {
-    let address = format!("127.0.0.1:{port}");
-    let listener = match TcpListener::bind(&address) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("[Server]   could not bind to {address}: {e}");
-            return;
-        }
-    };
+fn bind_available_port(start_port: u16) -> Result<(TcpListener, u16), String> {
+    select_available_port(start_port, |port| TcpListener::bind(("127.0.0.1", port)))
+}
 
+fn select_available_port<T>(
+    start_port: u16,
+    mut bind: impl FnMut(u16) -> std::io::Result<T>,
+) -> Result<(T, u16), String> {
+    for port in start_port..=u16::MAX {
+        match bind(port) {
+            Ok(listener) => return Ok((listener, port)),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) => {
+                return Err(format!("could not bind to 127.0.0.1:{port}: {error}"));
+            }
+        }
+    }
+    Err(format!(
+        "no available port from {start_port} through {}",
+        u16::MAX
+    ))
+}
+
+fn run_server(initial_root: &Path, listener: TcpListener, running: Arc<AtomicBool>) {
     let _ = listener.set_nonblocking(true);
 
     while running.load(Ordering::Relaxed) {
@@ -375,7 +423,7 @@ const DEV_INSPECTOR_HTML: &str = "<!doctype html><html lang=\"en\"><head><meta c
 mod tests {
     use super::{
         DEV_INSPECTOR_HTML, DEV_INSPECTOR_SCRIPT, dev_inspector_response, inject_inspector_script,
-        resolve_dev_artifact,
+        resolve_dev_artifact, select_available_port,
     };
     use std::fs;
     use std::io::Write;
@@ -428,6 +476,27 @@ mod tests {
             Some(chunk)
         );
         fs::remove_dir_all(root).expect("temporary server root should be removed");
+    }
+
+    #[test]
+    fn development_server_selects_the_next_port_when_the_default_is_occupied() {
+        let mut attempts = Vec::new();
+        let (listener, selected_port) = select_available_port(7140, |port| {
+            attempts.push(port);
+            if port == 7140 {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    "occupied",
+                ))
+            } else {
+                Ok(port)
+            }
+        })
+        .unwrap();
+
+        assert_eq!(attempts, [7140, 7141]);
+        assert_eq!(selected_port, 7141);
+        assert_eq!(listener, 7141);
     }
 
     #[test]

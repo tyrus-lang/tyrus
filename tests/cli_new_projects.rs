@@ -169,7 +169,7 @@ fn the_web_project_generates_the_starter_and_builds() {
     let config: serde_json::Value =
         serde_json::from_slice(&fs::read(project.join("tyrus.json")).unwrap()).unwrap();
     assert_eq!(config["project"]["target"], "web");
-    assert_eq!(config["tailwind"], false);
+    assert_eq!(config["css"]["tailwind"], false);
     assert!(
         fs::read_to_string(project.join(".env"))
             .unwrap()

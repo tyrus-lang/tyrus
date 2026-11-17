@@ -155,6 +155,7 @@ age.workspace = true
 directories.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
+open.workspace = true
 figlet-rs.workspace = true
 inquire.workspace = true
 crossterm = "0.29"

@@ -452,7 +452,10 @@ fn new_project_config(name: &str, target: Target, database: NewDatabase, tailwin
         config
             .as_object_mut()
             .expect("the generated project configuration is an object")
-            .insert("tailwind".to_string(), serde_json::Value::Bool(tailwind));
+            .insert(
+                "css".to_string(),
+                serde_json::json!({ "tailwind": tailwind }),
+            );
     }
     serde_json::to_string_pretty(&config).unwrap() + "\n"
 }
@@ -836,7 +839,7 @@ mod web_target_tests {
         ))
         .unwrap();
         assert_eq!(config["project"]["target"], "web");
-        assert_eq!(config["tailwind"], true);
+        assert_eq!(config["css"]["tailwind"], true);
     }
 
     #[test]

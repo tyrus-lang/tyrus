@@ -121,12 +121,12 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Integração com Tailwind CSS
 
-Defina `project.target` como `web` e a opção de nível superior `tailwind` como `true` em `tyrus.json`. `tyrus new --target web` pergunta se deve ativar essa opção e prepara o CLI standalone oficial do Tailwind CSS 4.3.5; ativá-la manualmente prepara o CLI antes do próximo `tyrus build` ou `tyrus dev`. O executável fica no cache do usuário e seu SHA-256 é conferido com o checksum da release antes da instalação. Se a preparação falhar, o Tyrus informa o erro e tenta novamente após cinco segundos até concluir ou você interromper o processo com Ctrl+C. Os builds web executam o Tailwind para analisar os arquivos `.tyr` e o `index.html`, depois combinam o resultado com o stylesheet da aplicação. O CSS dos componentes continua escopado pelo Tyrus com seletores `data-tyr`.
+Defina `project.target` como `web` e `css.tailwind` como `true` em `tyrus.json`. O Tyrus continua aceitando a antiga chave `tailwind` no nível superior em projetos existentes, mas novas configurações devem usar `css.tailwind`. `tyrus new --target web` pergunta se deve ativar essa opção e prepara o CLI standalone oficial do Tailwind CSS 4.3.5; ativá-la manualmente prepara o CLI antes do próximo `tyrus build` ou `tyrus dev`. O executável fica no cache do usuário e seu SHA-256 é conferido com o checksum da release antes da instalação. Se a preparação falhar, o Tyrus informa o erro e tenta novamente após cinco segundos até concluir ou você interromper o processo com Ctrl+C. Os builds web executam o Tailwind para analisar os arquivos `.tyr` e o `index.html`, depois combinam o resultado com o stylesheet da aplicação. O CSS dos componentes continua escopado pelo Tyrus com seletores `data-tyr`.
 
 ```json
 {
   "project": { "target": "web" },
-  "tailwind": true
+  "css": { "tailwind": true }
 }
 ```
 

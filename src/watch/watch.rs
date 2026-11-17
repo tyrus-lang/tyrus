@@ -336,10 +336,7 @@ fn cycle(
                         root,
                         crate::web_server::DEFAULT_PORT,
                         options.dev_mode,
-                    );
-                    eprintln!(
-                        "[Serving]  http://localhost:{}",
-                        crate::web_server::DEFAULT_PORT
+                        options.dev_mode,
                     );
                 } else if options.action == WatchAction::Run {
                     match project_name(root) {

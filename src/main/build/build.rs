@@ -52,7 +52,7 @@ pub(super) fn cmd_build(
     });
 
     let tailwind_cli =
-        if config.tailwind && matches!(compile_target, codegen::CompileTarget::Native) {
+        if config.tailwind_enabled() && matches!(compile_target, codegen::CompileTarget::Native) {
             Some(crate::tailwind::ensure_cli().unwrap_or_else(|error| {
                 eprintln!("error: {error}");
                 process::exit(1);

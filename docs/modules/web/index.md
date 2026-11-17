@@ -121,12 +121,12 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 
 ## Tailwind CSS
 
-Set `project.target` to `web` and the top-level `tailwind` option to `true` in `tyrus.json`. `tyrus new --target web` asks whether to enable this option and prepares the official standalone Tailwind CSS 4.3.5 CLI; manually enabling it prepares the CLI before the next `tyrus build` or `tyrus dev`. The executable is cached per user and its SHA-256 is checked against the release checksum before installation. If setup fails, Tyrus reports the error and retries after five seconds until it succeeds or you stop the process with Ctrl+C. Web builds invoke Tailwind to scan `.tyr` sources and `index.html`, then combine its output with the app stylesheet. Component CSS remains scoped by Tyrus with its `data-tyr` selectors.
+Set `project.target` to `web` and `css.tailwind` to `true` in `tyrus.json`. Tyrus continues to accept the former top-level `tailwind` key in existing projects, but new configurations should use `css.tailwind`. `tyrus new --target web` asks whether to enable this option and prepares the official standalone Tailwind CSS 4.3.5 CLI; manually enabling it prepares the CLI before the next `tyrus build` or `tyrus dev`. The executable is cached per user and its SHA-256 is checked against the release checksum before installation. If setup fails, Tyrus reports the error and retries after five seconds until it succeeds or you stop the process with Ctrl+C. Web builds invoke Tailwind to scan `.tyr` sources and `index.html`, then combine its output with the app stylesheet. Component CSS remains scoped by Tyrus with its `data-tyr` selectors.
 
 ```json
 {
   "project": { "target": "web" },
-  "tailwind": true
+  "css": { "tailwind": true }
 }
 ```
 
