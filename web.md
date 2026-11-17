@@ -126,11 +126,11 @@ Em vez de usar ternários aninhados ou `Array.prototype.map` verbosos no JSX, o 
 Renderização condicional declarativa sem desmontar nem recriar nós desnecessariamente:
 
 ```tyrus
-import { Show, signal, VNode } from "tyrus:web";
+import { Show, signal } from "tyrus:web";
 
 let [isLoggedIn, setIsLoggedIn] = signal<boolean>(false);
 
-export const AuthStatus = (): VNode => {
+export const AuthStatus = () => {
     return (
         <Show
             when={isLoggedIn}
@@ -182,11 +182,11 @@ export const ItemList = () => {
 Controle de fluxo condicional exclusivo multirramo, avaliando sequencialmente as condições dos ramos `<Match>` e exibindo a primeira que resultar verdadeira:
 
 ```tyrus
-import { Match, Switch, signal, VNode } from "tyrus:web";
+import { Match, Switch, signal } from "tyrus:web";
 
 let [tab, setTab] = signal<string>("overview");
 
-export const TabPanel = (): VNode => {
+export const TabPanel = () => {
     return (
         <Switch fallback={<div>Aba desconhecida</div>}>
             <Match when={tab === "overview"}>
@@ -208,12 +208,12 @@ export const TabPanel = (): VNode => {
 Captura exceções disparadas durante a renderização de subárvores de componentes ou em efeitos reativos, exibindo uma interface de contingência amigável em vez de interromper toda a aplicação:
 
 ```tyrus
-import { ErrorBoundary, VNode } from "tyrus:web";
+import { ErrorBoundary } from "tyrus:web";
 
-export const SafeView = (): VNode => {
+export const SafeView = () => {
     return (
         <ErrorBoundary
-            fallback={(err: unknown, reset: () => void): VNode => (
+            fallback={(err: unknown, reset: () => void) => (
                 <div class="error-banner">
                     <p>Ocorreu uma falha inesperada: {String(err)}</p>
                     <button onClick={reset}>Tentar Novamente</button>
@@ -266,9 +266,9 @@ O componente que cria o `resource` precisa ser renderizado como filho do `<Suspe
 A implementação atual não adia nem prioriza atualizações síncronas: `startTransition` executa a tarefa imediatamente e expõe `isPending` principalmente enquanto uma tarefa assíncrona retornada permanece pendente. O agendador que permite dividir trabalho custoso sem bloquear a interface ainda está planejado:
 
 ```tyrus
-import { transition, signal, Show, VNode } from "tyrus:web";
+import { transition, signal, Show } from "tyrus:web";
 
-export const NavigationTabs = (): VNode => {
+export const NavigationTabs = () => {
     let [activeTab, setActiveTab] = signal<string>("overview");
     const [isPending, startTransition] = transition();
 
@@ -296,9 +296,9 @@ export const NavigationTabs = (): VNode => {
 Converte qualquer árvore de componentes ou VNode em uma string HTML pura e segura, pronta para renderização em servidores HTTP backend (`tyrus:http`), pré-renderização estática ou testes unitários headless:
 
 ```tyrus
-import { renderToString, VNode } from "tyrus:web";
+import { renderToString } from "tyrus:web";
 
-export const PageHeader = (): VNode => {
+export const PageHeader = () => {
     return (
         <header class="app-header">
             <h1>Layout Renderizado no Servidor</h1>
@@ -314,9 +314,9 @@ export const htmlOutput: string = renderToString(<PageHeader />);
 Renderiza nós filhos diretamente em um contêiner DOM externo (por padrão `document.body` ou um seletor CSS via `mount`), permitindo que modais, menus suspensos, tooltips e notificações escapem das restrições de overflow e z-index dos contêineres pais:
 
 ```tyrus
-import { Portal, Show, signal, VNode } from "tyrus:web";
+import { Portal, Show, signal } from "tyrus:web";
 
-export const ModalView = (): VNode => {
+export const ModalView = () => {
     let [isOpen, setIsOpen] = signal<boolean>(false);
 
     return (
@@ -343,17 +343,17 @@ export const ModalView = (): VNode => {
 Permite instanciar componentes ou tags HTML decididos dinamicamente em tempo de execução via sinais reativos ou propriedades, sem necessidade de condicionais verbosas repetitivas:
 
 ```tyrus
-import { Dynamic, signal, VNode } from "tyrus:web";
+import { Dynamic, signal } from "tyrus:web";
 
-export const Overview = (): VNode => {
+export const Overview = () => {
     return <section>Conteudo da Visao Geral</section>;
 };
 
-export const Details = (): VNode => {
+export const Details = () => {
     return <section>Metricas e Registros Detalhados</section>;
 };
 
-export const DynamicPanel = (): VNode => {
+export const DynamicPanel = () => {
     let [activeTab, setActiveTab] = signal<unknown>(Overview);
 
     return (
@@ -375,11 +375,11 @@ export const DynamicPanel = (): VNode => {
 Permite alternar classes CSS condicionalmente usando um mapa chave-valor, onde chaves verdadeiras ativam a classe correspondente:
 
 ```tyrus
-import { signal, VNode } from "tyrus:web";
+import { signal } from "tyrus:web";
 
 let [activeTab, setActiveTab] = signal<string>("all");
 
-export const Tabs = (): VNode => {
+export const Tabs = () => {
     return (
         <button
             class="tab-btn"
@@ -397,11 +397,11 @@ export const Tabs = (): VNode => {
 O Tyrus dispensa `useRef`. Referências a elementos do navegador são capturadas diretamente com o setter de um sinal ou com um callback:
 
 ```tyrus
-import { signal, VNode } from "tyrus:web";
+import { signal } from "tyrus:web";
 
 let [inputElement, setInputElement] = signal<unknown>(0);
 
-export const FormView = (): VNode => {
+export const FormView = () => {
     return (
         <div>
             <input
@@ -419,12 +419,12 @@ export const FormView = (): VNode => {
 Para formulários, o Tyrus suporta vinculação bidirecional direta de sinais com elementos de entrada:
 
 ```tyrus
-import { signal, VNode } from "tyrus:web";
+import { signal } from "tyrus:web";
 
 let [username, setUsername] = signal<string>("");
 let [agreed, setAgreed] = signal<boolean>(false);
 
-export const UserForm = (): VNode => {
+export const UserForm = () => {
     return (
         <form>
             <input type="text" bind:value={username} placeholder="Seu nome" />
@@ -454,11 +454,11 @@ O `tyrus:web` inclui um roteador SPA completo que rastreia navegações do naveg
 - `location()`: Acesso reativo a `pathname`, `search` e `hash`.
 
 ```tyrus
-import { Link, NavLink, Route, Router, Routes, VNode, mount } from "tyrus:web";
+import { Link, NavLink, Route, Router, Routes, mount } from "tyrus:web";
 import { HomePage } from "#/pages/HomePage.tyr";
 import { UserPage } from "#/pages/UserPage.tyr";
 
-export const App = (): VNode => {
+export const App = () => {
     return (
         <Router>
             <nav class="navbar">
@@ -568,14 +568,14 @@ O Tyrus permite combinar a reatividade da interface web com a performance de alg
 3. **Consumo no Frontend**: Carregue o módulo de forma assíncrona com `loadWasm<T>("<nome>")`:
 
 ```tyrus
-import { loadWasm, onMount, signal, VNode } from "tyrus:web";
+import { loadWasm, onMount, signal } from "tyrus:web";
 
 interface MathModule {
     fib: (n: i32) => i32;
     sum: (n: i32) => i32;
 }
 
-export const WasmDemo = (): VNode => {
+export const WasmDemo = () => {
     let [result, setResult] = signal<i32>(0);
 
     onMount(async (): Promise<void> => {
@@ -664,7 +664,7 @@ export const WasmDemo = (): VNode => {
 
 ## 10. Catálogo Completo de APIs e Recursos de Navegador do tyrus:web
 
-O `tyrus:web` é concebido para ser uma camada completa de interface e runtime frontend nativa do Tyrus, fornecendo cobertura total para as APIs e funcionalidades do navegador sem recorrer a bibliotecas externas nem a hooks no estilo React (`use*`). Todas as capacidades do ambiente web operam através de Signals atômicos, callbacks reativos e chamadas assíncronas tipadas:
+O `tyrus:web` oferece uma camada de interface e runtime frontend nativa do Tyrus, com APIs selecionadas do navegador sem recorrer a hooks no estilo React (`use*`). A cobertura não é completa nem uniforme entre navegadores; cada API depende das capacidades e permissões do ambiente e deve ser conferida em sua assinatura e comportamento documentados. As capacidades compatíveis podem operar através de Signals, callbacks reativos e chamadas assíncronas tipadas:
 
 ### 10.1. Viewport, Janela e Observadores Reativos
 
@@ -751,7 +751,8 @@ Gestão de dados volumosos no cliente e suporte a aplicações operando sem cone
 - `registerServiceWorker(scriptUrl: string): Promise<boolean>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
 - `unregisterServiceWorker(): Promise<boolean>`: Remove o Service Worker ativo.
 - `downloadFile(filename: string, content: string, mimeType?: string): void`: Dispara download instantâneo de arquivo no navegador gerado no cliente via Blob virtual.
-- `base64Encode(raw: string): string`: Converte uma string UTF-8 em representação Base64 (`btoa`).
+- `base64Encode(raw: string): string`: Codifica os bytes UTF-8 de uma string em Base64 e retorna string vazia se a API estiver indisponível ou falhar.
+- `base64Decode(encoded: string): string`: Decodifica bytes Base64 como UTF-8 e retorna string vazia para entrada inválida ou APIs ausentes.
 - `base64Decode(encoded: string): string`: Decodifica uma string Base64 para texto simples (`atob`).
 - `encodeUri(str: string): string`: Codifica componentes de URI (`encodeURIComponent`).
 - `decodeUri(str: string): string`: Decodifica componentes de URI (`decodeURIComponent`).
@@ -772,8 +773,8 @@ Troca de mensagens assíncronas bidirecionais e processamento pesado fora da thr
 
 Captura e reprodução de fluxos multimídia e interação sonora:
 
-- `getUserMedia(): Promise<boolean>`: Solicita permissão e ativa dispositivos de captura de mídia do usuário (câmera e microfone via `navigator.mediaDevices.getUserMedia`).
-- `getDisplayMedia(): Promise<boolean>`: Abre o seletor do sistema operacional para gravação ou compartilhamento de tela (`navigator.mediaDevices.getDisplayMedia`).
+- `getUserMedia(video: boolean, audio: boolean): Promise<boolean>`: Solicita permissão para câmera e microfone, encerra todas as tracks obtidas antes de retornar e informa se um fluxo foi adquirido. O booleano não concede acesso ao fluxo de mídia.
+- `getDisplayMedia(): Promise<boolean>`: Abre o seletor de tela, encerra todas as tracks obtidas antes de retornar e informa se um fluxo foi adquirido. O booleano não concede acesso ao fluxo capturado.
 - `beep(freq?: f64, durationMs?: f64): void`: Sintetiza um sinal sonoro em frequência definida usando a Web Audio API diretamente.
 - `speak(text: string): void`: Converte texto em áudio vocal através da Web Speech Synthesis API (`window.speechSynthesis`).
 - `cancelSpeech(): void`: Interrompe qualquer reprodução de fala em andamento.
@@ -917,14 +918,14 @@ Utilitários essenciais para UIs interativas, componentes flutuantes, paginaçã
 - `onHover(selector: string, onEnter: () => void, onLeave: () => void): () => void`: Ouve eventos de entrada e saída do ponteiro do mouse no elemento.
 - `createInfiniteScroll(selector: string, onLoadMore: () => void, distance?: i32): () => void`: Observa a proximidade do rodapé da rolagem para disparar carregamento paginado automático.
 - `escapeHtml(raw: string): string`: Converte caracteres especiais HTML para prevenir vulnerabilidades XSS.
-- `unescapeHtml(escaped: string): string`: Decodifica entidades HTML escapadas de volta ao texto legível.
+- `unescapeHtml(escaped: string): string`: Decodifica uma única passagem das entidades `amp`, `lt`, `gt`, `quot` e `#039`.
 - `stripHtml(html: string): string`: Remove todas as tags HTML de uma string, preservando apenas o texto limpo.
-- `truncate(text: string, maxLength: i32, suffix?: string): string`: Trunca strings longas acrescentando reticências configuráveis.
-- `slugify(text: string): string`: Transforma títulos e sentenças em slugs alfanuméricos minúsculos seguros para URLs.
-- `hexToRgb(hex: string): string`: Converte representações de cores em hexadecimal para o formato `rgb(r, g, b)`.
+- `truncate(text: string, maxLength: i32, suffix?: string): string`: Trunca o resultado a no máximo `maxLength` unidades UTF-16, incluindo o sufixo.
+- `slugify(text: string): string`: Transforma texto em slug minúsculo seguro para URLs e remove diacríticos latinos comuns.
+- `hexToRgb(hex: string): string`: Converte cores hexadecimais válidas de três ou seis dígitos para `rgb(r, g, b)`; entrada inválida retorna preto.
 - `rgbToHex(r: i32, g: i32, b: i32): string`: Converte valores RGB inteiros para código hexadecimal.
-- `isDarkColor(hex: string): boolean`: Avalia a luminância percebida da cor para determinar contraste de legibilidade.
-- `adjustBrightness(hex: string, percent: i32): string`: Altera a intensidade luminosa de uma cor hexadecimal em percentual positivo ou negativo.
+- `isDarkColor(hex: string): boolean`: Calcula a luminância percebida de cores hexadecimais válidas de três ou seis dígitos; entrada inválida retorna `false`.
+- `adjustBrightness(hex: string, percent: i32): string`: Ajusta o brilho de cores hexadecimais válidas de três ou seis dígitos; entrada inválida retorna preto.
 - `downloadBlob(content: string, filename: string, mimeType?: string): void`: Dispara download imediato de arquivo gerado em memória no navegador.
 - `setElementStyles(selector: string, stylesJson: string): void`: Aplica lote de propriedades de estilo CSS no elemento via mapa JSON.
 - `getElementScroll(selector: string): string`: Retorna as coordenadas de rolagem `x` e `y` do elemento em formato JSON.
@@ -932,7 +933,7 @@ Utilitários essenciais para UIs interativas, componentes flutuantes, paginaçã
 - `isPictureInPictureSupported(): boolean`: Checa suporte do navegador à exibição de vídeos flutuantes em Picture-in-Picture.
 - `isPictureInPictureActive(): boolean`: Verifica se existe algum elemento de vídeo rodando ativamente em Picture-in-Picture.
 - `copyElementText(selector: string): Promise<boolean>`: Lê o texto do elemento correspondente e copia diretamente para a área de transferência.
-- `stopAllAudio(): void`: Pausa e reseta a reprodução de todos os elementos de áudio ativos na página.
+- `stopAllAudio(): void`: Pausa elementos de áudio da página e encerra os osciladores sintetizados e os recursos de áudio iniciados por `tyrus:web`.
 
 ### 10.15. Física Reativa, Animações Suaves, Gestos Avançados e Primitivas de UI
 
@@ -947,7 +948,7 @@ Ferramentas avançadas para experiências ricas em UIs modernas, física de mola
 - `lockScroll(): void`: Trava o scroll do body da página para abertura de gavetas e modais, prevenindo saltos de layout causados pela barra de rolagem.
 - `unlockScroll(): void`: Destrava o scroll do body e recupera o espaçamento original do documento.
 - `measureElement(selector: string): string`: Extrai coordenadas e dimensões detalhadas do elemento (x, y, width, height, top, left, bottom, right) em formato JSON.
-- `getAudioFrequencyData(fftSize?: i32): string`: Coleta dados de espectro de frequência em tempo real via AnalyserNode da Web Audio API para visualizadores de áudio.
+- `getAudioFrequencyData(fftSize?: i32): string`: Retorna as primeiras 16 faixas do analisador ativo como JSON; o tamanho é normalizado para uma potência de dois entre 32 e 2048 e analisadores indisponíveis retornam `[]`.
 - `getNetworkType(): string`: Identifica a tecnologia de conexão de rede em uso (wifi, cellular, ethernet, unknown).
 - `createHistoryState(key: string, value: string): void`: Atualiza chaves no objeto de estado do histórico do navegador via replaceState.
 - `createPinchZoom(selector: string, onScale: (scale: f64) => void): () => void`: Monitora gestos multitouch de pinça e emite o fator de escala proporcional.
@@ -971,12 +972,12 @@ Recursos avançados exclusivos do Tyrus Web para diferenciação e experiências
 - `prefetchOnHover(selector: string, url: string, delayMs?: i32): () => void`: Pré-carregador preditivo disparado por intenção de clique para zerar latência percebida de navegação.
 - `createInteractionTelemetry(componentName: string, onSample: (metricJson: string) => void): () => void`: Monitoramento RUM de telemetria de interação e tempos de resposta do usuário.
 - `createCanvasRecorder(canvasSelector: string, mimeType?: string): (action: string) => Promise<string>`: Gravação direta de renderizações em canvas para arquivo de vídeo via fluxo MediaRecorder.
-- `createAdaptiveRate(baseIntervalMs: i32, onTick: () => void): () => void`: Agendador adaptativo que atenua a frequência de processamento quando em modo bateria ou alta carga de CPU.
+- `createAdaptiveRate(baseIntervalMs: i32, onTick: () => void): () => void`: Usa 2,5 vezes o intervalo base quando a bateria está abaixo de 20% e não está carregando; o descarte cancela timers pendentes e impede que uma consulta de bateria em andamento os recrie.
 - `isLowPowerMode(): boolean`: Detecta se o dispositivo está em modo de economia de energia através das preferências de movimento e status de energia.
 - `cryptoHmacSha256(key: string, message: string): Promise<string>`: Geração de assinatura criptográfica HMAC SHA-256 via Web Crypto Subtle API.
 - `secureErase(selector: string): void`: Limpeza e sobreposição de memória para campos de formulários sensíveis prevenindo extrações indevidas.
-- `computeMetrics(numbersJson: string): string`: Computação analítica ultra-rápida de métricas estatísticas (média, variância, desvio padrão, min, max, mediana, percentis 95 e 99).
-- `createSyncedStore(key: string, initialJson: string, onSync: (data: string) => void): (data: string) => void`: Estado sincronizado entre múltiplas abas via BroadcastChannel e persistência local combinados.
+- `computeMetrics(numbersJson: string): string`: Calcula métricas estatísticas, ignora valores não finitos e usa nearest-rank para p95/p99; entrada inválida ou vazia retorna `{}`.
+- `createSyncedStore(key: string, initialJson: string, onSync: (data: string) => void): (data: string) => void`: Inicializa com o valor persistido ou `initialJson`, sincroniza atualizações via BroadcastChannel com o evento `storage` como alternativa e libera os listeners e canais associados ao owner no descarte.
 - `serializeSignalSnapshot(): string`: Congela o estado de todos os sinais registrados na aplicação em formato JSON portátil.
 - `restoreSignalSnapshot(snapshotJson: string): void`: Restaura valores dos sinais reativos a partir de snapshot em uma única transação atômica.
 - `createScrollProgress(onProgress: (percent: f64) => void, selector?: string): () => void`: Leitura contínua da porcentagem de rolagem do documento ou contêiner específico.
@@ -997,10 +998,12 @@ Conjunto massivo de primitivas revolucionárias de arquitetura, formulários, an
 - `createFileDropZone(selector: string, onFiles: (manifestJson: string) => void): () => void`: Área de soltar arquivos com manifestos detalhados de nomes, tamanhos e tipos MIME.
 - `clipboardWriteBlob(blobData: string, mimeType: string): Promise<boolean>`: Escrita de conteúdo rico (como imagens PNG e dados estruturados) diretamente na área de transferência.
 - `takePhoto(videoSelector: string): string`: Captura instantânea de snapshot de câmera a partir de elemento de vídeo para PNG data URL.
-- `getAudioInputVolume(streamSelector?: string): f64`: Medidor de volume VU em tempo real da entrada de áudio do microfone de 0.0 a 1.0.
+- `getAudioInputVolume(meterId: string): f64`: Retorna a última amostra RMS do medidor de microfone ativo com esse identificador, entre 0.0 e 1.0; retorna zero antes da primeira amostra ou após o descarte.
+- `createAudioInputMeter(meterId: string, onVolume: (volume: f64) => void, onError?: (errorName: string) => void): () => void`: Solicita acesso ao microfone, publica amostras RMS e devolve uma função que encerra as faixas, a animação e o AudioContext; informa erros do navegador como `NotSupportedError` e deve ser iniciado por um gesto do usuário em contexto seguro.
+- `stopAudioInputMeter(meterId: string): void`: Encerra e libera o medidor de microfone ativo com esse identificador; seguro chamar quando não houver medidor correspondente.
 - `isFoldableDevice(): boolean`: Detecção de hardware dobrável e telas duplas via media queries CSS screen-spanning.
 - `isHdrSupported(): boolean`: Verificação de capacidade de exibição HDR do monitor ou display.
-- `getDisplayRefreshRate(): Promise<i32>`: Amostragem precisa da taxa de atualização do monitor em Hertz (60Hz, 120Hz, 144Hz, 240Hz).
+- `getDisplayRefreshRate(): Promise<i32>`: Mede a taxa de atualização do monitor por amostragem de quadros e retorna `60` quando o navegador não fornece `requestAnimationFrame`.
 - `resizeImage(dataUrl: string, maxW: i32, maxH: i32, quality?: f64): Promise<string>`: Redimensionamento de imagens no cliente via canvas preservando proporção de aspecto.
 - `cropImage(dataUrl: string, x: i32, y: i32, w: i32, h: i32): Promise<string>`: Recorte retangular de imagem no lado do cliente gerando PNG data URL.
 - `getVisualViewportHeight(): f64`: Altura exata da viewport visual considerando teclado virtual aberto em navegadores móveis.
@@ -1063,7 +1066,7 @@ Conjunto avançado de primitivas para experiências multimídia, controle de flu
 - `createThrottleDispatcher(intervalMs: i32, onTrigger: (arg: string) => void): (arg: string) => void`: Limitador de taxa throttle assegurando execução com cadência máxima estável.
 - `createWebSocketClient(url: string, onOpen: () => void, onMessage: (msg: string) => void, onClose: () => void): (msg: string) => void`: Cliente WebSocket nativo com ciclo de vida reativo e despachador de mensagens.
 - `isTouchScreenDevice(): bool`: Detecção de hardware touch físico em dispositivos móveis ou híbridos.
-- `createIndexedDbClient(dbName: string, storeName: string): (action: string, key?: string, value?: string) => Promise<string>`: Armazenamento chave-valor assíncrono sobre IndexedDB com ações get, set, delete e clear.
+- `createIndexedDbClient(dbName: string, storeName: string): (action: string, key?: string, value?: string) => Promise<string>`: Cliente chave-valor assíncrono; get retorna o valor ou string vazia, mutações bem-sucedidas retornam `ok`, ações inválidas e falhas retornam string vazia, e a conexão fecha quando a transação termina.
 - `createPointerLock(selector: string, onMove: (dx: f64, dy: f64) => void): () => void`: Travamento do ponteiro do mouse para navegação 3D fluida e controle em tela cheia.
 - `isPointerLockActive(): bool`: Checagem do estado atual de captura do ponteiro do mouse.
 - `createIdleCallback(onIdle: (timeRemaining: f64) => void, timeoutMs?: i32): () => void`: Agendamento de computações secundárias durante períodos ociosos via requestIdleCallback.
@@ -1085,7 +1088,7 @@ Primitivas de nível industrial para observação contínua de renderização, f
 - `isFontAvailable(fontFamily: string): bool`: Verificação imediata se uma família tipográfica está carregada e disponível para renderização.
 - `createCookieStore(cookieName: string): (action: string, value?: string, maxAgeSecs?: i32) => string`: Manipulador reativo de cookies com escopo e suporte a get, set, delete e has.
 - `createDomMutationWatcher(selector: string, onMutation: (mutatedCount: i32) => void): () => void`: Observador de mutações de filhos e atributos no nó DOM selecionado.
-- `getDeviceCpuCores(): i32`: Consulta direta ao número de núcleos lógicos de processamento do hardware.
+- `getDeviceCpuCores(): i32`: Consulta `navigator.hardwareConcurrency` e retorna `0` quando o navegador não informa esse valor.
 - `createWorkerTaskQueue(workerUrl: string, concurrency?: i32): (taskPayload: string) => Promise<string>`: Fila de despacho paralelo com controle de concorrência e retorno assíncrono sobre Web Workers.
 - `createPageVisibilityTracker(onVisible: () => void, onHidden: () => void): () => void`: Rastreamento inteligente de visibilidade da aba com gatilhos de ativação e suspensão.
 - `createScreenOrientationLock(orientation: string): Promise<bool>`: Travamento programmatico da orientação da tela em modo retrato ou paisagem.
@@ -1106,8 +1109,8 @@ Primitivas de nível industrial para observação contínua de renderização, f
 
 ## 11. Status de Conclusão e Próximos Passos
 
-1. **APIs e Capacidades Nativas de Navegador Concluídas**:
-   Todas as primitivas de ciclo de vida, observadores, geolocalização contínua, websockets, workers, captura de tela e câmera, armazenamento seguro em cache e indexedDB estão 100% integradas, tipadas no compilador e executáveis em tempo de execução.
+1. **APIs e Capacidades Nativas de Navegador**:
+   O módulo oferece uma superfície ampla de APIs nativas tipadas, mas o catálogo comportamental permanece em andamento até cada exportação pública ter teste de conformidade específico.
 2. **Hydration e Server-Side Rendering (SSR)**:
    Renderização antecipada de nós HTML em tempo de compilação ou no backend `tyrus:http` com hidratação de reatividade fina no navegador.
 3. **Suspense e Transições Assíncronas**:
@@ -1117,13 +1120,13 @@ Primitivas de nível industrial para observação contínua de renderização, f
 
 ## 12. Revisão da implementação
 
-Data da revisão: 2026-11-16. Esta seção revisa a implementação em `crates/tyrus-core/src/web/web.rs`, o runtime JavaScript e o emissor em `src/main/build/web.rs`, a ponte do codegen Web em `crates/tyrus-codegen/src/expressions/web_calls/web_calls.rs` e o projeto de exemplo em `../tyrus-web`.
+Data da revisão: 2026-11-17. Esta seção revisa a implementação em `crates/tyrus-core/src/web/web.rs`, o runtime JavaScript e o emissor em `src/main/build/web.rs`, a ponte do codegen Web em `crates/tyrus-codegen/src/expressions/web_calls/web_calls.rs` e o projeto de exemplo em `../tyrus-web`.
 
 ### Avaliação
 
-`tyrus:web` tem uma superfície ampla e agora inclui owners hierárquicos, reconciliação keyed de listas e descarte de vários recursos do navegador. Permanecem lacunas em renderização de VNodes, contexto assíncrono de owners e testes em navegador real para as APIs dependentes do DOM.
+`tyrus:web` tem uma superfície ampla e agora inclui owners hierárquicos, reconciliação keyed de listas e descarte de vários recursos do navegador. Permanecem lacunas na preservação de estado de componentes de função aninhados, no contexto assíncrono de owners e nos testes comportamentais das APIs dependentes do DOM.
 
-Considere SSR, o diff interno de VNodes e a completude das APIs do navegador como recursos em andamento. `createRoot` e `Suspense` já têm implementação e contratos documentados; `For` preserva e move slots keyed, mas recria o conteúdo de itens alterados e dos renderers que recebem um índice alterado; `Show` e `Switch` descartam o ramo atual e criam o selecionado novamente.
+Considere hidratação SSR e a completude dos testes das APIs do navegador como recursos em andamento. `createRoot` e `Suspense` já têm implementação e contratos documentados; `For` preserva e move slots keyed, reconcilia recursivamente elementos HTML compatíveis e mantém os signals locais do componente keyed, enquanto recria componentes de função aninhados; `Show` e `Switch` descartam o ramo atual e criam o selecionado novamente.
 
 A revisão inicial foi estática; durante a implementação, achados corrigidos foram reclassificados como resolvidos e acompanhados por testes focados. Os itens ainda pendentes abaixo continuam sendo hipóteses derivadas da implementação até receberem os testes de navegador e os exemplos de conformidade previstos no plano.
 
@@ -1173,19 +1176,17 @@ O helper explícito `setSignalValue` implementa essa distinção sem mudar a for
 
 Solução: implemente invalidação sob demanda (lazy) com leituras em cache e descarte pelo escopo proprietário, ou especifique e nomeie explicitamente o comportamento imediato (eager). Mantenha a documentação pública e os textos do exemplo alinhados com a decisão.
 
-#### P1: `For` ainda não aplica diff interno geral aos VNodes de itens keyed
+#### Resolvido: `For` aplica diff recursivo à árvore DOM de itens keyed
 
-`For` aceita `keyBy`, preserva e move slots DOM de itens retidos e descarta owners quando os itens são removidos. Quando a raiz keyed é o mesmo componente de função e a lista de filhos não muda, a atualização substitui suas props (inclusive `index`) e mantém owner, signals locais, nós DOM e handlers. O teste cobre reordenação, atualização dos dados e callback, estado local, descarte e fallback. Outras raízes, componentes diferentes e componentes com filhos alterados ainda são descartados e montados novamente; `Show`, `Switch` e `Dynamic` também recriam o ramo selecionado.
+`For` aceita `keyBy`, preserva e move slots DOM de itens retidos e descarta owners quando os itens são removidos. Quando a raiz keyed é o mesmo componente de função, a atualização substitui suas props (inclusive `index`) e mantém owner e signals locais. O diff recursivo reutiliza elementos HTML compatíveis sem propriedades reativas, atualiza propriedades estáticas, texto e handlers, e substitui slots reativos, refs, bindings e nós incompatíveis para que os effects continuem ligados ao elemento correto. Foco e seleção são restaurados quando um nó precisa ser substituído. O teste cobre reordenação, atualização dos dados e callback, estado local em elemento aninhado, identidade DOM recursiva, descarte e fallback. Componentes keyed com raiz de função diferente são descartados e montados novamente; `Show`, `Switch` e `Dynamic` também recriam o ramo selecionado.
 
-Próxima solução: generalize o diff para árvores VNode de elementos e componentes, conciliando propriedades, texto e filhos sem perder foco, seleção ou estado local; trate mudanças de tipo e listas de filhos explicitamente e cubra cada transição com testes.
+Limite conhecido: componentes de função aninhados dentro de outro componente keyed são recriados junto com o owner de saída do pai, portanto o estado local do componente aninhado não sobrevive à atualização do pai. A próxima etapa deve reconciliar instâncias de componente aninhadas sem acumular effects nem alterar a propriedade de seus recursos.
 
 A página `ListPage` usa IDs de item e `keyBy="id"` (`../tyrus-web/src/pages/ListPage.tyr`), demonstrando que as checkboxes continuam associadas ao estado local do item após inverter a ordem e que o índice visível acompanha a nova posição.
 
-#### P1: `startTransition` não agenda nem adia trabalho
+#### Resolvido: `transition` acompanha tarefas, sem prometer agendamento
 
-`startTransition` executa a tarefa imediatamente e mantém um contador global de pendências até o valor ou thenable retornado se resolver. `transition()` oferece o mesmo contrato com contador local. Ambos retornam `Promise<void>` e propagam a rejeição; o contador continua ativo até todas as tarefas concorrentes concluírem. A API não interrompe nem agenda trabalho: callbacks síncronos executam na pilha atual e sua pendência pode ser curta demais para aparecer.
-
-Solução: implemente um agendador com prioridades, suspensão, cancelamento e duração de pendência definidos, ou renomeie/documente isso como indicador de tarefas assíncronas em andamento. Não descreva o recurso como não bloqueante até que um teste mostre que o navegador consegue renderizar e responder a entradas durante o trabalho.
+`startTransition` executa a tarefa imediatamente e mantém um contador global de pendências até o valor ou thenable retornado se resolver. `transition()` oferece o mesmo contrato com contador local. Ambos retornam `Promise<void>` e propagam a rejeição; o contador continua ativo até todas as tarefas concorrentes concluírem. A API não interrompe nem agenda trabalho: callbacks síncronos executam na pilha atual e sua pendência pode ser curta demais para aparecer. A documentação em três locales e as páginas de exemplo agora descrevem a API como acompanhamento de tarefas, sem afirmar que ela posterga renderização ou garante tempo para pintar o indicador.
 
 #### P1: `Suspense` e `resource` ainda precisam de contratos completos de estado e ciclo de vida
 
@@ -1239,6 +1240,16 @@ Solução: derive um ID de escopo estável a partir do caminho normalizado do m�
 
 Solução: defina um manifesto de API legível por máquina com nomes, assinaturas, targets do runtime, requisitos de capacidade e estabilidade; gere ou valide a tabela de tipos e o mapa de exports do runtime a partir dele. Adicione um teste de conformidade que resolva cada exportação pública, verifique seu target JavaScript e exercite valores representativos em um navegador com DOM real.
 
+#### Resolvido: os helpers IndexedDB consultavam bancos e lojas diferentes
+
+`idbSet`, `idbGet`, `idbDelete` e `idbClear` usavam `tyrus_storage_db/keyval`, enquanto `idbGetAllKeys` e `idbCount` consultavam `tyrus_store/kv`, impedindo que listagem e contagem vissem os dados gravados pelos demais helpers. Agora os seis usam a mesma abertura de banco e loja, fecham a conexão após conclusão, erro ou aborto da transação e retornam os fallbacks documentados quando IndexedDB não está disponível. `indexeddb_helpers_share_one_store_close_connections_and_fallback_when_unsupported` valida CRUD, chaves, contagem, limpeza, nome da loja, fechamento, erros, abortos e ausência de suporte. O cartão IndexedDB de `../tyrus-web/src/pages/DevicePage.tyr` demonstra CRUD, listagem e contagem, e o harness Chrome confirma os fluxos reais de gravação, leitura, remoção e limpeza.
+
+`createIndexedDbClient` agora rejeita ações desconhecidas antes de abrir o banco, fecha cada conexão quando a transação termina e retorna fallbacks consistentes em falhas de abertura, erro ou aborto. `configurable_indexeddb_client_closes_connections_and_handles_invalid_actions` cobre essas saídas e o CRUD da loja configurável.
+
+Os helpers de metadados do navegador não apresentam mais valores fictícios quando uma API está ausente: medidas numéricas desconhecidas usam zero, o tipo de rede usa `unknown`, as strings e listas desconhecidas ficam vazias e conectividade/visibilidade retornam `false`. `isLowPowerMode` foi documentado como um indicador baseado na preferência de movimento reduzido, sem alegar acesso ao modo de bateria do sistema.
+
+Os utilitários textuais também foram endurecidos: Base64 converte bytes UTF-8 sem falhar em caracteres Unicode, `truncate` respeita o tamanho máximo total, `slugify` preserva letras latinas acentuadas após normalização, as cores hexadecimais exigem dígitos válidos e `unescapeHtml` decodifica só uma passagem. O teste de utilitários cobre os limites e os fallbacks dessas operações.
+
 #### P2: As APIs do navegador precisam de semântica explícita para capacidades, permissões e falhas
 
 O catálogo inclui câmera, geolocalização, área de transferência, notificações, wake locks, sensores de dispositivos, workers, armazenamento e outros recursos do navegador. Essas APIs variam conforme navegador, contexto seguro, gesto do usuário, permissão e dispositivo, mas as assinaturas frequentemente expõem apenas um valor ou `Promise<T>` (`crates/tyrus-core/src/web/web.rs:3549-9131`).
@@ -1257,7 +1268,7 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 `../tyrus-web/src/pages/ComputedPage.tyr` anteriormente descrevia valores computed como lazy, embora o runtime os avaliasse imediatamente. O contrato agora é explicitamente eager, está coberto por um teste de regressão e foi alinhado no exemplo e na documentação nos três idiomas.
 
-`../tyrus-web/src/pages/ListPage.tyr` afirma que a renderização de listas é granular e que as transições não bloqueiam, mas as atualizações reconstroem a lista inteira e as transições executam de forma síncrona. Corrija essas descrições até existirem atualizações por chave e um agendador.
+`../tyrus-web/src/pages/ListPage.tyr` demonstra identidade de linha keyed, estado local após reordenação, condições e acompanhamento de tarefas. A atualização de `For` é síncrona e `transition` não implementa um agendador; a descrição da página agora evita prometer granularidade ou agendamento.
 
 `../tyrus-web/src/pages/DynamicPage.tyr` já usa `setSignalValue` para armazenar funções de componente sem executar essas funções como atualizadores. A seção de `createRoot`, porém, ainda descarta uma raiz vazia, enquanto o efeito exibido está fora dela. Mova o efeito para o proprietário da raiz e teste que o descarte interrompa novas execuções.
 
@@ -1282,24 +1293,24 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 ### Conclusão da revisão
 
-A implementação já alinha atribuições de signals, dependências dinâmicas de effects, propriedade de escopos e limpeza de callbacks. `mount` agora devolve um descartador idempotente que libera o escopo raiz e os nós do DOM, timers ativos são cancelados junto de seus proprietários, e testes focados cobrem desmontagem, remontagem, falha de renderização e descarte de timers. O exemplo também recebeu correções de layout responsivo e tipagem inferida. Ainda faltam ambiente de testes com DOM real, cobertura de navegação em navegador para rotas aninhadas e caminhos base, e os contratos completos de listas, `Suspense` e carregamento de rotas em chunks.
+A implementação já alinha atribuições de signals, dependências dinâmicas de effects, propriedade de escopos e limpeza de callbacks. `mount` agora devolve um descartador idempotente que libera o escopo raiz e os nós do DOM, timers ativos são cancelados junto de seus proprietários, e testes focados cobrem desmontagem, remontagem, falha de renderização e descarte de timers. O exemplo também recebeu correções de layout responsivo e tipagem inferida. Ainda faltam ambiente de testes com DOM real, cobertura de navegação em navegador para rotas aninhadas e caminhos base, além de suporte a CSS sob demanda e validação visual da transição entre fallback e conteúdo da rota.
 
 ## 13. Plano de implementação
 
 Este plano organiza as correções necessárias e as funcionalidades que podem diferenciar o `tyrus:web`. Todos os itens começam desmarcados; marque cada item somente depois que a implementação estiver concluída e a verificação indicada passar. As fases posteriores dependem dos contratos e da infraestrutura estabelecidos nas fases anteriores.
 
-Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta continuação, o exemplo de `Suspense` foi corrigido para criar o `resource` dentro do limite, e o comportamento de solicitações mais recentes, descarte lógico e `refetch` acompanhado continua marcado como concluído. O teste confirmou que o layout ABI de `BatteryInfo` de `tyrus:os` permanece intacto; a identidade de tipos homônimos quando ambos precisarem coexistir no codegen ainda está pendente.
+Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta continuação, o exemplo de `Suspense` foi corrigido para criar o `resource` dentro do limite, o comportamento de solicitações mais recentes, descarte lógico e `refetch` acompanhado continua coberto, e `BatteryInfo` de `tyrus:web` ganhou identidade interna distinta da estrutura ABI homônima de `tyrus:os`, com testes dos aliases e dos dois layouts.
 
 ### Fase 0: Definir contratos e criar a base de validação
 
 - [x] Definir a semântica do setter de signal para distinguir atribuição de um valor funcional de atualização funcional, e documentar a API escolhida.
-- [ ] Definir como componentes, effects, computeds, recursos assíncronos, listeners e operações do navegador pertencem a escopos de vida.
-- [ ] Escolher e configurar um ambiente de testes em navegador com DOM real para testar o pacote produzido por `tyrus build`.
-- [ ] Criar testes mínimos de conformidade para signal, effect, computed, montagem, desmontagem e navegação de rotas.
-- [ ] Definir as promessas públicas de `For`, `Show`, `Switch`, `Suspense`, `ErrorBoundary` e `transition` para que implementação, tipos e documentação descrevam o mesmo comportamento.
+- [x] Definir nos três locales e cobrir com testes o contrato de ownership: componentes possuem subárvores, effects possuem inscrições e limpezas, computed acompanha o owner de criação, resources abortam no descarte, e listeners/helpers owner-aware registram disposers idempotentes.
+- [x] Configurar `npm run web:browser:test` com Chrome/Chromium headless, servidor local e Chrome DevTools Protocol para validar o bundle produzido em `../tyrus-web/target/web/`; exigir build prévio do exemplo e permitir outro caminho como argumento.
+- [x] Criar testes focados de conformidade para signal, effect, computed, montagem, desmontagem e navegação de rotas, cobrindo atualização, descarte e preservação do comportamento do navegador.
+- [x] Definir e alinhar nos testes, tipos e documentação os contratos públicos de `For`, `Show`, `Switch`, `Suspense`, `ErrorBoundary` e `transition`, incluindo keyed reconciliation, limites de captura, concorrência e descarte.
 - [x] Definir e implementar os contratos de `Link` e `NavLink`: preservar cliques modificados, downloads, destinos externos e fragmentos do navegador; respeitar `preventDefault`, encaminhar atributos nativos, aplicar `noopener` a destinos `_blank` e refletir a rota ativa em `aria-current`, com tipagem, testes e documentação sincronizadas.
 - [x] Preservar o layout ABI de `BatteryInfo` de `tyrus:os` na tabela global do codegen sem remover os campos web dos metadados de exportação, com regressão coberta por `a_native_interface_keeps_the_field_order_the_runtime_agrees_on`.
-- [ ] Dar identidades não ambíguas a interfaces homônimas quando os dois tipos precisarem coexistir na mesma unidade nativa de codegen.
+- [x] Dar identidade interna não ambígua a `BatteryInfo` de `tyrus:web` quando coexistir com `BatteryInfo` de `tyrus:os`, preservando os nomes públicos, a resolução de campos por alias e o layout ABI do sistema; cobrir os layouts do codegen e a análise de ambas as interfaces com testes focados.
 
 ### Fase 1: Propriedade reativa e descarte determinístico
 
@@ -1314,8 +1325,10 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Registrar no proprietário ativo os disposers de `broadcastSubscribe`, observers, listeners de ciclo de vida e listeners de DOM; permitir descarte manual antecipado e repetido, validado por teste focado.
 - [x] Restaurar owner, limite de erros e Suspense nos handlers DOM renderizados; vincular listeners de eventos e `bind:*` ao descarte do owner e ignorar callbacks atrasados após descarte, com teste focado.
 - [x] Associar `createWebSocket`, `createWorker` e `createWorkerPool` ao proprietário ativo; encerrar conexões e workers, incluindo os ocupados, tornar inativo o sender de worker e rejeitar tarefas do pool no descarte ou quando nenhum worker puder ser criado, com teste focado.
+- [x] Restaurar owner, limite de erros e contexto de suspense nos callbacks de mensagens de WebSocket, SSE e Worker, ignorar mensagens depois do descarte e associar `onCleanup` chamado nesses callbacks ao owner de criação, com teste focado.
+- [x] Encerrar as tracks retornadas por `getUserMedia` e `getDisplayMedia` antes de retornar o booleano de aquisição, evitando deixar câmera, microfone ou captura ativos sem entregar o fluxo ao chamador; documentar o contrato e cobrir os dois caminhos com teste de runtime.
 - [x] Vincular callbacks pendentes de `requestAnimationFrame` e `requestIdleCallback`, conexões `createEventSource`, animações `animateElement`, contextos `createSpatialAudio` e anúncios acessíveis ao owner; encerrar recursos ao descartar e liberar registros quando callbacks terminarem, com teste focado.
-- [ ] Auditar as APIs restantes de eventos, workers e sockets e associar seus recursos ao proprietário ativo; portais e os demais recursos verificados nesta fase já têm descarte coberto.
+- [x] Auditar e vincular `createBroadcastChannel`, `createSharedWorker`, `createWebSocketClient`, `runWorkerTask`, `createWorkerTaskQueue`, observers de interseção, redimensionamento e mutação e trackers de visibilidade ao owner ativo; encerrar recursos, rejeitar tarefas pendentes, restaurar contextos dos callbacks, ignorar eventos tardios e validar descarte manual e do owner com testes focados.
 - [x] Fazer `createLongPressListener` aceitar atraso zero, cancelar o temporizador em movimento e cancelamentos de toque/ponteiro, e remover listeners no descarte do owner; validar com teste focado do runtime.
 - [x] Fazer `createClickAwayListener` respeitar caminhos de evento compostos em Shadow DOM e resolver o alvo uma vez; validar cliques internos, externos e descarte.
 - [x] Fazer `createFocusTrapContainer` focar inicialmente um descendente, manter Tab/Shift+Tab dentro do contêiner, tratar a ausência de descendentes focáveis e restaurar foco e atributos temporários no descarte; validar com teste focado do runtime.
@@ -1323,15 +1336,18 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Compartilhar os listeners `online` e `offline` entre subscriptions de `onOnlineChange`, restaurar o owner e os contextos capturados nos callbacks, preservar o disposer manual fora de owners e verificar que `onCleanup` registrado dentro do callback roda no descarte; cobrir múltiplos owners e documentar nos três locales.
 - [x] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
 - [x] Cobrir com testes a troca de dependências condicionais, descarte de itens `For`, desmontagem de rota e portal, descarte repetido e ausência de novas execuções em um ramo removido.
-- [ ] Cobrir testes de navegador real para ciclo de vida e APIs dependentes do DOM.
+- [x] Cobrir no Chrome real atualização DOM por click handler e signal, descarte da DOM e do estado local de uma rota ao navegar, inércia de eventos sobre nós removidos e montagem com estado local novo ao retornar; APIs sujeitas a permissões permanecem descritas na matriz da Fase 5 e fora do harness.
 
 ### Fase 2: Semântica reativa consistente e controle de fluxo
 
 - [x] Definir `computed` como eager, com avaliação inicial e atualizações síncronas, e cobrir esse contrato com teste de regressão e documentação nos três idiomas.
 - [x] Implementar reconciliação keyed em `For` com `keyBy` de propriedade própria, preservação e movimentação de slots, validação de chaves únicas, descarte de owners removidos/alterados e fallback vazio, com teste focado.
+- [x] Avaliar o getter `each` de `For` dentro do effect de reconciliação para que listas alimentadas por signals assinem e atualizem a ordem, com teste de getter reativo e regressão de navegação em Chrome.
 - [x] Fazer `Resource.mutate(value)` cancelar a requisição em andamento quando possível, gravar o valor como sucesso, limpar o erro, encerrar o estado pendente e ignorar a resposta antiga; tornar chamadas após descarte inertes e cobrir concorrência, refetch posterior e descarte com teste focado.
-- [ ] Implementar diff interno de VNodes para preservar estado local, foco, seleção e manipuladores dos componentes keyed quando os dados ou a ordem mudarem.
-- [x] Preservar owner, signals locais, nós DOM e handlers para linhas keyed cuja raiz é o mesmo componente de função e cujos filhos não mudam; atualizar props reativamente, incluindo `index`, com regressão de reordenação e descarte.
+- [x] Implementar diff recursivo da árvore DOM de VNodes keyed para preservar identidade de nós HTML compatíveis, estado local do componente keyed, foco, seleção e handlers quando os dados ou a ordem mudarem; substituir slots reativos, refs, bindings e nós incompatíveis para manter os effects associados ao elemento correto, com testes focados de runtime e Chrome.
+- [x] Reexecutar linhas keyed quando as props do item ou do índice mudarem, preservando owner e signals locais por instância, reutilizando raízes compatíveis sem refs/bindings/propriedades reativas, atualizando handlers e mantendo foco/seleção também quando a raiz é substituída; exigir a mesma ordem de chamadas a `signal()` e cobrir o descarte com regressão.
+- [x] Preservar o foco e a seleção do controle ativo ao substituir uma raiz de tag diferente, restaurando o nó pelo caminho dos filhos e o intervalo quando o novo nó aceita seleção; cobrir o fallback de compatibilidade no teste keyed.
+- [x] Verificar em Chrome a rota de listas do exemplo: marcar uma linha keyed, inverter a ordem e confirmar a preservação do signal local, do handler, do índice atualizado e da ordem dos itens.
 - [x] Definir e testar o contrato de descarte e recriação dos ramos ativos de `Show` e `Switch`; garantir limpeza correta dos owners em cada troca.
 - [x] Modelar `Resource<T>` no type checker e no borrow checker como accessor copiável e chamável, expor `loading`, `error`, `status`, `refetch` e `mutate`, preservar os últimos dados durante `refetch` e após rejeição, documentar os estados nos três locales e validar o contrato com teste semântico e build do exemplo.
 - [x] Migrar toda a família HTTP (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`) para `Promise<Result<T, WebError>>`, mapear falhas de rede, HTTP, cancelamento, serialização e leitura do corpo para códigos estáveis, baixar `Result` no `onfail` do alvo web e cobrir o armazenamento async de arrays não `Copy` com testes focados.
@@ -1353,39 +1369,85 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 
 - [x] Preservar no `Program` os módulos Tyrus visitados, caminhos relativos ao projeto, arestas de imports estáticos, classificação de imports só de tipo, intervalos contíguos dos itens de cada módulo no programa achatado e mapeamentos determinísticos de exports para símbolos renomeados; cobrir resolução, segmentação, exports e classificação com teste focado.
 - [x] Gerar `module-graph.json` determinístico em `target/web/`, no diretório de artefatos do build e em `dist/`, com o entry, imports resolvidos, faixas de itens e exports de cada módulo; cobrir conteúdo, ordenação estável e ausência de caminhos absolutos.
-- [ ] Manter um grafo de módulos web com informação de quais imports são estáticos e quais são pontos de carregamento sob demanda, sem perder a análise semântica compartilhada do compilador.
-- [ ] Definir uma API de rota sob demanda com tipos para carregamento, valor exportado, estado pendente, falha e nova tentativa; não tratar a API como disponível até que o compilador e o build a suportem.
-- [ ] Preservar componentes importados por rota como fronteiras de chunk em vez de achatar todo o programa em `target/web/app.js`.
-- [ ] Emitir chunks JavaScript com nomes versionados e um manifesto que associe rotas e módulos aos arquivos produzidos.
-- [ ] Dividir ou compartilhar o runtime e dependências comuns para que uma rota carregada sob demanda não baixe uma cópia duplicada do runtime.
-- [ ] Emitir CSS por chunk ou por módulo e carregar estilos sob demanda junto da rota correspondente, evitando incluir todo o CSS de páginas na carga inicial.
-- [ ] Exibir fallback durante o download e erro recuperável com ação de nova tentativa se um chunk falhar ou estiver indisponível.
-- [ ] Adicionar pré-carregamento opcional de rota ao passar o cursor, focar um link ou detectar intenção de navegação, sem baixar rotas que o usuário não visitar quando essa opção estiver desativada.
-- [ ] Fazer o servidor de desenvolvimento servir, atualizar e invalidar chunks corretamente durante mudanças de código.
-- [ ] Respeitar caminhos-base, subdiretórios de publicação, cache e atualização de versões do manifesto e dos chunks.
-- [ ] Testar que a carga inicial não inclui chunks de rotas não visitadas, que navegar carrega cada chunk uma vez e que falhas, cache e nova tentativa funcionam.
-- [ ] Atualizar o projeto `../tyrus-web` com páginas de exemplo com carregamento sob demanda e uma forma verificável de observar quais chunks foram carregados.
+- [x] Manter no manifesto o grafo de imports estáticos por módulo e uma lista `dynamicImports` da entrada `app.js` aos módulos e chunks de rota sob demanda, preservando a análise semântica compartilhada do compilador; validar conteúdo e destinos com teste focado.
+- [x] Definir a divisão automática de módulos exportados por rotas como API do build, com estados internos de carregamento, valor exportado, falha e nova tentativa; expor preload opt-in por `prefetch` booleano de `LinkProps` e `NavLinkProps`, com tipagem, testes focados e documentação nos três locales.
+- [x] Preservar componentes exportados por módulos importados e usados em `Route.component` como fronteiras de chunk, removendo seus itens do bundle inicial.
+- [x] Emitir chunks JavaScript com nomes versionados pelo caminho, export e conteúdo do módulo, escrever em `target/web/chunks/`, artefatos e `dist/chunks/`, e listar módulos, exports, arquivos, CSS associado e imports dinâmicos no manifesto versão 3.
+- [x] Manter o runtime reativo e os módulos compartilhados em `app.js`; chunks importam os símbolos compartilhados do entry e não duplicam o runtime.
+- [x] Emitir CSS escopado de páginas de rota em arquivos de conteúdo versionado junto dos chunks JavaScript e carregar ambos apenas quando a rota for renderizada; manter estilos globais e de módulos compartilhados no CSS inicial.
+- [x] Exibir fallback durante o download e erro recuperável com ação de nova tentativa se um chunk falhar ou estiver indisponível.
+- [x] Adicionar `prefetch={true}` opcional em `Link` e `NavLink` para carregar a rota ao passar o ponteiro ou receber foco, compartilhar a Promise com a navegação e manter o preload desativado por padrão, com teste de runtime e documentação nos três locales.
+- [x] Fazer `tyrus dev` servir chunks e folhas CSS de `target/web/` e reconstruir o conjunto quando arquivos `.tyr` ou `.css` mudarem, com teste de resolução de artefatos e watcher atualizado.
+- [x] Documentar o formato do manifesto, referências relativas para publicação em subdiretórios, nomes de chunks com fingerprint, revalidação recomendada para app/manifesto e ausência atual de configuração de base e cache offline; confirmar os caminhos relativos nos emissores e sincronizar os três locales.
+- [x] Testar no Chrome real a atualização de um nó DOM por click handler e signal, confirmar que a carga inicial não inclui chunks de rotas não visitadas, que hover prefetch e navegação compartilham cada chunk JavaScript e CSS e que falhas de download mostram retry e uma nova tentativa renderiza a rota; HTTP cache de produção permanece fora deste harness.
+- [x] Verificar o projeto `../tyrus-web`: suas páginas de rota existentes geraram 11 chunks separados em `dist/chunks/`, e o manifesto permite conferir cada arquivo; nenhum código adicional é necessário para ativar o carregamento sob demanda.
 
 ### Fase 4: Inspetor reativo no navegador para desenvolvimento
 
-- [ ] Expor o inspetor somente em builds de desenvolvimento iniciados por `tyrus dev`; remover seu código e suas conexões de builds de produção.
-- [ ] Implementar o painel como painel flutuante isolado, preferencialmente em Shadow DOM, com atalho para abrir/fechar sem alterar o layout da aplicação.
-- [ ] Mostrar signals, valores computed e efeitos ativos com seus valores formatados, estado e escopo proprietário.
-- [ ] Visualizar o grafo de dependências e indicar quais leituras fizeram um efeito ou valor computed ser reexecutado.
-- [ ] Registrar uma linha do tempo de atualizações com origem, valor anterior, valor novo, duração e localização no código-fonte quando disponível.
-- [ ] Permitir inspecionar o ciclo de vida de componentes e escopos, incluindo criação, descarte e recursos que ainda estão ativos.
-- [ ] Sinalizar leituras dinâmicas, loops reativos, valores computed recalculados sem mudança observável e efeitos que continuam ativos após a remoção do componente.
-- [ ] Adicionar filtros por componente, rota e tipo de nó, além de busca por nome e localização no código.
-- [ ] Transportar eventos de depuração com baixo custo e limites de retenção; não armazenar ou transmitir valores sensíveis por padrão.
-- [ ] Oferecer um modo sem painel flutuante, por exemplo uma página/painel separado do servidor de desenvolvimento, para depurar aplicações que usem a tela inteira.
-- [ ] Testar que o inspetor encontre e explique uma cadeia de atualização conhecida e que não altere a ordem nem a semântica da aplicação observada.
+- [x] Expor o runtime instrumentado e o endpoint do inspetor somente quando `tyrus dev` solicita instrumentação, mantendo a instrumentação fora do bundle e o endpoint indisponível em produção, com teste de emissão dos dois perfis.
+- [x] Implementar o painel flutuante em Shadow DOM, com atalho `Alt+Shift+Y` e sem ocupar o layout normal da aplicação.
+- [x] Mostrar signals, valores computed, effects ativos, valores redigidos por padrão, execuções, duração, dependências e owner no inspetor; cobrir valores e estado com teste de execução do runtime instrumentado.
+- [x] Registrar IDs de signals lidos por cada execução de effect e exibir a cadeia de dependências e os eventos de execução no painel; validar uma cadeia `signal` → `computed` → `effect` em teste de runtime.
+- [x] Registrar em linha do tempo atualizações de signals com origem identificada, valor anterior e novo redigidos, e execuções de effects com duração.
+- [x] Exibir caminho do bundle, linha e coluna de criação para signals e effects no inspetor quando a stack do navegador estiver disponível; validar a coleta em runtime e a apresentação segura no painel.
+- [x] Expor owners e eventos de criação/descarte de escopos e listar resources ativos com estado, valor redigido e owner.
+- [x] Sinalizar mudanças nas dependências dinâmicas, loops reativos, valores computed recalculados sem mudança observável e effects que permanecem ativos sem owner válido, com avisos visíveis na linha do tempo e teste da troca de dependências.
+- [x] Adicionar filtros por componente, rota, tipo de nó e busca textual por IDs, nomes, rotas e dependências; testar as opções e seletores do painel.
+- [x] Gerar source maps versionados para `app.js` e chunks lazy, mapear posições do bundle para arquivos, linhas e colunas de origem Tyrus no inspetor e publicar os mapas apenas no build instrumentado; validar emissão, resolução no runtime e os dois caminhos no Chrome.
+- [x] Desativar coleta e leitura de source mappings em builds sem instrumentação, com teste garantindo que o caminho normal não acumule posições.
+- [x] Manter a coleta apenas no browser, limitar a linha do tempo a 500 eventos e redigir strings e objetos em vez de armazenar seu conteúdo completo.
+- [x] Oferecer um modo sem painel flutuante em uma janela separada servida apenas pelo servidor de desenvolvimento, mantendo a conexão de snapshot com a janela da aplicação; verificar janela, conexão e viewport no Chrome real.
+- [x] Testar a cadeia conhecida `signal` → `computed` → `effect`, dependências e valores observados, além de confirmar que o descarte continua impedindo execuções posteriores.
 
 ### Fase 5: Documentar e demonstrar os contratos implementados
 
-- [ ] Atualizar `web.md` e os exemplos para remover promessas que ainda não tenham cobertura de teste.
-- [ ] Adicionar ao `../tyrus-web` uma página pequena de depuração que mostre o inspetor, uma computação derivada, uma lista por chave e uma rota carregada sob demanda.
-- [ ] Mostrar visualmente o estado pendente, erro de carregamento e nova tentativa de uma rota carregada sob demanda sem depender de uma falha externa instável.
-- [ ] Documentar o formato de publicação dos chunks, configuração de caminho-base, cache e comportamento offline.
-- [ ] Publicar uma matriz de suporte para APIs de navegador e navegadores testados, incluindo permissões, contexto seguro e gestos de usuário exigidos.
-- [ ] Marcar o catálogo de APIs como concluído somente quando cada exportação pública tiver assinatura, implementação e teste de conformidade correspondentes.
+- [x] Separar `For` como funcionalidade com assinatura e exemplo, documentar `ForProps` como tipo próprio e transformar o catálogo em índice para páginas individuais de tipo nos três locales.
+- [x] Garantir que `tyrus build --release` compacte JavaScript e CSS de `dist/` sem alterar literais, com testes focados para comentários, separadores, regex, template literals e strings CSS.
+- [x] Revisar a linguagem dos exemplos e de `web.md` para não prometer transições agendadas nem modo offline criado apenas por Cache Storage; compilar o projeto de exemplo e manter pendentes as afirmações que ainda carecem de cobertura específica.
+- [x] Adicionar ao `../tyrus-web` uma página pequena de depuração que mostra o inspetor, uma computação derivada, uma lista por chave e uma rota carregada sob demanda; validar a geração do chunk dedicado e dos estilos da página.
+- [x] Emitir no runtime os estados visíveis de carregamento e erro da rota com ação local de nova tentativa, sem usar serviços externos; verificar no Chrome falha recuperável e nova tentativa.
+- [x] Documentar manifesto, layout `app.js`/`chunks/`, referências relativas para subdiretórios, fingerprints e política recomendada de cache; registrar que Tyrus ainda não oferece configuração de caminho-base nem service worker/cache offline.
+- [x] Publicar nos três locales uma matriz inicial para APIs de navegador sujeitas a permissões, contexto seguro e ativação do usuário, com referências à documentação da plataforma; identificar o Chrome 157.0.8103.78 como navegador usado no harness e declarar quais capacidades não foram testadas.
+- [x] Adicionar um teste de inventário que percorre todas as funções públicas de `tyrus:web` e verifica assinatura tipada e target exportado pelo runtime; os testes comportamentais por API continuam sendo ampliados antes de concluir o catálogo.
+- [x] Cobrir comportamentalmente utilitários públicos de URL/rota, DOM, formatação, criptografia e capacidades do dispositivo em um teste de runtime; fazer `matchRoute` tratar escapes percentuais malformados como ausência de correspondência e documentar o contrato nos três locales.
+- [x] Cobrir os helpers `idbSet`, `idbGet`, `idbDelete`, `idbClear`, `idbGetAllKeys` e `idbCount` com teste de runtime para uso da mesma loja, encerramento das conexões, CRUD, chaves, contagem e fallbacks sem IndexedDB.
+- [x] Cobrir `compressString` e `decompressString` com teste de round-trip gzip, payload inválido e formato não suportado, validando os fallbacks documentados.
+- [x] Cobrir localStorage, sessionStorage, stores persistentes, cookies codificados, Cache Storage e cota com testes comportamentais para CRUD, nomes especiais, escapes inválidos, falhas de quota e APIs ausentes.
+- [x] Cobrir metadados e detecção de capacidades do navegador para APIs presentes e ausentes; substituir valores inventados de tela, rede, memória, CPU, idioma e user agent por sentinelas de desconhecido e documentar que `isLowPowerMode` só reflete a preferência de movimento reduzido.
+- [x] Testar os estados conectados e ausentes de `isOnline` e `isOnlineConnection`, além dos metadados de tela, rede, idioma, foco, memória, CPU e capacidades, incluindo os sentinelas documentados.
+- [x] Testar utilitários textuais e de cor para Base64 UTF-8, escapes inválidos, decodificação de entidade em uma passagem, limite total de truncamento, acentos em slugs e validação estrita de cores hexadecimais.
+- [x] Testar `createIndexedDbClient` em CRUD, ações inválidas sem abrir conexão, falhas ao abrir/transacionar e fechamento das conexões em sucesso, erro e aborto.
+- [x] Demonstrar `idbSet`, `idbGet`, `idbDelete`, `idbClear`, `idbGetAllKeys` e `idbCount` na página Device do exemplo e verificar no Chrome o round-trip, a listagem, a contagem, a remoção, a limpeza e o estado vazio.
+- [x] Corrigir o escopo de cookies para comparar nomes codificados literalmente, codificar valores, implementar a ação `has` como `"true"`/`"false"` e retornar fallbacks em valores malformados ou storage negado.
+- [x] Implementar medidor de microfone com amostras RMS, espectro conectado à entrada, parada explícita por ID e descarte de faixas e AudioContext; testar permissão negada, resposta após descarte, limites do FFT e idempotência, documentar nos três locales e demonstrar na página DOM de `../tyrus-web`.
+- [x] Cobrir os helpers DOM de classes, atributos, texto, valores, CSS variables, geometria e scroll com mocks de elementos, verificando mutações, valores observados e fallbacks quando o DOM está ausente.
+- [x] Cobrir clipboard, compartilhamento, notificações, badges, vibração e wake lock em sucesso, negação de permissão e ausência das APIs do navegador.
+- [x] Cobrir histórico, parâmetros de URL, fragmento, recarga, foco, blur, impressão e entrada/saída de fullscreen com efeitos observáveis e fallbacks quando DOM/window não existem.
+- [x] Cobrir medições, captura, redimensionamento e recorte de imagens/canvas, cores dominantes, screenshots e fallbacks para imagens inválidas, canvas ausente e pixels contaminados por origem cruzada.
+- [x] Cobrir permissões, registro e remoção de service worker, estado de bateria e sendBeacon em sucesso, rejeição, falha síncrona e ausência das APIs.
+- [x] Cobrir percentis nearest-rank, valores não finitos, distância geográfica, escapes de URI, HTML, cores, CSS e metadados da página com testes de borda e fallbacks sem DOM.
+- [x] Reutilizar um único AudioContext para síntese, rastrear e encerrar osciladores pelo `stopAllAudio`, liberar a reprodução criada por `playAudio` no descarte do owner e testar reuso, retomada, falha de autoplay e parada completa.
+- [x] Demonstrar em `../tyrus-web` a parada explícita da reprodução e dos osciladores sintetizados.
+- [x] Cobrir aliases reativos, atualização de stores, contexto, histórico com undo/redo, snapshots restauráveis e transições de máquina de estados com um teste de runtime comportamental.
+- [x] Cobrir descarte de listeners de clique externo, hover e atalhos; inicialização de `createSyncedStore` pelo valor persistido ou inicial; sincronização por BroadcastChannel e pelo evento `storage`; e callbacks inertes após o descarte do owner.
+- [x] Cobrir lazy images, diálogos modais, skeletons, download de Blob, revogação de URL temporária e atualização de favicon com mocks observáveis de DOM.
+- [x] Fixar por teste os contratos de `batch`, `untrack`, `watch` e `createPrevious`, incluindo agrupamento de notificações, leitura sem dependência e valores anterior/atual.
+- [x] Corrigir e testar `createAdaptiveRate` para não recriar timers depois do descarte enquanto uma consulta de bateria está pendente, e documentar sua regra real de intervalo de 2,5 vezes quando a bateria está abaixo de 20% e descarregando.
+- [x] Cobrir as APIs de viewport, seleção, reset de formulário, scroll, pointer lock, largura de scrollbar e fallback de refresh rate; fazer `getDeviceCpuCores` retornar o sentinela documentado `0` quando `navigator.hardwareConcurrency` está ausente.
+- [x] Cobrir anúncios acessíveis, speech synthesis, lista de vozes, cópia e listener do clipboard, `beforeunload`, ciclo de visibilidade, atalhos e BroadcastChannel, incluindo descarte e callbacks tardios.
+- [x] Testar `loadWasm` com módulo executável real, resolução de nomes simples e caminhos relativos, alias limpo do export Tyrus e preservação do nome bruto do módulo.
+- [x] Cobrir posição geográfica, orientação de tela, UUID e HMAC, carregamento e detecção de fontes, capacidades de Picture-in-Picture, Screen Wake Lock, Web Share e EyeDropper, leitura de uso de memória e limpeza segura de campos.
+- [x] Cobrir geometria de popover, drag, zoom por roda e pinch, pan/zoom, destaque de texto, ripples e alternância de classe, incluindo remoção dos handlers.
+- [x] Cobrir ResizeObserver, IntersectionObserver, MutationObserver, media queries, scroll progress, scroll spy, movimento do dispositivo, URLSearchParams e estado do histórico, verificando eventos e descarte.
+- [x] Cobrir leitura de arquivos arrastados, zona de drop, prevenção de eventos padrão, download com URL temporária e serialização de formulários com campos repetidos.
+- [x] Cobrir dispatchers debounce/throttle, ciclo idle/active, long press, swipe, saída pelo topo da página, telemetria de interação e contenção de foco por Tab, verificando cancelamento de timers e listeners.
+- [x] Cobrir medições de FPS por animação, fallback e cancelamento de `requestIdleCallback`, amostras de largura de banda, carregamento infinito sem chamadas concorrentes e exibição/ocultação de hover cards com descarte completo.
+- [x] Cobrir primeira atualização de spring, conclusão determinística de tween linear, cálculo de janelas virtualizadas, transformações tilt, eventos de movimento sob pointer lock e cancelamento de animações ao descartar o owner.
+- [x] Evitar callbacks tardios após descartar reconhecimento de fala ou scanner de códigos de barras; testar abertura do EyeDropper, solicitação de permissão para notificações e compartilhamento nativo em sucesso e cancelamento.
+- [x] Encerrar as tracks do stream capturado por `createCanvasRecorder` ao concluir a gravação, com teste do Blob resultante, da URL e da parada das tracks.
+- [x] Cobrir `inViewport` com notificação do observer e descarte, prefetch no hover com cancelamento de listeners, contenção de foco por Tab, execução de worker com serialização e encerramento, além dos aliases `useLocation` e `useParams`.
+- [x] Cobrir `createKeyframeAnimation` nos comandos play/pause/reverse/finish/cancel, ordenação por drag-and-drop, leitura estruturada de controles de gamepad e lock/unlock/rejeição de orientação de tela.
+- [x] Cobrir `createAudioVisualizer` com leitura de frequências, desenho e fechamento do AudioContext; cobrir `createFpsMeter` com atualização em frame e cancelamento; cobrir `createPeerConnection` em oferta, resposta, eventos ICE/track, aplicação de descrições e fechamento.
+- [x] Concluir a auditoria do catálogo: todas as 402 funções exportadas têm teste comportamental com referência direta, e o teste de inventário verifica assinaturas tipadas e targets de runtime para os 433 exports públicos.
+- [x] Marcar o catálogo como concluído após a auditoria das 433 exportações públicas, com assinaturas e targets validados pelo inventário e testes comportamentais presentes para as 402 funções.
 

@@ -1,15 +1,20 @@
+use super::source_map::{self, Mapping as WebSourceMapping};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tyrus_core::ast::*;
+use tyrus_core::span::Span;
 
 const WEB_RUNTIME_PREAMBLE: &str = r##"// --- Tyrus Web Reactive Runtime ---
 let currentEffect = null;
 let currentOwner = null;
+let currentComponentState = null;
 let currentErrorBoundary = null;
 let currentSuspense = null;
 let isBatching = false;
 const batchedSubscribers = new Set();
 const __tyrus_signal_registry = new Set();
+const __tyrus_dom_event_state = new WeakMap();
+const __tyrus_dom_unpatchable = new WeakSet();
 const __tyrus_owned_timers = new Map();
 let __tyrus_owned_a11y_region = null;
 let __tyrus_owned_a11y_region_refs = 0;
@@ -58,6 +63,10 @@ function disposeOwner(owner) {
     if (owner.parent) owner.parent.children.delete(owner);
 }
 
+function isComponentRender() {
+    return Boolean(currentComponentState && currentEffect === currentComponentState.renderComputation);
+}
+
 export function createRoot(fn) {
     const parent = currentOwner;
     const owner = createOwner(parent);
@@ -74,6 +83,13 @@ export function createRoot(fn) {
 }
 
 export function signal(initial) {
+    let componentSlot = -1;
+    const componentRender = isComponentRender();
+    if (componentRender) {
+        componentSlot = currentComponentState.signalCursor++;
+        const existing = currentComponentState.signals[componentSlot];
+        if (existing) return existing;
+    }
     let value = initial;
     const subscribers = new Set();
     const read = () => {
@@ -101,11 +117,151 @@ export function signal(initial) {
     read.set = write;
     read.setValue = writeValue;
     write.setValue = writeValue;
-    __tyrus_signal_registry.add(read);
-    if (currentOwner && !currentOwner.disposed) {
-        currentOwner.cleanups.push(() => __tyrus_signal_registry.delete(read));
+    const result = [read, write];
+    if (currentComponentState && componentSlot >= 0) {
+        currentComponentState.signals[componentSlot] = result;
     }
-    return [read, write];
+    __tyrus_signal_registry.add(read);
+    const signalOwner = componentRender ? currentComponentState.owner : currentOwner;
+    if (signalOwner && !signalOwner.disposed) {
+        signalOwner.cleanups.push(() => __tyrus_signal_registry.delete(read));
+    }
+    return result;
+}
+
+function setOwnedDomHandler(target, eventName, handler, owner, boundary, suspense) {
+    let events = __tyrus_dom_event_state.get(target);
+    if (!events) {
+        events = new Map();
+        __tyrus_dom_event_state.set(target, events);
+    }
+    let record = events.get(eventName);
+    if (!record) {
+        record = { handler, owner, boundary, suspense, listener: null };
+        record.listener = function (...args) {
+            return runWithOwner(record.owner, record.boundary, record.suspense, () => {
+                try {
+                    const result = record.handler.apply(this, args);
+                    if (result && typeof result.then === "function") {
+                        if (record.suspense) record.suspense.add(result);
+                        Promise.resolve(result).catch((error) => {
+                            if (record.boundary) record.boundary(error);
+                            else console.error("Event handler error:", error);
+                        });
+                    }
+                    return result;
+                } catch (error) {
+                    if (record.boundary) record.boundary(error);
+                    else console.error("Event handler error:", error);
+                }
+            });
+        };
+        events.set(eventName, record);
+        target.addEventListener(eventName, record.listener);
+    } else {
+        record.handler = handler;
+        record.owner = owner;
+        record.boundary = boundary;
+        record.suspense = suspense;
+    }
+    const expected = record;
+    registerOwnedCleanup(() => {
+        if (events.get(eventName) !== expected) return;
+        events.delete(eventName);
+        target.removeEventListener(eventName, expected.listener);
+        if (events.size === 0) __tyrus_dom_event_state.delete(target);
+    }, owner);
+}
+
+function transferOwnedDomHandlers(source, target, owner) {
+    const events = __tyrus_dom_event_state.get(source);
+    if (!events) return;
+    for (const [eventName, record] of events) {
+        setOwnedDomHandler(target, eventName, record.handler, owner, record.boundary, record.suspense);
+    }
+}
+
+function captureDomFocus(container) {
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    if (!active) return null;
+    const path = [];
+    let node = active;
+    while (node && node !== container) {
+        const parent = node.parentNode;
+        if (!parent || !parent.childNodes) return null;
+        const index = Array.prototype.indexOf.call(parent.childNodes, node);
+        if (index < 0) return null;
+        path.unshift(index);
+        node = parent;
+    }
+    if (node !== container) return null;
+    let selectionStart;
+    let selectionEnd;
+    let selectionDirection;
+    try {
+        selectionStart = active.selectionStart;
+        selectionEnd = active.selectionEnd;
+        selectionDirection = active.selectionDirection;
+    } catch (_) {}
+    return { path, selectionStart, selectionEnd, selectionDirection };
+}
+
+function restoreDomFocus(container, snapshot) {
+    if (!snapshot) return;
+    let target = container;
+    for (const index of snapshot.path) target = target?.childNodes?.[index];
+    if (!target || typeof target.focus !== "function") return;
+    target.focus();
+    if (Number.isInteger(snapshot.selectionStart) && Number.isInteger(snapshot.selectionEnd)
+        && typeof target.setSelectionRange === "function") {
+        try {
+            target.setSelectionRange(snapshot.selectionStart, snapshot.selectionEnd, snapshot.selectionDirection || "none");
+        } catch (_) {}
+    }
+}
+
+function patchKeyedDomNode(previous, nextNode, owner) {
+    if (!previous || !nextNode || previous.nodeType !== nextNode.nodeType) return nextNode;
+    if (previous.nodeType === 3) {
+        if (previous.nodeValue !== nextNode.nodeValue) previous.nodeValue = nextNode.nodeValue;
+        return previous;
+    }
+    if (previous.nodeType !== 1 || previous.tagName !== nextNode.tagName
+        || __tyrus_dom_unpatchable.has(previous) || __tyrus_dom_unpatchable.has(nextNode)) return nextNode;
+
+    transferOwnedDomHandlers(nextNode, previous, owner);
+    previous.className = nextNode.className;
+    if (previous.style && nextNode.style) {
+        previous.style.cssText = nextNode.style.cssText;
+        if (!nextNode.style.cssText) Object.assign(previous.style, nextNode.style);
+    }
+    for (const property of ["value", "checked", "disabled", "selected", "tabIndex"]) {
+        if (property in nextNode) previous[property] = nextNode[property];
+    }
+    if (typeof previous.getAttributeNames === "function" && typeof nextNode.getAttributeNames === "function") {
+        for (const name of previous.getAttributeNames()) {
+            if (!nextNode.hasAttribute(name)) previous.removeAttribute(name);
+        }
+        for (const name of nextNode.getAttributeNames()) {
+            previous.setAttribute(name, nextNode.getAttribute(name));
+        }
+    }
+    const previousChildren = Array.from(previous.childNodes || []);
+    const nextChildren = Array.from(nextNode.childNodes || []);
+    const patchedChildren = nextChildren.map((child, index) => patchKeyedDomNode(previousChildren[index], child, owner));
+    if (previousChildren.length !== patchedChildren.length
+        || previousChildren.some((child, index) => child !== patchedChildren[index])) {
+        previous.replaceChildren(...patchedChildren);
+    }
+    return previous;
+}
+
+function patchKeyedComponentDom(container, nextNode, owner) {
+    const focus = captureDomFocus(container);
+    const previous = container.firstChild;
+    const patched = patchKeyedDomNode(previous, nextNode, owner);
+    if (previous !== patched || container.childNodes.length !== 1) container.replaceChildren(patched);
+    restoreDomFocus(container, focus);
 }
 
 export function setSignalValue(setter, value) {
@@ -169,7 +325,9 @@ export function effect(fn) {
 }
 
 export function onMount(fn) {
-    const owner = currentOwner;
+    const componentRender = isComponentRender();
+    if (componentRender && currentComponentState.hasRendered) return;
+    const owner = componentRender ? currentComponentState.owner : currentOwner;
     const suspense = currentSuspense;
     if (typeof window !== "undefined") {
         queueMicrotask(async () => {
@@ -199,7 +357,10 @@ export function onMount(fn) {
 }
 
 export function onCleanup(fn) {
-    if (typeof fn === "function" && currentOwner && !currentOwner.disposed) currentOwner.cleanups.push(fn);
+    const componentRender = isComponentRender();
+    if (componentRender && currentComponentState.hasRendered) return;
+    const owner = componentRender ? currentComponentState.owner : currentOwner;
+    if (typeof fn === "function" && owner && !owner.disposed) owner.cleanups.push(fn);
 }
 
 function registerOwnedCleanup(fn, owner = currentOwner) {
@@ -312,7 +473,7 @@ export function clearTimeout(id) {
 
 export function setTitle(title) {
     if (typeof document !== "undefined") {
-        document.title = title;
+        try { document.title = String(title); } catch (_) {}
     }
 }
 
@@ -392,23 +553,30 @@ export function clearSession() {
 
 export function setMeta(name, content) {
     if (typeof document === "undefined") return;
-    let meta = document.querySelector(`meta[name="${name}"]`);
-    if (!meta) {
-        meta = document.createElement("meta");
-        meta.setAttribute("name", name);
-        document.head.appendChild(meta);
+    try {
+        let meta = document.querySelector(`meta[name="${name}"]`);
+        if (!meta) {
+            meta = document.createElement("meta");
+            meta.setAttribute("name", name);
+            document.head.appendChild(meta);
+        }
+        meta.setAttribute("content", content);
+    } catch (_) {
     }
-    meta.setAttribute("content", content);
 }
 
 export function getCookie(name) {
     if (typeof document === "undefined") return null;
-    const prefix = encodeURIComponent(name) + "=";
+    const prefix = encodeURIComponent(String(name ?? "")) + "=";
     const parts = document.cookie.split(";");
     for (let i = 0; i < parts.length; i++) {
         let part = parts[i].trim();
         if (part.indexOf(prefix) === 0) {
-            return decodeURIComponent(part.substring(prefix.length));
+            try {
+                return decodeURIComponent(part.substring(prefix.length));
+            } catch (_) {
+                return null;
+            }
         }
     }
     return null;
@@ -476,7 +644,7 @@ export function isOnline() {
     if (typeof navigator !== "undefined") {
         return Boolean(navigator.onLine);
     }
-    return true;
+    return false;
 }
 
 export function vibrate(durationMs) {
@@ -660,11 +828,11 @@ export function getCurrentPosition() {
 
 export function getBattery() {
     if (typeof navigator !== "undefined" && typeof navigator.getBattery === "function") {
-        return navigator.getBattery().then((b) => ({
+        return Promise.resolve().then(() => navigator.getBattery()).then((b) => ({
             level: b.level,
             charging: b.charging,
             chargingTime: b.chargingTime,
-        }));
+        })).catch(() => ({ level: 1.0, charging: true, chargingTime: 0 }));
     }
     return Promise.resolve({ level: 1.0, charging: true, chargingTime: 0 });
 }
@@ -715,9 +883,18 @@ export function broadcastPost(channel, message) {
 export function broadcastSubscribe(channel, handler) {
     const bc = __get_or_create_broadcast(channel);
     if (bc && typeof handler === "function") {
-        const listener = (event) => handler(event.data);
+        const owner = currentOwner;
+        const boundary = currentErrorBoundary;
+        const suspense = currentSuspense;
+        let active = true;
+        const listener = (event) => {
+            if (active) runWithOwner(owner, boundary, suspense, () => handler(event.data));
+        };
         bc.addEventListener("message", listener);
-        return registerOwnedCleanup(() => bc.removeEventListener("message", listener));
+        return registerOwnedCleanup(() => {
+            active = false;
+            bc.removeEventListener("message", listener);
+        }, owner);
     }
     return () => {};
 }
@@ -773,13 +950,20 @@ export function createIntersectionObserver(targetSelector, callback) {
     }
     const el = typeof targetSelector === "string" ? document.querySelector(targetSelector) : targetSelector;
     if (!el) return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    let active = true;
     const observer = new IntersectionObserver((entries) => {
-        if (entries.length > 0 && typeof callback === "function") {
-            callback(entries[0].isIntersecting);
-        }
+        if (active) runWithOwner(owner, boundary, suspense, () => {
+            if (entries.length > 0 && typeof callback === "function") callback(entries[0].isIntersecting);
+        });
     });
     observer.observe(el);
-    return registerOwnedCleanup(() => observer.disconnect());
+    return registerOwnedCleanup(() => {
+        active = false;
+        observer.disconnect();
+    }, owner);
 }
 
 export function createResizeObserver(targetSelector, callback) {
@@ -788,14 +972,23 @@ export function createResizeObserver(targetSelector, callback) {
     }
     const el = typeof targetSelector === "string" ? document.querySelector(targetSelector) : targetSelector;
     if (!el) return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    let active = true;
     const observer = new ResizeObserver((entries) => {
-        if (entries.length > 0 && typeof callback === "function") {
-            const cr = entries[0].contentRect;
-            callback(Math.round(cr.width), Math.round(cr.height));
-        }
+        if (active) runWithOwner(owner, boundary, suspense, () => {
+            if (entries.length > 0 && typeof callback === "function") {
+                const cr = entries[0].contentRect;
+                callback(Math.round(cr.width), Math.round(cr.height));
+            }
+        });
     });
     observer.observe(el);
-    return registerOwnedCleanup(() => observer.disconnect());
+    return registerOwnedCleanup(() => {
+        active = false;
+        observer.disconnect();
+    }, owner);
 }
 
 export function getScreenInfo() {
@@ -808,7 +1001,7 @@ export function getScreenInfo() {
             colorDepth: window.screen.colorDepth | 0,
         };
     }
-    return { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, colorDepth: 24 };
+    return { width: 0, height: 0, availWidth: 0, availHeight: 0, colorDepth: 0 };
 }
 
 export function getNetworkInfo() {
@@ -821,23 +1014,23 @@ export function getNetworkInfo() {
             saveData: Boolean(c.saveData),
         };
     }
-    return { effectiveType: "4g", downlink: 10.0, rtt: 50, saveData: false };
+    return { effectiveType: "unknown", downlink: 0.0, rtt: 0, saveData: false };
 }
 
 export function getUserAgent() {
-    return typeof navigator !== "undefined" ? navigator.userAgent : "TyrusBrowser/1.0";
+    return typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
 }
 
 export function getLanguage() {
-    return typeof navigator !== "undefined" ? (navigator.language || "en") : "en";
+    return typeof navigator !== "undefined" ? String(navigator.language || "") : "";
 }
 
 export function isDocumentVisible() {
-    return typeof document !== "undefined" ? document.visibilityState === "visible" : true;
+    return typeof document !== "undefined" && document.visibilityState === "visible";
 }
 
 export function isDocumentFocused() {
-    return typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+    return typeof document !== "undefined" && typeof document.hasFocus === "function" && document.hasFocus();
 }
 
 export function historyBack() {
@@ -900,18 +1093,29 @@ export function printPage() {
 }
 
 let __tyrus_audio_ctx = null;
+let __tyrus_active_audio_oscillators = new Set();
+let __tyrus_active_audio_elements = new Set();
+let __tyrus_audio_element_disposers = new WeakMap();
+
+function __tyrus_track_audio_oscillator(oscillator) {
+    __tyrus_active_audio_oscillators.add(oscillator);
+    oscillator.onended = () => __tyrus_active_audio_oscillators.delete(oscillator);
+}
+
 export function beep(freq, durationMs) {
     if (typeof window === "undefined") return;
     try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
-        if (!__tyrus_audio_ctx) {
+        if (!__tyrus_audio_ctx || __tyrus_audio_ctx.state === "closed") {
             __tyrus_audio_ctx = new AudioCtx();
+            __tyrus_analyser = null;
         }
         if (__tyrus_audio_ctx.state === "suspended") {
-            __tyrus_audio_ctx.resume();
+            __tyrus_audio_ctx.resume().catch(() => {});
         }
         const osc = __tyrus_audio_ctx.createOscillator();
+        __tyrus_track_audio_oscillator(osc);
         const gain = __tyrus_audio_ctx.createGain();
         osc.connect(gain);
         gain.connect(__tyrus_audio_ctx.destination);
@@ -968,15 +1172,27 @@ function __open_tyrus_idb() {
     });
 }
 
+function __watch_tyrus_idb_transaction(db, transaction, fallback, readResult) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (failed) => {
+            if (settled) return;
+            settled = true;
+            try { db.close(); } catch (_) {}
+            resolve(failed ? fallback : readResult());
+        };
+        transaction.oncomplete = () => finish(false);
+        transaction.onerror = () => finish(true);
+        transaction.onabort = () => finish(true);
+    });
+}
+
 export async function idbSet(key, value) {
     try {
         const db = await __open_tyrus_idb();
-        return new Promise((resolve) => {
-            const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
-            tx.objectStore(__TYRUS_IDB_STORE).put(String(value), String(key));
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => resolve(false);
-        });
+        const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
+        tx.objectStore(__TYRUS_IDB_STORE).put(String(value), String(key));
+        return __watch_tyrus_idb_transaction(db, tx, false, () => true);
     } catch (e) {
         return false;
     }
@@ -985,12 +1201,11 @@ export async function idbSet(key, value) {
 export async function idbGet(key) {
     try {
         const db = await __open_tyrus_idb();
-        return new Promise((resolve) => {
-            const tx = db.transaction(__TYRUS_IDB_STORE, "readonly");
-            const req = tx.objectStore(__TYRUS_IDB_STORE).get(String(key));
-            req.onsuccess = () => resolve(req.result !== undefined ? String(req.result) : "");
-            req.onerror = () => resolve("");
-        });
+        const tx = db.transaction(__TYRUS_IDB_STORE, "readonly");
+        const req = tx.objectStore(__TYRUS_IDB_STORE).get(String(key));
+        let value = "";
+        req.onsuccess = () => { value = req.result !== undefined ? String(req.result) : ""; };
+        return __watch_tyrus_idb_transaction(db, tx, "", () => value);
     } catch (e) {
         return "";
     }
@@ -999,12 +1214,9 @@ export async function idbGet(key) {
 export async function idbDelete(key) {
     try {
         const db = await __open_tyrus_idb();
-        return new Promise((resolve) => {
-            const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
-            tx.objectStore(__TYRUS_IDB_STORE).delete(String(key));
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => resolve(false);
-        });
+        const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
+        tx.objectStore(__TYRUS_IDB_STORE).delete(String(key));
+        return __watch_tyrus_idb_transaction(db, tx, false, () => true);
     } catch (e) {
         return false;
     }
@@ -1013,39 +1225,55 @@ export async function idbDelete(key) {
 export async function idbClear() {
     try {
         const db = await __open_tyrus_idb();
-        return new Promise((resolve) => {
-            const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
-            tx.objectStore(__TYRUS_IDB_STORE).clear();
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => resolve(false);
-        });
+        const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
+        tx.objectStore(__TYRUS_IDB_STORE).clear();
+        return __watch_tyrus_idb_transaction(db, tx, false, () => true);
     } catch (e) {
         return false;
     }
 }
 
+const __tyrus_owned_position_watches = new Map();
+
 export function watchPosition(callback) {
     if (typeof navigator !== "undefined" && navigator.geolocation) {
-        return navigator.geolocation.watchPosition(
+        const owner = currentOwner;
+        const boundary = currentErrorBoundary;
+        const suspense = currentSuspense;
+        const record = { active: true, id: 0, dispose: null };
+        const id = navigator.geolocation.watchPosition(
             (pos) => {
-                if (typeof callback === "function") {
-                    callback({
+                if (record.active && typeof callback === "function") {
+                    runWithOwner(owner, boundary, suspense, () => callback({
                         latitude: pos.coords.latitude,
                         longitude: pos.coords.longitude,
                         accuracy: pos.coords.accuracy,
-                    });
+                    }));
                 }
             },
             () => {},
             { enableHighAccuracy: true }
         );
+        record.id = id | 0;
+        record.dispose = registerOwnedCleanup(() => {
+            if (!record.active) return;
+            record.active = false;
+            __tyrus_owned_position_watches.delete(record.id);
+            navigator.geolocation.clearWatch(id);
+        });
+        __tyrus_owned_position_watches.set(record.id, record);
+        return record.id;
     }
     return 0;
 }
 
 export function clearWatch(id) {
-    if (typeof navigator !== "undefined" && navigator.geolocation) {
-        navigator.geolocation.clearWatch(id | 0);
+    const watchId = id | 0;
+    const record = __tyrus_owned_position_watches.get(watchId);
+    if (record && typeof record.dispose === "function") {
+        record.dispose();
+    } else if (typeof navigator !== "undefined" && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
     }
 }
 
@@ -1054,11 +1282,14 @@ export function createWebSocket(url, onMessage) {
         return () => {};
     }
     try {
+        const owner = currentOwner;
+        const boundary = currentErrorBoundary;
+        const suspense = currentSuspense;
         const ws = new WebSocket(url);
         if (typeof onMessage === "function") {
-            ws.onmessage = (event) => onMessage(String(event.data));
+            ws.onmessage = (event) => runWithOwner(owner, boundary, suspense, () => onMessage(String(event.data)));
         }
-        registerOwnedCleanup(() => ws.close());
+        registerOwnedCleanup(() => ws.close(), owner);
         return (data) => {
             if (ws.readyState === WebSocket.OPEN) {
                 ws.send(String(data));
@@ -1074,11 +1305,14 @@ export function createEventSource(url, onMessage) {
         return () => {};
     }
     try {
+        const owner = currentOwner;
+        const boundary = currentErrorBoundary;
+        const suspense = currentSuspense;
         const es = new EventSource(url);
         if (typeof onMessage === "function") {
-            es.onmessage = (event) => onMessage(String(event.data));
+            es.onmessage = (event) => runWithOwner(owner, boundary, suspense, () => onMessage(String(event.data)));
         }
-        return registerOwnedCleanup(() => es.close());
+        return registerOwnedCleanup(() => es.close(), owner);
     } catch (e) {
         return () => {};
     }
@@ -1089,15 +1323,18 @@ export function createWorker(scriptUrl, onMessage) {
         return () => {};
     }
     try {
+        const owner = currentOwner;
+        const boundary = currentErrorBoundary;
+        const suspense = currentSuspense;
         const worker = new Worker(scriptUrl);
         if (typeof onMessage === "function") {
-            worker.onmessage = (event) => onMessage(String(event.data));
+            worker.onmessage = (event) => runWithOwner(owner, boundary, suspense, () => onMessage(String(event.data)));
         }
         let active = true;
         registerOwnedCleanup(() => {
             active = false;
             worker.terminate();
-        });
+        }, owner);
         return (msg) => {
             if (active) worker.postMessage(msg);
         };
@@ -1112,13 +1349,20 @@ export function createMutationObserver(selector, callback) {
     }
     const target = typeof selector === "string" ? document.querySelector(selector) : selector;
     if (!target) return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    let active = true;
     const observer = new MutationObserver(() => {
-        if (typeof callback === "function") {
-            callback();
-        }
+        if (active) runWithOwner(owner, boundary, suspense, () => {
+            if (typeof callback === "function") callback();
+        });
     });
     observer.observe(target, { attributes: true, childList: true, subtree: true });
-    return registerOwnedCleanup(() => observer.disconnect());
+    return registerOwnedCleanup(() => {
+        active = false;
+        observer.disconnect();
+    }, owner);
 }
 
 export async function getUserMedia(video, audio) {
@@ -1128,6 +1372,11 @@ export async function getUserMedia(video, audio) {
                 video: Boolean(video),
                 audio: Boolean(audio),
             });
+            if (stream && typeof stream.getTracks === "function") {
+                for (const track of stream.getTracks()) {
+                    try { track.stop(); } catch (e) {}
+                }
+            }
             return Boolean(stream);
         } catch (e) {
             return false;
@@ -1140,6 +1389,11 @@ export async function getDisplayMedia() {
     if (typeof navigator !== "undefined" && navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
         try {
             const stream = await navigator.mediaDevices.getDisplayMedia();
+            if (stream && typeof stream.getTracks === "function") {
+                for (const track of stream.getTracks()) {
+                    try { track.stop(); } catch (e) {}
+                }
+            }
             return Boolean(stream);
         } catch (e) {
             return false;
@@ -1353,12 +1607,14 @@ export function setHash(hash) {
 
 export function measureText(text, font) {
     if (typeof document !== "undefined") {
-        const canvas = measureText._canvas || (measureText._canvas = document.createElement("canvas"));
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-            ctx.font = font || "16px sans-serif";
-            return ctx.measureText(text).width;
-        }
+        try {
+            const canvas = measureText._canvas || (measureText._canvas = document.createElement("canvas"));
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+                ctx.font = font || "16px sans-serif";
+                return ctx.measureText(text).width;
+            }
+        } catch (_) {}
     }
     return (text ? text.length : 0) * 8.0;
 }
@@ -1384,21 +1640,41 @@ export async function deleteJson(url, signal) {
 }
 
 export function base64Encode(raw) {
-    if (typeof btoa === "function") return btoa(raw);
-    return "";
+    if (typeof btoa !== "function" || typeof TextEncoder === "undefined") return "";
+    try {
+        const bytes = new TextEncoder().encode(String(raw));
+        let binary = "";
+        for (let index = 0; index < bytes.length; index++) {
+            binary += String.fromCharCode(bytes[index]);
+        }
+        return btoa(binary);
+    } catch (_) {
+        return "";
+    }
 }
 
 export function base64Decode(encoded) {
-    if (typeof atob === "function") return atob(encoded);
-    return "";
+    if (typeof atob !== "function" || typeof TextDecoder === "undefined") return "";
+    try {
+        const binary = atob(String(encoded));
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) {
+            bytes[index] = binary.charCodeAt(index);
+        }
+        return new TextDecoder().decode(bytes);
+    } catch (_) {
+        return "";
+    }
 }
 
 export function encodeUri(str) {
-    return encodeURIComponent(str);
+    const value = String(str);
+    try { return encodeURIComponent(value); } catch (_) { return value; }
 }
 
 export function decodeUri(str) {
-    return decodeURIComponent(str);
+    const value = String(str);
+    try { return decodeURIComponent(value); } catch (_) { return value; }
 }
 
 export function createBlobUrl(content, mimeType) {
@@ -1417,13 +1693,18 @@ export function revokeBlobUrl(url) {
 
 export function onVisibilityChange(callback) {
     if (typeof document === "undefined") return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    let active = true;
     const handler = () => {
-        if (typeof callback === "function") {
-            callback(document.visibilityState === "visible");
-        }
+        if (active && typeof callback === "function") runWithOwner(owner, boundary, suspense, () => callback(document.visibilityState === "visible"));
     };
     document.addEventListener("visibilitychange", handler);
-    return registerOwnedCleanup(() => document.removeEventListener("visibilitychange", handler));
+    return registerOwnedCleanup(() => {
+        active = false;
+        document.removeEventListener("visibilitychange", handler);
+    }, owner);
 }
 
 export function onOnlineChange(callback) {
@@ -1442,10 +1723,10 @@ export function onOnlineChange(callback) {
 
 export function canvasToDataUrl(selector, mimeType) {
     if (typeof document !== "undefined") {
-        const el = document.querySelector(selector);
-        if (el && typeof el.toDataURL === "function") {
-            return el.toDataURL(mimeType || "image/png");
-        }
+        try {
+            const el = document.querySelector(selector);
+            if (el && typeof el.toDataURL === "function") return el.toDataURL(mimeType || "image/png");
+        } catch (_) {}
     }
     return "";
 }
@@ -1480,14 +1761,14 @@ export function getHardwareConcurrency() {
     if (typeof navigator !== "undefined" && navigator.hardwareConcurrency) {
         return navigator.hardwareConcurrency | 0;
     }
-    return 1;
+    return 0;
 }
 
 export function getDeviceMemory() {
     if (typeof navigator !== "undefined" && navigator.deviceMemory) {
         return Number(navigator.deviceMemory);
     }
-    return 4.0;
+    return 0.0;
 }
 
 export function supportsCss(property, value) {
@@ -1781,15 +2062,24 @@ export function playTone(freq, durationMs, typeName) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
             try {
-                const ctx = new AudioCtx();
+                if (!__tyrus_audio_ctx || __tyrus_audio_ctx.state === "closed") {
+                    __tyrus_audio_ctx = new AudioCtx();
+                    __tyrus_analyser = null;
+                }
+                const ctx = __tyrus_audio_ctx;
+                if (ctx.state === "suspended" && typeof ctx.resume === "function") ctx.resume().catch(() => {});
+                if (!__tyrus_analyser) __tyrus_analyser = ctx.createAnalyser();
+                __tyrus_analyser.fftSize = 2048;
                 const osc = ctx.createOscillator();
+                __tyrus_track_audio_oscillator(osc);
                 const gain = ctx.createGain();
                 osc.type = (typeName && String(typeName)) || "sine";
                 osc.frequency.setValueAtTime(Number(freq) || 440, ctx.currentTime);
                 gain.gain.setValueAtTime(0.1, ctx.currentTime);
                 gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (Number(durationMs) || 200) / 1000);
                 osc.connect(gain);
-                gain.connect(ctx.destination);
+                gain.connect(__tyrus_analyser);
+                __tyrus_analyser.connect(ctx.destination);
                 osc.start();
                 osc.stop(ctx.currentTime + (Number(durationMs) || 200) / 1000);
             } catch (e) {}
@@ -1888,7 +2178,11 @@ export function matchRoute(pattern, path) {
     const params = {};
     for (let i = 0; i < patParts.length; i++) {
         if (patParts[i].startsWith(":")) {
-            params[patParts[i].slice(1)] = decodeURIComponent(pathParts[i]);
+            try {
+                params[patParts[i].slice(1)] = decodeURIComponent(pathParts[i]);
+            } catch (_) {
+                return null;
+            }
         } else if (patParts[i] !== pathParts[i]) {
             return null;
         }
@@ -1998,45 +2292,29 @@ export function isTouchDevice() {
 }
 
 export async function idbGetAllKeys() {
-    if (typeof indexedDB === "undefined") return [];
-    return new Promise((resolve) => {
-        try {
-            const req = indexedDB.open("tyrus_store", 1);
-            req.onupgradeneeded = (e) => { e.target.result.createObjectStore("kv"); };
-            req.onsuccess = (e) => {
-                const db = e.target.result;
-                const tx = db.transaction("kv", "readonly");
-                const store = tx.objectStore("kv");
-                const allKeysReq = store.getAllKeys();
-                allKeysReq.onsuccess = () => { resolve(Array.from(allKeysReq.result || []).map(String)); };
-                allKeysReq.onerror = () => { resolve([]); };
-            };
-            req.onerror = () => { resolve([]); };
-        } catch (e) {
-            resolve([]);
-        }
-    });
+    try {
+        const db = await __open_tyrus_idb();
+        const tx = db.transaction(__TYRUS_IDB_STORE, "readonly");
+        const request = tx.objectStore(__TYRUS_IDB_STORE).getAllKeys();
+        let keys = [];
+        request.onsuccess = () => { keys = Array.from(request.result || []).map(String); };
+        return __watch_tyrus_idb_transaction(db, tx, [], () => keys);
+    } catch (e) {
+        return [];
+    }
 }
 
 export async function idbCount() {
-    if (typeof indexedDB === "undefined") return 0;
-    return new Promise((resolve) => {
-        try {
-            const req = indexedDB.open("tyrus_store", 1);
-            req.onupgradeneeded = (e) => { e.target.result.createObjectStore("kv"); };
-            req.onsuccess = (e) => {
-                const db = e.target.result;
-                const tx = db.transaction("kv", "readonly");
-                const store = tx.objectStore("kv");
-                const countReq = store.count();
-                countReq.onsuccess = () => { resolve(Number(countReq.result) || 0); };
-                countReq.onerror = () => { resolve(0); };
-            };
-            req.onerror = () => { resolve(0); };
-        } catch (e) {
-            resolve(0);
-        }
-    });
+    try {
+        const db = await __open_tyrus_idb();
+        const tx = db.transaction(__TYRUS_IDB_STORE, "readonly");
+        const request = tx.objectStore(__TYRUS_IDB_STORE).count();
+        let count = 0;
+        request.onsuccess = () => { count = Number(request.result) || 0; };
+        return __watch_tyrus_idb_transaction(db, tx, 0, () => count);
+    } catch (e) {
+        return 0;
+    }
 }
 
 export async function compressString(data, format) {
@@ -2152,11 +2430,23 @@ export async function sleep(ms) {
 
 export async function playAudio(url) {
     if (typeof Audio !== "undefined" && url) {
+        let audio;
         try {
-            const audio = new Audio(String(url));
+            audio = new Audio(String(url));
+            __tyrus_active_audio_elements.add(audio);
+            const dispose = registerOwnedCleanup(() => {
+                try { audio.pause(); audio.currentTime = 0; } catch (_) {}
+                __tyrus_active_audio_elements.delete(audio);
+                __tyrus_audio_element_disposers.delete(audio);
+            });
+            __tyrus_audio_element_disposers.set(audio, dispose);
+            audio.onended = () => dispose();
             await audio.play();
         } catch (e) {
-            // Audio autoplay policy or network error handled gracefully
+            if (audio) {
+                const dispose = __tyrus_audio_element_disposers.get(audio);
+                if (dispose) dispose();
+            }
         }
     }
 }
@@ -2176,14 +2466,17 @@ export function scrollToBottom() {
 
 export function setDocumentFavicon(url) {
     if (typeof document !== "undefined" && url) {
-        let link = document.querySelector("link[rel*='icon']");
-        if (!link) {
-            link = document.createElement("link");
-            link.type = "image/x-icon";
-            link.rel = "shortcut icon";
-            document.getElementsByTagName("head")[0].appendChild(link);
+        try {
+            let link = document.querySelector("link[rel*='icon']");
+            if (!link) {
+                link = document.createElement("link");
+                link.type = "image/x-icon";
+                link.rel = "shortcut icon";
+                document.getElementsByTagName("head")[0].appendChild(link);
+            }
+            link.href = String(url);
+        } catch (_) {
         }
-        link.href = String(url);
     }
 }
 
@@ -2354,11 +2647,8 @@ export function escapeHtml(raw) {
 
 export function unescapeHtml(escaped) {
     const s = String(escaped != null ? escaped : "");
-    return s.replace(/&amp;/g, "&")
-            .replace(/&lt;/g, "<")
-            .replace(/&gt;/g, ">")
-            .replace(/&quot;/g, '"')
-            .replace(/&#039;/g, "'");
+    const entities = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#039;": "'" };
+    return s.replace(/&(?:amp|lt|gt|quot|#039);/g, (entity) => entities[entity]);
 }
 
 export function stripHtml(html) {
@@ -2444,12 +2734,15 @@ export function truncate(text, maxLength, suffix) {
     const limit = Math.max(0, Number(maxLength) || 0);
     const suf = suffix != null ? String(suffix) : "...";
     if (s.length <= limit) return s;
+    if (suf.length >= limit) return suf.slice(0, limit);
     return s.slice(0, Math.max(0, limit - suf.length)) + suf;
 }
 
 export function slugify(text) {
     const s = String(text != null ? text : "");
     return s.toLowerCase()
+            .normalize("NFKD")
+            .replace(/[\u0300-\u036f]/g, "")
             .trim()
             .replace(/[^\w\s-]/g, "")
             .replace(/[\s_-]+/g, "-")
@@ -2459,8 +2752,8 @@ export function slugify(text) {
 export function hexToRgb(hex) {
     let c = String(hex || "").trim().replace(/^#/, "");
     if (c.length === 3) c = c.split("").map(x => x + x).join("");
+    if (!/^[0-9a-fA-F]{6}$/.test(c)) return "rgb(0, 0, 0)";
     const num = parseInt(c, 16);
-    if (isNaN(num) || c.length !== 6) return "rgb(0, 0, 0)";
     return "rgb(" + ((num >> 16) & 255) + ", " + ((num >> 8) & 255) + ", " + (num & 255) + ")";
 }
 
@@ -2473,8 +2766,8 @@ export function rgbToHex(r, g, b) {
 export function isDarkColor(hex) {
     let c = String(hex || "").trim().replace(/^#/, "");
     if (c.length === 3) c = c.split("").map(x => x + x).join("");
+    if (!/^[0-9a-fA-F]{6}$/.test(c)) return false;
     const num = parseInt(c, 16);
-    if (isNaN(num) || c.length !== 6) return false;
     const r = (num >> 16) & 255;
     const g = (num >> 8) & 255;
     const b = num & 255;
@@ -2485,8 +2778,8 @@ export function isDarkColor(hex) {
 export function adjustBrightness(hex, percent) {
     let c = String(hex || "").trim().replace(/^#/, "");
     if (c.length === 3) c = c.split("").map(x => x + x).join("");
+    if (!/^[0-9a-fA-F]{6}$/.test(c)) return "#000000";
     const num = parseInt(c, 16);
-    if (isNaN(num) || c.length !== 6) return "#000000";
     const factor = 1 + ((Number(percent) || 0) / 100);
     const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
     const r = clamp(((num >> 16) & 255) * factor);
@@ -2569,13 +2862,20 @@ export async function copyElementText(selector) {
 }
 
 export function stopAllAudio() {
-    if (typeof document === "undefined") return;
-    const audios = document.querySelectorAll("audio");
+    const audios = new Set(__tyrus_active_audio_elements);
+    if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+        for (const audio of document.querySelectorAll("audio")) audios.add(audio);
+    }
     for (const a of audios) {
         try {
-            a.pause();
-            a.currentTime = 0;
+            const dispose = __tyrus_audio_element_disposers.get(a);
+            if (dispose) dispose();
+            else { a.pause(); a.currentTime = 0; }
         } catch (e) {}
+    }
+    for (const oscillator of Array.from(__tyrus_active_audio_oscillators)) {
+        try { oscillator.stop(); } catch (e) {}
+        __tyrus_active_audio_oscillators.delete(oscillator);
     }
 }
 
@@ -2887,23 +3187,39 @@ export function measureElement(selector) {
 }
 
 let __tyrus_analyser = null;
+let __tyrus_audio_input_analyser = null;
 export function getAudioFrequencyData(fftSize) {
     if (typeof window === "undefined") return "[]";
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return "[]";
-    if (!__tyrus_audio_ctx) {
+    let analyser = __tyrus_audio_input_analyser;
+    if (!analyser) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return "[]";
+        if (!__tyrus_audio_ctx || __tyrus_audio_ctx.state === "closed") {
+            try {
+                __tyrus_audio_ctx = new AudioContextClass();
+                __tyrus_analyser = null;
+            } catch (e) {
+                return "[]";
+            }
+        }
         try {
-            __tyrus_audio_ctx = new AudioContextClass();
-            __tyrus_analyser = __tyrus_audio_ctx.createAnalyser();
+            if (!__tyrus_analyser) __tyrus_analyser = __tyrus_audio_ctx.createAnalyser();
         } catch (e) {
             return "[]";
         }
+        analyser = __tyrus_analyser;
     }
-    const size = fftSize != null ? Number(fftSize) : 32;
-    __tyrus_analyser.fftSize = Math.max(32, Math.min(2048, size));
-    const buffer = new Uint8Array(__tyrus_analyser.frequencyBinCount);
-    __tyrus_analyser.getByteFrequencyData(buffer);
-    return JSON.stringify(Array.from(buffer.slice(0, 16)));
+    const rawSize = Number(fftSize);
+    const requestedSize = fftSize != null && Number.isFinite(rawSize) ? Math.trunc(rawSize) : 32;
+    const boundedSize = Math.max(32, Math.min(2048, requestedSize));
+    try {
+        analyser.fftSize = 2 ** Math.floor(Math.log2(boundedSize));
+        const buffer = new Uint8Array(analyser.frequencyBinCount);
+        analyser.getByteFrequencyData(buffer);
+        return JSON.stringify(Array.from(buffer.slice(0, 16)));
+    } catch (e) {
+        return "[]";
+    }
 }
 
 export function getNetworkType() {
@@ -3106,8 +3422,14 @@ export function createSound(freq, durationMs, waveType) {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextClass) return;
     try {
-        const ctx = new AudioContextClass();
+        if (!__tyrus_audio_ctx || __tyrus_audio_ctx.state === "closed") {
+            __tyrus_audio_ctx = new AudioContextClass();
+            __tyrus_analyser = null;
+        }
+        const ctx = __tyrus_audio_ctx;
+        if (ctx.state === "suspended" && typeof ctx.resume === "function") ctx.resume().catch(() => {});
         const osc = ctx.createOscillator();
+        __tyrus_track_audio_oscillator(osc);
         const gain = ctx.createGain();
         osc.type = (waveType && String(waveType)) || "sine";
         osc.frequency.setValueAtTime(Number(freq) || 440, ctx.currentTime);
@@ -3132,7 +3454,7 @@ export function getPreferredLanguages() {
     if (typeof navigator !== "undefined" && Array.isArray(navigator.languages)) {
         return Array.from(navigator.languages);
     }
-    return ["en-US"];
+    return [];
 }
 
 export function createSignalHistory(initial, capacity) {
@@ -3247,8 +3569,14 @@ export function createAudioOscillator(freq, waveType) {
     let osc = null;
     let ctx = null;
     try {
-        ctx = new AudioContextClass();
+        if (!__tyrus_audio_ctx || __tyrus_audio_ctx.state === "closed") {
+            __tyrus_audio_ctx = new AudioContextClass();
+            __tyrus_analyser = null;
+        }
+        ctx = __tyrus_audio_ctx;
+        if (ctx.state === "suspended" && typeof ctx.resume === "function") ctx.resume().catch(() => {});
         osc = ctx.createOscillator();
+        __tyrus_track_audio_oscillator(osc);
         const gain = ctx.createGain();
         osc.type = (waveType && String(waveType)) || "sine";
         osc.frequency.setValueAtTime(Number(freq) || 440, ctx.currentTime);
@@ -3271,7 +3599,7 @@ export function createAudioOscillator(freq, waveType) {
     onCleanup(() => {
         try {
             if (osc) osc.stop();
-            if (ctx) ctx.close();
+            if (osc) __tyrus_active_audio_oscillators.delete(osc);
         } catch (e) {}
     });
 
@@ -3367,6 +3695,13 @@ export function createCanvasRecorder(canvasSelector, mimeType) {
                 recorder.onstop = () => {
                     const blob = new Blob(chunks, { type });
                     const url = URL.createObjectURL(blob);
+                    if (stream && typeof stream.getTracks === "function") {
+                        for (const track of stream.getTracks()) {
+                            try { track.stop(); } catch {}
+                        }
+                    }
+                    stream = null;
+                    recorder = null;
                     resolve(url);
                 };
                 recorder.stop();
@@ -3380,8 +3715,10 @@ export function createAdaptiveRate(baseIntervalMs, onTick) {
     if (typeof window === "undefined" || typeof onTick !== "function") return () => {};
     let base = baseIntervalMs != null ? Number(baseIntervalMs) : 1000;
     let timerId = null;
+    let active = true;
 
     async function tick() {
+        if (!active) return;
         onTick();
         let multiplier = 1.0;
         if (typeof navigator !== "undefined" && navigator.getBattery) {
@@ -3390,12 +3727,15 @@ export function createAdaptiveRate(baseIntervalMs, onTick) {
                 if (!batt.charging && batt.level < 0.2) multiplier = 2.5;
             } catch (e) {}
         }
-        timerId = setTimeout(tick, base * multiplier);
+        if (active) timerId = setTimeout(tick, base * multiplier);
     }
 
     timerId = setTimeout(tick, base);
     const teardown = () => {
-        if (timerId) clearTimeout(timerId);
+        if (!active) return;
+        active = false;
+        if (timerId !== null) clearTimeout(timerId);
+        timerId = null;
     };
     onCleanup(teardown);
     return teardown;
@@ -3448,7 +3788,7 @@ export function computeMetrics(numbersJson) {
     try {
         const nums = (typeof numbersJson === "string" ? JSON.parse(numbersJson) : numbersJson)
             .map(Number)
-            .filter(n => !isNaN(n));
+            .filter(Number.isFinite);
         if (!nums || nums.length === 0) return "{}";
         const n = nums.length;
         const sorted = [...nums].sort((a, b) => a - b);
@@ -3459,8 +3799,9 @@ export function computeMetrics(numbersJson) {
         const variance = nums.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / n;
         const stdDev = Math.sqrt(variance);
         const median = n % 2 === 0 ? (sorted[n / 2 - 1] + sorted[n / 2]) / 2 : sorted[Math.floor(n / 2)];
-        const p95 = sorted[Math.min(n - 1, Math.floor(n * 0.95))];
-        const p99 = sorted[Math.min(n - 1, Math.floor(n * 0.99))];
+        const percentile = (p) => sorted[Math.max(0, Math.ceil(n * p) - 1)];
+        const p95 = percentile(0.95);
+        const p99 = percentile(0.99);
         return JSON.stringify({ count: n, min, max, mean: Number(mean.toFixed(2)), stdDev: Number(stdDev.toFixed(2)), median, p95, p99 });
     } catch (e) {
         return "{}";
@@ -3471,18 +3812,35 @@ export function createSyncedStore(key, initialJson, onSync) {
     if (typeof window === "undefined" || !key) return () => {};
     const channelName = `tyrus_synced_${key}`;
     let bc = null;
+    let active = true;
+    let initial = String(initialJson != null ? initialJson : "");
+    try {
+        if (typeof localStorage !== "undefined") {
+            const stored = localStorage.getItem(String(key));
+            if (stored !== null) initial = stored;
+        }
+    } catch (e) {}
     if (typeof BroadcastChannel !== "undefined") {
         try {
             bc = new BroadcastChannel(channelName);
             bc.onmessage = (e) => {
-                if (e.data && typeof onSync === "function") {
+                if (active && e.data != null && typeof onSync === "function") {
                     onSync(String(e.data));
                 }
             };
         } catch (e) {}
     }
 
+    const onStorage = (event) => {
+        if (event && event.key === String(key) && event.newValue != null && typeof onSync === "function") {
+            onSync(String(event.newValue));
+        }
+    };
+    window.addEventListener("storage", onStorage);
+    if (typeof onSync === "function") onSync(initial);
+
     const updater = (data) => {
+        if (!active) return;
         const str = String(data);
         if (typeof localStorage !== "undefined") {
             try { localStorage.setItem(key, str); } catch (e) {}
@@ -3496,6 +3854,9 @@ export function createSyncedStore(key, initialJson, onSync) {
     };
 
     onCleanup(() => {
+        if (!active) return;
+        active = false;
+        window.removeEventListener("storage", onStorage);
         if (bc) {
             try { bc.close(); } catch (e) {}
         }
@@ -4037,8 +4398,120 @@ export function takePhoto(videoSelector) {
     }
 }
 
-export function getAudioInputVolume(streamSelector) {
-    return 0.0;
+const __tyrus_audio_input_levels = new Map();
+export function getAudioInputVolume(meterId) {
+    const meter = __tyrus_audio_input_levels.get(String(meterId || ""));
+    return meter ? meter.volume : 0.0;
+}
+
+export function stopAudioInputMeter(meterId) {
+    const meter = __tyrus_audio_input_levels.get(String(meterId || ""));
+    if (meter && typeof meter.dispose === "function") meter.dispose();
+}
+
+export function createAudioInputMeter(meterId, onVolume, onError) {
+    const key = String(meterId || "");
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    const reportError = (name) => {
+        if (typeof onError === "function") runWithOwner(owner, boundary, suspense, () => onError(name));
+    };
+    if (!key || typeof onVolume !== "function") return () => {};
+    if (typeof window === "undefined" || typeof navigator === "undefined"
+        || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function"
+        || typeof window.requestAnimationFrame !== "function") {
+        reportError("NotSupportedError");
+        return () => {};
+    }
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) {
+        reportError("NotSupportedError");
+        return () => {};
+    }
+    const previous = __tyrus_audio_input_levels.get(key);
+    if (previous && previous.dispose) previous.dispose();
+
+    let active = true;
+    let frameId = 0;
+    let stream;
+    let source;
+    let analyser;
+    let context;
+    let samples;
+    const meter = { volume: 0.0, dispose: null };
+    const close = () => {
+        if (!active) return;
+        active = false;
+        if (frameId) window.cancelAnimationFrame(frameId);
+        try { source && source.disconnect(); } catch (_) {}
+        try { analyser && analyser.disconnect(); } catch (_) {}
+        if (stream && typeof stream.getTracks === "function") {
+            for (const track of stream.getTracks()) {
+                try { track.stop(); } catch (_) {}
+            }
+        }
+        try {
+            if (context && context.state !== "closed") {
+                const closing = context.close();
+                if (closing && typeof closing.catch === "function") closing.catch(() => {});
+            }
+        } catch (_) {}
+        if (__tyrus_audio_input_analyser === analyser) __tyrus_audio_input_analyser = null;
+        if (__tyrus_audio_input_levels.get(key) === meter) __tyrus_audio_input_levels.delete(key);
+    };
+    meter.dispose = registerOwnedCleanup(close, owner);
+    __tyrus_audio_input_levels.set(key, meter);
+
+    const fail = (error) => {
+        if (!active) return;
+        const code = String(error && error.name ? error.name : "MediaStreamError");
+        reportError(code);
+        meter.dispose();
+    };
+
+    try {
+        context = new AudioContextClass();
+        const request = navigator.mediaDevices.getUserMedia({ audio: true });
+        Promise.resolve(request).then((mediaStream) => {
+            if (!active) {
+                if (mediaStream && typeof mediaStream.getTracks === "function") {
+                    for (const track of mediaStream.getTracks()) {
+                        try { track.stop(); } catch (_) {}
+                    }
+                }
+                return;
+            }
+            stream = mediaStream;
+            if (!stream || typeof stream.getAudioTracks !== "function" || stream.getAudioTracks().length === 0) {
+                fail({ name: "NotFoundError" });
+                return;
+            }
+            source = context.createMediaStreamSource(stream);
+            analyser = context.createAnalyser();
+            analyser.fftSize = 2048;
+            source.connect(analyser);
+            __tyrus_audio_input_analyser = analyser;
+            samples = new Float32Array(analyser.fftSize);
+            if (context.state === "suspended" && typeof context.resume === "function") {
+                context.resume().catch(() => {});
+            }
+            const sample = () => {
+                if (!active) return;
+                analyser.getFloatTimeDomainData(samples);
+                let sumSquares = 0;
+                for (const value of samples) sumSquares += value * value;
+                meter.volume = Math.min(1, Math.sqrt(sumSquares / samples.length));
+                runWithOwner(owner, boundary, suspense, () => onVolume(meter.volume));
+                if (active) frameId = window.requestAnimationFrame(sample);
+            };
+            frameId = window.requestAnimationFrame(sample);
+        }).catch(fail);
+    } catch (error) {
+        fail(error);
+    }
+    return meter.dispose;
 }
 
 export function isFoldableDevice() {
@@ -4054,7 +4527,7 @@ export function isHdrSupported() {
 }
 
 export async function getDisplayRefreshRate() {
-    if (typeof window === "undefined" || typeof requestAnimationFrame === "undefined") return 60;
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return 60;
     return new Promise((resolve) => {
         let frames = 0;
         let startTime = performance.now();
@@ -4073,43 +4546,62 @@ export async function getDisplayRefreshRate() {
 
 export async function resizeImage(dataUrl, maxW, maxH, quality) {
     if (typeof document === "undefined" || typeof Image === "undefined") return dataUrl;
+    const limitW = Number(maxW);
+    const limitH = Number(maxH);
+    if (!Number.isFinite(limitW) || !Number.isFinite(limitH) || limitW <= 0 || limitH <= 0) return dataUrl;
     return new Promise((resolve) => {
-        const img = new Image();
+        let img;
+        try { img = new Image(); } catch (_) { resolve(dataUrl); return; }
         img.onload = () => {
-            let w = img.width;
-            let h = img.height;
-            if (w > maxW || h > maxH) {
-                const ratio = Math.min(maxW / w, maxH / h);
-                w = Math.round(w * ratio);
-                h = Math.round(h * ratio);
+            try {
+                let w = img.width;
+                let h = img.height;
+                if (!(w > 0 && h > 0)) { resolve(dataUrl); return; }
+                if (w > limitW || h > limitH) {
+                    const ratio = Math.min(limitW / w, limitH / h);
+                    w = Math.max(1, Math.round(w * ratio));
+                    h = Math.max(1, Math.round(h * ratio));
+                }
+                const canvas = document.createElement("canvas");
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext("2d");
+                if (!ctx) { resolve(dataUrl); return; }
+                ctx.drawImage(img, 0, 0, w, h);
+                const rawQuality = quality != null ? Number(quality) : 0.92;
+                const q = Number.isFinite(rawQuality) ? Math.max(0, Math.min(1, rawQuality)) : 0.92;
+                resolve(canvas.toDataURL("image/jpeg", q));
+            } catch (_) {
+                resolve(dataUrl);
             }
-            const canvas = document.createElement("canvas");
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext("2d");
-            ctx.drawImage(img, 0, 0, w, h);
-            const q = quality != null ? Number(quality) : 0.92;
-            resolve(canvas.toDataURL("image/jpeg", q));
         };
         img.onerror = () => resolve(dataUrl);
-        img.src = dataUrl;
+        try { img.src = dataUrl; } catch (_) { resolve(dataUrl); }
     });
 }
 
 export async function cropImage(dataUrl, x, y, w, h) {
     if (typeof document === "undefined" || typeof Image === "undefined") return dataUrl;
+    const sourceX = Number(x), sourceY = Number(y), width = Number(w), height = Number(h);
+    if (![sourceX, sourceY, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return dataUrl;
     return new Promise((resolve) => {
-        const img = new Image();
+        let img;
+        try { img = new Image(); } catch (_) { resolve(dataUrl); return; }
         img.onload = () => {
-            const canvas = document.createElement("canvas");
-            canvas.width = Number(w);
-            canvas.height = Number(h);
-            const ctx = canvas.getContext("2d");
-            ctx.drawImage(img, Number(x), Number(y), Number(w), Number(h), 0, 0, Number(w), Number(h));
-            resolve(canvas.toDataURL("image/png"));
+            try {
+                const canvas = document.createElement("canvas");
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext("2d");
+                if (!ctx) { resolve(dataUrl); return; }
+                ctx.drawImage(img, sourceX, sourceY, width, height, 0, 0, width, height);
+                resolve(canvas.toDataURL("image/png"));
+            } catch (_) {
+                resolve(dataUrl);
+            }
         };
         img.onerror = () => resolve(dataUrl);
-        img.src = dataUrl;
+        try { img.src = dataUrl; } catch (_) { resolve(dataUrl); }
     });
 }
 
@@ -4272,26 +4764,43 @@ export function createSkeleton(selector, animationType) {
 
 export async function runWorkerTask(workerScriptUrl, payloadJson) {
     if (typeof Worker === "undefined") return "";
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
     return new Promise((resolve, reject) => {
+        let worker;
+        let settled = false;
+        const dispose = registerOwnedCleanup(() => {
+            if (settled) return;
+            settled = true;
+            try { worker?.terminate(); } catch {}
+            reject(new Error("Worker task owner has been disposed"));
+        }, owner);
+        const finish = (callback) => {
+            if (settled) return;
+            settled = true;
+            dispose();
+            try { worker?.terminate(); } catch {}
+            runWithOwner(owner, boundary, suspense, callback);
+        };
         try {
-            const worker = new Worker(String(workerScriptUrl));
-            worker.onmessage = (e) => {
-                resolve(typeof e.data === "string" ? e.data : JSON.stringify(e.data));
-                worker.terminate();
-            };
-            worker.onerror = (err) => {
-                reject(err);
-                worker.terminate();
-            };
+            worker = new Worker(String(workerScriptUrl));
+            worker.onmessage = (event) => finish(() => {
+                resolve(typeof event.data === "string" ? event.data : JSON.stringify(event.data));
+            });
+            worker.onerror = (error) => finish(() => reject(error));
             worker.postMessage(payloadJson);
-        } catch (e) {
-            reject(e);
+        } catch (error) {
+            finish(() => reject(error));
         }
     });
 }
 
 export function createWorkerPool(workerScriptUrl, poolSize) {
     if (typeof Worker === "undefined") return async () => "";
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
     const size = Math.max(1, Number(poolSize) || 4);
     const workers = [];
     const allWorkers = new Set();
@@ -4315,17 +4824,21 @@ export function createWorkerPool(workerScriptUrl, poolSize) {
         activeTasks.add(task);
         w.onmessage = (e) => {
             if (disposed) return;
-            activeTasks.delete(task);
-            task.resolve(typeof e.data === "string" ? e.data : JSON.stringify(e.data));
-            workers.push(w);
-            dispatchNext();
+            runWithOwner(owner, boundary, suspense, () => {
+                activeTasks.delete(task);
+                task.resolve(typeof e.data === "string" ? e.data : JSON.stringify(e.data));
+                workers.push(w);
+                dispatchNext();
+            });
         };
         w.onerror = (err) => {
             if (disposed) return;
-            activeTasks.delete(task);
-            task.reject(err);
-            workers.push(w);
-            dispatchNext();
+            runWithOwner(owner, boundary, suspense, () => {
+                activeTasks.delete(task);
+                task.reject(err);
+                workers.push(w);
+                dispatchNext();
+            });
         };
         try {
             w.postMessage(task.payload);
@@ -4351,10 +4864,10 @@ export function createWorkerPool(workerScriptUrl, poolSize) {
             try { w.terminate(); } catch (e) {}
         }
         allWorkers.clear();
-    });
+    }, owner);
 
     return (payload) => {
-        if (disposed) return Promise.reject(new Error("Worker pool has been disposed"));
+        if (disposed || (owner && owner.disposed)) return Promise.reject(new Error("Worker pool has been disposed"));
         if (workers.length === 0 && activeTasks.size === 0) {
             return Promise.reject(new Error("Worker pool has no available workers"));
         }
@@ -4372,12 +4885,14 @@ export function createSpeechRecognizer(lang, onResult) {
     if (!SpeechClass || typeof onResult !== "function") return () => {};
 
     let rec = null;
+    let active = true;
     try {
         rec = new SpeechClass();
         rec.continuous = true;
         rec.interimResults = true;
         rec.lang = String(lang || "en-US");
         rec.onresult = (e) => {
+            if (!active) return;
             for (let i = e.resultIndex; i < e.results.length; i++) {
                 const text = e.results[i][0].transcript;
                 const isFinal = e.results[i].isFinal;
@@ -4387,7 +4902,7 @@ export function createSpeechRecognizer(lang, onResult) {
     } catch (e) {}
 
     const controller = (cmd) => {
-        if (!rec) return;
+        if (!active || !rec) return;
         const c = String(cmd).toLowerCase();
         if (c === "start") try { rec.start(); } catch (e) {}
         else if (c === "stop") try { rec.stop(); } catch (e) {}
@@ -4395,7 +4910,11 @@ export function createSpeechRecognizer(lang, onResult) {
     };
 
     onCleanup(() => {
-        if (rec) try { rec.abort(); } catch (e) {}
+        active = false;
+        if (rec) {
+            rec.onresult = null;
+            try { rec.abort(); } catch (e) {}
+        }
     });
 
     return controller;
@@ -4475,8 +4994,10 @@ export function createBarcodeScanner(videoSelector, onDetected) {
         if (detector && video.readyState >= 2) {
             try {
                 const barcodes = await detector.detect(video);
-                for (const bc of barcodes) {
-                    onDetected(bc.rawValue);
+                if (active) {
+                    for (const bc of barcodes) {
+                        onDetected(bc.rawValue);
+                    }
                 }
             } catch (e) {}
         }
@@ -4494,28 +5015,35 @@ export function createBarcodeScanner(videoSelector, onDetected) {
 export async function extractDominantColor(dataUrl) {
     if (typeof document === "undefined" || typeof Image === "undefined") return "#000000";
     return new Promise((resolve) => {
-        const img = new Image();
+        let img;
+        try { img = new Image(); } catch (_) { resolve("#000000"); return; }
         img.onload = () => {
-            const canvas = document.createElement("canvas");
-            canvas.width = 10;
-            canvas.height = 10;
-            const ctx = canvas.getContext("2d");
-            ctx.drawImage(img, 0, 0, 10, 10);
-            const data = ctx.getImageData(0, 0, 10, 10).data;
-            let r = 0, g = 0, b = 0;
-            for (let i = 0; i < data.length; i += 4) {
-                r += data[i];
-                g += data[i + 1];
-                b += data[i + 2];
+            try {
+                const canvas = document.createElement("canvas");
+                canvas.width = 10;
+                canvas.height = 10;
+                const ctx = canvas.getContext("2d");
+                if (!ctx) { resolve("#000000"); return; }
+                ctx.drawImage(img, 0, 0, 10, 10);
+                const data = ctx.getImageData(0, 0, 10, 10).data;
+                if (!data.length) { resolve("#000000"); return; }
+                let r = 0, g = 0, b = 0;
+                for (let i = 0; i < data.length; i += 4) {
+                    r += data[i];
+                    g += data[i + 1];
+                    b += data[i + 2];
+                }
+                const count = data.length / 4;
+                const hex = "#" + [r / count, g / count, b / count]
+                    .map(v => Math.round(v).toString(16).padStart(2, "0"))
+                    .join("");
+                resolve(hex);
+            } catch (_) {
+                resolve("#000000");
             }
-            const count = data.length / 4;
-            const hex = "#" + [r / count, g / count, b / count]
-                .map(v => Math.round(v).toString(16).padStart(2, "0"))
-                .join("");
-            resolve(hex);
         };
         img.onerror = () => resolve("#000000");
-        img.src = dataUrl;
+        try { img.src = dataUrl; } catch (_) { resolve("#000000"); }
     });
 }
 
@@ -4566,43 +5094,57 @@ export function createWheelZoom(selector, onZoom) {
 
 export function createBroadcastChannel(channelName, onMessage) {
     if (typeof window === "undefined" || typeof BroadcastChannel === "undefined" || !channelName) return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
     let bc = null;
+    let active = true;
     try {
         bc = new BroadcastChannel(String(channelName));
         if (typeof onMessage === "function") {
-            bc.onmessage = (e) => onMessage(String(e.data));
+            bc.onmessage = (event) => {
+                if (active) runWithOwner(owner, boundary, suspense, () => onMessage(String(event.data)));
+            };
         }
     } catch (e) {}
 
     const sender = (msg) => {
-        if (bc) try { bc.postMessage(String(msg)); } catch (e) {}
+        if (active && bc) try { bc.postMessage(String(msg)); } catch (e) {}
     };
 
-    onCleanup(() => {
+    registerOwnedCleanup(() => {
+        active = false;
         if (bc) try { bc.close(); } catch (e) {}
-    });
+    }, owner);
 
     return sender;
 }
 
 export function createSharedWorker(scriptUrl, onMessage) {
     if (typeof SharedWorker === "undefined") return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
     let sw = null;
+    let active = true;
     try {
         sw = new SharedWorker(String(scriptUrl));
         sw.port.start();
         if (typeof onMessage === "function") {
-            sw.port.onmessage = (e) => onMessage(String(e.data));
+            sw.port.onmessage = (event) => {
+                if (active) runWithOwner(owner, boundary, suspense, () => onMessage(String(event.data)));
+            };
         }
     } catch (e) {}
 
     const sender = (msg) => {
-        if (sw) try { sw.port.postMessage(String(msg)); } catch (e) {}
+        if (active && sw) try { sw.port.postMessage(String(msg)); } catch (e) {}
     };
 
-    onCleanup(() => {
+    registerOwnedCleanup(() => {
+        active = false;
         if (sw) try { sw.port.close(); } catch (e) {}
-    });
+    }, owner);
 
     return sender;
 }
@@ -4910,26 +5452,38 @@ export function createAudioVisualizer(audioSelector, canvasSelector, mode) {
 
 export async function captureElementScreenshot(selector) {
     if (typeof document === "undefined" || !selector) return "";
-    const el = document.querySelector(selector);
-    if (!el) return "";
-    const rect = el.getBoundingClientRect();
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(rect.width));
-    canvas.height = Math.max(1, Math.round(rect.height));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return "";
-    const clone = el.cloneNode(true);
-    const xml = new XMLSerializer().serializeToString(clone);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}"><foreignObject width="100%" height="100%">${xml}</foreignObject></svg>`;
-    const img = new Image();
-    return new Promise((resolve) => {
-        img.onload = () => {
-            ctx.drawImage(img, 0, 0);
-            resolve(canvas.toDataURL("image/png"));
-        };
-        img.onerror = () => resolve("");
-        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-    });
+    try {
+        const el = document.querySelector(selector);
+        if (!el || typeof Image === "undefined" || typeof XMLSerializer === "undefined") return "";
+        const rect = el.getBoundingClientRect();
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(rect.width));
+        canvas.height = Math.max(1, Math.round(rect.height));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return "";
+        const clone = el.cloneNode(true);
+        const xml = new XMLSerializer().serializeToString(clone);
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}"><foreignObject width="100%" height="100%">${xml}</foreignObject></svg>`;
+        const img = new Image();
+        return new Promise((resolve) => {
+            img.onload = () => {
+                try {
+                    ctx.drawImage(img, 0, 0);
+                    resolve(canvas.toDataURL("image/png"));
+                } catch (_) {
+                    resolve("");
+                }
+            };
+            img.onerror = () => resolve("");
+            try {
+                img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+            } catch (_) {
+                resolve("");
+            }
+        });
+    } catch (_) {
+        return "";
+    }
 }
 
 let __tyrus_screen_wake_sentinel = null;
@@ -4959,7 +5513,11 @@ export function isScreenWakeLockSupported() {
 
 export function sendBeaconData(url, payload) {
     if (typeof navigator === "undefined" || !navigator.sendBeacon || !url) return false;
-    return navigator.sendBeacon(String(url), String(payload || ""));
+    try {
+        return Boolean(navigator.sendBeacon(String(url), String(payload || "")));
+    } catch (_) {
+        return false;
+    }
 }
 
 export async function createSystemNotification(title, body, iconUrl) {
@@ -5047,25 +5605,36 @@ export function createThrottleDispatcher(intervalMs, onTrigger) {
 
 export function createWebSocketClient(url, onOpen, onMessage, onClose) {
     if (typeof WebSocket === "undefined" || !url) return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    let active = true;
     let ws = null;
     try {
         ws = new WebSocket(String(url));
-        if (typeof onOpen === "function") ws.onopen = () => onOpen();
-        if (typeof onMessage === "function") ws.onmessage = (e) => onMessage(String(e.data));
-        if (typeof onClose === "function") ws.onclose = () => onClose();
+        if (typeof onOpen === "function") ws.onopen = () => {
+            if (active) runWithOwner(owner, boundary, suspense, () => onOpen());
+        };
+        if (typeof onMessage === "function") ws.onmessage = (event) => {
+            if (active) runWithOwner(owner, boundary, suspense, () => onMessage(String(event.data)));
+        };
+        if (typeof onClose === "function") ws.onclose = () => {
+            if (active) runWithOwner(owner, boundary, suspense, () => onClose());
+        };
     } catch {
         return () => {};
     }
     const send = (msg) => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
+        if (active && ws && ws.readyState === WebSocket.OPEN) {
             ws.send(String(msg ?? ""));
         }
     };
-    onCleanup(() => {
+    registerOwnedCleanup(() => {
+        active = false;
         if (ws) {
             try { ws.close(); } catch {}
         }
-    });
+    }, owner);
     return send;
 }
 
@@ -5091,33 +5660,46 @@ export function createIndexedDbClient(dbName, storeName) {
     });
 
     return async (action, key, value) => {
+        if (!["get", "set", "delete", "clear"].includes(action)) return "";
+        let db;
         try {
-            const db = await openDb();
+            db = await openDb();
             const tx = db.transaction(storeName, action === "get" ? "readonly" : "readwrite");
             const store = tx.objectStore(storeName);
             return new Promise((resolve) => {
-                let req;
-                if (action === "get") {
-                    req = store.get(String(key || ""));
-                    req.onsuccess = () => resolve(req.result != null ? String(req.result) : "");
-                    req.onerror = () => resolve("");
-                } else if (action === "set") {
-                    req = store.put(String(value ?? ""), String(key || ""));
-                    req.onsuccess = () => resolve("ok");
-                    req.onerror = () => resolve("");
-                } else if (action === "delete") {
-                    req = store.delete(String(key || ""));
-                    req.onsuccess = () => resolve("ok");
-                    req.onerror = () => resolve("");
-                } else if (action === "clear") {
-                    req = store.clear();
-                    req.onsuccess = () => resolve("ok");
-                    req.onerror = () => resolve("");
-                } else {
-                    resolve("");
+                let result = "";
+                let settled = false;
+                const finish = (value) => {
+                    if (settled) return;
+                    settled = true;
+                    try { db.close(); } catch (_) {}
+                    resolve(value);
+                };
+                tx.oncomplete = () => finish(result);
+                tx.onerror = () => finish("");
+                tx.onabort = () => finish("");
+                try {
+                    let req;
+                    if (action === "get") {
+                        req = store.get(String(key || ""));
+                        req.onsuccess = () => { result = req.result != null ? String(req.result) : ""; };
+                    } else if (action === "set") {
+                        req = store.put(String(value ?? ""), String(key || ""));
+                        req.onsuccess = () => { result = "ok"; };
+                    } else if (action === "delete") {
+                        req = store.delete(String(key || ""));
+                        req.onsuccess = () => { result = "ok"; };
+                    } else {
+                        req = store.clear();
+                        req.onsuccess = () => { result = "ok"; };
+                    }
+                    req.onerror = () => { result = ""; };
+                } catch (_) {
+                    finish("");
                 }
             });
         } catch {
+            try { db?.close(); } catch (_) {}
             return "";
         }
     };
@@ -5308,7 +5890,7 @@ export function createBeforeUnloadPrompt(message, isDirty) {
 }
 
 export function isOnlineConnection() {
-    return typeof navigator !== "undefined" ? Boolean(navigator.onLine) : true;
+    return typeof navigator !== "undefined" && Boolean(navigator.onLine);
 }
 
 export async function createFontLoader(fontFamily, fontUrl) {
@@ -5334,19 +5916,33 @@ export function isFontAvailable(fontFamily) {
 
 export function createCookieStore(cookieName) {
     const name = String(cookieName || "");
+    const encodedName = encodeURIComponent(name);
     return (action, value, maxAgeSecs) => {
         if (typeof document === "undefined") return "";
         if (action === "get") {
-            const match = document.cookie.match(new RegExp(`(^|;\\s*)${name}=([^;]*)`));
-            return match ? decodeURIComponent(match[2]) : "";
+            const prefix = `${encodedName}=`;
+            for (const part of document.cookie.split(";")) {
+                const entry = part.trim();
+                if (!entry.startsWith(prefix)) continue;
+                try {
+                    return decodeURIComponent(entry.slice(prefix.length));
+                } catch (_) {
+                    return "";
+                }
+            }
+            return "";
+        }
+        if (action === "has") {
+            const prefix = `${encodedName}=`;
+            return document.cookie.split(";").some((part) => part.trim().startsWith(prefix)) ? "true" : "false";
         }
         if (action === "set") {
             const age = maxAgeSecs != null ? `; max-age=${Number(maxAgeSecs)}` : "";
-            document.cookie = `${name}=${encodeURIComponent(String(value ?? ""))}; path=/${age}`;
+            document.cookie = `${encodedName}=${encodeURIComponent(String(value ?? ""))}; path=/; SameSite=Lax${age}`;
             return String(value ?? "");
         }
         if (action === "delete") {
-            document.cookie = `${name}=; path=/; max-age=0`;
+            document.cookie = `${encodedName}=; path=/; max-age=0`;
             return "";
         }
         return "";
@@ -5357,42 +5953,70 @@ export function createDomMutationWatcher(selector, onMutation) {
     if (typeof document === "undefined" || !selector || typeof onMutation !== "function") return () => {};
     const el = document.querySelector(selector);
     if (!el || typeof MutationObserver === "undefined") return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    let active = true;
     const observer = new MutationObserver((mutations) => {
-        let count = 0;
-        for (const m of mutations) {
-            count += m.addedNodes.length + m.removedNodes.length;
-        }
-        onMutation(count);
+        if (!active) return;
+        runWithOwner(owner, boundary, suspense, () => {
+            let count = 0;
+            for (const m of mutations) {
+                count += m.addedNodes.length + m.removedNodes.length;
+            }
+            onMutation(count);
+        });
     });
     observer.observe(el, { childList: true, subtree: true });
-    const teardown = () => observer.disconnect();
-    onCleanup(teardown);
-    return teardown;
+    return registerOwnedCleanup(() => {
+        active = false;
+        observer.disconnect();
+    }, owner);
 }
 
 export function getDeviceCpuCores() {
-    return typeof navigator !== "undefined" && navigator.hardwareConcurrency ? Number(navigator.hardwareConcurrency) : 4;
+    return typeof navigator !== "undefined" && navigator.hardwareConcurrency ? Number(navigator.hardwareConcurrency) : 0;
 }
 
 export function createWorkerTaskQueue(workerUrl, concurrency) {
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
     const limit = Math.max(1, Number(concurrency) || 2);
     const queue = [];
+    const activeTasks = new Set();
     let active = 0;
+    let disposed = false;
     const processQueue = () => {
-        if (active >= limit || queue.length === 0) return;
+        if (disposed || (owner && owner.disposed) || active >= limit || queue.length === 0) return;
         const item = queue.shift();
         active++;
-        runWorkerTask(workerUrl, item.payload).then((res) => {
+        activeTasks.add(item);
+        const task = runWithOwner(owner, boundary, suspense, () => runWorkerTask(workerUrl, item.payload));
+        task.then((result) => runWithOwner(owner, boundary, suspense, () => {
+            if (disposed) return;
+            activeTasks.delete(item);
             active--;
-            item.resolve(res);
+            item.resolve(result);
             processQueue();
-        }).catch((err) => {
+        })).catch((error) => runWithOwner(owner, boundary, suspense, () => {
+            if (disposed) return;
+            activeTasks.delete(item);
             active--;
-            item.reject(err);
+            item.reject(error);
             processQueue();
-        });
+        }));
     };
+    registerOwnedCleanup(() => {
+        disposed = true;
+        const error = new Error("Worker task queue owner has been disposed");
+        for (const item of activeTasks) item.reject(error);
+        for (const item of queue) item.reject(error);
+        activeTasks.clear();
+        queue.length = 0;
+    }, owner);
     return (taskPayload) => {
+        if (disposed || (owner && owner.disposed)) return Promise.reject(new Error("Worker task queue has been disposed"));
         return new Promise((resolve, reject) => {
             queue.push({ payload: String(taskPayload ?? ""), resolve, reject });
             processQueue();
@@ -5402,17 +6026,23 @@ export function createWorkerTaskQueue(workerUrl, concurrency) {
 
 export function createPageVisibilityTracker(onVisible, onHidden) {
     if (typeof document === "undefined") return () => {};
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    let active = true;
     const handler = () => {
-        if (document.hidden) {
-            if (typeof onHidden === "function") onHidden();
-        } else {
-            if (typeof onVisible === "function") onVisible();
-        }
+        if (!active) return;
+        runWithOwner(owner, boundary, suspense, () => {
+            if (document.hidden) {
+                if (typeof onHidden === "function") onHidden();
+            } else if (typeof onVisible === "function") onVisible();
+        });
     };
     document.addEventListener("visibilitychange", handler);
-    const teardown = () => document.removeEventListener("visibilitychange", handler);
-    onCleanup(teardown);
-    return teardown;
+    return registerOwnedCleanup(() => {
+        active = false;
+        document.removeEventListener("visibilitychange", handler);
+    }, owner);
 }
 
 export async function createScreenOrientationLock(orientation) {
@@ -5535,17 +6165,21 @@ export function createSessionStorageStore(key, initialValue) {
     const k = String(key || "");
     return (action, val) => {
         if (typeof sessionStorage === "undefined") return String(initialValue ?? "");
-        if (action === "get") {
-            const v = sessionStorage.getItem(k);
-            return v != null ? String(v) : String(initialValue ?? "");
-        }
-        if (action === "set") {
-            sessionStorage.setItem(k, String(val ?? ""));
-            return String(val ?? "");
-        }
-        if (action === "remove") {
-            sessionStorage.removeItem(k);
-            return "";
+        try {
+            if (action === "get") {
+                const v = sessionStorage.getItem(k);
+                return v != null ? String(v) : String(initialValue ?? "");
+            }
+            if (action === "set") {
+                sessionStorage.setItem(k, String(val ?? ""));
+                return String(val ?? "");
+            }
+            if (action === "remove") {
+                sessionStorage.removeItem(k);
+                return "";
+            }
+        } catch (_) {
+            return String(initialValue ?? "");
         }
         return "";
     };
@@ -5555,17 +6189,21 @@ export function createLocalStorageStore(key, initialValue) {
     const k = String(key || "");
     return (action, val) => {
         if (typeof localStorage === "undefined") return String(initialValue ?? "");
-        if (action === "get") {
-            const v = localStorage.getItem(k);
-            return v != null ? String(v) : String(initialValue ?? "");
-        }
-        if (action === "set") {
-            localStorage.setItem(k, String(val ?? ""));
-            return String(val ?? "");
-        }
-        if (action === "remove") {
-            localStorage.removeItem(k);
-            return "";
+        try {
+            if (action === "get") {
+                const v = localStorage.getItem(k);
+                return v != null ? String(v) : String(initialValue ?? "");
+            }
+            if (action === "set") {
+                localStorage.setItem(k, String(val ?? ""));
+                return String(val ?? "");
+            }
+            if (action === "remove") {
+                localStorage.removeItem(k);
+                return "";
+            }
+        } catch (_) {
+            return String(initialValue ?? "");
         }
         return "";
     };
@@ -6206,7 +6844,10 @@ export function render(vnode) {
         return frag;
     }
     if (typeof vnode === "function") {
-        let currentDom = null;
+        const container = document.createElement("span");
+        container.className = "tyrus-reactive-slot";
+        container.style.display = "contents";
+        __tyrus_dom_unpatchable.add(container);
         effect(() => {
             const previousBoundary = currentErrorBoundary;
             if (typeof vnode.__tyrusErrorBoundary === "function") {
@@ -6216,38 +6857,25 @@ export function render(vnode) {
                 const next = vnode();
                 if (next && next.__isVNode) {
                     const nextDom = render(next);
-                    if (currentDom && currentDom.parentNode) {
-                        currentDom.parentNode.replaceChild(nextDom, currentDom);
-                    }
-                    currentDom = nextDom;
+                    container.replaceChildren(nextDom);
                 } else if (Array.isArray(next)) {
-                    const container = document.createElement("span");
-                    container.className = "tyrus-list-slot";
-                    container.style.display = "contents";
+                    const listContainer = document.createElement("span");
+                    listContainer.className = "tyrus-list-slot";
+                    listContainer.style.display = "contents";
                     for (const item of next) {
-                        container.appendChild(render(item));
+                        listContainer.appendChild(render(item));
                     }
-                    if (currentDom && currentDom.parentNode) {
-                        currentDom.parentNode.replaceChild(container, currentDom);
-                    }
-                    currentDom = container;
+                    container.replaceChildren(listContainer);
                 } else {
                     const textVal = String(next ?? "");
-                    if (currentDom && currentDom.nodeType === 3) {
-                        currentDom.nodeValue = textVal;
-                    } else {
-                        const textNode = document.createTextNode(textVal);
-                        if (currentDom && currentDom.parentNode) {
-                            currentDom.parentNode.replaceChild(textNode, currentDom);
-                        }
-                        currentDom = textNode;
-                    }
+                    const textNode = document.createTextNode(textVal);
+                    container.replaceChildren(textNode);
                 }
             } finally {
                 currentErrorBoundary = previousBoundary;
             }
         });
-        return currentDom || document.createTextNode("");
+        return container;
     }
     if (typeof vnode !== "object" || !vnode.__isVNode) {
         return document.createTextNode(String(vnode));
@@ -6270,9 +6898,9 @@ export function render(vnode) {
         });
     }
     if (vnode.tag === For || vnode.__isFor) {
-        const eachProp = vnode.props ? vnode.props.each : [];
-        const fallbackProp = vnode.props ? vnode.props.fallback : null;
-        const keyBy = vnode.props ? vnode.props.keyBy : null;
+        const listProps = vnode.props || {};
+        const fallbackProp = listProps.fallback;
+        const keyBy = listProps.keyBy;
         const renderItem = typeof vnode.children[0] === "function" ? vnode.children[0] : null;
         const listOwner = createOwner(currentOwner);
         const wrapper = document.createElement("span");
@@ -6294,16 +6922,11 @@ export function render(vnode) {
 
                 if (record.component && typeof itemVNode?.tag === "function"
                     && itemVNode.tag === record.component.tag) {
-                    const nextChildren = itemVNode.children || [];
-                    const childrenMatch = nextChildren.length === record.component.children.length
-                        && nextChildren.every((child, childIndex) => Object.is(child, record.component.children[childIndex]));
-                    if (childrenMatch) {
-                        record.component.updateProps(itemVNode.props || {});
-                        record.item = item;
-                        record.index = index;
-                        record.component.bump(version => version + 1);
-                        return;
-                    }
+                    record.component.updateProps(itemVNode.props || {}, itemVNode.children || []);
+                    record.item = item;
+                    record.index = index;
+                    record.component.bump(version => version + 1);
+                    return;
                 }
 
                 if (record.renderOwner) {
@@ -6320,6 +6943,8 @@ export function render(vnode) {
                         children: itemVNode.children || [],
                     };
                     const [version, bump] = signal(0);
+                    const componentOwner = createOwner(renderOwner);
+                    const componentState = { signals: [], signalCursor: 0, signalCount: null, owner: componentOwner, hasRendered: false };
                     const props = new Proxy({}, {
                         get(_target, key) {
                             version();
@@ -6353,27 +6978,59 @@ export function render(vnode) {
                             return Object.getOwnPropertyDescriptor(instance.children, key);
                         },
                     });
-                    const componentOwner = createOwner(renderOwner);
-                    const ownerBeforeComponent = currentOwner;
-                    currentOwner = componentOwner;
-                    try {
-                        const componentVNode = itemVNode.tag(props, children);
-                        renderedItem = render(componentVNode);
-                    } finally {
-                        currentOwner = ownerBeforeComponent;
-                    }
                     component = {
                         tag: itemVNode.tag,
-                        children: instance.children,
-                        updateProps(nextProps) {
+                        outputOwner: null,
+                        updateProps(nextProps, nextChildren) {
                             instance.props = nextProps;
+                            instance.children = nextChildren;
                         },
                         bump,
                     };
+                    const ownerBeforeComponent = currentOwner;
+                    const effectBeforeComponent = currentEffect;
+                    currentOwner = componentOwner;
+                    currentEffect = null;
+                    try {
+                        effect(() => {
+                            version();
+                            if (component.outputOwner) disposeOwner(component.outputOwner);
+                            const outputOwner = createOwner(componentOwner);
+                            component.outputOwner = outputOwner;
+                            const previousOwner = currentOwner;
+                            const previousEffect = currentEffect;
+                            const previousComponentState = currentComponentState;
+                            currentOwner = outputOwner;
+                            componentState.signalCursor = 0;
+                            componentState.renderComputation = currentEffect;
+                            currentComponentState = componentState;
+                            try {
+                                const componentVNode = itemVNode.tag(props, children);
+                                if (componentState.signalCount === null) {
+                                    componentState.signalCount = componentState.signalCursor;
+                                } else if (componentState.signalCursor !== componentState.signalCount) {
+                                    throw new Error("A keyed component must call signal() in the same order on every render");
+                                }
+                                componentState.hasRendered = true;
+                                currentComponentState = previousComponentState;
+                                currentEffect = null;
+                                const nextDom = render(componentVNode);
+                                patchKeyedComponentDom(record.slot, nextDom, outputOwner);
+                                renderedItem = record.slot.firstChild;
+                            } finally {
+                                currentComponentState = previousComponentState;
+                                currentEffect = previousEffect;
+                                currentOwner = previousOwner;
+                            }
+                        });
+                    } finally {
+                        currentEffect = effectBeforeComponent;
+                        currentOwner = ownerBeforeComponent;
+                    }
                 } else {
                     renderedItem = render(itemVNode);
                 }
-                record.slot.replaceChildren(renderedItem);
+                if (!component) record.slot.replaceChildren(renderedItem);
                 record.item = item;
                 record.index = index;
                 record.renderOwner = renderOwner;
@@ -6388,7 +7045,8 @@ export function render(vnode) {
         };
 
         effect(() => {
-            const raw = typeof eachProp === "function" ? eachProp() : eachProp;
+            const eachValue = listProps.each;
+            const raw = typeof eachValue === "function" ? eachValue() : eachValue;
             const items = Array.isArray(raw) ? raw : [];
             const keys = items.map((item, index) => {
                 if (keyBy === undefined || keyBy === null || keyBy === "") return `index:${index}`;
@@ -6742,8 +7400,10 @@ export function render(vnode) {
     const dom = document.createElement(vnode.tag || "div");
     for (const [key, value] of Object.entries(vnode.props)) {
         if (key === "ref" && typeof value === "function") {
+            __tyrus_dom_unpatchable.add(dom);
             value(dom);
         } else if (key === "bind:value") {
+            __tyrus_dom_unpatchable.add(dom);
             const read = typeof value === "function" ? value : null;
             const write = read && typeof read.set === "function" ? read.set : (typeof value === "function" ? value : null);
             if (read) {
@@ -6760,6 +7420,7 @@ export function render(vnode) {
                 });
             }
         } else if (key === "bind:checked") {
+            __tyrus_dom_unpatchable.add(dom);
             const read = typeof value === "function" ? value : null;
             const write = read && typeof read.set === "function" ? read.set : (typeof value === "function" ? value : null);
             if (read) {
@@ -6774,26 +7435,9 @@ export function render(vnode) {
             }
         } else if (key.startsWith("on") && typeof value === "function") {
             const eventName = key.slice(2).toLowerCase();
-            const boundary = currentErrorBoundary;
-            const suspense = currentSuspense;
-            const owner = currentOwner;
-            addOwnedEventListener(dom, eventName, function (...args) {
-                try {
-                    const result = value.apply(this, args);
-                    if (result && typeof result.then === "function") {
-                        if (suspense) suspense.add(result);
-                        Promise.resolve(result).catch((error) => {
-                            if (boundary) boundary(error);
-                            else console.error("Event handler error:", error);
-                        });
-                    }
-                    return result;
-                } catch (error) {
-                    if (boundary) boundary(error);
-                    else console.error("Event handler error:", error);
-                }
-            }, undefined, owner, boundary, suspense);
+            setOwnedDomHandler(dom, eventName, value, currentOwner, currentErrorBoundary, currentSuspense);
         } else if (typeof value === "function") {
+            __tyrus_dom_unpatchable.add(dom);
             effect(() => {
                 const val = value();
                 if (key === "classList" && typeof val === "object" && val !== null) {
@@ -7048,6 +7692,10 @@ function __tyrus_build_route_tree(rawList, parentPath = "") {
             p = parentPath.replace(/\/+$/, "") + "/" + p;
         }
         const comp = r.component || (r.props ? (r.props.component || r.props.element) : null);
+        if (typeof comp === "function" && typeof comp.__tyrusPrefetch === "function"
+            && !__tyrus_route_prefetchers.some(route => route.path === p && route.prefetch === comp.__tyrusPrefetch)) {
+            __tyrus_route_prefetchers.push({ path: p, prefetch: comp.__tyrusPrefetch });
+        }
         const childList = (r.children || []).flat(Infinity).filter(c => c && (c.__isRoute || (c.props && c.props.path !== undefined)));
         const childRoutes = childList.length > 0 ? __tyrus_build_route_tree(childList, p) : [];
         result.push({
@@ -7139,6 +7787,16 @@ function __tyrus_link_href(to) {
     return isHashMode ? `#${destination}` : String(to);
 }
 
+const __tyrus_route_prefetchers = [];
+function __tyrus_prefetch_route(to) {
+    const destination = __tyrus_link_destination(to);
+    if (!destination) return;
+    const path = __tyrus_normalize_route_path(destination);
+    for (const route of __tyrus_route_prefetchers) {
+        if (__tyrus_match_path(route.path, path) !== null) route.prefetch();
+    }
+}
+
 function __tyrus_link_anchor_props(props, classValue, onClick) {
     const output = { ...(props || {}) };
     for (const key of ["to", "className", "activeClass", "exact", "children"]) delete output[key];
@@ -7177,6 +7835,16 @@ function __tyrus_handle_link_click(props, event) {
 
 export function Link(props, children) {
     const linkProps = __tyrus_link_anchor_props(props, (props && (props.class || props.className)) || "", (event) => __tyrus_handle_link_click(props, event));
+    delete linkProps.prefetch;
+    if (props && (props.prefetch === true)) {
+        const prefetchOnIntent = (event) => {
+            const handler = event && event.type === "focus" ? props.onFocus : props.onPointerEnter;
+            if (typeof handler === "function") handler(event);
+            if (!event || !event.defaultPrevented) __tyrus_prefetch_route(props.to);
+        };
+        linkProps.onPointerEnter = prefetchOnIntent;
+        linkProps.onFocus = prefetchOnIntent;
+    }
     return h("a", linkProps, ...(children || []));
 }
 
@@ -7198,6 +7866,16 @@ export function NavLink(props, children) {
     };
     const reactiveAriaCurrent = () => isActive() ? ((props && props["aria-current"]) || "page") : null;
     const linkProps = __tyrus_link_anchor_props(props, reactiveClass, (event) => __tyrus_handle_link_click(props, event));
+    delete linkProps.prefetch;
+    if (props && props.prefetch === true) {
+        const prefetchOnIntent = (event) => {
+            const handler = event && event.type === "focus" ? props.onFocus : props.onPointerEnter;
+            if (typeof handler === "function") handler(event);
+            if (!event || !event.defaultPrevented) __tyrus_prefetch_route(props.to);
+        };
+        linkProps.onPointerEnter = prefetchOnIntent;
+        linkProps.onFocus = prefetchOnIntent;
+    }
     linkProps["aria-current"] = reactiveAriaCurrent;
     return h("a", linkProps, ...(children || []));
 }
@@ -7567,6 +8245,8 @@ export const __tyrus_web_create_file_drop_zone = createFileDropZone;
 export const __tyrus_web_clipboard_write_blob = clipboardWriteBlob;
 export const __tyrus_web_take_photo = takePhoto;
 export const __tyrus_web_get_audio_input_volume = getAudioInputVolume;
+export const __tyrus_web_create_audio_input_meter = createAudioInputMeter;
+export const __tyrus_web_stop_audio_input_meter = stopAudioInputMeter;
 export const __tyrus_web_is_foldable_device = isFoldableDevice;
 export const __tyrus_web_is_hdr_supported = isHdrSupported;
 export const __tyrus_web_get_display_refresh_rate = getDisplayRefreshRate;
@@ -7657,11 +8337,242 @@ export const __tyrus_web_create_smooth_scroll_bottom = createSmoothScrollBottom;
 export const __tyrus_web_create_dynamic_favicon = createDynamicFavicon;
 "##;
 
+fn web_runtime_preamble_with_devtools() -> String {
+    let mut source = WEB_RUNTIME_PREAMBLE.replace(
+        "const __tyrus_signal_registry = new Set();",
+        r#"const __tyrus_signal_registry = new Set();
+const __tyrus_debug_data = { nextId: 0, signals: new Map(), effects: new Map(), owners: new Map(), resources: new Map(), timeline: [] };
+let __tyrus_debug_signal_kind = "signal";
+let __tyrus_debug_current_computed = null;
+function __tyrus_debug_location() {
+    const stack = new Error().stack;
+    if (typeof stack !== "string") return null;
+    const frame = stack.split("\n").slice(3).find(line => /:\d+:\d+\)?$/.test(line.trim()));
+    if (!frame) return null;
+    const match = frame.trim().match(/(?:\(|@)?([^()@]+):(\d+):(\d+)\)?$/);
+    if (!match) return null;
+    let file = match[1].trim().replace(/^at\s+/, "").replace(/^async\s+/, "");
+    try {
+        const url = new URL(file, typeof window === "undefined" ? "http://localhost/" : window.location.href);
+        file = url.pathname;
+    } catch {}
+    return { file, line: Number(match[2]), column: Number(match[3]) };
+}
+function __tyrus_debug_value(value) {
+    if (typeof value === "string") return `[string: ${value.length} characters]`;
+    if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
+    if (Array.isArray(value)) return `[array: ${value.length} items]`;
+    if (typeof value === "function") return "[function]";
+    if (typeof value === "object") return "[object]";
+    return `[${typeof value}]`;
+}
+function __tyrus_debug_event(type, details = {}) {
+    __tyrus_debug_data.timeline.push({ id: ++__tyrus_debug_data.nextId, type, time: Date.now(), route: typeof window === "undefined" ? "" : window.location.pathname, ...details });
+    if (__tyrus_debug_data.timeline.length > 500) __tyrus_debug_data.timeline.shift();
+}
+function __tyrus_debug_resolve_location(location) {
+    if (!location || !location.file) return location;
+    const file = location.file.replace(/^\/+/, "");
+    const fileParts = file.split("/");
+    const relativeFile = fileParts.slice(-2).join("/");
+    const maps = typeof window === "undefined" ? null : window.__TYRUS_WEB_SOURCE_MAPS__;
+    const mappings = maps && (maps[file] || maps[relativeFile] || maps[fileParts.pop()]);
+    if (!Array.isArray(mappings)) return location;
+    const line = location.line - 1;
+    const column = location.column - 1;
+    let selected = null;
+    for (const mapping of mappings) {
+        if (mapping.generatedLine > line || (mapping.generatedLine === line && mapping.generatedColumn > column)) break;
+        selected = mapping;
+    }
+    if (!selected) return location;
+    return { file: selected.source, line: selected.sourceLine + 1, column: selected.sourceColumn + 1, generated: location };
+}
+function __tyrus_debug_snapshot() {
+    const recentUpdates = __tyrus_debug_data.timeline.filter(event => event.type === "signal-update" && Date.now() - event.time < 100).length;
+    const warnings = [];
+    if (recentUpdates > 80) warnings.push("Possible reactive update loop: more than 80 signal updates in 100 ms.");
+    for (const effect of __tyrus_debug_data.effects.values()) if (!__tyrus_debug_data.owners.has(effect.owner)) warnings.push(`Effect #${effect.id} has no active owner.`);
+    return {
+        route: typeof window === "undefined" ? "" : window.location.pathname,
+        signals: Array.from(__tyrus_debug_data.signals.values(), signal => ({ ...signal, location: __tyrus_debug_resolve_location(signal.location) })),
+        effects: Array.from(__tyrus_debug_data.effects.values()).filter(effect => effect.active).map(effect => ({ ...effect, location: __tyrus_debug_resolve_location(effect.location) })),
+        owners: Array.from(__tyrus_debug_data.owners.values()).filter(owner => !owner.disposed),
+        resources: Array.from(__tyrus_debug_data.resources.values()),
+        warnings,
+        timeline: __tyrus_debug_data.timeline.map(event => event.location ? { ...event, location: __tyrus_debug_resolve_location(event.location) } : event)
+    };
+}
+if (typeof window !== "undefined") window.__TYRUS_WEB_DEVTOOLS__ = { snapshot: __tyrus_debug_snapshot };"#,
+    );
+    source = source.replace(
+        "const owner = { parent, children: new Set(), cleanups: [], disposed: false };",
+        r#"const owner = { parent, children: new Set(), cleanups: [], disposed: false };
+    owner.debugId = ++__tyrus_debug_data.nextId;
+    __tyrus_debug_data.owners.set(owner.debugId, { id: owner.debugId, disposed: false, parent: parent?.debugId || null, route: typeof window === "undefined" ? "" : window.location.pathname });
+    __tyrus_debug_event("owner-create", { owner: owner.debugId });"#,
+    );
+    source = source.replace(
+        "owner.disposed = true;",
+        "owner.disposed = true;\n    const debugOwner = __tyrus_debug_data.owners.get(owner.debugId);\n    if (debugOwner) debugOwner.disposed = true;\n    __tyrus_debug_event(\"owner-dispose\", { owner: owner.debugId });\n    __tyrus_debug_data.owners.delete(owner.debugId);",
+    );
+    source = source.replace(
+        "const subscribers = new Set();\n    const read = () => {",
+        r#"const subscribers = new Set();
+    const debugId = ++__tyrus_debug_data.nextId;
+    const debugRecord = { id: debugId, kind: __tyrus_debug_signal_kind, value: __tyrus_debug_value(initial), dependencies: [], owner: currentOwner?.debugId || null, route: typeof window === "undefined" ? "" : window.location.pathname, location: __tyrus_debug_location() };
+    __tyrus_debug_data.signals.set(debugId, debugRecord);
+    __tyrus_debug_event("signal-create", { signal: debugId, kind: debugRecord.kind });
+    const read = () => {"#,
+    );
+    source = source.replace(
+        "currentEffect.dependencies.add(subscribers);",
+        "currentEffect.dependencies.add(subscribers);\n            if (currentEffect.debugDependencies) currentEffect.debugDependencies.add(debugId);",
+    );
+    source = source.replace(
+        "const writeValue = (nextVal) => {",
+        "read.__tyrusDebugId = debugId;\n    const writeValue = (nextVal) => {\n        if (nextVal === value && debugRecord.kind === \"computed\") __tyrus_debug_event(\"computed-unchanged\", { signal: debugId });",
+    );
+    source = source.replace(
+        "value = nextVal;",
+        "const previousValue = value;\n            value = nextVal;\n            debugRecord.value = __tyrus_debug_value(nextVal);\n            __tyrus_debug_event(\"signal-update\", { signal: debugId, previous: __tyrus_debug_value(previousValue), value: debugRecord.value });",
+    );
+    source = source.replace(
+        "export function computed(fn) {\n    const [val, setVal] = signal(undefined);\n    effect(() => {\n        setVal(fn());\n    });\n    return val;\n}",
+        "export function computed(fn) {\n    const previousKind = __tyrus_debug_signal_kind;\n    const previousComputed = __tyrus_debug_current_computed;\n    __tyrus_debug_signal_kind = \"computed\";\n    const [val, setVal] = signal(undefined);\n    __tyrus_debug_signal_kind = previousKind;\n    __tyrus_debug_current_computed = val.__tyrusDebugId;\n    effect(() => { setVal(fn()); });\n    __tyrus_debug_current_computed = previousComputed;\n    return val;\n}",
+    );
+    source = source.replace(
+        "const computation = { dependencies: new Set(), owner: null, run: null, disposed: false };",
+        r#"const computation = { dependencies: new Set(), owner: null, run: null, disposed: false, debugId: ++__tyrus_debug_data.nextId, debugDependencies: new Set() };
+    __tyrus_debug_data.effects.set(computation.debugId, { id: computation.debugId, active: true, runs: 0, durationMs: 0, dependencies: [], owner: lifetime.debugId, computedSignal: __tyrus_debug_current_computed, route: typeof window === "undefined" ? "" : window.location.pathname, location: __tyrus_debug_location() });
+    __tyrus_debug_event("effect-create", { effect: computation.debugId });"#,
+    );
+    source = source.replace(
+        "computation.disposed = true;",
+        "computation.disposed = true;\n        __tyrus_debug_data.effects.delete(computation.debugId);\n        __tyrus_debug_event(\"effect-dispose\", { effect: computation.debugId });",
+    );
+    source = source.replace(
+        "currentEffect = computation;\n        currentOwner = computation.owner;\n        try {",
+        "currentEffect = computation;\n        currentOwner = computation.owner;\n        computation.debugDependencies.clear();\n        const debugStarted = Date.now();\n        try {",
+    );
+    source = source.replace(
+        "currentOwner.cleanups.push(() => __tyrus_signal_registry.delete(read));",
+        "currentOwner.cleanups.push(() => { __tyrus_signal_registry.delete(read); __tyrus_debug_data.signals.delete(debugId); __tyrus_debug_event(\"signal-dispose\", { signal: debugId }); });",
+    );
+    if let (Some(start), Some(end)) = (
+        source.find("export function resource(fetcher, initial) {"),
+        source.find("const __tyrusWebOk ="),
+    ) {
+        let mut resource_source = source[start..end].to_string();
+        resource_source = resource_source.replace(
+            "let active = true;",
+            "let active = true;\n    const debugResourceId = ++__tyrus_debug_data.nextId;\n    const debugResource = { id: debugResourceId, status: \"pending\", value: __tyrus_debug_value(initial), owner: owner?.debugId || null };\n    __tyrus_debug_data.resources.set(debugResourceId, debugResource);\n    __tyrus_debug_event(\"resource-create\", { resource: debugResourceId });",
+        );
+        resource_source = resource_source.replace(
+            "active = false;",
+            "active = false;\n            __tyrus_debug_data.resources.delete(debugResourceId);\n            __tyrus_debug_event(\"resource-dispose\", { resource: debugResourceId });",
+        );
+        for status in ["pending", "success", "error"] {
+            resource_source = resource_source.replace(
+                &format!("setStatus(\"{status}\");"),
+                &format!("setStatus(\"{status}\"); debugResource.status = \"{status}\"; __tyrus_debug_event(\"resource-status\", {{ resource: debugResourceId, status: debugResource.status }});"),
+            );
+        }
+        resource_source = resource_source.replace(
+            "setData(value);",
+            "setData(value); debugResource.value = __tyrus_debug_value(value);",
+        );
+        source.replace_range(start..end, &resource_source);
+    }
+    source = source.replace(
+        "const componentOwner = createOwner(currentOwner);",
+        "const componentOwner = createOwner(currentOwner);\n        const debugComponent = __tyrus_debug_data.owners.get(componentOwner.debugId);\n        if (debugComponent) debugComponent.label = vnode.tag.name || \"anonymous component\";",
+    );
+    source = source.replace(
+        "currentEffect = prevEffect;\n            currentOwner = prevOwner;",
+        r#"const debugEffect = __tyrus_debug_data.effects.get(computation.debugId);
+            if (debugEffect) {
+                const nextDependencies = Array.from(computation.debugDependencies);
+                if (debugEffect.runs > 0 && (debugEffect.dependencies.length !== nextDependencies.length || debugEffect.dependencies.some(id => !nextDependencies.includes(id)))) {
+                    __tyrus_debug_event("dynamic-dependencies", { effect: computation.debugId, previous: debugEffect.dependencies, current: nextDependencies });
+                }
+                debugEffect.runs += 1;
+                debugEffect.durationMs = Date.now() - debugStarted;
+                debugEffect.dependencies = nextDependencies;
+            }
+            __tyrus_debug_event("effect-run", { effect: computation.debugId, durationMs: Date.now() - debugStarted, dependencies: Array.from(computation.debugDependencies), location: debugEffect?.location || null });
+            currentEffect = prevEffect;
+            currentOwner = prevOwner;"#,
+    );
+    source
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebChunk {
+    pub file_name: String,
+    pub css_file_name: Option<String>,
+    pub css_source: Option<String>,
+    pub module_path: String,
+    pub export_name: String,
+    pub symbol: String,
+    pub source: String,
+    pub source_map: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WebBundle {
+    pub app_js: String,
+    pub css: String,
+    pub chunks: Vec<WebChunk>,
+    pub source_map: Option<String>,
+}
+
+fn attach_source_map(
+    output: &mut String,
+    file_key: &str,
+    map_url: &str,
+    source_map_json: &str,
+) -> Result<(), String> {
+    let source_map: serde_json::Value = serde_json::from_str(source_map_json)
+        .map_err(|error| format!("internal: generated source map is invalid: {error}"))?;
+    let mappings =
+        serde_json::to_string(source_map.get("x_tyrusMappings").ok_or_else(|| {
+            "internal: generated source map has no Tyrus mapping table".to_string()
+        })?)
+        .map_err(|error| format!("internal: could not encode source map table: {error}"))?;
+    let file_key = serde_json::to_string(file_key)
+        .map_err(|error| format!("internal: could not encode source map filename: {error}"))?;
+    output.push_str(&format!(
+        "\nif (typeof window !== \"undefined\") {{ window.__TYRUS_WEB_SOURCE_MAPS__ ||= Object.create(null); window.__TYRUS_WEB_SOURCE_MAPS__[{file_key}] = {mappings}; }}\n//# sourceMappingURL={map_url}\n"
+    ));
+    Ok(())
+}
+
+#[cfg(test)]
 pub fn emit_web_bundle(
     program: &Program,
     project_dir: &Path,
     public_env: &[(String, Expr)],
 ) -> Result<(String, String), String> {
+    let bundle = emit_web_bundle_with_chunks(program, project_dir, public_env)?;
+    Ok((bundle.app_js, bundle.css))
+}
+
+#[cfg(test)]
+pub fn emit_web_bundle_with_chunks(
+    program: &Program,
+    project_dir: &Path,
+    public_env: &[(String, Expr)],
+) -> Result<WebBundle, String> {
+    emit_web_bundle_with_devtools(program, project_dir, public_env, false)
+}
+
+pub fn emit_web_bundle_with_devtools(
+    program: &Program,
+    project_dir: &Path,
+    public_env: &[(String, Expr)],
+    devtools: bool,
+) -> Result<WebBundle, String> {
     let src_dir = project_dir.join("src");
     let component_styles = discover_component_styles(&src_dir);
     let all_scoped_css = component_styles
@@ -7674,13 +8585,7 @@ pub fn emit_web_bundle(
         .or_else(|_| std::fs::read_to_string(src_dir.join("style.css")))
         .unwrap_or_default();
 
-    let combined_css = if global_css.trim().is_empty() {
-        all_scoped_css.clone()
-    } else if all_scoped_css.trim().is_empty() {
-        global_css
-    } else {
-        format!("{global_css}\n\n{all_scoped_css}")
-    };
+    let combined_css = combine_web_css(&global_css, &all_scoped_css);
 
     let public_env = public_env
         .iter()
@@ -7692,20 +8597,505 @@ pub fn emit_web_bundle(
                 })
         })
         .collect::<Result<HashMap<_, _>, _>>()?;
-    let mut emitter = WebEmitter::new(component_styles, all_scoped_css, public_env);
+    let mut emitter = WebEmitter::new(
+        component_styles.clone(),
+        all_scoped_css.clone(),
+        public_env.clone(),
+        project_dir,
+    );
     emitter.emit_program(program);
     if emitter.output.contains("__TYRUS_PRIVATE_ENV_ACCESS__") {
         return Err("browser code cannot access private `process.env` variables; expose only variables prefixed with `TYRUS_PUBLIC_`".to_string());
     }
-    Ok((emitter.output, combined_css))
+
+    let mut chunk_modules = Vec::<(usize, String, String, String)>::new();
+    for module in &program.module_graph {
+        for exported in &module.exports {
+            if exported.name == tyrus_core::ast::DEFAULT_EXPORT || exported.target.is_empty() {
+                continue;
+            }
+            let route_getter = format!("get component() {{ return {}; }}", exported.target);
+            if emitter.output.contains(&route_getter) {
+                chunk_modules.push((
+                    module.item_range.start,
+                    module.path.clone(),
+                    exported.name.clone(),
+                    exported.target.clone(),
+                ));
+                break;
+            }
+        }
+    }
+    chunk_modules.sort_by(|left, right| left.1.cmp(&right.1));
+    chunk_modules.dedup_by(|left, right| left.1 == right.1);
+
+    if chunk_modules.is_empty() {
+        if devtools {
+            let mut dev_emitter =
+                WebEmitter::new(component_styles, all_scoped_css, public_env, project_dir);
+            dev_emitter.devtools = true;
+            dev_emitter.source_maps = true;
+            dev_emitter.emit_program(program);
+            let source_map = source_map::build("app.js", project_dir, &dev_emitter.source_mappings);
+            let mut app_js = dev_emitter.output;
+            if let Some(source_map) = &source_map {
+                attach_source_map(&mut app_js, "app.js", "app.js.map", source_map)?;
+            }
+            return Ok(WebBundle {
+                app_js,
+                css: combined_css,
+                chunks: Vec::new(),
+                source_map,
+            });
+        }
+        return Ok(WebBundle {
+            app_js: emitter.output,
+            css: combined_css,
+            chunks: Vec::new(),
+            source_map: None,
+        });
+    }
+
+    let route_style_keys = chunk_modules
+        .iter()
+        .map(|(_, _, export, _)| export.as_str())
+        .filter(|name| component_styles.contains_key(*name))
+        .collect::<HashSet<_>>();
+    let app_scoped_css = component_styles
+        .iter()
+        .filter(|(name, _)| !route_style_keys.contains(name.as_str()))
+        .map(|(_, css)| css.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let app_css = combine_web_css(&global_css, &app_scoped_css);
+
+    let moved_ranges = chunk_modules
+        .iter()
+        .filter_map(|(start, path, _, _)| {
+            program
+                .module_graph
+                .iter()
+                .find(|module| module.path == *path)
+                .map(|module| (*start, module.item_range.clone()))
+        })
+        .collect::<Vec<_>>();
+    let mut app_program = program.clone();
+    let retained_indices: Vec<usize> = program
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !moved_ranges.iter().any(|(_, range)| range.contains(index)))
+        .map(|(index, _)| index)
+        .collect();
+    app_program.items = retained_indices
+        .iter()
+        .filter_map(|index| program.items.get(*index).cloned())
+        .collect();
+    for module in &mut app_program.module_graph {
+        let start = retained_indices
+            .iter()
+            .take_while(|index| **index < module.item_range.start)
+            .count();
+        let end = retained_indices
+            .iter()
+            .take_while(|index| **index < module.item_range.end)
+            .count();
+        module.item_range = start..end;
+    }
+    let mut app_emitter = WebEmitter::new(
+        component_styles.clone(),
+        app_scoped_css,
+        public_env.clone(),
+        project_dir,
+    );
+    app_emitter.devtools = devtools;
+    app_emitter.source_maps = devtools;
+    app_emitter.emit_program(&app_program);
+
+    let mut chunks = Vec::new();
+    let mut app_exports = Vec::<String>::new();
+    let moved_chunk_files = chunk_modules
+        .iter()
+        .map(|(_, path, export, symbol)| {
+            let source = web_route_module_source(project_dir, program, path);
+            (
+                symbol.clone(),
+                (web_chunk_file_name(path, export, &source), path.clone()),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let mut chunk_source_mappings = HashMap::<String, (Vec<WebSourceMapping>, usize, usize)>::new();
+    for (_, module_path, export_name, symbol) in chunk_modules {
+        let Some(module) = program
+            .module_graph
+            .iter()
+            .find(|module| module.path == module_path)
+        else {
+            continue;
+        };
+        let mut chunk_program = program.clone();
+        chunk_program.items = module
+            .item_range
+            .clone()
+            .filter_map(|index| program.items.get(index).cloned())
+            .collect();
+        let mut chunk_module = module.clone();
+        chunk_module.item_range = 0..chunk_program.items.len();
+        chunk_program.module_graph = vec![chunk_module];
+        chunk_program.exports.clear();
+        let mut chunk_emitter = WebEmitter::new(
+            component_styles.clone(),
+            String::new(),
+            public_env.clone(),
+            project_dir,
+        );
+        chunk_emitter.source_maps = devtools;
+        chunk_emitter.emit_program(&chunk_program);
+        let source_mappings = chunk_emitter.source_mappings.clone();
+        let Some(body) = chunk_emitter.output.strip_prefix(WEB_RUNTIME_PREAMBLE) else {
+            return Err(format!(
+                "internal: runtime preamble missing while emitting route chunk `{module_path}`"
+            ));
+        };
+        let runtime_names = web_runtime_export_names();
+        let mut app_imports = Vec::<String>::new();
+        let mut dependency_imports = Vec::<String>::new();
+        for name in &runtime_names {
+            if web_contains_identifier(body, name) {
+                app_imports.push(name.clone());
+            }
+        }
+        for candidate in program
+            .module_graph
+            .iter()
+            .flat_map(|candidate| candidate.exports.iter())
+        {
+            if candidate.target == symbol || !web_contains_identifier(body, &candidate.target) {
+                continue;
+            }
+            if let Some((file, dependency_path)) = moved_chunk_files.get(&candidate.target) {
+                if dependency_path != &module_path {
+                    dependency_imports.push(format!(
+                        "import {{ {} }} from \"./{}\";\n",
+                        candidate.target, file
+                    ));
+                }
+                continue;
+            }
+            if web_contains_identifier(&app_emitter.output, &candidate.target) {
+                if !app_exports.contains(&candidate.target)
+                    && !app_emitter
+                        .output
+                        .contains(&format!("export const {} =", candidate.target))
+                {
+                    app_exports.push(candidate.target.clone());
+                }
+                app_imports.push(candidate.target.clone());
+            }
+        }
+        app_imports.sort();
+        app_imports.dedup();
+        dependency_imports.sort();
+        dependency_imports.dedup();
+        let app_import_line = if app_imports.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "import {{ {} }} from \"../app.js\";\n",
+                app_imports.join(", ")
+            )
+        };
+        let source_prefix = format!("{app_import_line}{}", dependency_imports.concat());
+        let removed_source_lines = WEB_RUNTIME_PREAMBLE
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1;
+        let added_source_lines = source_prefix.bytes().filter(|byte| *byte == b'\n').count();
+        chunk_source_mappings.insert(
+            module_path.clone(),
+            (source_mappings, removed_source_lines, added_source_lines),
+        );
+        let module_source = web_route_module_source(project_dir, program, &module_path);
+        let file_name = web_chunk_file_name(&module_path, &export_name, &module_source);
+        let css_source = component_styles.get(&export_name).cloned();
+        let css_file_name = css_source
+            .as_ref()
+            .map(|css| web_chunk_css_file_name(&module_path, &export_name, css.as_bytes()));
+        let rewritten = app_emitter.output.replace(
+            &format!("get component() {{ return {symbol}; }}"),
+            &format!(
+                "get component() {{ return __tyrus_lazy_{}; }}",
+                chunks.len()
+            ),
+        );
+        app_emitter.output = rewritten;
+        let source = format!("{source_prefix}{body}\nexport {{ {symbol} as {export_name} }};\n");
+        chunks.push(WebChunk {
+            file_name,
+            css_file_name,
+            css_source,
+            module_path,
+            export_name,
+            symbol,
+            source,
+            source_map: None,
+        });
+    }
+    let chunk_names = chunks
+        .iter()
+        .map(|chunk| {
+            let mut normalized_source = chunk.source.clone();
+            for dependency in &chunks {
+                let import_path = format!("./{}", dependency.file_name);
+                let stable_reference = format!(
+                    "./@lazy/{}:{}",
+                    dependency.module_path, dependency.export_name
+                );
+                normalized_source = normalized_source.replace(&import_path, &stable_reference);
+            }
+            (
+                chunk.file_name.clone(),
+                web_chunk_file_name(
+                    &chunk.module_path,
+                    &chunk.export_name,
+                    normalized_source.as_bytes(),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    for chunk in &mut chunks {
+        for (old_name, new_name) in &chunk_names {
+            chunk.source = chunk
+                .source
+                .replace(&format!("./{old_name}"), &format!("./{new_name}"));
+        }
+        if let Some((_, new_name)) = chunk_names
+            .iter()
+            .find(|(old_name, _)| old_name == &chunk.file_name)
+        {
+            chunk.file_name = new_name.clone();
+        }
+    }
+    if devtools {
+        for chunk in &mut chunks {
+            let Some((mappings, removed_lines, added_lines)) =
+                chunk_source_mappings.get(&chunk.module_path)
+            else {
+                continue;
+            };
+            let adjusted = mappings
+                .iter()
+                .cloned()
+                .map(|mut mapping| {
+                    mapping.generated_line =
+                        mapping.generated_line.saturating_sub(*removed_lines) + *added_lines;
+                    mapping
+                })
+                .collect::<Vec<_>>();
+            let map = source_map::build(&chunk.file_name, project_dir, &adjusted);
+            if let Some(map) = &map {
+                attach_source_map(
+                    &mut chunk.source,
+                    &format!("chunks/{}", chunk.file_name),
+                    &format!("{}.map", chunk.file_name),
+                    map,
+                )?;
+            }
+            chunk.source_map = map;
+        }
+    }
+    if !app_exports.is_empty() {
+        app_emitter
+            .output
+            .push_str(&format!("\nexport {{ {} }};\n", app_exports.join(", ")));
+    }
+    let mut lazy_proxies = String::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        let export = chunk.export_name.as_str();
+        let css_load = chunk.css_file_name.as_ref().map_or_else(
+            || "Promise.resolve()".to_string(),
+            |file| format!("__tyrus_load_chunk_css({file:?})"),
+        );
+        lazy_proxies.push_str(&format!(r#"
+const [__tyrus_lazy_read_{index}, __tyrus_lazy_write_{index}] = signal({{ status: "idle", component: null, error: null }});
+let __tyrus_lazy_promise_{index} = null;
+const __tyrus_lazy_load_{index} = () => {{
+  if (!__tyrus_lazy_promise_{index}) __tyrus_lazy_promise_{index} = Promise.all([import("./chunks/{file}"), {css_load}]).then(([module]) => {{
+    const component = module[{export:?}];
+    __tyrus_lazy_write_{index}({{ status: "loaded", component, error: null }});
+    return component;
+  }}).catch((error) => {{
+    __tyrus_lazy_promise_{index} = null;
+    __tyrus_lazy_write_{index}({{ status: "error", component: null, error }});
+    throw error;
+  }});
+  return __tyrus_lazy_promise_{index};
+}};
+const __tyrus_lazy_{index} = (props) => {{
+  let started = false;
+  return () => {{
+    const state = __tyrus_lazy_read_{index}();
+    if (state.status === "idle" && !started) {{
+      started = true;
+      __tyrus_lazy_write_{index}({{ status: "loading", component: null, error: null }});
+      __tyrus_lazy_load_{index}().catch(() => {{}});
+    }}
+    if (state.status === "loaded" && state.component) return h(state.component, props || {{}});
+    if (state.status === "error") return h("div", {{ role: "alert", class: "tyrus-route-load-error" }}, "Unable to load this page. ", h("button", {{ type: "button", onClick: () => {{ started = false; __tyrus_lazy_write_{index}({{ status: "idle", component: null, error: null }}); }} }}, "Retry"));
+    return h("div", {{ role: "status", class: "tyrus-route-loading" }}, "Loading page…");
+  }};
+}};
+__tyrus_lazy_{index}.__tyrusPrefetch = () => {{ __tyrus_lazy_write_{index}({{ status: "loading", component: null, error: null }}); __tyrus_lazy_load_{index}().catch(() => {{}}); }};
+"#, file = chunk.file_name));
+    }
+    if chunks.iter().any(|chunk| chunk.css_file_name.is_some()) {
+        let css_loader = r#"
+const __tyrus_chunk_css_promises = new Map();
+function __tyrus_load_chunk_css(file) {
+  if (typeof document === "undefined") return Promise.resolve();
+  if (__tyrus_chunk_css_promises.has(file)) return __tyrus_chunk_css_promises.get(file);
+  const promise = new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = new URL("./chunks/" + file, import.meta.url).href;
+    link.dataset.tyrusChunkCss = file;
+    link.onload = () => resolve();
+    link.onerror = () => { link.remove(); __tyrus_chunk_css_promises.delete(file); reject(new Error("Could not load route stylesheet")); };
+    document.head.appendChild(link);
+  });
+  __tyrus_chunk_css_promises.set(file, promise);
+  return promise;
+}
+"#;
+        app_emitter.insert_with_source_shift(0, css_loader);
+    }
+    if !lazy_proxies.is_empty() {
+        let main_call = "if (typeof main === 'function') {\n  main();\n}";
+        if let Some(index) = app_emitter.output.find(main_call) {
+            app_emitter.insert_with_source_shift(index, &lazy_proxies);
+        } else {
+            app_emitter.output.push_str(&lazy_proxies);
+        }
+    }
+    let source_map = if devtools {
+        source_map::build("app.js", project_dir, &app_emitter.source_mappings)
+    } else {
+        None
+    };
+    if let Some(source_map) = &source_map {
+        attach_source_map(&mut app_emitter.output, "app.js", "app.js.map", source_map)?;
+    }
+    Ok(WebBundle {
+        app_js: app_emitter.output,
+        css: app_css,
+        chunks,
+        source_map,
+    })
 }
 
+fn web_contains_identifier(source: &str, identifier: &str) -> bool {
+    if identifier.is_empty() {
+        return false;
+    }
+    source.match_indices(identifier).any(|(start, _)| {
+        let before = source[..start].chars().next_back();
+        let after = source[start + identifier.len()..].chars().next();
+        !before.is_some_and(|ch| ch == '_' || ch == '$' || ch.is_ascii_alphanumeric())
+            && !after.is_some_and(|ch| ch == '_' || ch == '$' || ch.is_ascii_alphanumeric())
+    })
+}
+
+fn web_chunk_file_name(module_path: &str, export_name: &str, source: &[u8]) -> String {
+    let stem = Path::new(module_path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("route");
+    let key = format!("{module_path}:{export_name}");
+    let hash = key
+        .bytes()
+        .chain(source.iter().copied())
+        .fold(0xcbf29ce484222325u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+    format!("{stem}-{hash:016x}.js")
+}
+
+fn web_chunk_css_file_name(module_path: &str, export_name: &str, css: &[u8]) -> String {
+    web_chunk_file_name(module_path, &format!("{export_name}-style"), css).replace(".js", ".css")
+}
+
+fn combine_web_css(global_css: &str, scoped_css: &str) -> String {
+    match (global_css.trim().is_empty(), scoped_css.trim().is_empty()) {
+        (true, _) => scoped_css.to_string(),
+        (_, true) => global_css.to_string(),
+        _ => format!("{global_css}\n\n{scoped_css}"),
+    }
+}
+
+fn web_route_module_source(project_dir: &Path, program: &Program, module_path: &str) -> Vec<u8> {
+    if let Ok(source) = std::fs::read(project_dir.join(module_path)) {
+        return source;
+    }
+    program
+        .module_graph
+        .iter()
+        .find(|module| module.path == module_path)
+        .map(|module| {
+            module
+                .item_range
+                .clone()
+                .filter_map(|index| program.items.get(index))
+                .map(|item| format!("{item:?}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes()
+        })
+        .unwrap_or_default()
+}
+
+fn web_runtime_export_names() -> Vec<String> {
+    WEB_RUNTIME_PREAMBLE
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("export ")?;
+            let rest = rest
+                .strip_prefix("function ")
+                .or_else(|| rest.strip_prefix("async function "))
+                .or_else(|| rest.strip_prefix("const "))?;
+            Some(rest.split(['(', '=', ' ', '{']).next()?.trim().to_string())
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
 pub fn emit_module_graph_manifest(program: &Program) -> Result<String, String> {
+    emit_module_graph_manifest_with_chunks(program, &[])
+}
+
+pub fn emit_module_graph_manifest_with_chunks(
+    program: &Program,
+    chunks: &[WebChunk],
+) -> Result<String, String> {
     let mut modules = program.module_graph.iter().collect::<Vec<_>>();
     modules.sort_by(|left, right| left.path.cmp(&right.path));
     let manifest = serde_json::json!({
-        "version": 1,
+        "version": 3,
         "entry": "app.js",
+        "dynamicImports": chunks.iter().map(|chunk| serde_json::json!({
+            "from": "app.js",
+            "to": chunk.module_path,
+            "file": format!("chunks/{}", chunk.file_name),
+            "css": chunk.css_file_name.as_ref().map(|file| format!("chunks/{file}"))
+        })).collect::<Vec<_>>(),
+        "lazyChunks": chunks.iter().map(|chunk| serde_json::json!({
+            "file": format!("chunks/{}", chunk.file_name),
+            "module": chunk.module_path,
+            "export": chunk.export_name,
+            "symbol": chunk.symbol,
+            "css": chunk.css_file_name.as_ref().map(|file| format!("chunks/{file}"))
+        })).collect::<Vec<_>>(),
         "modules": modules.into_iter().map(|module| {
             let mut imports = module.imports.iter().collect::<Vec<_>>();
             imports.sort_by(|left, right| {
@@ -7741,6 +9131,12 @@ struct WebEmitter {
     all_scoped_css: String,
     current_component: Option<String>,
     public_env: HashMap<String, String>,
+    devtools: bool,
+    source_maps: bool,
+    source_root: PathBuf,
+    current_source_path: Option<String>,
+    source_mappings: Vec<WebSourceMapping>,
+    source_cache: HashMap<String, String>,
 }
 
 fn emit_env_literal(expr: &Expr) -> Option<String> {
@@ -7766,6 +9162,7 @@ impl WebEmitter {
         component_styles: HashMap<String, String>,
         all_scoped_css: String,
         public_env: HashMap<String, String>,
+        source_root: &Path,
     ) -> Self {
         Self {
             output: String::new(),
@@ -7777,6 +9174,12 @@ impl WebEmitter {
             all_scoped_css,
             current_component: None,
             public_env,
+            devtools: false,
+            source_maps: false,
+            source_root: source_root.to_path_buf(),
+            current_source_path: None,
+            source_mappings: Vec::new(),
+            source_cache: HashMap::new(),
         }
     }
 
@@ -7791,11 +9194,65 @@ impl WebEmitter {
             all_scoped_css: self.all_scoped_css.clone(),
             current_component: self.current_component.clone(),
             public_env: self.public_env.clone(),
+            devtools: self.devtools,
+            source_maps: self.source_maps,
+            source_root: self.source_root.clone(),
+            current_source_path: self.current_source_path.clone(),
+            source_mappings: self.source_mappings.clone(),
+            source_cache: self.source_cache.clone(),
         }
     }
 
+    fn record_source_mapping(&mut self, span: Span) {
+        if !self.source_maps {
+            return;
+        }
+        let Some(source_path) = self.current_source_path.clone() else {
+            return;
+        };
+        if !self.source_cache.contains_key(&source_path) {
+            let Ok(source) = std::fs::read_to_string(self.source_root.join(&source_path)) else {
+                return;
+            };
+            self.source_cache.insert(source_path.clone(), source);
+        }
+        let Some(source) = self.source_cache.get(&source_path) else {
+            return;
+        };
+        let (source_line, source_column) = source_map::source_position(source, span.start);
+        let (generated_line, generated_column) =
+            source_map::source_position(&self.output, self.output.len());
+        self.source_mappings.push(WebSourceMapping {
+            generated_line,
+            generated_column,
+            source: source_path,
+            source_line,
+            source_column,
+        });
+    }
+
+    fn insert_with_source_shift(&mut self, index: usize, inserted: &str) {
+        let (line, column) = source_map::source_position(&self.output[..index], index);
+        let inserted_lines = inserted.bytes().filter(|byte| *byte == b'\n').count();
+        for mapping in &mut self.source_mappings {
+            if mapping.generated_line > line
+                || mapping.generated_line == line && mapping.generated_column >= column
+            {
+                mapping.generated_line += inserted_lines;
+                if inserted_lines == 0 && mapping.generated_line == line {
+                    mapping.generated_column += inserted.chars().count();
+                }
+            }
+        }
+        self.output.insert_str(index, inserted);
+    }
+
     fn emit_program(&mut self, program: &Program) {
-        self.output.push_str(WEB_RUNTIME_PREAMBLE);
+        if self.devtools {
+            self.output.push_str(&web_runtime_preamble_with_devtools());
+        } else {
+            self.output.push_str(WEB_RUNTIME_PREAMBLE);
+        }
         self.output.push('\n');
 
         for export_decl in &program.exports {
@@ -7806,7 +9263,20 @@ impl WebEmitter {
 
         let mut has_main = false;
 
-        for item in &program.items {
+        for (index, item) in program.items.iter().enumerate() {
+            if let Some(module) = program
+                .module_graph
+                .iter()
+                .find(|module| module.item_range.contains(&index))
+            {
+                let path = Path::new(&module.path);
+                let relative = path.strip_prefix(&self.source_root).unwrap_or(path);
+                let normalized = relative.to_string_lossy().replace('\\', "/");
+                if !normalized.starts_with("../") && !Path::new(&normalized).is_absolute() {
+                    self.current_source_path = Some(normalized);
+                }
+            }
+            self.record_source_mapping(item.span());
             match item {
                 Item::InterfaceDecl { .. }
                 | Item::BehaviorInterfaceDecl { .. }
@@ -7908,6 +9378,7 @@ if (typeof document !== 'undefined') {{
     }
 
     fn emit_stmt(&mut self, stmt: &Stmt, indent: &str) {
+        self.record_source_mapping(stmt.span);
         match &stmt.kind {
             StmtKind::VarDecl {
                 mutable,
@@ -9018,12 +10489,1247 @@ fn scope_component_css(raw_css: &str, component_name: &str) -> String {
 mod reactive_runtime_tests {
     use super::{
         WEB_RUNTIME_PREAMBLE, WebEmitter, emit_env_literal, emit_module_graph_manifest,
-        emit_web_bundle,
+        emit_module_graph_manifest_with_chunks, emit_web_bundle, emit_web_bundle_with_devtools,
+        web_chunk_file_name, web_contains_identifier, web_runtime_preamble_with_devtools,
     };
     use std::collections::HashMap;
     use std::io::Write;
     use std::process::{Command, Stdio};
     use tyrus_core::ast::{Expr, ExprKind};
+    use tyrus_core::span::Span;
+
+    #[test]
+    fn non_instrumented_emitters_skip_source_mapping_work() {
+        let mut emitter = WebEmitter::new(
+            HashMap::new(),
+            String::new(),
+            HashMap::new(),
+            std::path::Path::new("/source-map-test-does-not-exist"),
+        );
+        emitter.current_source_path = Some("src/main.tyr".to_string());
+        emitter.record_source_mapping(Span { start: 0, end: 1 });
+        assert!(emitter.source_mappings.is_empty());
+    }
+
+    #[test]
+    fn every_public_web_function_has_a_runtime_dispatch_and_signature() {
+        let runtime_exports = super::web_runtime_export_names()
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+        for name in tyrus_core::module_loader::native_export_names("tyrus:web") {
+            if matches!(
+                name.as_str(),
+                "createElement" | "createText" | "createFragment"
+            ) {
+                continue;
+            }
+            let info = tyrus_core::module_loader::native_export_analysis_info("tyrus:web", &name)
+                .expect("listed web export has analysis metadata");
+            if !matches!(
+                info.ty,
+                tyrus_core::ast::Type::Function { .. }
+                    | tyrus_core::ast::Type::GenericFunction { .. }
+            ) {
+                continue;
+            }
+            let target = tyrus_core::module_loader::native_export_target("tyrus:web", &name)
+                .expect("callable web export has a runtime target");
+            assert!(
+                runtime_exports.contains(&target),
+                "`{name}` targets `{target}`, which is not exported by the web runtime"
+            );
+            assert_ne!(
+                info.ty,
+                tyrus_core::ast::Type::Unknown,
+                "`{name}` must publish a typed callable signature"
+            );
+        }
+    }
+
+    #[test]
+    fn web_utility_exports_follow_url_dom_formatting_and_crypto_contracts() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const styleValues = new Map();
+const target = {{
+  style: {{ setProperty(name, value) {{ styleValues.set(name, value); }} }},
+  insertAdjacentHTML(position, html) {{ this.inserted = [position, html]; }},
+  remove() {{ this.removed = true; }},
+  requestPointerLock() {{ document.pointerLockElement = this; return Promise.resolve(); }},
+  scrollIntoView(options) {{ this.scrollOptions = options; }}
+}};
+globalThis.document = {{
+  pointerLockElement: null,
+  querySelector(selector) {{ return selector === "#target" ? target : null; }},
+  exitPointerLock() {{ this.pointerLockElement = null; }}
+}};
+globalThis.window = {{
+  location: {{ href: "https://example.test/" }},
+  devicePixelRatio: 2,
+  getComputedStyle() {{ return {{ getPropertyValue(name) {{ return styleValues.get(name) || ""; }} }}; }}
+}};
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: {{ maxTouchPoints: 2, getGamepads() {{ return [{{}}, null, {{}}]; }} }} }});
+Object.defineProperty(globalThis, "CSS", {{ configurable: true, value: {{ supports(query) {{ return query === "selector(.card > .title)"; }} }} }});
+{WEB_RUNTIME_PREAMBLE}
+const digest = await cryptoDigest("SHA-256", "abc");
+const compressedText = await compressString("compression round trip ✓", "gzip");
+const decompressedText = await decompressString(compressedText, "gzip");
+const routeMatch = JSON.parse(matchRoute("/users/:id", "/users/a%2Fb"));
+const result = {{
+  url: buildUrl("/items?old=1", '{{"q":"a b","old":"2"}}'),
+  invalidUrlInput: buildUrl("/items", "not-json"),
+  routeMatch,
+  routeMismatch: matchRoute("/users/:id", "/posts/1"),
+  malformedRouteEscape: matchRoute("/users/:id", "/users/%E0%A4%A"),
+  formattedNumber: formatNumber(1234.5, "en-US", ""),
+  formattedCurrency: formatNumber(1234.5, "en-US", "USD"),
+  relativeTime: formatRelativeTime(-1, "day", "en-US"),
+  formattedDateExists: formatDateTime(0, "en-US", "short").length > 0,
+  digest,
+  compressionRoundTrip: decompressedText,
+  invalidCompressedData: await decompressString("not-base64", "gzip"),
+  unsupportedCompressionFormat: await compressString("data", "unsupported"),
+  randomBytesLength: cryptoRandomBytes(4).length,
+  unicodeBase64: base64Encode("Tyrus ✓"),
+  unicodeBase64RoundTrip: base64Decode(base64Encode("Tyrus ✓")),
+  invalidBase64: base64Decode("%%%"),
+  singlePassEntityDecode: unescapeHtml("&amp;lt;"),
+  truncateWithShortLimit: truncate("hello", 2),
+  truncateWithLongSuffix: truncate("hello", 2, "***"),
+  truncateWithZeroLimit: truncate("hello", 0),
+  accentedSlug: slugify("Crème brûlée - São_Paulo!"),
+  malformedHex: [hexToRgb("12gg34"), isDarkColor("12gg34"), adjustBrightness("12gg34", 20)]
+}};
+setElementStyle("#target", "color", "rebeccapurple");
+result.styleValue = getElementStyle("#target", "color");
+setElementStyles("#target", '{{"display":"grid","gap":"8px"}}');
+result.styleMapValues = [getElementStyle("#target", "display"), getElementStyle("#target", "gap")];
+insertHtml("#target", "beforeend", "<span>safe fixture</span>");
+result.insertedHtml = target.inserted;
+result.devicePixelRatio = getDevicePixelRatio();
+result.touchDevice = isTouchDevice();
+result.gamepadCount = getGamepadCount();
+result.selectorSupported = supportsCssSelector(".card > .title");
+result.encodedUri = encodeUriComponent("a b/");
+result.decodedUri = decodeUriComponent("a%20b");
+result.invalidDecodedUri = decodeUriComponent("%E0%A4%A");
+const pointerLockGranted = await requestPointerLock("#target");
+result.pointerLockGranted = pointerLockGranted && isPointerLocked();
+exitPointerLock();
+result.pointerLockReleased = !isPointerLocked();
+scrollToElement("#target", "instant");
+result.scrollBehavior = target.scrollOptions.behavior;
+performanceMark("tyrus-web-conformance-start");
+performanceMark("tyrus-web-conformance-end");
+result.performanceMeasureWorks = performanceMeasure("tyrus-web-conformance-measure", "tyrus-web-conformance-start", "tyrus-web-conformance-end") >= 0;
+clearPerformanceMarks("tyrus-web-conformance-start");
+clearPerformanceMarks("tyrus-web-conformance-end");
+clearPerformanceMeasures("tyrus-web-conformance-measure");
+removeElement("#target");
+result.removed = target.removed;
+console.log(JSON.stringify(result));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"url":"/items?old=2&q=a+b","invalidUrlInput":"/items","routeMatch":{"id":"a/b"},"routeMismatch":null,"malformedRouteEscape":null,"formattedNumber":"1,234.5","formattedCurrency":"$1,234.50","relativeTime":"yesterday","formattedDateExists":true,"digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","compressionRoundTrip":"compression round trip ✓","invalidCompressedData":"","unsupportedCompressionFormat":"","randomBytesLength":8,"unicodeBase64":"VHlydXMg4pyT","unicodeBase64RoundTrip":"Tyrus ✓","invalidBase64":"","singlePassEntityDecode":"&lt;","truncateWithShortLimit":"..","truncateWithLongSuffix":"**","truncateWithZeroLimit":"","accentedSlug":"creme-brulee-sao-paulo","malformedHex":["rgb(0, 0, 0)",false,"#000000"],"styleValue":"rebeccapurple","styleMapValues":["grid","8px"],"insertedHtml":["beforeend","<span>safe fixture</span>"],"devicePixelRatio":2,"touchDevice":true,"gamepadCount":2,"selectorSupported":true,"encodedUri":"a%20b%2F","decodedUri":"a b","invalidDecodedUri":"%E0%A4%A","pointerLockGranted":true,"pointerLockReleased":true,"scrollBehavior":"instant","performanceMeasureWorks":true,"removed":true}"##
+        );
+    }
+
+    #[test]
+    fn dom_element_helpers_update_classes_attributes_text_styles_and_geometry() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const classes = new Set();
+const attributes = new Map();
+const styles = new Map();
+const target = {{
+  classList: {{ add(name) {{ classes.add(name); }}, remove(name) {{ classes.delete(name); }}, contains(name) {{ return classes.has(name); }}, toggle(name) {{ if (classes.has(name)) {{ classes.delete(name); return false; }} classes.add(name); return true; }} }},
+  style: {{ setProperty(name, value) {{ styles.set(name, value); }}, getPropertyValue(name) {{ return styles.get(name) || ""; }} }},
+  textContent: "before",
+  value: "old",
+  scrollLeft: 2,
+  scrollTop: 3,
+  getAttribute(name) {{ return attributes.has(name) ? attributes.get(name) : null; }},
+  setAttribute(name, value) {{ attributes.set(name, value); }},
+  removeAttribute(name) {{ attributes.delete(name); }},
+  hasAttribute(name) {{ return attributes.has(name); }},
+  getBoundingClientRect() {{ return {{ x: 10, y: 20, width: 30, height: 40, top: 20, right: 40, bottom: 60, left: 10 }}; }},
+  scrollTo(options) {{ this.scrollLeft = options.left; this.scrollTop = options.top; this.scrollOptions = options; }}
+}};
+const rootStyles = new Map();
+globalThis.document = {{
+  documentElement: {{ style: {{ setProperty(name, value) {{ rootStyles.set(name, value); }} }} }},
+  body: target,
+  querySelector(selector) {{ return selector === "#target" ? target : null; }}
+}};
+globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }}, getComputedStyle(element) {{ const map = element === document.documentElement ? rootStyles : styles; return {{ getPropertyValue(name) {{ return map.get(name) || ""; }} }}; }}, scrollTo(x, y) {{ this.scrollPosition = [x, y]; }}, scrollBy(x, y) {{ this.scrollDelta = [x, y]; }} }};
+{WEB_RUNTIME_PREAMBLE}
+setElementAttribute("#target", "data-state", "ready");
+const attributeBeforeRemoval = getElementAttribute("#target", "data-state");
+const hasAttributeBeforeRemoval = hasElementAttribute("#target", "data-state");
+removeElementAttribute("#target", "data-state");
+addClass("#target", "active");
+const hasClassAfterAdd = hasClass("#target", "active");
+const toggledOff = toggleClass("#target", "active");
+const toggledOn = toggleClass("#target", "active");
+removeClass("#target", "active");
+setElementText("#target", "updated");
+setElementValue("#target", "typed");
+setCssVariable("accent", "rebeccapurple");
+setDocumentCssVariable("accent", "tomato");
+setDocumentCssVariable("accent", "teal", "#target");
+setElementScroll("#target", 12, 34, "instant");
+scrollTo(5, 6);
+scrollBy(7, 8);
+const result = {{
+  attributeBeforeRemoval,
+  hasAttributeBeforeRemoval,
+  attributeRemoved: !hasElementAttribute("#target", "data-state"),
+  hasClassAfterAdd,
+  toggledOff,
+  toggledOn,
+  classRemoved: !hasClass("#target", "active"),
+  text: getElementText("#target"),
+  value: getElementValue("#target"),
+  rootCss: getCssVariable("accent"),
+  targetCss: styles.get("--accent"),
+  rect: getElementRect("#target"),
+  measuredRect: JSON.parse(measureElement("#target")),
+  scroll: JSON.parse(getElementScroll("#target")),
+  scrollBehavior: target.scrollOptions.behavior,
+  windowScroll: window.scrollPosition,
+  windowScrollDelta: window.scrollDelta
+}};
+globalThis.document = undefined;
+result.noDomText = getElementText("#target");
+result.noDomClass = hasClass("#target", "active");
+result.noDomMeasurement = measureElement("#target");
+console.log(JSON.stringify(result));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"attributeBeforeRemoval":"ready","hasAttributeBeforeRemoval":true,"attributeRemoved":true,"hasClassAfterAdd":true,"toggledOff":false,"toggledOn":true,"classRemoved":true,"text":"updated","value":"typed","rootCss":"tomato","targetCss":"teal","rect":{"x":10,"y":20,"width":30,"height":40,"top":20,"right":40,"bottom":60,"left":10},"measuredRect":{"x":10,"y":20,"width":30,"height":40,"top":20,"right":40,"bottom":60,"left":10},"scroll":{"x":12,"y":34},"scrollBehavior":"instant","windowScroll":[5,6],"windowScrollDelta":[7,8],"noDomText":"","noDomClass":false,"noDomMeasurement":"{}"}"##
+        );
+    }
+
+    #[test]
+    fn image_and_canvas_helpers_scale_encode_and_fallback_on_tainted_resources() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const draws = [];
+const canvases = [];
+let failPixelRead = false;
+const canvasElement = {{ toDataURL(type) {{ if (type === "image/tainted") throw new Error("tainted"); return "existing-canvas:" + type; }} }};
+const video = {{ videoWidth: 640, videoHeight: 480 }};
+const capture = {{ getBoundingClientRect() {{ return {{ width: 120.6, height: 80.4 }}; }}, cloneNode() {{ return {{ tagName: "DIV" }}; }} }};
+class CanvasFixture {{
+  constructor() {{ this.width = 0; this.height = 0; this.ctx = {{ font: "", measureText(text) {{ return {{ width: text.length * 12 }}; }}, drawImage(...args) {{ draws.push(args.map((value) => value && value.src ? value.src : value && value.tagName ? value.tagName : value)); }}, getImageData() {{ if (failPixelRead) throw new Error("tainted pixels"); const data = new Uint8ClampedArray(400); for (let i = 0; i < data.length; i += 4) {{ data[i] = 100; data[i + 1] = 150; data[i + 2] = 200; data[i + 3] = 255; }} return {{ data }}; }} }}; }}
+  getContext(type) {{ return type === "2d" ? this.ctx : null; }}
+  toDataURL(type, quality) {{ return `${{type}}:${{this.width}}x${{this.height}}:${{quality == null ? "default" : quality}}`; }}
+}}
+class ImageFixture {{ constructor() {{ this.width = 400; this.height = 200; }} set src(value) {{ this._src = value; if (String(value).startsWith("error:")) this.onerror(); else this.onload(); }} get src() {{ return this._src; }} }}
+globalThis.Image = ImageFixture;
+globalThis.XMLSerializer = class {{ serializeToString(node) {{ return `<${{node.tagName.toLowerCase()}}>captured</${{node.tagName.toLowerCase()}}>`; }} }};
+globalThis.document = {{ querySelector(selector) {{ return {{ "#canvas": canvasElement, "#video": video, "#capture": capture }}[selector] || null; }}, createElement(tag) {{ if (tag === "canvas") {{ const canvas = new CanvasFixture(); canvases.push(canvas); return canvas; }} return {{}}; }} }};
+globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }} }};
+{WEB_RUNTIME_PREAMBLE}
+const measuredText = measureText("abcd", "12px serif");
+const canvasData = canvasToDataUrl("#canvas", "image/webp");
+const taintedCanvas = canvasToDataUrl("#canvas", "image/tainted");
+const photo = takePhoto("#video");
+const resized = await resizeImage("image:source", 200, 100, 1.5);
+const invalidResize = await resizeImage("image:source", 0, 100, 0.8);
+const failedResize = await resizeImage("error:resize", 200, 100, 0.8);
+const cropped = await cropImage("image:source", 10, 20, 50, 40);
+const invalidCrop = await cropImage("image:source", 0, 0, -1, 10);
+const failedCrop = await cropImage("error:crop", 0, 0, 10, 10);
+const dominant = await extractDominantColor("image:source");
+failPixelRead = true;
+const taintedDominant = await extractDominantColor("image:tainted");
+failPixelRead = false;
+const screenshot = await captureElementScreenshot("#capture");
+const missingScreenshot = await captureElementScreenshot("#missing");
+const resizeDraw = draws.find((args) => args.length === 5 && args[0] === "image:source");
+const cropDraw = draws.find((args) => args.length === 9 && args[0] === "image:source");
+globalThis.document = undefined;
+const missingCanvas = canvasToDataUrl("#canvas", "image/png");
+const fallbackMeasure = measureText("abcd", "12px serif");
+const missingImage = await resizeImage("unchanged", 20, 20, 0.5);
+console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, resized, invalidResize, failedResize, cropped, invalidCrop, failedCrop, dominant, taintedDominant, screenshot, missingScreenshot, resizeDraw, cropDraw, canvasCount: canvases.length, missingCanvas, fallbackMeasure, missingImage }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"measuredText":48,"canvasData":"existing-canvas:image/webp","taintedCanvas":"","photo":"image/png:640x480:default","resized":"image/jpeg:200x100:1","invalidResize":"image:source","failedResize":"error:resize","cropped":"image/png:50x40:default","invalidCrop":"image:source","failedCrop":"error:crop","dominant":"#6496c8","taintedDominant":"#000000","screenshot":"image/png:121x80:default","missingScreenshot":"","resizeDraw":["image:source",0,0,200,100],"cropDraw":["image:source",10,20,50,40,0,0,50,40],"canvasCount":7,"missingCanvas":"","fallbackMeasure":32,"missingImage":"unchanged"}"##
+        );
+    }
+
+    #[test]
+    fn uri_metrics_geo_color_and_document_helpers_follow_edge_case_contracts() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const metas = new Map();
+const headNodes = [];
+let favicon;
+const head = {{ appendChild(node) {{ headNodes.push(node); if (node.tagName === "meta") metas.set(node.name, node); if (node.tagName === "link") favicon = node; }} }};
+globalThis.document = {{ title: "", referrer: "https://origin.example/page", head, querySelector(selector) {{ if (selector.startsWith("meta[name=\"")) return metas.get(selector.slice(11, -2)) || null; if (selector.startsWith("link[rel")) return favicon || null; return null; }}, createElement(tag) {{ const attrs = new Map(); return {{ tagName: tag, setAttribute(name, value) {{ attrs.set(name, value); if (name === "name") this.name = value; if (name === "content") this.content = value; }}, getAttribute(name) {{ return attrs.get(name); }} }}; }}, getElementsByTagName(name) {{ return name === "head" ? [head] : []; }} }};
+globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }}, setTimeout(callback, delay) {{ return globalThis.setTimeout(callback, delay); }}, clearTimeout(id) {{ globalThis.clearTimeout(id); }}, CSS: {{ supports(property, value) {{ return property === "display" && value === "grid"; }} }} }};
+{WEB_RUNTIME_PREAMBLE}
+setTitle("Tyrus Page");
+setMeta("description", "first");
+setMeta("description", "updated description");
+setDocumentFavicon("/favicon.svg");
+const uriEncoded = encodeUri("a b/✓");
+const uriDecoded = decodeUri(uriEncoded);
+const invalidUriDecoded = decodeUri("%E0%A4%A");
+const escapedHtml = escapeHtml("<a x='1'>&\"</a>");
+const strippedHtml = stripHtml("<b>safe</b><script>bad</script>");
+const metrics = JSON.parse(computeMetrics("[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,1e400]"));
+const invalidMetrics = computeMetrics("not-json");
+const emptyMetrics = computeMetrics("[]");
+const distance = calculateGeoDistance(0, 0, 0, 1);
+const samePointDistance = calculateGeoDistance(37.5, -122.25, 37.5, -122.25);
+const rgb = rgbToHex(300, -10, 15.6);
+const cssSupported = supportsCss("display", "grid");
+const cssUnsupported = supportsCss("display", "invalid");
+const performanceValue = performanceNow();
+await sleep(0);
+const result = {{ title: document.title, metaContent: metas.get("description").content, metaCount: metas.size, faviconHref: favicon.href, uriEncoded, uriDecoded, invalidUriDecoded, escapedHtml, strippedHtml, metrics, invalidMetrics, emptyMetrics, distance, samePointDistance, rgb, cssSupported, cssUnsupported, referrer: getReferrer(), performanceNonNegative: performanceValue >= 0 }};
+globalThis.document = undefined;
+result.noDomReferrer = getReferrer();
+setTitle("ignored");
+setMeta("description", "ignored");
+setDocumentFavicon("/ignored.ico");
+console.log(JSON.stringify(result));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"title":"Tyrus Page","metaContent":"updated description","metaCount":1,"faviconHref":"/favicon.svg","uriEncoded":"a%20b%2F%E2%9C%93","uriDecoded":"a b/✓","invalidUriDecoded":"%E0%A4%A","escapedHtml":"&lt;a x=&#039;1&#039;&gt;&amp;&quot;&lt;/a&gt;","strippedHtml":"safebad","metrics":{"count":20,"min":1,"max":20,"mean":10.5,"stdDev":5.77,"median":10.5,"p95":19,"p99":20},"invalidMetrics":"{}","emptyMetrics":"{}","distance":111194.93,"samePointDistance":0,"rgb":"#ff0010","cssSupported":true,"cssUnsupported":false,"referrer":"https://origin.example/page","performanceNonNegative":true,"noDomReferrer":""}"##
+        );
+    }
+
+    #[test]
+    fn browser_clipboard_sharing_notification_badge_vibration_and_wake_lock_follow_permissions() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const clipboardWrites = [];
+const notificationInstances = [];
+const badgeCalls = [];
+const vibrations = [];
+const wake = {{ requests: 0, releases: 0 }};
+let clipboardText = "clipboard value";
+const clipboard = {{ async writeText(value) {{ clipboardWrites.push(value); }}, async readText() {{ return clipboardText; }}, async write(items) {{ this.items = items; }} }};
+const browserNavigator = {{ clipboard, shareCalls: [], share(payload) {{ this.shareCalls.push(payload); return Promise.resolve(); }}, canShare(payload) {{ this.canSharePayload = payload; return true; }}, setAppBadge(value) {{ badgeCalls.push(["set", value]); return Promise.resolve(); }}, clearAppBadge() {{ badgeCalls.push(["clear"]); return Promise.resolve(); }}, vibrate(value) {{ vibrations.push(value); return true; }}, wakeLock: {{ async request() {{ wake.requests++; return {{ async release() {{ wake.releases++; }} }}; }} }} }};
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: browserNavigator }});
+class ClipboardItemFixture {{ constructor(values) {{ this.values = values; }} }}
+globalThis.ClipboardItem = ClipboardItemFixture;
+class NotificationFixture {{ static permission = "granted"; static async requestPermission() {{ return this.permission; }} constructor(title, options) {{ notificationInstances.push([title, options]); }} }}
+globalThis.Notification = NotificationFixture;
+globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }} }};
+{WEB_RUNTIME_PREAMBLE}
+await clipboardWriteText("write me");
+const clipboardRead = await clipboardReadText();
+const copied = await copyToClipboard("copy me");
+const copiedBlob = await clipboardWriteBlob("payload", "text/plain");
+const readCopy = await readFromClipboard();
+const shareAvailable = canShare();
+await share("title", "message", "https://example.test/share");
+const permission = await requestNotificationPermission();
+showNotification("Notice", "Body");
+const notificationCount = notificationInstances.length;
+await setAppBadge(4);
+await clearAppBadge();
+const vibrateResult = vibrate(25);
+const patternResult = vibrateDevicePattern("10,invalid,20");
+const wakeRequested = await requestWakeLock();
+await releaseWakeLock();
+const screenAwake = await keepScreenAwake(true);
+const screenReleased = await keepScreenAwake(false);
+clipboard.writeText = () => Promise.reject(new Error("denied"));
+clipboard.readText = () => Promise.reject(new Error("denied"));
+const deniedCopy = await copyToClipboard("denied");
+const deniedRead = await readFromClipboard();
+let directWriteRejected = false;
+try {{ await clipboardWriteText("denied"); }} catch (error) {{ directWriteRejected = true; }}
+NotificationFixture.permission = "denied";
+showNotification("Hidden", "Denied permission");
+const deniedNotificationCount = notificationInstances.length;
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: {{}} }});
+Object.defineProperty(globalThis, "Notification", {{ configurable: true, value: undefined }});
+const unsupported = {{ share: canShare(), copy: await copyToClipboard("x"), read: await readFromClipboard(), blob: await clipboardWriteBlob("x", "text/plain"), vibrate: vibrate(1), pattern: vibrateDevicePattern("1"), wake: await requestWakeLock(), awake: await keepScreenAwake(true), notificationPermission: await requestNotificationPermission() }};
+console.log(JSON.stringify({{ clipboardWrites, clipboardRead, copied, copiedBlob, readCopy, blobWriteCount: clipboard.items.length, shareAvailable, sharePayload: browserNavigator.shareCalls[0], canSharePayload: browserNavigator.canSharePayload, permission, notificationCount, deniedNotificationCount, badgeCalls, vibrateResult, patternResult, vibrations, wakeRequested, wakeRequests: wake.requests, wakeReleases: wake.releases, screenAwake, screenReleased, deniedCopy, deniedRead, directWriteRejected, unsupported }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"clipboardWrites":["write me","copy me"],"clipboardRead":"clipboard value","copied":true,"copiedBlob":true,"readCopy":"clipboard value","blobWriteCount":1,"shareAvailable":true,"sharePayload":{"title":"title","text":"message","url":"https://example.test/share"},"canSharePayload":{"text":"test"},"permission":"granted","notificationCount":1,"deniedNotificationCount":1,"badgeCalls":[["set",4],["clear"]],"vibrateResult":true,"patternResult":true,"vibrations":[25,[10,20]],"wakeRequested":true,"wakeRequests":2,"wakeReleases":2,"screenAwake":true,"screenReleased":false,"deniedCopy":false,"deniedRead":"","directWriteRejected":true,"unsupported":{"share":false,"copy":false,"read":"","blob":false,"vibrate":false,"pattern":false,"wake":false,"awake":false,"notificationPermission":"denied"}}"##
+        );
+    }
+
+    #[test]
+    fn browser_navigation_page_controls_and_fullscreen_follow_mocked_state() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const calls = [];
+const target = {{ focus() {{ calls.push("focus"); }}, blur() {{ calls.push("blur"); }} }};
+globalThis.document = {{ fullscreenElement: null, querySelector(selector) {{ return selector === "#field" ? target : null; }}, documentElement: {{ async requestFullscreen() {{ document.fullscreenElement = this; calls.push("enterFullscreen"); }} }}, async exitFullscreen() {{ document.fullscreenElement = null; calls.push("exitFullscreen"); }} }};
+globalThis.window = {{
+  location: {{ href: "https://example.test/start?old=1#before", search: "?old=1", hash: "#before", reload() {{ calls.push("reload"); }} }},
+  history: {{ back() {{ calls.push("back"); }}, forward() {{ calls.push("forward"); }}, go(delta) {{ calls.push(["go", delta]); }}, replaceState(state, title, url) {{ calls.push(["replace", title]); const parsed = new URL(url); window.location.href = parsed.toString(); window.location.search = parsed.search; }} }},
+  print() {{ calls.push("print"); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+historyBack();
+historyForward();
+historyGo(2.9);
+reloadPage();
+focus("#field");
+blur("#field");
+printPage();
+const currentSearch = getSearchParam("old");
+setSearchParam("q", "a b");
+const updatedSearch = getSearchParam("q");
+const updatedHref = window.location.href;
+setHash("#after");
+const updatedHash = getHash();
+const initiallyFullscreen = isFullscreen();
+await requestFullscreen();
+const fullscreenAfterRequest = isFullscreen();
+await exitFullscreen();
+const fullscreenAfterExit = isFullscreen();
+globalThis.document = undefined;
+globalThis.window = undefined;
+await requestFullscreen();
+await exitFullscreen();
+const unsupportedFullscreen = isFullscreen();
+historyBack();
+focus("#field");
+printPage();
+console.log(JSON.stringify({{ calls, currentSearch, updatedSearch, updatedHref, updatedHash, initiallyFullscreen, fullscreenAfterRequest, fullscreenAfterExit, unsupportedFullscreen }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"calls":["back","forward",["go",2],"reload","focus","blur","print",["replace",""],"enterFullscreen","exitFullscreen"],"currentSearch":"1","updatedSearch":"a b","updatedHref":"https://example.test/start?old=1&q=a+b#before","updatedHash":"#after","initiallyFullscreen":false,"fullscreenAfterRequest":true,"fullscreenAfterExit":false,"unsupportedFullscreen":false}"##
+        );
+    }
+
+    #[test]
+    fn permissions_service_workers_battery_and_beacon_resolve_errors_to_contract_fallbacks() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const calls = [];
+let failPermission = false;
+let failRegistration = false;
+let failUnregistration = false;
+let beaconMode = "sent";
+const registration = {{ async unregister() {{ calls.push("unregister"); return true; }} }};
+const browserNavigator = {{
+  serviceWorker: {{ async register(url) {{ calls.push(["register", url]); if (failRegistration) throw new Error("registration failed"); return registration; }}, async getRegistration() {{ if (failUnregistration) throw new Error("lookup failed"); return registration; }} }},
+  permissions: {{ async query(options) {{ calls.push(["permission", options.name]); if (failPermission) throw new Error("permission query failed"); return {{ state: "prompt" }}; }} }},
+  async getBattery() {{ return {{ level: 0.4, charging: false, chargingTime: 120, dischargingTime: 0 }}; }},
+  sendBeacon(url, payload) {{ calls.push(["beacon", url, payload]); if (beaconMode === "throw") throw new Error("beacon rejected"); return beaconMode === "sent"; }}
+}};
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: browserNavigator }});
+globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }} }};
+{WEB_RUNTIME_PREAMBLE}
+const registered = await registerServiceWorker("/sw.js");
+const unregistered = await unregisterServiceWorker();
+const permission = await queryPermission("geolocation");
+const battery = await getBattery();
+const batteryStatus = JSON.parse(await getBatteryStatus());
+const beaconSent = sendBeaconData("/metrics", "ready");
+beaconMode = "full";
+const beaconFull = sendBeaconData("/metrics", "busy");
+beaconMode = "throw";
+const beaconThrow = sendBeaconData("/metrics", "invalid");
+failPermission = true;
+const deniedPermission = await queryPermission("camera");
+failRegistration = true;
+const failedRegistration = await registerServiceWorker("/bad-sw.js");
+failUnregistration = true;
+const failedUnregistration = await unregisterServiceWorker();
+browserNavigator.getBattery = () => Promise.reject(new Error("battery unavailable"));
+const failedBattery = await getBattery();
+const failedBatteryStatus = await getBatteryStatus();
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: undefined }});
+const unsupported = {{ register: await registerServiceWorker("/sw.js"), unregister: await unregisterServiceWorker(), permission: await queryPermission("camera"), battery: await getBattery(), batteryStatus: await getBatteryStatus(), beacon: sendBeaconData("/metrics", "x") }};
+console.log(JSON.stringify({{ registered, unregistered, permission, battery, batteryStatus, beaconSent, beaconFull, beaconThrow, deniedPermission, failedRegistration, failedUnregistration, failedBattery, failedBatteryStatus, unsupported, calls }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"registered":true,"unregistered":true,"permission":"prompt","battery":{"level":0.4,"charging":false,"chargingTime":120},"batteryStatus":{"charging":false,"level":0.4,"chargingTime":120,"dischargingTime":0},"beaconSent":true,"beaconFull":false,"beaconThrow":false,"deniedPermission":"denied","failedRegistration":false,"failedUnregistration":false,"failedBattery":{"level":1,"charging":true,"chargingTime":0},"failedBatteryStatus":"{}","unsupported":{"register":false,"unregister":false,"permission":"denied","battery":{"level":1,"charging":true,"chargingTime":0},"batteryStatus":"{}","beacon":false},"calls":[["register","/sw.js"],"unregister",["permission","geolocation"],["beacon","/metrics","ready"],["beacon","/metrics","busy"],["beacon","/metrics","invalid"],["permission","camera"],["register","/bad-sw.js"]]}"##
+        );
+    }
+
+    #[test]
+    fn audio_input_meter_reports_rms_and_releases_browser_resources() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const frames = new Map();
+let nextFrame = 1;
+const cancelled = [];
+const tracks = [{{ stopped: 0, stop() {{ this.stopped++; }} }}];
+const calls = {{ disconnected: 0, closed: 0, errors: [], volumes: [] }};
+let sampleValue = 0.5;
+const analyser = {{ fftSize: 32, get frequencyBinCount() {{ return this.fftSize / 2; }}, getFloatTimeDomainData(buffer) {{ buffer.fill(sampleValue); }}, getByteFrequencyData(buffer) {{ buffer.fill(17); }}, disconnect() {{ calls.disconnected++; }} }};
+class AudioContextFixture {{
+  constructor() {{ this.state = "running"; this.destination = {{}}; }}
+  createMediaStreamSource() {{ return {{ connect() {{}}, disconnect() {{ calls.disconnected++; }} }}; }}
+  createAnalyser() {{ return analyser; }}
+  close() {{ calls.closed++; this.state = "closed"; return Promise.resolve(); }}
+}}
+globalThis.window = {{ location: {{ hash: "" }}, AudioContext: AudioContextFixture, requestAnimationFrame(callback) {{ const id = nextFrame++; frames.set(id, callback); return id; }}, cancelAnimationFrame(id) {{ cancelled.push(id); frames.delete(id); }} }};
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: {{ mediaDevices: {{ getUserMedia() {{ return Promise.resolve({{ getAudioTracks() {{ return tracks; }}, getTracks() {{ return tracks; }} }}); }} }} }} }});
+{WEB_RUNTIME_PREAMBLE}
+const dispose = createAudioInputMeter("input", (value) => calls.volumes.push(value), (name) => calls.errors.push(name));
+await Promise.resolve();
+await Promise.resolve();
+const frame = [...frames.values()][0];
+frame();
+const sampledVolume = getAudioInputVolume("input");
+sampleValue = 2;
+const secondFrame = [...frames.values()].at(-1);
+secondFrame();
+const clampedVolume = getAudioInputVolume("input");
+const frequencyData = JSON.parse(getAudioFrequencyData(33));
+const invalidFrequencyDataLength = JSON.parse(getAudioFrequencyData(NaN)).length;
+stopAudioInputMeter("input");
+dispose();
+for (const callback of frames.values()) callback();
+await Promise.resolve();
+const afterDisposeVolume = getAudioInputVolume("input");
+window.AudioContext = undefined;
+const noAudioData = getAudioFrequencyData(64);
+window.AudioContext = AudioContextFixture;
+let rejectPermission;
+globalThis.navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("denied"), {{ name: "NotAllowedError" }}));
+createAudioInputMeter("denied", () => {{}}, (name) => calls.errors.push(name));
+await Promise.resolve();
+await Promise.resolve();
+let resolveLate;
+globalThis.navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => {{ resolveLate = resolve; }});
+const disposePending = createAudioInputMeter("pending", () => calls.volumes.push(99));
+disposePending();
+const lateTrack = {{ stopped: 0, stop() {{ this.stopped++; }} }};
+resolveLate({{ getAudioTracks() {{ return [lateTrack]; }}, getTracks() {{ return [lateTrack]; }} }});
+await Promise.resolve();
+await Promise.resolve();
+window.AudioContext = undefined;
+createAudioInputMeter("unsupported", () => {{}}, (name) => calls.errors.push(name));
+window.AudioContext = AudioContextFixture;
+console.log(JSON.stringify({{ sampledVolume, clampedVolume, callbackVolume: calls.volumes[0], callbackCount: calls.volumes.length, frequencyData: frequencyData.slice(0, 2), invalidFrequencyDataLength, normalizedFftSize: analyser.fftSize, afterDisposeVolume, noAudioData, stoppedTracks: tracks[0].stopped, disconnectedNodes: calls.disconnected, closedContexts: calls.closed, cancelledFrames: cancelled.length, errors: calls.errors, lateTrackStops: lateTrack.stopped }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"sampledVolume":0.5,"clampedVolume":1,"callbackVolume":0.5,"callbackCount":2,"frequencyData":[17,17],"invalidFrequencyDataLength":16,"normalizedFftSize":32,"afterDisposeVolume":0,"noAudioData":"[]","stoppedTracks":1,"disconnectedNodes":2,"closedContexts":3,"cancelledFrames":1,"errors":["NotAllowedError","NotSupportedError"],"lateTrackStops":1}"##
+        );
+    }
+
+    #[test]
+    fn synthesized_audio_reuses_context_and_stop_all_audio_stops_owned_sources() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const stats = {{ contexts: 0, resumes: 0, starts: 0, stops: 0, analyzers: 0, paused: 0, frequencies: [], gains: [] }};
+const oscillators = [];
+const audioInstances = [];
+class AudioContextFixture {{
+  constructor() {{ stats.contexts++; this.state = "suspended"; this.currentTime = 1; this.destination = {{}}; }}
+  resume() {{ stats.resumes++; this.state = "running"; return Promise.resolve(); }}
+  createOscillator() {{ const oscillator = {{ type: "sine", frequency: {{ setValueAtTime(value) {{ stats.frequencies.push(value); }} }}, connect() {{}}, start() {{ stats.starts++; }}, stop() {{ stats.stops++; if (this.onended) this.onended(); }} }}; oscillators.push(oscillator); return oscillator; }}
+  createGain() {{ const gain = {{ gain: {{ setValueAtTime(value) {{ stats.gains.push(value); }}, exponentialRampToValueAtTime() {{}} }}, connect() {{}} }}; return gain; }}
+  createAnalyser() {{ stats.analyzers++; return {{ fftSize: 2048, frequencyBinCount: 1024, connect() {{}}, getByteFrequencyData(buffer) {{ buffer.fill(5); }} }}; }}
+}}
+class AudioFixture {{ constructor(src) {{ this.src = src; this.currentTime = 9; audioInstances.push(this); }} async play() {{ if (this.src.includes("blocked")) throw new Error("autoplay denied"); this.played = true; }} pause() {{ stats.paused++; this.currentTime = 0; }} }}
+globalThis.Audio = AudioFixture;
+globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }}, AudioContext: AudioContextFixture }};
+globalThis.document = {{ querySelectorAll() {{ return []; }} }};
+{WEB_RUNTIME_PREAMBLE}
+beep(0, 0);
+createSound(330, 100, "triangle");
+playTone(523, 50, "square");
+const setFrequency = createAudioOscillator(220, "sawtooth");
+setFrequency(330);
+await playAudio("/tone.ogg");
+await playAudio("/blocked.ogg");
+const disposeAudioOwner = createRoot((dispose) => {{ playAudio("/owner.ogg"); return dispose; }});
+disposeAudioOwner();
+await Promise.resolve();
+const beforeStop = {{ contexts: stats.contexts, starts: stats.starts, stops: stats.stops, analyzers: stats.analyzers, resumes: stats.resumes, frequencies: stats.frequencies.slice(), gains: stats.gains.slice(), activeOscillators: __tyrus_active_audio_oscillators.size, activeAudioElements: __tyrus_active_audio_elements.size }};
+stopAllAudio();
+const afterStop = {{ stops: stats.stops, paused: stats.paused, activeOscillators: __tyrus_active_audio_oscillators.size, activeAudioElements: __tyrus_active_audio_elements.size, audioCurrentTimes: audioInstances.map((audio) => audio.currentTime) }};
+__tyrus_audio_ctx.state = "closed";
+playTone(660, 100, "sine");
+const contextRecreated = stats.contexts;
+stopAllAudio();
+console.log(JSON.stringify({{ beforeStop, afterStop, contextRecreated, analyzersAfterRecreate: stats.analyzers, stopsAfterRecreate: stats.stops }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"beforeStop":{"contexts":1,"starts":4,"stops":3,"analyzers":1,"resumes":1,"frequencies":[330,523,220,330],"gains":[0.1,0.2,0.1,0.1],"activeOscillators":1,"activeAudioElements":1},"afterStop":{"stops":4,"paused":3,"activeOscillators":0,"activeAudioElements":0,"audioCurrentTimes":[0,0,0]},"contextRecreated":2,"analyzersAfterRecreate":2,"stopsAfterRecreate":5}"##
+        );
+    }
+
+    #[test]
+    fn browser_metadata_and_capability_exports_report_values_and_absence_fallbacks() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const queries = [];
+const browserWindow = {{
+  location: {{ pathname: "/", hash: "" }},
+  screen: {{ width: 1366, height: 768, availWidth: 1300, availHeight: 720, colorDepth: 30 }},
+  innerHeight: 1000,
+  visualViewport: {{ height: 500 }},
+  matchMedia(query) {{
+    queries.push(query);
+    return {{ matches: query.includes("reduced-motion") || query.includes("single-fold-horizontal") || query.includes("dynamic-range") }};
+  }},
+  WebGLRenderingContext: function WebGLRenderingContext() {{}},
+  indexedDB: {{}},
+  AudioContext: function AudioContext() {{}},
+  Notification: function Notification() {{}}
+}};
+const browserNavigator = {{
+  onLine: true,
+  connection: {{ effectiveType: "3g", type: "wifi", downlink: 6.5, rtt: 42, saveData: true }},
+  userAgent: "Tyrus Browser Fixture",
+  language: "pt-BR",
+  languages: ["pt-BR", "en"],
+  hardwareConcurrency: 8,
+  deviceMemory: 16,
+  maxTouchPoints: 5,
+  gpu: {{}},
+  serviceWorker: {{}},
+  geolocation: {{}}
+}};
+globalThis.window = browserWindow;
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: browserNavigator }});
+globalThis.document = {{
+  visibilityState: "visible",
+  prerendering: false,
+  hasFocus() {{ return true; }},
+  createElement(tag) {{ return tag === "canvas" ? {{ getContext(type) {{ return type === "webgl" ? {{}} : null; }} }} : {{}}; }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const present = {{
+  online: isOnline(), onlineConnection: isOnlineConnection(), colorScheme: prefersColorScheme(), reducedMotion: prefersReducedMotion(), screen: getScreenInfo(), network: getNetworkInfo(), userAgent: getUserAgent(), language: getLanguage(), visible: isDocumentVisible(), focused: isDocumentFocused(), cores: getHardwareConcurrency(), memory: getDeviceMemory(), effectiveType: getConnectionEffectiveType(), saveData: getConnectionSaveData(), webgl: isWebGlSupported(), webgpu: isWebGpuSupported(), wasm: isWasmSupported(), serviceWorker: isServiceWorkerSupported(), audio: isWebAudioSupported(), indexedDb: isIndexedDbSupported(), notifications: isNotificationsSupported(), geolocation: isGeolocationSupported(), networkType: getNetworkType(), prerender: isPrerender(), languages: getPreferredLanguages(), lowPower: isLowPowerMode(), foldable: isFoldableDevice(), hdr: isHdrSupported(), viewportHeight: getVisualViewportHeight(), virtualKeyboard: isVirtualKeyboardOpen(), bandwidth: getEffectiveBandwidth(), rtt: getRoundTripTime(), touch: isTouchScreenDevice()
+}};
+globalThis.window = {{ location: {{ hash: "" }} }};
+globalThis.document = undefined;
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: undefined }});
+const absent = {{
+  online: isOnline(), onlineConnection: isOnlineConnection(), colorScheme: prefersColorScheme(), reducedMotion: prefersReducedMotion(), screen: getScreenInfo(), network: getNetworkInfo(), userAgent: getUserAgent(), language: getLanguage(), visible: isDocumentVisible(), focused: isDocumentFocused(), cores: getHardwareConcurrency(), memory: getDeviceMemory(), effectiveType: getConnectionEffectiveType(), saveData: getConnectionSaveData(), webgl: isWebGlSupported(), webgpu: isWebGpuSupported(), wasm: isWasmSupported(), serviceWorker: isServiceWorkerSupported(), audio: isWebAudioSupported(), indexedDb: isIndexedDbSupported(), notifications: isNotificationsSupported(), geolocation: isGeolocationSupported(), networkType: getNetworkType(), prerender: isPrerender(), languages: getPreferredLanguages(), lowPower: isLowPowerMode(), foldable: isFoldableDevice(), hdr: isHdrSupported(), viewportHeight: getVisualViewportHeight(), virtualKeyboard: isVirtualKeyboardOpen(), bandwidth: getEffectiveBandwidth(), rtt: getRoundTripTime(), touch: isTouchScreenDevice()
+}};
+console.log(JSON.stringify({{ present, absent, queries }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"present":{"online":true,"onlineConnection":true,"colorScheme":"light","reducedMotion":true,"screen":{"width":1366,"height":768,"availWidth":1300,"availHeight":720,"colorDepth":30},"network":{"effectiveType":"3g","downlink":6.5,"rtt":42,"saveData":true},"userAgent":"Tyrus Browser Fixture","language":"pt-BR","visible":true,"focused":true,"cores":8,"memory":16,"effectiveType":"3g","saveData":true,"webgl":true,"webgpu":true,"wasm":true,"serviceWorker":true,"audio":true,"indexedDb":true,"notifications":true,"geolocation":true,"networkType":"wifi","prerender":false,"languages":["pt-BR","en"],"lowPower":true,"foldable":true,"hdr":true,"viewportHeight":500,"virtualKeyboard":true,"bandwidth":6.5,"rtt":42,"touch":true},"absent":{"online":false,"onlineConnection":false,"colorScheme":"light","reducedMotion":false,"screen":{"width":0,"height":0,"availWidth":0,"availHeight":0,"colorDepth":0},"network":{"effectiveType":"unknown","downlink":0,"rtt":0,"saveData":false},"userAgent":"","language":"","visible":false,"focused":false,"cores":0,"memory":0,"effectiveType":"unknown","saveData":false,"webgl":false,"webgpu":false,"wasm":true,"serviceWorker":false,"audio":false,"indexedDb":false,"notifications":false,"geolocation":false,"networkType":"unknown","prerender":false,"languages":[],"lowPower":false,"foldable":false,"hdr":false,"viewportHeight":0,"virtualKeyboard":false,"bandwidth":0,"rtt":0,"touch":false},"queries":["(prefers-color-scheme: dark)","(prefers-reduced-motion: reduce)","(prefers-reduced-motion: reduce)","(screen-spanning: single-fold-vertical)","(screen-spanning: single-fold-horizontal)","(dynamic-range: high)"]}"##
+        );
+    }
+
+    #[test]
+    fn indexeddb_helpers_share_one_store_close_connections_and_fallback_when_unsupported() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const databases = new Map();
+const openedNames = [];
+let transactionCount = 0;
+let closedConnections = 0;
+let nextTransactionFailure = "";
+function makeRequest() {{ return {{ result: undefined, error: new Error("request failed") }}; }}
+function schedule(tx, request, action) {{
+  queueMicrotask(() => {{
+    const failure = nextTransactionFailure;
+    nextTransactionFailure = "";
+    if (failure === "abort") {{ tx.onabort?.(); return; }}
+    try {{
+      if (failure === "error") throw new Error("forced transaction error");
+      const result = action();
+      if (request) {{ request.result = result; request.onsuccess?.(); }}
+      tx.oncomplete?.();
+    }} catch (error) {{
+      if (request) {{ request.error = error; request.onerror?.(); }}
+      tx.onerror?.();
+      tx.onabort?.();
+    }}
+  }});
+}}
+const indexedDB = {{
+  open(name) {{
+    openedNames.push(name);
+    const request = makeRequest();
+    queueMicrotask(() => {{
+      let database = databases.get(name);
+      const isNew = !database;
+      if (!database) {{
+        const stores = new Map();
+        database = {{
+          objectStoreNames: {{ contains(storeName) {{ return stores.has(storeName); }} }},
+          createObjectStore(storeName) {{ stores.set(storeName, new Map()); }},
+          transaction(storeName, mode) {{
+            if (!stores.has(storeName)) throw new Error("unknown store");
+            transactionCount++;
+            const tx = {{
+              oncomplete: null, onerror: null, onabort: null,
+              objectStore() {{
+                const values = stores.get(storeName);
+                return {{
+                  put(value, key) {{ schedule(tx, null, () => {{ values.set(key, value); }}); }},
+                  get(key) {{ const req = makeRequest(); schedule(tx, req, () => values.get(key)); return req; }},
+                  delete(key) {{ schedule(tx, null, () => {{ values.delete(key); }}); }},
+                  clear() {{ schedule(tx, null, () => {{ values.clear(); }}); }},
+                  getAllKeys() {{ const req = makeRequest(); schedule(tx, req, () => [...values.keys()]); return req; }},
+                  count() {{ const req = makeRequest(); schedule(tx, req, () => values.size); return req; }}
+                }};
+              }}
+            }};
+            if (mode !== "readonly" && mode !== "readwrite") throw new Error("invalid transaction mode");
+            return tx;
+          }},
+          close() {{ closedConnections++; }}
+        }};
+        databases.set(name, database);
+      }}
+      request.result = database;
+      if (isNew) request.onupgradeneeded?.();
+      request.onsuccess?.();
+    }});
+    return request;
+  }}
+}};
+globalThis.window = {{ indexedDB, location: {{ href: "https://example.test/" }} }};
+{WEB_RUNTIME_PREAMBLE}
+const setFirst = await idbSet("first", "Ada");
+const firstValue = await idbGet("first");
+const missingValue = await idbGet("missing");
+const keysAfterSet = await idbGetAllKeys();
+const countAfterSet = await idbCount();
+const deleteFirst = await idbDelete("first");
+const countAfterDelete = await idbCount();
+await idbSet("second", "Grace");
+const clearStore = await idbClear();
+const keysAfterClear = await idbGetAllKeys();
+const countAfterClear = await idbCount();
+nextTransactionFailure = "error";
+const transactionErrorFallback = await idbSet("failed", "value");
+nextTransactionFailure = "abort";
+const transactionAbortFallback = await idbCount();
+const sameDatabase = openedNames.every(name => name === "tyrus_storage_db");
+const allConnectionsClosed = closedConnections === transactionCount;
+window.indexedDB = undefined;
+const unsupported = [await idbSet("x", "y"), await idbGet("x"), await idbDelete("x"), await idbClear(), await idbGetAllKeys(), await idbCount()];
+console.log(JSON.stringify({{ setFirst, firstValue, missingValue, keysAfterSet, countAfterSet, deleteFirst, countAfterDelete, clearStore, keysAfterClear, countAfterClear, transactionErrorFallback, transactionAbortFallback, sameDatabase, allConnectionsClosed, unsupported }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"setFirst":true,"firstValue":"Ada","missingValue":"","keysAfterSet":["first"],"countAfterSet":1,"deleteFirst":true,"countAfterDelete":0,"clearStore":true,"keysAfterClear":[],"countAfterClear":0,"transactionErrorFallback":false,"transactionAbortFallback":0,"sameDatabase":true,"allConnectionsClosed":true,"unsupported":[false,"",false,false,[],0]}"##
+        );
+    }
+
+    #[test]
+    fn configurable_indexeddb_client_closes_connections_and_handles_invalid_actions() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const databases = new Map();
+let openCount = 0;
+let transactionCount = 0;
+let closeCount = 0;
+let nextFailure = "";
+let failOpen = false;
+const request = () => ({{ result: undefined, error: new Error("forced failure") }});
+function dispatch(tx, req, action) {{
+  queueMicrotask(() => {{
+    const failure = nextFailure;
+    nextFailure = "";
+    if (failure === "abort") {{ tx.onabort?.(); return; }}
+    if (failure === "error") {{ tx.onerror?.(); tx.onabort?.(); return; }}
+    try {{
+      const result = action();
+      if (req) {{ req.result = result; req.onsuccess?.(); }}
+      tx.oncomplete?.();
+    }} catch (_) {{ tx.onerror?.(); tx.onabort?.(); }}
+  }});
+}}
+const indexedDB = {{
+  open(name) {{
+    openCount++;
+    const req = request();
+    queueMicrotask(() => {{
+      if (failOpen) {{ failOpen = false; req.onerror?.(); return; }}
+      let database = databases.get(name);
+      const isNew = !database;
+      if (!database) {{
+        const stores = new Map();
+        database = {{
+          objectStoreNames: {{ contains(storeName) {{ return stores.has(storeName); }} }},
+          createObjectStore(storeName) {{ stores.set(storeName, new Map()); }},
+          transaction(storeName, mode) {{
+            if (!stores.has(storeName)) throw new Error("store missing");
+            if (mode !== "readonly" && mode !== "readwrite") throw new Error("bad mode");
+            transactionCount++;
+            const tx = {{ oncomplete: null, onerror: null, onabort: null, objectStore() {{
+              const values = stores.get(storeName);
+              return {{
+                get(key) {{ const result = request(); dispatch(tx, result, () => values.get(key)); return result; }},
+                put(value, key) {{ const result = request(); dispatch(tx, result, () => {{ values.set(key, value); return undefined; }}); return result; }},
+                delete(key) {{ const result = request(); dispatch(tx, result, () => {{ values.delete(key); return undefined; }}); return result; }},
+                clear() {{ const result = request(); dispatch(tx, result, () => {{ values.clear(); return undefined; }}); return result; }}
+              }};
+            }} }};
+            return tx;
+          }},
+          close() {{ closeCount++; }}
+        }};
+        databases.set(name, database);
+      }}
+      req.result = database;
+      if (isNew) req.onupgradeneeded?.();
+      req.onsuccess?.();
+    }});
+    return req;
+  }}
+}};
+globalThis.window = {{ location: {{ pathname: "/", hash: "" }} }};
+globalThis.document = {{}};
+Object.defineProperty(globalThis, "indexedDB", {{ configurable: true, value: indexedDB }});
+{WEB_RUNTIME_PREAMBLE}
+const client = createIndexedDbClient("profile_db", "profiles");
+const setResult = await client("set", "ada", "Ada Lovelace");
+const readResult = await client("get", "ada");
+const missingResult = await client("get", "missing");
+const deleteResult = await client("delete", "ada");
+const readAfterDelete = await client("get", "ada");
+await client("set", "grace", "Grace Hopper");
+const clearResult = await client("clear");
+const readAfterClear = await client("get", "grace");
+const opensBeforeInvalidAction = openCount;
+const invalidAction = await client("unknown", "ignored");
+const invalidActionDidNotOpen = openCount === opensBeforeInvalidAction;
+nextFailure = "error";
+const transactionError = await client("get", "ada");
+nextFailure = "abort";
+const transactionAbort = await client("set", "failed", "value");
+failOpen = true;
+const openError = await client("get", "ada");
+const everySuccessfulOpenClosed = closeCount === transactionCount;
+Object.defineProperty(globalThis, "indexedDB", {{ configurable: true, value: undefined }});
+const unsupported = await createIndexedDbClient("db", "store")("get", "key");
+console.log(JSON.stringify({{ setResult, readResult, missingResult, deleteResult, readAfterDelete, clearResult, readAfterClear, invalidAction, invalidActionDidNotOpen, transactionError, transactionAbort, openError, everySuccessfulOpenClosed, openCount, transactionCount, closeCount, unsupported }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"setResult":"ok","readResult":"Ada Lovelace","missingResult":"","deleteResult":"ok","readAfterDelete":"","clearResult":"ok","readAfterClear":"","invalidAction":"","invalidActionDidNotOpen":true,"transactionError":"","transactionAbort":"","openError":"","everySuccessfulOpenClosed":true,"openCount":12,"transactionCount":11,"closeCount":11,"unsupported":""}"##
+        );
+    }
+
+    #[test]
+    fn browser_storage_cookies_cache_and_quota_helpers_follow_safe_fallbacks() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const makeStorage = () => {{
+  const values = new Map();
+  return {{
+    values,
+    getItem(key) {{ return values.has(String(key)) ? values.get(String(key)) : null; }},
+    setItem(key, value) {{ values.set(String(key), String(value)); }},
+    removeItem(key) {{ values.delete(String(key)); }},
+    clear() {{ values.clear(); }}
+  }};
+}};
+const local = makeStorage();
+const session = makeStorage();
+globalThis.window = {{ localStorage: local, sessionStorage: session, location: {{ href: "https://example.test/" }} }};
+Object.defineProperty(globalThis, "localStorage", {{ configurable: true, value: local }});
+Object.defineProperty(globalThis, "sessionStorage", {{ configurable: true, value: session }});
+const cookieValues = new Map();
+globalThis.document = {{}};
+Object.defineProperty(document, "cookie", {{
+  configurable: true,
+  get() {{ return [...cookieValues].map(([key, value]) => `${{key}}=${{value}}`).join("; "); }},
+  set(raw) {{
+    const [pair, ...attributes] = raw.split(";");
+    const splitAt = pair.indexOf("=");
+    const key = pair.slice(0, splitAt);
+    const value = pair.slice(splitAt + 1);
+    if (attributes.some(attribute => attribute.trim().toLowerCase() === "max-age=0") || attributes.some(attribute => attribute.trim().toLowerCase().startsWith("expires="))) cookieValues.delete(key);
+    else cookieValues.set(key, value);
+  }}
+}});
+let cacheValues = new Map();
+globalThis.caches = {{
+  async open(name) {{
+    if (!cacheValues.has(name)) cacheValues.set(name, new Map());
+    const entries = cacheValues.get(name);
+    return {{
+      async put(url, response) {{ entries.set(url, await response.text()); }},
+      async match(url) {{ return entries.has(url) ? new Response(entries.get(url)) : undefined; }},
+      async delete(url) {{ return entries.delete(url); }}
+    }};
+  }}
+}};
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: {{ storage: {{
+  async estimate() {{ return {{ quota: 100, usage: 23 }}; }},
+  async persisted() {{ return true; }},
+  async persist() {{ return false; }}
+}} }} }});
+{WEB_RUNTIME_PREAMBLE}
+setStorageItem("key", "local value");
+const localRead = getStorageItem("key");
+removeStorageItem("key");
+const localMissing = getStorageItem("key");
+setStorageItem("first", "1"); setStorageItem("second", "2"); clearStorage();
+setSessionItem("key", "session value");
+const sessionRead = getSessionItem("key");
+removeSessionItem("key");
+const sessionMissing = getSessionItem("key");
+setSessionItem("first", "1"); clearSession();
+const localStore = createLocalStorageStore("store-key", "default");
+const sessionStore = createSessionStorageStore("store-key", "session-default");
+const storeValues = [localStore("get"), localStore("set", "saved"), localStore("get"), localStore("remove"), localStore("get"), sessionStore("get"), sessionStore("set", "session-saved"), sessionStore("get")];
+setCookie("app+name", "hello world");
+const cookieRead = getCookie("app+name");
+const cookieStore = createCookieStore("a+b.cookie");
+const cookieStoreSet = cookieStore("set", "stored ✓");
+const cookieStoreRead = cookieStore("get");
+const cookieStoreHas = cookieStore("has");
+cookieStore("delete");
+const cookieStoreDeleted = cookieStore("get");
+const cookieStoreHasDeleted = cookieStore("has");
+document.cookie = "bad=%E0%A4%A";
+const malformedCookie = getCookie("bad");
+const malformedCookieStore = createCookieStore("bad")("get");
+removeCookie("app+name");
+const cookieRemoved = getCookie("app+name");
+const cookieNames = [...cookieValues.keys()];
+const storageSupported = [isLocalStorageSupported(), isSessionStorageSupported()];
+const cachePutResult = await cachePut("pages", "/hello", "cached text");
+const cacheMatchResult = await cacheMatch("pages", "/hello");
+const cacheMissingResult = await cacheMatch("pages", "/missing");
+const cacheDeleteResult = await cacheDelete("pages", "/hello");
+const cacheDeleteMissingResult = await cacheDelete("pages", "/hello");
+const storageEstimate = await getStorageEstimate();
+const persisted = await isStoragePersisted();
+const persistenceRequested = await requestStoragePersistence();
+globalThis.caches = {{ async open() {{ throw new Error("denied"); }} }};
+globalThis.navigator.storage = {{
+  async estimate() {{ throw new Error("denied"); }},
+  async persisted() {{ throw new Error("denied"); }},
+  async persist() {{ throw new Error("denied"); }}
+}};
+const denied = [await cachePut("x", "/", "x"), await cacheMatch("x", "/"), await cacheDelete("x", "/"), await getStorageEstimate(), await isStoragePersisted(), await requestStoragePersistence()];
+globalThis.caches = undefined;
+globalThis.navigator.storage = undefined;
+const unsupported = [await cachePut("x", "/", "x"), await cacheMatch("x", "/"), await cacheDelete("x", "/"), await getStorageEstimate(), await isStoragePersisted(), await requestStoragePersistence()];
+const quotaFailureStorage = makeStorage();
+quotaFailureStorage.getItem = () => {{ throw new Error("denied"); }};
+quotaFailureStorage.setItem = () => {{ throw new Error("quota"); }};
+Object.defineProperty(globalThis, "localStorage", {{ configurable: true, value: quotaFailureStorage }});
+const failingStore = createLocalStorageStore("key", "safe-default");
+const quotaFailureFallback = [failingStore("get"), failingStore("set", "x"), getStorageItem("key")];
+console.log(JSON.stringify({{ localRead, localMissing, sessionRead, sessionMissing, storeValues, cookieRead, cookieStoreSet, cookieStoreRead, cookieStoreHas, cookieStoreDeleted, cookieStoreHasDeleted, malformedCookie, malformedCookieStore, cookieRemoved, cookieNames, storageSupported, cachePutResult, cacheMatchResult, cacheMissingResult, cacheDeleteResult, cacheDeleteMissingResult, storageEstimate, persisted, persistenceRequested, denied, unsupported, quotaFailureFallback }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r##"{"localRead":"local value","localMissing":null,"sessionRead":"session value","sessionMissing":null,"storeValues":["default","saved","saved","","default","session-default","session-saved","session-saved"],"cookieRead":"hello world","cookieStoreSet":"stored ✓","cookieStoreRead":"stored ✓","cookieStoreHas":"true","cookieStoreDeleted":"","cookieStoreHasDeleted":"false","malformedCookie":null,"malformedCookieStore":"","cookieRemoved":null,"cookieNames":["bad"],"storageSupported":[true,true],"cachePutResult":true,"cacheMatchResult":"cached text","cacheMissingResult":"","cacheDeleteResult":true,"cacheDeleteMissingResult":false,"storageEstimate":{"quota":100,"usage":23},"persisted":true,"persistenceRequested":false,"denied":[false,"",false,{"quota":0,"usage":0},false,false],"unsupported":[false,"",false,{"quota":0,"usage":0},false,false],"quotaFailureFallback":["safe-default","safe-default",null]}"##
+        );
+    }
 
     #[test]
     fn module_graph_manifest_is_stable_and_preserves_module_boundaries() {
@@ -9075,6 +11781,476 @@ mod reactive_runtime_tests {
         assert_eq!(
             value["modules"][1]["imports"][0]["resolved"],
             serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn web_chunk_names_and_identifier_checks_are_deterministic() {
+        assert_eq!(
+            web_chunk_file_name("src/pages/HomePage.tyr", "HomePage", b"page-v1"),
+            web_chunk_file_name("src/pages/HomePage.tyr", "HomePage", b"page-v1")
+        );
+        assert_ne!(
+            web_chunk_file_name("src/pages/HomePage.tyr", "HomePage", b"page-v1"),
+            web_chunk_file_name("src/pages/OtherPage.tyr", "OtherPage", b"page-v1")
+        );
+        assert_ne!(
+            web_chunk_file_name("src/pages/HomePage.tyr", "HomePage", b"page-v1"),
+            web_chunk_file_name("src/pages/HomePage.tyr", "HomePage", b"page-v2")
+        );
+        assert!(web_contains_identifier("h(Page, {})", "h"));
+        assert!(!web_contains_identifier("__higher", "h"));
+        assert!(!web_contains_identifier("signalValue", "signal"));
+    }
+
+    #[test]
+    fn module_graph_manifest_lists_lazy_route_chunks() {
+        let program = tyrus_core::ast::Program {
+            imports: Vec::new(),
+            exports: Vec::new(),
+            items: Vec::new(),
+            auto_route_exports: Vec::new(),
+            module_graph: Vec::new(),
+        };
+        let chunks = vec![super::WebChunk {
+            file_name: "HomePage-12345678.js".to_string(),
+            css_file_name: Some("HomePage-style-12345678.css".to_string()),
+            css_source: Some(".home { color: red; }".to_string()),
+            module_path: "src/pages/HomePage.tyr".to_string(),
+            export_name: "HomePage".to_string(),
+            symbol: "__tyrus_module_1_HomePage".to_string(),
+            source: String::new(),
+            source_map: None,
+        }];
+        let manifest = emit_module_graph_manifest_with_chunks(&program, &chunks).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(
+            value["lazyChunks"][0]["file"],
+            "chunks/HomePage-12345678.js"
+        );
+        assert_eq!(value["dynamicImports"][0]["from"], "app.js");
+        assert_eq!(value["dynamicImports"][0]["to"], "src/pages/HomePage.tyr");
+        assert_eq!(
+            value["dynamicImports"][0]["file"],
+            "chunks/HomePage-12345678.js"
+        );
+        assert_eq!(value["lazyChunks"][0]["module"], "src/pages/HomePage.tyr");
+        assert_eq!(value["lazyChunks"][0]["export"], "HomePage");
+        assert_eq!(
+            value["lazyChunks"][0]["css"],
+            "chunks/HomePage-style-12345678.css"
+        );
+    }
+
+    #[test]
+    fn route_component_module_is_emitted_as_a_dynamic_chunk() {
+        let source = r#"function __tyrus_module_1_HomePage() { return <div>Home</div>; }
+function main() { const route = <Route path="/" component={__tyrus_module_1_HomePage} />; }"#;
+        let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+        let mut program = tyrus_core::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("source should parse");
+        program
+            .module_graph
+            .push(tyrus_core::ast::ModuleGraphModule {
+                path: "src/pages/HomePage.tyr".to_string(),
+                item_range: 0..1,
+                imports: Vec::new(),
+                exports: vec![tyrus_core::ast::ModuleGraphExport {
+                    name: "HomePage".to_string(),
+                    target: "__tyrus_module_1_HomePage".to_string(),
+                }],
+            });
+        let project_dir =
+            std::env::temp_dir().join(format!("tyrus-web-chunks-{}", std::process::id()));
+        let pages_dir = project_dir.join("src/pages");
+        std::fs::create_dir_all(&pages_dir).expect("temporary page directory should be created");
+        std::fs::write(pages_dir.join("HomePage.tyr"), source)
+            .expect("page source should be written");
+        std::fs::write(pages_dir.join("HomePage.css"), ".title { color: red; }")
+            .expect("page stylesheet should be written");
+        let bundle = super::emit_web_bundle_with_chunks(&program, &project_dir, &[])
+            .expect("route bundle should emit");
+        assert_eq!(bundle.chunks.len(), 1);
+        assert_eq!(
+            bundle.chunks[0].file_name,
+            web_chunk_file_name(
+                "src/pages/HomePage.tyr",
+                "HomePage",
+                bundle.chunks[0].source.as_bytes()
+            )
+        );
+        assert!(!bundle.app_js.contains("const __tyrus_module_1_HomePage ="));
+        assert!(bundle.app_js.contains("import(\"./chunks/HomePage-"));
+        assert!(
+            bundle
+                .app_js
+                .contains("get component() { return __tyrus_lazy_0; }")
+        );
+        assert!(bundle.app_js.contains("Loading page"));
+        assert!(bundle.app_js.contains("Retry"));
+        assert!(bundle.app_js.contains("let started = false;"));
+        assert!(
+            bundle
+                .app_js
+                .contains("return () => {\n    const state = __tyrus_lazy_read_0();")
+        );
+        assert!(
+            bundle
+                .app_js
+                .contains("started = false; __tyrus_lazy_write_0")
+        );
+        assert!(bundle.app_js.contains("__tyrus_load_chunk_css"));
+        assert!(!bundle.css.contains("data-tyr=\"HomePage\""));
+        assert!(bundle.chunks[0].css_file_name.is_some());
+        assert!(
+            bundle.chunks[0]
+                .css_source
+                .as_ref()
+                .unwrap()
+                .contains("HomePage")
+        );
+        assert!(
+            bundle.chunks[0]
+                .source
+                .contains("const __tyrus_module_1_HomePage =")
+        );
+        assert!(
+            bundle.chunks[0]
+                .source
+                .contains("export { __tyrus_module_1_HomePage as HomePage }")
+        );
+        assert!(bundle.chunks[0].source.contains("from \"../app.js\""));
+        std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn nested_reactive_component_slots_keep_route_replacement_anchors() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"class Node {{
+  constructor(name, text = "", type = 1) {{ this.nodeName = name; this.nodeValue = text; this.nodeType = type; this.childNodes = []; this.parentNode = null; this.style = {{}}; }}
+  appendChild(node) {{ if (node.parentNode) node.parentNode.removeChild(node); this.childNodes.push(node); node.parentNode = this; return node; }}
+  removeChild(node) {{ const index = this.childNodes.indexOf(node); if (index >= 0) this.childNodes.splice(index, 1); node.parentNode = null; return node; }}
+  replaceChildren(...nodes) {{ for (const child of this.childNodes) child.parentNode = null; this.childNodes = []; for (const node of nodes) this.appendChild(node); }}
+  setAttribute() {{}} removeAttribute() {{}}
+  get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.childNodes.map(child => child.textContent).join(""); }}
+}}
+const root = new Node("root");
+const document = {{ querySelector() {{ return root; }}, createElement(name) {{ return new Node(name); }}, createTextNode(text) {{ return new Node("#text", String(text), 3); }} }};
+{}
+const [loaded, setLoaded] = signal(false);
+const [route, setRoute] = signal("home");
+const HomePage = () => h("p", {{}}, "Home page");
+const InspectorPage = () => h("p", {{}}, "Inspector page");
+const LazyHome = () => () => loaded() ? h(HomePage, {{}}) : h("p", {{}}, "Loading page…");
+const RouteBoundary = () => () => route() === "home" ? h(LazyHome, {{}}) : h(InspectorPage, {{}});
+const dispose = mount(root, h(RouteBoundary, {{}}));
+const loadingVisible = root.textContent === "Loading page…";
+setLoaded(true);
+const loadedPageVisible = root.textContent === "Home page";
+setRoute("inspector");
+const routeReplacementVisible = root.textContent === "Inspector page";
+dispose();
+console.log(JSON.stringify({{ loadingVisible, loadedPageVisible, routeReplacementVisible, unmounted: root.textContent === "" }}));
+"##,
+            WEB_RUNTIME_PREAMBLE
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"loadingVisible":true,"loadedPageVisible":true,"routeReplacementVisible":true,"unmounted":true}"#
+        );
+    }
+
+    #[test]
+    fn reactive_inspector_runtime_is_emitted_only_for_dev_builds() {
+        let source = "function main() {}";
+        let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+        let program = tyrus_core::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("source should parse");
+        let project_dir = std::env::temp_dir().join("tyrus-web-inspector-emission");
+        let production = emit_web_bundle_with_devtools(&program, &project_dir, &[], false)
+            .expect("production web bundle should emit");
+        let development = emit_web_bundle_with_devtools(&program, &project_dir, &[], true)
+            .expect("development web bundle should emit");
+        assert!(!production.app_js.contains("__tyrus_debug_data"));
+        assert!(!production.app_js.contains("__TYRUS_WEB_DEVTOOLS__"));
+        assert!(development.app_js.contains("__tyrus_debug_data"));
+        assert!(development.app_js.contains("__TYRUS_WEB_DEVTOOLS__"));
+        assert!(development.app_js.contains("signal-update"));
+        assert!(development.app_js.contains("effect-run"));
+        assert!(
+            development
+                .app_js
+                .contains("debugResource.status = \"pending\"")
+        );
+        assert!(development.app_js.contains("computed-unchanged"));
+    }
+
+    #[test]
+    fn development_bundle_emits_source_maps_for_tyrus_statements() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-web-source-map-{}", std::process::id()));
+        let source_dir = root.join("src");
+        std::fs::create_dir_all(&source_dir).expect("source directory should be created");
+        let source = "const answer = 42;\nprint(answer);\n";
+        std::fs::write(source_dir.join("main.tyr"), source).expect("source should be written");
+        let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+        let mut program = tyrus_core::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("source should parse");
+        program.module_graph = vec![tyrus_core::ast::ModuleGraphModule {
+            path: "src/main.tyr".to_string(),
+            item_range: 0..program.items.len(),
+            imports: Vec::new(),
+            exports: Vec::new(),
+        }];
+        let bundle = emit_web_bundle_with_devtools(&program, &root, &[], true)
+            .expect("development bundle should be emitted");
+        let map = bundle
+            .source_map
+            .expect("development bundle should have a source map");
+        let map: serde_json::Value =
+            serde_json::from_str(&map).expect("source map should be valid JSON");
+        assert_eq!(map["version"], 3);
+        assert_eq!(map["file"], "app.js");
+        assert_eq!(map["sources"][0], "src/main.tyr");
+        assert_eq!(map["sourcesContent"][0], source);
+        assert!(!map["x_tyrusMappings"].as_array().unwrap().is_empty());
+        assert!(bundle.app_js.contains("sourceMappingURL=app.js.map"));
+        assert!(bundle.app_js.contains("window.__TYRUS_WEB_SOURCE_MAPS__"));
+        std::fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn reactive_inspector_traces_a_signal_computed_effect_chain_without_changing_execution() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"{}
+const [source, setSource] = signal(1);
+const doubled = computed(() => source() * 2);
+const observed = [];
+const dispose = effect(() => observed.push(doubled()));
+setSource(2);
+const [chooseLeft, setChooseLeft] = signal(true);
+const [left] = signal(1);
+const [right] = signal(2);
+const branches = [];
+const disposeDynamic = effect(() => branches.push(chooseLeft() ? left() : right()));
+setChooseLeft(false);
+const snapshot = __tyrus_debug_snapshot();
+const computedRecord = snapshot.signals.find(item => item.kind === "computed");
+const downstreamEffect = snapshot.effects.find(item => item.computedSignal === null);
+const report = {{ value: computedRecord.value, observed: observed.slice(), tracedValue: computedRecord.value, dependencyRecorded: downstreamEffect.dependencies.includes(computedRecord.id), effectRuns: downstreamEffect.runs, updateEvents: snapshot.timeline.filter(item => item.type === "signal-update").length > 0, dynamicDependencies: snapshot.timeline.some(item => item.type === "dynamic-dependencies"), locationRecorded: Boolean(computedRecord.location && computedRecord.location.line > 0 && computedRecord.location.column > 0), branches }};
+disposeDynamic();
+dispose();
+setSource(3);
+report.noRunAfterDispose = observed.length === 2;
+console.log(JSON.stringify(report));
+"#,
+            web_runtime_preamble_with_devtools()
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"value":4,"observed":[2,4],"tracedValue":4,"dependencyRecorded":true,"effectRuns":2,"updateEvents":true,"dynamicDependencies":true,"locationRecorded":true,"branches":[1,2],"noRunAfterDispose":true}"#
+        );
+    }
+
+    #[test]
+    fn geolocation_watch_stops_with_its_owner_and_manual_clear_disables_late_callbacks() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"const watches = [];
+const cleared = [];
+const navigator = {{ geolocation: {{
+  watchPosition(success) {{ const id = watches.length + 1; watches.push({{ id, success }}); return id; }},
+  clearWatch(id) {{ cleared.push(id); }}
+}} }};
+{}
+let callbacks = 0;
+let callbackCleanup = false;
+const dispose = createRoot((disposeRoot) => {{ watchPosition(() => {{ callbacks++; onCleanup(() => callbackCleanup = true); }}); return disposeRoot; }});
+watches[0].success({{ coords: {{ latitude: 1, longitude: 2, accuracy: 3 }} }});
+dispose();
+watches[0].success({{ coords: {{ latitude: 4, longitude: 5, accuracy: 6 }} }});
+const ownerCleanupWorks = callbacks === 1 && cleared.includes(1) && callbackCleanup;
+const manualId = watchPosition(() => callbacks++);
+clearWatch(manualId);
+watches[1].success({{ coords: {{ latitude: 7, longitude: 8, accuracy: 9 }} }});
+console.log(JSON.stringify({{ ownerCleanupWorks, manualCleanupWorks: callbacks === 1 && cleared.includes(manualId) }}));
+"#,
+            WEB_RUNTIME_PREAMBLE
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"ownerCleanupWorks":true,"manualCleanupWorks":true}"#
+        );
+    }
+
+    #[test]
+    fn media_permission_probes_stop_every_returned_track() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"const stopped = {{ user: 0, display: 0 }};
+const makeStream = (kind) => ({{ getTracks: () => [{{ stop: () => stopped[kind]++ }}, {{ stop: () => stopped[kind]++ }}] }});
+const navigator = {{ mediaDevices: {{
+  async getUserMedia() {{ return makeStream("user"); }},
+  async getDisplayMedia() {{ return makeStream("display"); }}
+}} }};
+{}
+const userGranted = await getUserMedia(true, true);
+const displayGranted = await getDisplayMedia();
+console.log(JSON.stringify({{ userGranted, displayGranted, userTracksStopped: stopped.user === 2, displayTracksStopped: stopped.display === 2 }}));
+"#,
+            WEB_RUNTIME_PREAMBLE
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"userGranted":true,"displayGranted":true,"userTracksStopped":true,"displayTracksStopped":true}"#
+        );
+    }
+
+    #[test]
+    fn socket_and_worker_callbacks_restore_their_owner_and_stop_after_disposal() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"const resources = [];
+class MockResource {{ constructor(url) {{ this.url = url; resources.push(this); }} close() {{ this.closed = true; }} terminate() {{ this.closed = true; }} }}
+globalThis.WebSocket = MockResource;
+globalThis.EventSource = MockResource;
+globalThis.Worker = MockResource;
+{}
+let callbackRuns = 0;
+let callbackCleanup = 0;
+const dispose = createRoot((disposeRoot) => {{
+  createWebSocket("ws://example.test", () => {{ callbackRuns++; onCleanup(() => callbackCleanup++); }});
+  createEventSource("https://example.test/events", () => {{ callbackRuns++; onCleanup(() => callbackCleanup++); }});
+  createWorker("worker.js", () => {{ callbackRuns++; onCleanup(() => callbackCleanup++); }});
+  return disposeRoot;
+}});
+for (const resource of resources) resource.onmessage({{ data: "before" }});
+const callbacksRestoredOwner = callbackRuns === 3;
+dispose();
+for (const resource of resources) resource.onmessage({{ data: "after" }});
+console.log(JSON.stringify({{ callbacksRestoredOwner, callbackCleanupRuns: callbackCleanup, resourcesClosed: resources.every(resource => resource.closed), callbacksIgnoredAfterDispose: callbackRuns === 3 }}));
+"#,
+            WEB_RUNTIME_PREAMBLE
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"callbacksRestoredOwner":true,"callbackCleanupRuns":3,"resourcesClosed":true,"callbacksIgnoredAfterDispose":true}"#
         );
     }
 
@@ -9350,8 +12526,21 @@ const hashHrefCorrect = hashLink.props.href === "#/hash-target";
 const hashEvent = click();
 hashLink.props.onClick(hashEvent);
 const hashNavigation = hashEvent.defaultPrevented && browserLocation.hash === "#/hash-target";
+let prefetchCount = 0;
+const LazyRoute = () => null;
+LazyRoute.__tyrusPrefetch = () => prefetchCount++;
+Routes({}, [Route({ path: "/reports", component: LazyRoute })]);
+const prefetchLink = Link({ to: "/reports", prefetch: true });
+prefetchLink.props.onPointerEnter({ type: "pointerenter" });
+const optInPrefetchWorks = prefetchCount === 1 && prefetchLink.props.prefetch === undefined;
+prefetchLink.props.onFocus({ type: "focus" });
+const focusPrefetchWorks = prefetchCount === 2;
+NavLink({ to: "/reports", prefetch: true }).props.onPointerEnter({ type: "pointerenter" });
+const navLinkPrefetchWorks = prefetchCount === 3;
+Link({ to: "/reports" }).props.onPointerEnter?.({ type: "pointerenter" });
+const prefetchIsOptIn = prefetchCount === 3;
 
-console.log(JSON.stringify({ plainNavigation, nativeAttributesForwarded, modifiedClickPreserved, targetPreserved, downloadPreserved, externalPreserved, fragmentPreserved, userCanPreventNavigation, callbackRunsBeforeRouter, nestedActive, exactInitiallyInactive, exactUpdatesReactively, customAriaCurrent, hashHrefCorrect, hashNavigation }));
+console.log(JSON.stringify({ plainNavigation, nativeAttributesForwarded, modifiedClickPreserved, targetPreserved, downloadPreserved, externalPreserved, fragmentPreserved, userCanPreventNavigation, callbackRunsBeforeRouter, nestedActive, exactInitiallyInactive, exactUpdatesReactively, customAriaCurrent, hashHrefCorrect, hashNavigation, optInPrefetchWorks, focusPrefetchWorks, navLinkPrefetchWorks, prefetchIsOptIn }));
 "##,
         ]
         .join("\n");
@@ -9369,7 +12558,7 @@ console.log(JSON.stringify({ plainNavigation, nativeAttributesForwarded, modifie
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"plainNavigation":true,"nativeAttributesForwarded":true,"modifiedClickPreserved":true,"targetPreserved":true,"downloadPreserved":true,"externalPreserved":true,"fragmentPreserved":true,"userCanPreventNavigation":true,"callbackRunsBeforeRouter":true,"nestedActive":true,"exactInitiallyInactive":true,"exactUpdatesReactively":true,"customAriaCurrent":true,"hashHrefCorrect":true,"hashNavigation":true}"#
+            r#"{"plainNavigation":true,"nativeAttributesForwarded":true,"modifiedClickPreserved":true,"targetPreserved":true,"downloadPreserved":true,"externalPreserved":true,"fragmentPreserved":true,"userCanPreventNavigation":true,"callbackRunsBeforeRouter":true,"nestedActive":true,"exactInitiallyInactive":true,"exactUpdatesReactively":true,"customAriaCurrent":true,"hashHrefCorrect":true,"hashNavigation":true,"optInPrefetchWorks":true,"focusPrefetchWorks":true,"navLinkPrefetchWorks":true,"prefetchIsOptIn":true}"#
         );
     }
 
@@ -9565,7 +12754,12 @@ console.log(JSON.stringify({{
         let program = tyrus_core::parser::Parser::new(tokens)
             .parse_program()
             .expect("source should parse");
-        let mut emitter = WebEmitter::new(HashMap::new(), String::new(), HashMap::new());
+        let mut emitter = WebEmitter::new(
+            HashMap::new(),
+            String::new(),
+            HashMap::new(),
+            std::path::Path::new("."),
+        );
         emitter.emit_program(&program);
 
         assert!(emitter.output.contains("await fetchData()"));
@@ -9589,7 +12783,12 @@ console.log(JSON.stringify({{
         let program = tyrus_core::parser::Parser::new(tokens)
             .parse_program()
             .expect("source should parse");
-        let mut emitter = WebEmitter::new(HashMap::new(), String::new(), HashMap::new());
+        let mut emitter = WebEmitter::new(
+            HashMap::new(),
+            String::new(),
+            HashMap::new(),
+            std::path::Path::new("."),
+        );
         emitter.emit_program(&program);
 
         assert!(emitter.output.contains("const __tyrus_result_at_"));
@@ -9612,7 +12811,12 @@ print(profile.error);"#;
         let program = tyrus_core::parser::Parser::new(tokens)
             .parse_program()
             .expect("source should parse");
-        let mut emitter = WebEmitter::new(HashMap::new(), String::new(), HashMap::new());
+        let mut emitter = WebEmitter::new(
+            HashMap::new(),
+            String::new(),
+            HashMap::new(),
+            std::path::Path::new("."),
+        );
         emitter.emit_program(&program);
 
         assert!(emitter.output.contains("profile.status"));
@@ -9635,7 +12839,12 @@ print(profile.error);"#;
             .into_iter()
             .map(|(name, value)| (name, emit_env_literal(&value).unwrap()))
             .collect();
-        let mut emitter = WebEmitter::new(HashMap::new(), String::new(), public_env);
+        let mut emitter = WebEmitter::new(
+            HashMap::new(),
+            String::new(),
+            public_env,
+            std::path::Path::new("."),
+        );
         emitter.emit_program(&program);
 
         assert!(
@@ -9733,6 +12942,2022 @@ console.log(JSON.stringify({{ seen, cleaned, returnedCleanups, callback: callbac
             String::from_utf8_lossy(&output.stdout).trim(),
             r#"{"seen":[1,2,10,11],"cleaned":[1,2,10,11],"returnedCleanups":[1,2,10,11],"callback":"stored","registryReleased":true,"rootEffectRuns":1,"computedRunsAfterCreate":1,"computedRunsAfterUpdate":2,"computedValue":4}"#
         );
+    }
+
+    #[test]
+    fn reactive_aliases_stores_context_history_and_state_machine_keep_their_contracts() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"{WEB_RUNTIME_PREAMBLE}
+const [count, setCount] = createSignal(1);
+const doubled = createMemo(() => count() * 2);
+const observed = [];
+const dispose = createEffect(() => observed.push(doubled()));
+setCount(2);
+dispose();
+setCount(3);
+const [store, updateStore] = createStore({{ first: 1, second: 2 }});
+updateStore({{ second: 4, third: 5 }});
+const [context, setContext] = createContext("outside");
+setContext("inside");
+const [history, setHistory, undo, redo, canUndo, canRedo] = createSignalHistory("a", 3);
+setHistory("b");
+setHistory("c");
+undo();
+const afterUndo = history();
+redo();
+const afterRedo = history();
+const machine = createMachine(JSON.stringify({{
+  initial: "idle",
+  states: {{ idle: {{ on: {{ START: "running" }} }}, running: {{ on: {{ STOP: "idle" }} }} }}
+}}));
+const machineResults = [machine("UNKNOWN"), machine("START"), machine("STOP")];
+const [snapA, setSnapA] = signal("before");
+const [snapB, setSnapB] = signal(10);
+const snapshot = serializeSignalSnapshot();
+setSnapA("after");
+setSnapB(20);
+restoreSignalSnapshot(snapshot);
+console.log(JSON.stringify({{
+  observed, doubled: doubled(), store: store(), context: context(), afterUndo, afterRedo,
+  canUndo: canUndo(), canRedo: canRedo(), machineResults, snapA: snapA(), snapB: snapB()
+}}));
+"#
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"observed":[2,4],"doubled":6,"store":{"first":1,"second":4,"third":5},"context":"inside","afterUndo":"b","afterRedo":"c","canUndo":true,"canRedo":false,"machineResults":["idle","running","idle"],"snapA":"before","snapB":10}"#
+        );
+    }
+
+    #[test]
+    fn interaction_helpers_sync_and_release_browser_listeners_and_channels() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const listeners = new Map();
+const record = (target, event, callback) => {{
+  const key = `${{target}}:${{event}}`;
+  if (!listeners.has(key)) listeners.set(key, new Set());
+  listeners.get(key).add(callback);
+}};
+const remove = (target, event, callback) => listeners.get(`${{target}}:${{event}}`)?.delete(callback);
+const dispatch = (target, event, value = {{}}) => {{
+  for (const callback of Array.from(listeners.get(`${{target}}:${{event}}`) || [])) callback(value);
+}};
+const element = {{
+  addEventListener(event, callback) {{ record("element", event, callback); }},
+  removeEventListener(event, callback) {{ remove("element", event, callback); }},
+  contains(target) {{ return target === "inside"; }}
+}};
+const document = {{
+  querySelector(selector) {{ return selector === "#target" ? element : null; }},
+  addEventListener(event, callback) {{ record("document", event, callback); }},
+  removeEventListener(event, callback) {{ remove("document", event, callback); }}
+}};
+const window = {{
+  addEventListener(event, callback) {{ record("window", event, callback); }},
+  removeEventListener(event, callback) {{ remove("window", event, callback); }}
+}};
+const stored = new Map();
+stored.set("state", "persisted");
+const localStorage = {{ getItem(key) {{ return stored.has(key) ? stored.get(key) : null; }}, setItem(key, value) {{ stored.set(key, value); }} }};
+const channels = [];
+class BroadcastChannelMock {{
+  constructor(name) {{ this.name = name; this.closed = false; channels.push(this); }}
+  postMessage(data) {{ this.sent = data; }}
+  close() {{ this.closed = true; }}
+}}
+const BroadcastChannel = BroadcastChannelMock;
+window.location = {{ hash: "", pathname: "/", protocol: "http:" }};
+{WEB_RUNTIME_PREAMBLE}
+let outside = 0;
+let enter = 0;
+let leave = 0;
+let hotkeys = 0;
+let synchronized = [];
+let updateSync;
+const dispose = createRoot((disposeRoot) => {{
+  onClickOutside("#target", () => outside++);
+  onHover("#target", () => enter++, () => leave++);
+  createHotkeys("ctrl+shift+k", () => hotkeys++);
+  updateSync = createSyncedStore("state", "initial", (value) => synchronized.push(value));
+  return disposeRoot;
+}});
+dispatch("document", "pointerdown", {{ target: "inside" }});
+dispatch("document", "pointerdown", {{ target: "outside" }});
+dispatch("element", "mouseenter");
+dispatch("element", "mouseleave");
+let prevented = 0;
+dispatch("window", "keydown", {{ key: "k", ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, preventDefault() {{ prevented++; }} }});
+updateSync("next");
+channels[0].onmessage({{ data: "channel" }});
+dispatch("window", "storage", {{ key: "state", newValue: "storage" }});
+dispose();
+dispose();
+updateSync("ignored");
+channels[0].onmessage({{ data: "late" }});
+dispatch("document", "pointerdown", {{ target: "outside" }});
+dispatch("element", "mouseenter");
+dispatch("window", "keydown", {{ key: "k", ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, preventDefault() {{ prevented++; }} }});
+dispatch("window", "storage", {{ key: "state", newValue: "late storage" }});
+console.log(JSON.stringify({{
+  outside, enter, leave, hotkeys, prevented, synchronized, stored: stored.get("state"),
+  posted: channels[0].sent, channelClosed: channels[0].closed,
+  listenersReleased: Array.from(listeners.values()).every((callbacks) => callbacks.size === 0)
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"outside":1,"enter":1,"leave":1,"hotkeys":1,"prevented":1,"synchronized":["persisted","next","channel","storage"],"stored":"next","posted":"next","channelClosed":true,"listenersReleased":true}"#
+        );
+    }
+
+    #[test]
+    fn media_dialog_blob_download_and_visual_helpers_apply_and_clean_up_changes() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const classes = new Set();
+const image = {{ src: "", attributes: {{ "data-src": "/photo.webp" }}, getAttribute(name) {{ return this.attributes[name] || ""; }}, removeAttribute(name) {{ delete this.attributes[name]; }} }};
+let observerCallback;
+let observerDisconnected = false;
+class IntersectionObserverMock {{
+  constructor(callback) {{ observerCallback = callback; }}
+  observe(target) {{ this.target = target; }}
+  unobserve(target) {{ this.unobserved = target; }}
+  disconnect() {{ observerDisconnected = true; }}
+}}
+const dialog = {{ open: false, showModal() {{ this.open = true; }}, close() {{ this.open = false; }} }};
+const link = {{ href: "", rel: "" }};
+const anchor = {{ href: "", download: "", click() {{ this.clicked = true; }} }};
+const body = {{ children: [], appendChild(node) {{ this.children.push(node); }}, removeChild(node) {{ this.children.splice(this.children.indexOf(node), 1); }} }};
+const element = {{ classList: {{ add(...names) {{ names.forEach((name) => classes.add(name)); }}, remove(...names) {{ names.forEach((name) => classes.delete(name)); }} }} }};
+const document = {{
+  body, head: {{ appendChild(node) {{ this.link = node; }} }},
+  querySelector(selector) {{ return selector === "#dialog" ? dialog : selector.includes("icon") ? link : null; }},
+  querySelectorAll(selector) {{ return selector === "img[data-src]" ? [image] : selector === ".skeleton" ? [element] : []; }},
+  createElement(tag) {{ return tag === "a" ? anchor : {{ rel: "", href: "" }}; }}
+}};
+const observerWindow = globalThis.IntersectionObserver;
+globalThis.IntersectionObserver = IntersectionObserverMock;
+const revoked = [];
+const URL = {{ createObjectURL(blob) {{ return `blob:test:${{blob.size}}:${{blob.type}}`; }}, revokeObjectURL(value) {{ revoked.push(value); }} }};
+{WEB_RUNTIME_PREAMBLE}
+const disposeLazy = createLazyImage("img[data-src]", "/placeholder.png");
+observerCallback([{{ isIntersecting: false, target: image }}, {{ isIntersecting: true, target: image }}], {{ unobserve(target) {{ image.wasUnobserved = target === image; }} }});
+showModalDialog("#dialog");
+const openAfterShow = isModalDialogOpen("#dialog");
+closeModalDialog("#dialog");
+const openAfterClose = isModalDialogOpen("#dialog");
+const disposeSkeleton = createSkeleton(".skeleton", "pulse");
+const skeletonClasses = Array.from(classes).sort();
+disposeSkeleton();
+setDocumentFavicon("/icon.svg");
+downloadBlob("hello", "hello.txt", "text/plain");
+const generatedBlobUrl = createBlobUrl("world", "text/plain");
+revokeBlobUrl(generatedBlobUrl);
+createDynamicFavicon("https://example.test/favicon.svg");
+disposeLazy();
+console.log(JSON.stringify({{
+  imageSrc: image.src, lazyAttributeRemoved: !("data-src" in image.attributes), imageWasUnobserved: image.wasUnobserved,
+  observerDisconnected, openAfterShow, openAfterClose, skeletonClasses, skeletonCleared: classes.size === 0,
+  favicon: link.href, generatedBlobUrl, downloaded: anchor.clicked && anchor.download === "hello.txt" && anchor.href === "blob:test:5:text/plain",
+  revoked
+}}));
+globalThis.IntersectionObserver = observerWindow;
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"imageSrc":"/photo.webp","lazyAttributeRemoved":true,"imageWasUnobserved":true,"observerDisconnected":true,"openAfterShow":true,"openAfterClose":false,"skeletonClasses":["tyrus-skeleton","tyrus-skeleton-pulse"],"skeletonCleared":true,"favicon":"https://example.test/favicon.svg","generatedBlobUrl":"blob:test:5:text/plain","downloaded":true,"revoked":["blob:test:5:text/plain","blob:test:5:text/plain"]}"#
+        );
+    }
+
+    #[test]
+    fn batch_untrack_watch_and_previous_control_dependency_tracking() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"{WEB_RUNTIME_PREAMBLE}
+const [left, setLeft] = signal(1);
+const [right, setRight] = signal(10);
+const runs = [];
+effect(() => runs.push([left(), untrack(() => right())]));
+setRight(11);
+batch(() => {{ setLeft(2); setRight(12); setLeft(3); }});
+const [watched, setWatched] = signal("first");
+const changes = [];
+watch(watched, (value, previous) => changes.push([value, previous]));
+setWatched("second");
+setWatched("third");
+const [current, setCurrent] = signal(4);
+const previous = createPrevious(current);
+const initialPrevious = previous();
+setCurrent(5);
+const afterOneChange = previous();
+setCurrent(9);
+const afterTwoChanges = previous();
+console.log(JSON.stringify({{ runs, changes, initialPrevious, afterOneChange, afterTwoChanges }}));
+"#
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"runs":[[1,10],[3,12]],"changes":[["second","first"],["third","second"]],"initialPrevious":4,"afterOneChange":4,"afterTwoChanges":5}"#
+        );
+    }
+
+    #[test]
+    fn viewport_selection_form_and_scrolling_helpers_report_and_restore_browser_state() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const viewportScrolls = [];
+const selection = {{ toString() {{ return "selected text"; }}, clearCount: 0, removeAllRanges() {{ this.clearCount++; }} }};
+const window = {{
+  innerWidth: 1280, innerHeight: 720, scrollX: 14, scrollY: 25,
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  getSelection() {{ return selection; }},
+  scrollTo(options) {{ viewportScrolls.push(options); }}
+}};
+const elementScrolls = [];
+const elementViews = [];
+const target = {{
+  scrollTo(options) {{ elementScrolls.push(options); }},
+  scrollIntoView(options) {{ elementViews.push(options); }}
+}};
+const form = {{ resets: 0, reset() {{ this.resets++; }} }};
+const body = {{
+  style: {{ overflow: "auto", paddingRight: "2px" }}, scrollHeight: 800,
+  appendChild(node) {{ this.lastAppended = node; }}
+}};
+let createdElements = 0;
+const document = {{
+  body, documentElement: {{ clientWidth: 1260, scrollHeight: 900 }}, pointerLockElement: null,
+  querySelector(selector) {{ return selector === "#target" ? target : selector === "#form" ? form : null; }},
+  createElement() {{
+    const offsetWidth = createdElements++ === 0 ? 30 : 15;
+    return {{ style: {{}}, offsetWidth, appendChild(inner) {{ this.inner = inner; }}, remove() {{ this.removed = true; }} }};
+  }}
+}};
+const navigator = {{ hardwareConcurrency: 0 }};
+{WEB_RUNTIME_PREAMBLE}
+const viewport = [windowWidth(), windowHeight(), windowScrollX(), windowScrollY()];
+const unknownCpuCores = getDeviceCpuCores();
+navigator.hardwareConcurrency = 12;
+const knownCpuCores = getDeviceCpuCores();
+const selectedText = getSelectionText();
+clearSelection();
+resetForm("#form");
+scrollToTop();
+scrollToBottom();
+scrollIntoView("#target", true);
+scrollIntoViewSmooth("#target", "center");
+createScrollToOffset("#target", 24, 12, true);
+createSmoothScrollTop(false);
+createSmoothScrollBottom(true);
+lockScroll();
+const lockedStyle = {{ overflow: body.style.overflow, paddingRight: body.style.paddingRight }};
+unlockScroll();
+document.pointerLockElement = target;
+const pointerLockActive = isPointerLockActive();
+const scrollbarWidth = getScrollbarWidth();
+const refreshRateFallback = await getDisplayRefreshRate();
+console.log(JSON.stringify({{
+  viewport, unknownCpuCores, knownCpuCores, selectedText, selectionClearCount: selection.clearCount,
+  formResetCount: form.resets, viewportScrolls, elementScrolls, elementViews, lockedStyle,
+  restoredStyle: {{ overflow: body.style.overflow, paddingRight: body.style.paddingRight }},
+  pointerLockActive, scrollbarWidth, refreshRateFallback
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["viewport"], serde_json::json!([1280, 720, 14, 25]));
+        assert_eq!(actual["unknownCpuCores"], 0);
+        assert_eq!(actual["knownCpuCores"], 12);
+        assert_eq!(actual["selectedText"], "selected text");
+        assert_eq!(actual["selectionClearCount"], 1);
+        assert_eq!(actual["formResetCount"], 1);
+        assert_eq!(
+            actual["viewportScrolls"],
+            serde_json::json!([
+                {"top": 0, "behavior": "smooth"},
+                {"top": 800, "behavior": "smooth"},
+                {"top": 0, "behavior": "auto"},
+                {"top": 900, "behavior": "smooth"}
+            ])
+        );
+        assert_eq!(
+            actual["elementScrolls"],
+            serde_json::json!([
+                {"top": 24, "left": 12, "behavior": "smooth"}
+            ])
+        );
+        assert_eq!(
+            actual["elementViews"],
+            serde_json::json!([
+                {"behavior": "smooth"},
+                {"behavior": "smooth", "block": "center"}
+            ])
+        );
+        assert_eq!(
+            actual["lockedStyle"],
+            serde_json::json!({"overflow": "hidden", "paddingRight": "20px"})
+        );
+        assert_eq!(
+            actual["restoredStyle"],
+            serde_json::json!({"overflow": "auto", "paddingRight": "2px"})
+        );
+        assert_eq!(actual["pointerLockActive"], true);
+        assert_eq!(actual["scrollbarWidth"], 15);
+        assert_eq!(actual["refreshRateFallback"], 60);
+    }
+
+    #[test]
+    fn adaptive_rate_respects_battery_state_and_stops_after_late_async_resolution() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r#"const timers = new Map();
+const cleared = [];
+let nextTimer = 1;
+const window = {{
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  setTimeout(callback, delay) {{ const id = nextTimer++; timers.set(id, {{ callback, delay }}); return id; }},
+  clearTimeout(id) {{ cleared.push(id); timers.delete(id); }}
+}};
+let resolveBattery;
+const navigator = {{ getBattery() {{ return new Promise((resolve) => {{ resolveBattery = resolve; }}); }} }};
+{WEB_RUNTIME_PREAMBLE}
+let firstTicks = 0;
+const stopLate = createAdaptiveRate(1000, () => firstTicks++);
+const firstTimer = timers.get(1);
+timers.delete(1);
+firstTimer.callback();
+stopLate();
+resolveBattery({{ charging: false, level: 0.1 }});
+await Promise.resolve();
+await Promise.resolve();
+const timersAfterLateBattery = timers.size;
+navigator.getBattery = async () => ({{ charging: false, level: 0.1 }});
+let lowBatteryTicks = 0;
+const stopLowBattery = createAdaptiveRate(1000, () => lowBatteryTicks++);
+const secondTimer = timers.get(2);
+timers.delete(2);
+secondTimer.callback();
+await Promise.resolve();
+const adjustedDelay = Array.from(timers.values())[0].delay;
+stopLowBattery();
+console.log(JSON.stringify({{ firstTicks, timersAfterLateBattery, lowBatteryTicks, adjustedDelay, cleared }}));
+"#
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"firstTicks":1,"timersAfterLateBattery":0,"lowBatteryTicks":1,"adjustedDelay":2500,"cleared":[1,3]}"#
+        );
+    }
+
+    #[test]
+    fn browser_announcements_speech_clipboard_unload_visibility_and_broadcast_work() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const listeners = new Map();
+const add = (target, event, callback) => {{
+  const key = `${{target}}:${{event}}`;
+  if (!listeners.has(key)) listeners.set(key, new Set());
+  listeners.get(key).add(callback);
+}};
+const remove = (target, event, callback) => listeners.get(`${{target}}:${{event}}`)?.delete(callback);
+const dispatch = (target, event, value = {{}}) => {{
+  for (const callback of Array.from(listeners.get(`${{target}}:${{event}}`) || [])) callback(value);
+}};
+const window = {{
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  addEventListener(event, callback) {{ add("window", event, callback); }},
+  removeEventListener(event, callback) {{ remove("window", event, callback); }},
+  speechSynthesis: {{ spoken: [], canceled: 0, getVoices() {{ return [{{ name: "Voice A" }}, {{ name: "Voice B" }}]; }}, speak(utterance) {{ this.spoken.push({{ text: utterance.text, lang: utterance.lang, pitch: utterance.pitch, rate: utterance.rate }}); }}, cancel() {{ this.canceled++; }} }}
+}};
+class SpeechSynthesisUtterance {{ constructor(text) {{ this.text = text; }} }}
+const channels = [];
+class BroadcastChannelMock {{
+  constructor(name) {{ this.name = name; this.listeners = new Set(); this.sent = []; channels.push(this); }}
+  postMessage(data) {{ this.sent.push(data); }}
+  addEventListener(event, callback) {{ if (event === "message") this.listeners.add(callback); }}
+  removeEventListener(event, callback) {{ if (event === "message") this.listeners.delete(callback); }}
+  dispatch(data) {{ for (const callback of Array.from(this.listeners)) callback({{ data }}); }}
+}}
+const BroadcastChannel = BroadcastChannelMock;
+const writtenClipboard = [];
+const navigator = {{ clipboard: {{ async writeText(value) {{ writtenClipboard.push(value); }} }} }};
+const liveRegions = new Map();
+const body = {{ appendChild(node) {{ liveRegions.set(node.id, node); }} }};
+const document = {{
+  hidden: false, body,
+  addEventListener(event, callback) {{ add("document", event, callback); }},
+  removeEventListener(event, callback) {{ remove("document", event, callback); }},
+  getElementById(id) {{ return liveRegions.get(id) || null; }},
+  createElement() {{ return {{ style: {{}}, attributes: {{}}, setAttribute(key, value) {{ this.attributes[key] = value; }}, textContent: "" }}; }},
+  querySelector(selector) {{ return selector === "#copy" ? {{ textContent: "copy me" }} : null; }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+announce("first");
+announce("ready");
+speak("hello");
+speakText("bonjour", "fr-FR", 1.2, 0.8);
+const voices = getSpeechVoices();
+cancelSpeech();
+broadcastPost("events", 42);
+const seenBroadcast = [];
+let pasted = "";
+let dirty = true;
+let unloadPrevented = 0;
+const visibility = [];
+let shortcutCount = 0;
+const dispose = createRoot((disposeRoot) => {{
+  broadcastSubscribe("events", (message) => seenBroadcast.push(message));
+  createClipboardListener((value) => pasted = value);
+  createBeforeUnloadPrompt("Leave site?", () => dirty);
+  createPageVisibilityTracker(() => visibility.push("visible"), () => visibility.push("hidden"));
+  onShortcut("ctrl+shift+p", () => shortcutCount++);
+  return disposeRoot;
+}});
+channels[0].dispatch("before disposal");
+dispatch("window", "paste", {{ clipboardData: {{ getData() {{ return "pasted text"; }} }} }});
+const unloadEvent = {{ preventDefault() {{ unloadPrevented++; }} }};
+dispatch("window", "beforeunload", unloadEvent);
+dirty = false;
+const cleanUnload = {{ preventDefault() {{ unloadPrevented++; }} }};
+dispatch("window", "beforeunload", cleanUnload);
+document.hidden = true;
+dispatch("document", "visibilitychange");
+document.hidden = false;
+dispatch("document", "visibilitychange");
+let preventedShortcut = 0;
+dispatch("window", "keydown", {{ key: "p", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, preventDefault() {{ preventedShortcut++; }} }});
+const copied = await copyElementText("#copy");
+dispose();
+channels[0].dispatch("after disposal");
+dispatch("window", "paste", {{ clipboardData: {{ getData() {{ return "late paste"; }} }} }});
+dispatch("document", "visibilitychange");
+console.log(JSON.stringify({{
+  announcement: liveRegions.get("__tyrus_live_region").textContent,
+  liveRegionAttributes: liveRegions.get("__tyrus_live_region").attributes,
+  spoken: window.speechSynthesis.spoken, canceledSpeech: window.speechSynthesis.canceled,
+  voices, broadcastSent: channels[0].sent, seenBroadcast, pasted, copied, writtenClipboard,
+  dirtyUnloadReturn: unloadEvent.returnValue, unloadPrevented, visibility, shortcutCount,
+  preventedShortcut, listenersReleased: Array.from(listeners.values()).every((callbacks) => callbacks.size === 0)
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["announcement"], "ready");
+        assert_eq!(actual["liveRegionAttributes"]["aria-live"], "polite");
+        assert_eq!(actual["liveRegionAttributes"]["aria-atomic"], "true");
+        assert_eq!(actual["spoken"].as_array().unwrap().len(), 2);
+        assert_eq!(actual["spoken"][0]["text"], "hello");
+        assert_eq!(actual["spoken"][1]["lang"], "fr-FR");
+        assert_eq!(actual["spoken"][1]["pitch"], 1.2);
+        assert_eq!(actual["spoken"][1]["rate"], 0.8);
+        assert_eq!(actual["canceledSpeech"], 1);
+        assert_eq!(actual["voices"], serde_json::json!(["Voice A", "Voice B"]));
+        assert_eq!(actual["broadcastSent"], serde_json::json!(["42"]));
+        assert_eq!(
+            actual["seenBroadcast"],
+            serde_json::json!(["before disposal"])
+        );
+        assert_eq!(actual["pasted"], "pasted text");
+        assert_eq!(actual["copied"], true);
+        assert_eq!(actual["writtenClipboard"], serde_json::json!(["copy me"]));
+        assert_eq!(actual["dirtyUnloadReturn"], "Leave site?");
+        assert_eq!(actual["unloadPrevented"], 1);
+        assert_eq!(
+            actual["visibility"],
+            serde_json::json!(["hidden", "visible"])
+        );
+        assert_eq!(actual["shortcutCount"], 1);
+        assert_eq!(actual["preventedShortcut"], 1);
+        assert_eq!(actual["listenersReleased"], true);
+    }
+
+    #[test]
+    fn wasm_loader_resolves_asset_paths_and_exposes_clean_export_aliases() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const u32 = (input) => {{
+  let value = input >>> 0;
+  const bytes = [];
+  do {{
+    let byte = value & 0x7f;
+    value >>>= 7;
+    if (value !== 0) byte |= 0x80;
+    bytes.push(byte);
+  }} while (value !== 0);
+  return bytes;
+}};
+const vector = (items) => [...u32(items.length), ...items.flat()];
+const section = (id, payload) => [id, ...u32(payload.length), ...payload];
+const exportName = Array.from(new TextEncoder().encode("__tyrus_module_0_fib"));
+const body = [0x00, 0x41, 0x2a, 0x0b];
+const wasmBytes = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  ...section(1, vector([[0x60, 0x00, 0x01, 0x7f]])),
+  ...section(3, vector([[0x00]])),
+  ...section(7, vector([[...u32(exportName.length), ...exportName, 0x00, 0x00]])),
+  ...section(10, vector([[...u32(body.length), ...body]]))
+]);
+const requested = [];
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {{
+  requested.push(String(url));
+  return {{ arrayBuffer: async () => wasmBytes.buffer }};
+}};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "http:" }} }};
+{WEB_RUNTIME_PREAMBLE}
+const module = await loadWasm("math");
+const relativeModule = await loadWasm("./math.wasm");
+globalThis.fetch = originalFetch;
+console.log(JSON.stringify({{
+  requested, cleanedCall: module.fib(), rawCall: module.__tyrus_module_0_fib(),
+  relativeCall: relativeModule.fib(), originalExportRetained: typeof module.__tyrus_module_0_fib === "function"
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(
+            actual["requested"],
+            serde_json::json!(["/public/wasm/math.wasm", "/math.wasm"])
+        );
+        assert_eq!(actual["cleanedCall"], 42);
+        assert_eq!(actual["rawCall"], 42);
+        assert_eq!(actual["relativeCall"], 42);
+        assert_eq!(actual["originalExportRetained"], true);
+    }
+
+    #[test]
+    fn geolocation_orientation_crypto_fonts_and_media_capabilities_follow_browser_state() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const secureFields = [{{ value: "secret", textContent: "private" }}, {{ textContent: "sensitive" }}];
+const fontsAdded = [];
+const document = {{
+  pictureInPictureEnabled: true, pictureInPictureElement: {{ id: "video" }},
+  fonts: {{ check(query) {{ return query === '16px "Tyrus Sans"'; }}, add(font) {{ fontsAdded.push(font.family); }} }},
+  querySelectorAll(selector) {{ return selector === ".sensitive" ? secureFields : []; }}
+}};
+const orientation = {{ type: "portrait-primary", locked: "", unlocks: 0, async lock(value) {{ this.locked = value; }}, unlock() {{ this.unlocks++; }} }};
+const screen = {{ orientation }};
+const navigator = {{
+  wakeLock: {{}}, share() {{ return Promise.resolve(); }},
+  geolocation: {{ fail: false, getCurrentPosition(success, error) {{
+    if (this.fail) error({{ message: "permission denied" }});
+    else success({{ coords: {{ latitude: 51.5, longitude: -0.12, accuracy: 8 }} }});
+  }} }}
+}};
+const hmacCalls = [];
+const window = {{
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  crypto: {{ subtle: {{
+    async importKey(format, key, algorithm, extractable, usages) {{ hmacCalls.push({{ format, key: Array.from(key), algorithm, extractable, usages }}); return "key"; }},
+    async sign(algorithm, key, message) {{ hmacCalls.push({{ algorithm, key, message: Array.from(message) }}); return new Uint8Array([10, 255]).buffer; }}
+  }} }},
+  performance: {{ memory: {{ usedJSHeapSize: 1024, totalJSHeapSize: 2048, jsHeapSizeLimit: 4096 }} }},
+  EyeDropper: function EyeDropper() {{}}
+}};
+const crypto = {{ randomUUID() {{ return "123e4567-e89b-42d3-a456-426614174000"; }} }};
+class FontFace {{ constructor(family, source) {{ this.family = family; this.source = source; }} async load() {{ return this; }} }}
+{WEB_RUNTIME_PREAMBLE}
+const position = await getCurrentPosition();
+navigator.geolocation.fail = true;
+const positionError = await getCurrentPosition().then(() => "unexpected success", (error) => error.message);
+const hmac = await cryptoHmacSha256("key", "message");
+const uuid = cryptoRandomUUID();
+const fontAvailable = isFontAvailable("Tyrus Sans");
+const fontLoaded = await createFontLoader("Tyrus Sans", "/fonts/tyrus.woff2");
+const orientationLocked = await lockScreenOrientation("landscape-primary");
+unlockScreenOrientation();
+unlockScreenOrientationLock();
+secureErase(".sensitive");
+console.log(JSON.stringify({{
+  position, positionError, hmac, uuid, hmacCalls: hmacCalls.length, fontAvailable, fontLoaded, fontsAdded,
+  pictureInPictureSupported: isPictureInPictureSupported(), pictureInPictureActive: isPictureInPictureActive(),
+  wakeLockSupported: isScreenWakeLockSupported(), webShareSupported: isWebShareSupported(),
+  eyeDropperAvailable: isEyeDropperAvailable(), orientation: getScreenOrientation(), orientationLocked,
+  requestedOrientation: orientation.locked, orientationUnlocks: orientation.unlocks,
+  memoryUsage: JSON.parse(getMemoryUsageInfo()), erasedValue: secureFields[0].value,
+  erasedText: secureFields.map((field) => field.textContent)
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["position"]["latitude"], 51.5);
+        assert_eq!(actual["position"]["longitude"], -0.12);
+        assert_eq!(actual["position"]["accuracy"], 8);
+        assert_eq!(actual["positionError"], "permission denied");
+        assert_eq!(actual["hmac"], "0aff");
+        assert_eq!(actual["uuid"], "123e4567-e89b-42d3-a456-426614174000");
+        assert_eq!(actual["hmacCalls"], 2);
+        assert_eq!(actual["fontAvailable"], true);
+        assert_eq!(actual["fontLoaded"], true);
+        assert_eq!(actual["fontsAdded"], serde_json::json!(["Tyrus Sans"]));
+        assert_eq!(actual["pictureInPictureSupported"], true);
+        assert_eq!(actual["pictureInPictureActive"], true);
+        assert_eq!(actual["wakeLockSupported"], true);
+        assert_eq!(actual["webShareSupported"], true);
+        assert_eq!(actual["eyeDropperAvailable"], true);
+        assert_eq!(actual["orientation"], "portrait-primary");
+        assert_eq!(actual["orientationLocked"], true);
+        assert_eq!(actual["requestedOrientation"], "landscape-primary");
+        assert_eq!(actual["orientationUnlocks"], 2);
+        assert_eq!(actual["memoryUsage"]["usedJSHeapSize"], 1024);
+        assert_eq!(actual["erasedValue"], "");
+        assert_eq!(actual["erasedText"], serde_json::json!(["", ""]));
+    }
+
+    #[test]
+    fn visual_interaction_helpers_apply_expected_geometry_and_release_handlers() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const listeners = new Map();
+const add = (target, event, callback) => {{
+  const key = `${{target}}:${{event}}`;
+  if (!listeners.has(key)) listeners.set(key, new Set());
+  listeners.get(key).add(callback);
+}};
+const remove = (target, event, callback) => listeners.get(`${{target}}:${{event}}`)?.delete(callback);
+const dispatch = (target, event, value = {{}}) => {{
+  for (const callback of Array.from(listeners.get(`${{target}}:${{event}}`) || [])) callback(value);
+}};
+const timers = new Map();
+let nextTimer = 1;
+const window = {{
+  innerWidth: 1024, scrollX: 0, scrollY: 0,
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  addEventListener(event, callback) {{ add("window", event, callback); }},
+  removeEventListener(event, callback) {{ remove("window", event, callback); }},
+  setTimeout(callback, delay) {{ const id = nextTimer++; timers.set(id, {{ callback, delay }}); return id; }},
+  clearTimeout(id) {{ timers.delete(id); }}
+}};
+const classes = new Set();
+const rippleNodes = [];
+const rect = {{ top: 100, bottom: 120, left: 50, right: 150, width: 100, height: 20 }};
+const target = {{
+  style: {{}}, innerHTML: "<p>a.b axb</p>", clientWidth: 100, clientHeight: 50,
+  classList: {{ add(name) {{ classes.add(name); }}, remove(name) {{ classes.delete(name); }} }},
+  addEventListener(event, callback) {{ add("target", event, callback); }},
+  removeEventListener(event, callback) {{ remove("target", event, callback); }},
+  getBoundingClientRect() {{ return rect; }},
+  querySelector(selector) {{ return selector === ".tyrus-ripple-effect" ? null : null; }},
+  appendChild(node) {{ rippleNodes.push(node); }},
+  setPointerCapture() {{}}, releasePointerCapture() {{}}
+}};
+const floating = {{ style: {{}}, getBoundingClientRect() {{ return {{ width: 80, height: 40 }}; }} }};
+const makeRipple = () => ({{ style: {{}}, classList: {{ add(name) {{ this.name = name; }} }}, remove() {{ this.removed = true; }} }});
+const document = {{
+  querySelector(selector) {{ return selector === "#target" ? target : selector === "#float" ? floating : selector === "#container" ? target : null; }},
+  createElement() {{ return makeRipple(); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+createCssClassToggle("#target", "active", true);
+const restoreHighlight = createHighlightSearch("#target", "a.b", "hit");
+const highlighted = target.innerHTML;
+createFloating("#target", "#float", "bottom");
+const floatingPosition = [floating.style.top, floating.style.left];
+const dragDeltas = [];
+const disposeDrag = createDraggable("#target", (x, y) => dragDeltas.push([x, y]));
+dispatch("target", "pointerdown", {{ clientX: 10, clientY: 20, pointerId: 1 }});
+dispatch("window", "pointermove", {{ clientX: 18, clientY: 24 }});
+dispatch("window", "pointerup", {{ pointerId: 1 }});
+dispatch("window", "pointermove", {{ clientX: 30, clientY: 30 }});
+const zoomFactors = [];
+const disposeWheel = createWheelZoom("#target", (factor) => zoomFactors.push(factor));
+let wheelPrevented = 0;
+dispatch("target", "wheel", {{ ctrlKey: true, deltaY: -1, preventDefault() {{ wheelPrevented++; }} }});
+dispatch("target", "wheel", {{ ctrlKey: false, deltaY: -1, preventDefault() {{ wheelPrevented++; }} }});
+const scales = [];
+const disposePinch = createPinchZoom("#target", (scale) => scales.push(scale));
+const touches = (distance) => [{{ clientX: 0, clientY: 0 }}, {{ clientX: distance, clientY: 0 }}];
+dispatch("target", "touchstart", {{ touches: touches(10) }});
+dispatch("target", "touchmove", {{ touches: touches(20) }});
+dispatch("target", "touchend", {{ touches: [{{}}] }});
+dispatch("target", "touchmove", {{ touches: touches(30) }});
+const zoomContainer = {{ style: {{}}, addEventListener(event, callback) {{ add("container", event, callback); }}, removeEventListener(event, callback) {{ remove("container", event, callback); }} }};
+document.querySelector = (selector) => selector === "#container" ? zoomContainer : selector === "#target" ? target : selector === "#float" ? floating : null;
+const disposePanZoom = createPanZoom("#container", "{{}}");
+dispatch("container", "pointerdown", {{ button: 0, clientX: 0, clientY: 0 }});
+dispatch("window", "pointermove", {{ clientX: 5, clientY: 8 }});
+let panWheelPrevented = 0;
+dispatch("container", "wheel", {{ deltaY: -1, preventDefault() {{ panWheelPrevented++; }} }});
+const panTransform = zoomContainer.style.transform;
+const ripple1 = createRipple("#target", "red");
+const ripple2 = createClickRipple("#target");
+dispatch("target", "pointerdown", {{ clientX: 75, clientY: 110 }});
+const rippleCount = rippleNodes.length;
+const clickRippleClass = rippleNodes[1].classList.name;
+disposeDrag();
+disposeWheel();
+disposePinch();
+disposePanZoom();
+ripple1();
+ripple2();
+restoreHighlight();
+createCssClassToggle("#target", "active", false);
+dispatch("target", "pointerdown", {{ clientX: 1, clientY: 1 }});
+console.log(JSON.stringify({{
+  highlighted, floatingPosition, dragDeltas, zoomFactors, wheelPrevented, scales,
+  panTransform, panWheelPrevented, rippleCount, clickRippleClass, remainingClasses: Array.from(classes),
+  restoredHandlers: Array.from(listeners.values()).every((callbacks) => callbacks.size === 0),
+  restoredInnerHtml: target.innerHTML
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(
+            actual["highlighted"],
+            "<p><mark class=\"hit\">a.b</mark> axb</p>"
+        );
+        assert_eq!(
+            actual["floatingPosition"],
+            serde_json::json!(["128px", "60px"])
+        );
+        assert_eq!(actual["dragDeltas"], serde_json::json!([[8, 4]]));
+        assert_eq!(actual["zoomFactors"], serde_json::json!([1.05]));
+        assert_eq!(actual["wheelPrevented"], 1);
+        assert_eq!(actual["scales"], serde_json::json!([2]));
+        assert_eq!(actual["panTransform"], "translate(5px, 8px) scale(1.1)");
+        assert_eq!(actual["panWheelPrevented"], 1);
+        assert_eq!(actual["rippleCount"], 2);
+        assert_eq!(actual["clickRippleClass"], "tyrus-ripple-effect");
+        assert_eq!(actual["remainingClasses"], serde_json::json!([]));
+        assert_eq!(actual["restoredHandlers"], true);
+        assert_eq!(actual["restoredInnerHtml"], "<p>a.b axb</p>");
+    }
+
+    #[test]
+    fn observer_media_history_url_scroll_and_motion_helpers_deliver_events() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const listeners = new Map();
+const add = (target, event, callback) => {{
+  const key = `${{target}}:${{event}}`;
+  if (!listeners.has(key)) listeners.set(key, new Set());
+  listeners.get(key).add(callback);
+}};
+const remove = (target, event, callback) => listeners.get(`${{target}}:${{event}}`)?.delete(callback);
+const dispatch = (target, event, value = {{}}) => {{
+  for (const callback of Array.from(listeners.get(`${{target}}:${{event}}`) || [])) callback(value);
+}};
+const intersectionObservers = [];
+const resizeObservers = [];
+const mutationObservers = [];
+class IntersectionObserver {{ constructor(callback, options) {{ this.callback = callback; this.options = options; this.disconnected = false; intersectionObservers.push(this); }} observe(target) {{ (this.targets ||= []).push(target); }} disconnect() {{ this.disconnected = true; }} }}
+class ResizeObserver {{ constructor(callback) {{ this.callback = callback; this.disconnected = false; resizeObservers.push(this); }} observe(target) {{ this.target = target; }} disconnect() {{ this.disconnected = true; }} }}
+class MutationObserver {{ constructor(callback) {{ this.callback = callback; this.disconnected = false; mutationObservers.push(this); }} observe(target, options) {{ this.target = target; this.options = options; }} disconnect() {{ this.disconnected = true; }} }}
+const scrollListeners = new Set();
+const scrollTarget = {{
+  scrollTop: 25, scrollHeight: 100, clientHeight: 50,
+  addEventListener(event, callback) {{ if (event === "scroll") scrollListeners.add(callback); }},
+  removeEventListener(event, callback) {{ if (event === "scroll") scrollListeners.delete(callback); }}
+}};
+const mediaListeners = new Set();
+const media = {{ matches: false, addEventListener(event, callback) {{ if (event === "change") mediaListeners.add(callback); }}, removeEventListener(event, callback) {{ if (event === "change") mediaListeners.delete(callback); }} }};
+const window = {{
+  location: {{ hash: "", pathname: "/", protocol: "http:" }},
+  addEventListener(event, callback) {{ add("window", event, callback); }},
+  removeEventListener(event, callback) {{ remove("window", event, callback); }},
+  matchMedia(query) {{ this.mediaQuery = query; return media; }}
+}};
+const element = {{ id: "target" }};
+const headings = [{{ id: "intro" }}, {{ id: "details" }}];
+const document = {{
+  querySelector(selector) {{ return selector === "#target" || selector === "#scroll" ? scrollTarget : null; }},
+  querySelectorAll(selector) {{ return selector === ".heading" ? headings : []; }}
+}};
+const history = {{ state: {{ existing: 1 }}, replaceState(state, title) {{ this.state = state; this.title = title; }} }};
+const navigator = {{}};
+{WEB_RUNTIME_PREAMBLE}
+const sizes = [];
+const visibility = [];
+const ratios = [];
+const activeHeadings = [];
+const mutations = [];
+const mediaStates = [];
+const progress = [];
+const motion = [];
+const disposeSize = observeElementSize("#target", (width, height) => sizes.push([width, height]));
+const disposeVisibility = observeElementVisibility("#target", (value) => visibility.push(value));
+const disposeRatio = createIntersectionObserverRatio("#target", (value) => ratios.push(value));
+const disposeSpy = createScrollSpy(".heading", (id) => activeHeadings.push(id));
+const disposeMutation = createDomMutationWatcher("#target", (count) => mutations.push(count));
+const disposeMedia = createMediaQueryList("(min-width: 600px)", (value) => mediaStates.push(value));
+const disposeProgress = createScrollProgress((value) => progress.push(value), "#scroll");
+const disposeMotion = deviceMotion((x, y, z) => motion.push([x, y, z]));
+const queryParams = createUrlSearchParams("?tag=one&tag=two");
+const initialParam = queryParams("get", "tag");
+const hasParam = queryParams("has", "tag");
+const updatedParams = queryParams("set", "page", "2");
+const deletedParams = queryParams("delete", "tag");
+createHistoryState("tab", "details");
+resizeObservers[0].callback([{{ contentRect: {{ width: 80, height: 40 }} }}]);
+intersectionObservers[0].callback([{{ isIntersecting: true }}]);
+intersectionObservers[1].callback([{{ intersectionRatio: 0.75 }}]);
+intersectionObservers[2].callback([{{ isIntersecting: true, target: headings[0] }}, {{ isIntersecting: false, target: headings[1] }}]);
+mutationObservers[0].callback([{{ addedNodes: [1, 2], removedNodes: [3] }}]);
+media.matches = true;
+for (const callback of Array.from(mediaListeners)) callback({{ matches: media.matches }});
+for (const callback of Array.from(scrollListeners)) callback();
+dispatch("window", "devicemotion", {{ accelerationIncludingGravity: {{ x: 1, y: 2, z: 3 }} }});
+disposeSize(); disposeVisibility(); disposeRatio(); disposeSpy(); disposeMutation(); disposeMedia(); disposeProgress(); disposeMotion();
+dispatch("window", "devicemotion", {{ accelerationIncludingGravity: {{ x: 9, y: 9, z: 9 }} }});
+console.log(JSON.stringify({{
+  sizes, visibility, ratios, activeHeadings, mutations, mediaStates, progress, motion,
+  mediaQuery: window.mediaQuery, mediaListenersReleased: mediaListeners.size === 0,
+  scrollListenersReleased: scrollListeners.size === 0,
+  allObserversDisconnected: [...intersectionObservers, ...resizeObservers, ...mutationObservers].every((observer) => observer.disconnected),
+  initialParam, hasParam, updatedParams, deletedParams, historyState: history.state,
+  motionListenersReleased: (listeners.get("window:devicemotion") || new Set()).size === 0
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["sizes"], serde_json::json!([[80, 40]]));
+        assert_eq!(actual["visibility"], serde_json::json!([true]));
+        assert_eq!(actual["ratios"], serde_json::json!([0.75]));
+        assert_eq!(actual["activeHeadings"], serde_json::json!(["intro"]));
+        assert_eq!(actual["mutations"], serde_json::json!([3]));
+        assert_eq!(actual["mediaStates"], serde_json::json!([false, true]));
+        assert_eq!(actual["progress"], serde_json::json!([50]));
+        assert_eq!(actual["motion"], serde_json::json!([[1, 2, 3]]));
+        assert_eq!(actual["mediaQuery"], "(min-width: 600px)");
+        assert_eq!(actual["mediaListenersReleased"], true);
+        assert_eq!(actual["scrollListenersReleased"], true);
+        assert_eq!(actual["allObserversDisconnected"], true);
+        assert_eq!(actual["initialParam"], "one");
+        assert_eq!(actual["hasParam"], "true");
+        assert_eq!(actual["updatedParams"], "tag=one&tag=two&page=2");
+        assert_eq!(actual["deletedParams"], "page=2");
+        assert_eq!(actual["historyState"]["existing"], 1);
+        assert_eq!(actual["historyState"]["tab"], "details");
+        assert_eq!(actual["motionListenersReleased"], true);
+    }
+
+    #[test]
+    fn file_drop_download_and_form_serialization_preserve_browser_data() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const listeners = new Map();
+const add = (event, callback) => {{
+  if (!listeners.has(event)) listeners.set(event, new Set());
+  listeners.get(event).add(callback);
+}};
+const remove = (event, callback) => listeners.get(event)?.delete(callback);
+const dispatch = (event, value) => {{ for (const callback of Array.from(listeners.get(event) || [])) callback(value); }};
+const fileZone = {{ addEventListener: add, removeEventListener: remove }};
+const form = {{}};
+class HTMLFormElement {{}}
+Object.setPrototypeOf(form, HTMLFormElement.prototype);
+class FormData {{ constructor() {{ this.values = [["tag", "first"], ["tag", "second"], ["count", 3]]; }} forEach(callback) {{ for (const [key, value] of this.values) callback(value, key); }} }}
+const anchor = {{ href: "", download: "", click() {{ this.clicked = true; }} }};
+const body = {{
+  appendChild(node) {{ this.child = node; }},
+  removeChild(node) {{ if (this.child === node) this.child = null; }}
+}};
+const document = {{
+  body,
+  querySelector(selector) {{ return selector === "#files" ? fileZone : selector === "#form" ? form : null; }},
+  createElement(tag) {{ return tag === "a" ? anchor : {{}}; }}
+}};
+class FileReader {{ readAsText(file) {{ this.onload({{ target: {{ result: `contents:${{file.name}}` }} }}); }} }}
+const URL = {{ createObjectURL(blob) {{ return `blob:download:${{blob.size}}:${{blob.type}}`; }}, revokeObjectURL(url) {{ this.revoked = url; }} }};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "http:" }} }};
+{WEB_RUNTIME_PREAMBLE}
+const readFiles = [];
+const droppedFiles = [];
+const disposeReader = createFileDropReader("#files", (name, contents) => readFiles.push([name, contents]));
+const disposeZone = createFileDropZone("#files", (filesJson) => droppedFiles.push(JSON.parse(filesJson)));
+let dragPrevented = 0;
+const dragOver = {{ preventDefault() {{ dragPrevented++; }}, dataTransfer: {{}} }};
+dispatch("dragover", dragOver);
+let dropPrevented = 0;
+const drop = {{
+  preventDefault() {{ dropPrevented++; }},
+  dataTransfer: {{ files: [{{ name: "report.csv", size: 12, type: "text/csv" }}] }}
+}};
+dispatch("drop", drop);
+const serialized = serializeForm("#form");
+downloadFile("greeting.txt", "hello", "text/plain");
+disposeReader();
+disposeZone();
+dispatch("drop", drop);
+console.log(JSON.stringify({{
+  readFiles, droppedFiles, dragPrevented, dropPrevented, dropEffect: dragOver.dataTransfer.dropEffect,
+  serialized, downloadClicked: anchor.clicked, filename: anchor.download, downloadUrl: anchor.href,
+  revokedUrl: URL.revoked, bodyEmpty: body.child === null,
+  listenersReleased: Array.from(listeners.values()).every((callbacks) => callbacks.size === 0)
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(
+            actual["readFiles"],
+            serde_json::json!([["report.csv", "contents:report.csv"]])
+        );
+        assert_eq!(
+            actual["droppedFiles"],
+            serde_json::json!([[{"name": "report.csv", "size": 12, "type": "text/csv"}]])
+        );
+        assert_eq!(actual["dragPrevented"], 2);
+        assert_eq!(actual["dropPrevented"], 2);
+        assert_eq!(actual["dropEffect"], "copy");
+        assert_eq!(actual["serialized"], "tag=first&tag=second&count=3");
+        assert_eq!(actual["downloadClicked"], true);
+        assert_eq!(actual["filename"], "greeting.txt");
+        assert_eq!(actual["downloadUrl"], "blob:download:5:text/plain");
+        assert_eq!(actual["revokedUrl"], "blob:download:5:text/plain");
+        assert_eq!(actual["bodyEmpty"], true);
+        assert_eq!(actual["listenersReleased"], true);
+    }
+
+    #[test]
+    fn timer_gesture_focus_leave_and_telemetry_helpers_release_resources() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const targetListeners = new Map();
+const windowListeners = new Map();
+const documentListeners = new Map();
+const makeTarget = (listeners) => ({{
+  addEventListener(event, callback) {{ if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(callback); }},
+  removeEventListener(event, callback) {{ listeners.get(event)?.delete(callback); }}
+}});
+const target = makeTarget(targetListeners);
+const windowTarget = makeTarget(windowListeners);
+const documentTarget = makeTarget(documentListeners);
+const fire = (listeners, event, value) => {{ for (const callback of Array.from(listeners.get(event) || [])) callback(value); }};
+let nextTimer = 1;
+const timers = new Map();
+const browserSetTimeout = (callback, delay) => {{ const id = nextTimer++; timers.set(id, {{ callback, delay }}); return id; }};
+const browserClearTimeout = (id) => timers.delete(id);
+const runTimer = (id) => {{ const timer = timers.get(id); if (timer) {{ timers.delete(id); timer.callback(); }} }};
+const frameCalls = [];
+let activeElement;
+const first = {{ focus() {{ activeElement = this; }} }};
+const last = {{ focus() {{ activeElement = this; }} }};
+const container = {{
+  addEventListener: documentTarget.addEventListener, removeEventListener: documentTarget.removeEventListener,
+  querySelectorAll() {{ return [first, last]; }}, contains(node) {{ return node === first || node === last; }}
+}};
+const document = {{ ...documentTarget, activeElement, querySelector(selector) {{ return selector === "#target" ? target : selector === "#trap" ? container : null; }} }};
+const browserRequestAnimationFrame = (callback) => {{ frameCalls.push(callback); return frameCalls.length; }};
+const browserCancelAnimationFrame = (id) => {{ frameCalls[id - 1] = null; }};
+const window = {{ ...windowTarget, location: {{ hash: "", pathname: "/", protocol: "http:" }}, setTimeout: browserSetTimeout, clearTimeout: browserClearTimeout, requestAnimationFrame: browserRequestAnimationFrame, cancelAnimationFrame: browserCancelAnimationFrame }};
+const performance = {{ now: () => 12.5 }};
+{WEB_RUNTIME_PREAMBLE}
+const debounceValues = [];
+const debounce = createDebounceDispatcher(10, (value) => debounceValues.push(value));
+debounce("first");
+const oldDebounceTimer = Array.from(timers.keys()).at(-1);
+debounce("last");
+const debounceTimer = Array.from(timers.keys()).at(-1);
+runTimer(oldDebounceTimer);
+runTimer(debounceTimer);
+const throttleValues = [];
+const throttle = createThrottleDispatcher(100, (value) => throttleValues.push(value));
+const originalNow = Date.now;
+let now = 1000;
+Date.now = () => now;
+throttle("immediate");
+throttle("queued");
+const throttleTimer = Array.from(timers.keys()).at(-1);
+now = 1100;
+runTimer(throttleTimer);
+Date.now = originalNow;
+const idleEvents = [];
+const disposeIdle = createIdleTimer(25, () => idleEvents.push("idle"), () => idleEvents.push("active"));
+const idleTimer = Array.from(timers.keys()).at(-1);
+runTimer(idleTimer);
+fire(windowListeners, "mousemove", {{}});
+const activeTimer = Array.from(timers.keys()).at(-1);
+runTimer(activeTimer);
+const longPressEvents = [];
+const disposeLongPress = createLongPress("#target", 30, () => longPressEvents.push("long"));
+fire(targetListeners, "pointerdown", {{}});
+runTimer(Array.from(timers.keys()).at(-1));
+fire(targetListeners, "pointerdown", {{}});
+fire(targetListeners, "pointerup", {{}});
+const swipeEvents = [];
+const disposeSwipe = createSwipe("#target", 20, (direction) => swipeEvents.push(direction));
+fire(targetListeners, "touchstart", {{ changedTouches: [{{ screenX: 10, screenY: 10 }}] }});
+fire(targetListeners, "touchend", {{ changedTouches: [{{ screenX: 45, screenY: 12 }}] }});
+const leaveEvents = [];
+const disposeLeave = createPageLeave(() => leaveEvents.push("leave"));
+fire(documentListeners, "mouseleave", {{ clientY: 0 }});
+fire(documentListeners, "mouseleave", {{ clientY: 20 }});
+const samples = [];
+const disposeTelemetry = createInteractionTelemetry("button", (sample) => samples.push(JSON.parse(sample)));
+fire(windowListeners, "pointerup", {{ clientX: 4, clientY: 8, type: "pointerup" }});
+const disposeTrap = createFocusTrap("#trap");
+activeElement = last;
+let prevented = 0;
+fire(documentListeners, "keydown", {{ key: "Tab", shiftKey: false, preventDefault() {{ prevented++; }} }});
+disposeIdle(); disposeLongPress(); disposeSwipe(); disposeLeave(); disposeTelemetry(); disposeTrap();
+console.log(JSON.stringify({{
+  debounceValues, throttleValues, idleEvents, longPressEvents, swipeEvents, leaveEvents, samples,
+  focusWrapped: activeElement === first, prevented,
+  listenersReleased: Array.from([...targetListeners.values(), ...windowListeners.values(), ...documentListeners.values()]).every((set) => set.size === 0),
+  timersReleased: timers.size === 0
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["debounceValues"], serde_json::json!(["last"]));
+        assert_eq!(
+            actual["throttleValues"],
+            serde_json::json!(["immediate", "queued"])
+        );
+        assert_eq!(
+            actual["idleEvents"],
+            serde_json::json!(["idle", "active", "idle"])
+        );
+        assert_eq!(actual["longPressEvents"], serde_json::json!(["long"]));
+        assert_eq!(actual["swipeEvents"], serde_json::json!(["right"]));
+        assert_eq!(actual["leaveEvents"], serde_json::json!(["leave"]));
+        assert_eq!(actual["samples"][0]["component"], "button");
+        assert_eq!(actual["samples"][0]["x"], 4);
+        assert_eq!(actual["focusWrapped"], true);
+        assert_eq!(actual["prevented"], 1);
+        assert_eq!(actual["listenersReleased"], true);
+        assert_eq!(actual["timersReleased"], true);
+    }
+
+    #[test]
+    fn frame_idle_network_scroll_and_hover_controllers_follow_lifecycle() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const listeners = new Map();
+const makeTarget = () => ({{
+  addEventListener(event, callback) {{ if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(callback); }},
+  removeEventListener(event, callback) {{ listeners.get(event)?.delete(callback); }}
+}});
+const target = makeTarget();
+const fire = (event, value) => {{ for (const callback of Array.from(listeners.get(event) || [])) callback(value); }};
+let nextTimer = 1;
+const timers = new Map();
+const frames = new Map();
+const setBrowserTimeout = (callback) => {{ const id = nextTimer++; timers.set(id, callback); return id; }};
+const clearBrowserTimeout = (id) => timers.delete(id);
+const requestFrame = (callback) => {{ const id = nextTimer++; frames.set(id, callback); return id; }};
+const cancelFrame = (id) => frames.delete(id);
+const runTimer = (id) => {{ const callback = timers.get(id); if (callback) {{ timers.delete(id); callback(); }} }};
+const runFrame = (id, time) => {{ const callback = frames.get(id); if (callback) {{ frames.delete(id); callback(time); }} }};
+const targetElement = {{ ...target, scrollHeight: 500, scrollTop: 450, clientHeight: 100 }};
+const card = {{ ...makeTarget(), style: {{ display: "none" }} }};
+const document = {{ ...makeTarget(), querySelector(selector) {{ return selector === "#scroll" ? targetElement : selector === "#hover" ? target : selector === "#card" ? card : null; }}, documentElement: {{ scrollHeight: 500 }} }};
+const connection = {{ downlink: 8.5, ...makeTarget() }};
+const navigator = {{ connection }};
+let now = 10;
+const performance = {{ now: () => now }};
+const window = {{ ...makeTarget(), location: {{ hash: "", pathname: "/", protocol: "http:" }}, setTimeout: setBrowserTimeout, clearTimeout: clearBrowserTimeout, requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame }};
+{WEB_RUNTIME_PREAMBLE}
+const fpsValues = [];
+const disposeFps = createFps((fps) => fpsValues.push(fps));
+const firstFrame = Array.from(frames.keys()).at(-1);
+runFrame(firstFrame, 1010);
+const nextFrame = Array.from(frames.keys()).at(-1);
+runFrame(nextFrame, 1020);
+const idleValues = [];
+const disposeIdleCallback = createIdleCallback((remaining) => idleValues.push(remaining), 20);
+const idleTimer = Array.from(timers.keys()).at(-1);
+runTimer(idleTimer);
+const bandwidth = [];
+const disposeBandwidth = createNetworkBandwidthSampler((value) => bandwidth.push(value));
+connection.downlink = 3.25;
+fire("change");
+let resolveLoad;
+const loadMore = () => new Promise((resolve) => {{ resolveLoad = resolve; }});
+const loadCalls = [];
+const disposeInfinite = createInfiniteScroll("#scroll", () => {{ loadCalls.push("load"); return loadMore(); }}, 75);
+for (const callback of Array.from(listeners.get("scroll") || [])) callback();
+for (const callback of Array.from(listeners.get("scroll") || [])) callback();
+resolveLoad("loaded");
+await Promise.resolve();
+const hoverDispose = createHoverCard("#hover", "#card", 5);
+fire("mouseenter");
+const showTimer = Array.from(timers.keys()).at(-1);
+runTimer(showTimer);
+const visibleAfterEnter = card.style.display;
+fire("mouseleave");
+const hideTimer = Array.from(timers.keys()).at(-1);
+runTimer(hideTimer);
+const hiddenAfterLeave = card.style.display;
+disposeFps(); disposeIdleCallback(); disposeBandwidth(); disposeInfinite(); hoverDispose();
+console.log(JSON.stringify({{
+  fpsValues, idleValues, bandwidth, loadCalls, visibleAfterEnter, hiddenAfterLeave,
+  listenersReleased: Array.from(listeners.values()).every((set) => set.size === 0),
+  framesReleased: frames.size === 0, timersReleased: timers.size === 0
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["fpsValues"], serde_json::json!([1]));
+        assert_eq!(actual["idleValues"], serde_json::json!([16]));
+        assert_eq!(actual["bandwidth"], serde_json::json!([8.5, 3.25]));
+        assert_eq!(actual["loadCalls"], serde_json::json!(["load"]));
+        assert_eq!(actual["visibleAfterEnter"], "block");
+        assert_eq!(actual["hiddenAfterLeave"], "none");
+        assert_eq!(actual["listenersReleased"], true);
+        assert_eq!(actual["framesReleased"], true);
+        assert_eq!(actual["timersReleased"], true);
+    }
+
+    #[test]
+    fn spring_tween_virtual_scroll_tilt_and_pointer_lock_have_stable_contracts() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const targetListeners = new Map();
+const documentListeners = new Map();
+const add = (map, event, callback) => {{ if (!map.has(event)) map.set(event, new Set()); map.get(event).add(callback); }};
+const remove = (map, event, callback) => map.get(event)?.delete(callback);
+const target = {{ addEventListener(event, callback) {{ add(targetListeners, event, callback); }}, removeEventListener(event, callback) {{ remove(targetListeners, event, callback); }}, style: {{}}, scrollTop: 0, clientHeight: 100, getBoundingClientRect() {{ return {{ left: 0, top: 0, width: 100, height: 50 }}; }}, requestPointerLock() {{ this.requested = true; }} }};
+const document = {{ pointerLockElement: target, addEventListener(event, callback) {{ add(documentListeners, event, callback); }}, removeEventListener(event, callback) {{ remove(documentListeners, event, callback); }}, exitPointerLock() {{ this.pointerLockElement = null; this.exited = true; }}, querySelector(selector) {{ return selector === "#target" ? target : null; }} }};
+let nextId = 1;
+const frames = new Map();
+const requestFrame = (callback) => {{ const id = nextId++; frames.set(id, callback); return id; }};
+const cancelFrame = (id) => frames.delete(id);
+const runFrame = (id, time) => {{ const callback = frames.get(id); if (callback) {{ frames.delete(id); callback(time); }} }};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "http:" }}, requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame }};
+const performance = {{ now: () => 0 }};
+{WEB_RUNTIME_PREAMBLE}
+let springValue;
+let setSpring;
+const disposeSpring = createRoot((dispose) => {{ [springValue, setSpring] = createSpring(0, 100, 10); return dispose; }});
+setSpring(10);
+let springFrame = Array.from(frames.keys()).at(-1);
+runFrame(springFrame, 16);
+springFrame = Array.from(frames.keys()).at(-1);
+runFrame(springFrame, 32);
+const springFirstStep = springValue();
+let tweenValue;
+let setTween;
+const disposeTween = createRoot((dispose) => {{ [tweenValue, setTween] = createTween(0, 100, "linear"); return dispose; }});
+setTween(20);
+let tweenFrame = Array.from(frames.keys()).at(-1);
+runFrame(tweenFrame, 100);
+tweenFrame = Array.from(frames.keys()).at(-1);
+runFrame(tweenFrame, 200);
+const tweenFinal = tweenValue();
+const ranges = [];
+const disposeVirtual = createVirtualList("#target", 100, 20, (start, end) => ranges.push([start, end]));
+target.scrollTop = 200;
+target.clientHeight = 100;
+for (const callback of Array.from(targetListeners.get("scroll") || [])) callback();
+const virtualWindow = JSON.parse(createVirtualScrollWindow(100, 20, 100, 200));
+const disposeTilt = createTilt("#target", 10);
+for (const callback of Array.from(targetListeners.get("mousemove") || [])) callback({{ clientX: 100, clientY: 25 }});
+const tilted = target.style.transform;
+for (const callback of Array.from(targetListeners.get("mouseleave") || [])) callback();
+const resetTilt = target.style.transform;
+const pointerMoves = [];
+const disposePointer = createPointerLock("#target", (x, y) => pointerMoves.push([x, y]));
+for (const callback of Array.from(targetListeners.get("click") || [])) callback();
+for (const callback of Array.from(documentListeners.get("mousemove") || [])) callback({{ movementX: 3, movementY: -2 }});
+disposeVirtual(); disposeTilt(); disposePointer(); disposeSpring(); disposeTween();
+console.log(JSON.stringify({{
+  springFirstStep, tweenFinal, ranges, virtualWindow, tilted, resetTilt, pointerMoves,
+  pointerLockRequested: target.requested, pointerLockReleased: document.exited,
+  listenersReleased: [...targetListeners.values(), ...documentListeners.values()].every((set) => set.size === 0),
+  animationFramesReleased: frames.size === 0
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert!(actual["springFirstStep"].as_f64().unwrap_or_default() > 0.0);
+        assert_eq!(actual["tweenFinal"], 20.0);
+        assert_eq!(actual["ranges"], serde_json::json!([[0, 9], [8, 17]]));
+        assert_eq!(actual["virtualWindow"]["startIndex"], 10);
+        assert_eq!(actual["virtualWindow"]["endIndex"], 17);
+        assert_eq!(actual["virtualWindow"]["offsetY"], 200);
+        assert_eq!(actual["virtualWindow"]["totalHeight"], 2000);
+        assert!(
+            actual["tilted"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("rotateY(10.00deg)")
+        );
+        assert!(
+            actual["resetTilt"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("rotateX(0deg)")
+        );
+        assert_eq!(actual["pointerMoves"], serde_json::json!([[3, -2]]));
+        assert_eq!(actual["pointerLockRequested"], true);
+        assert_eq!(actual["pointerLockReleased"], true);
+        assert_eq!(actual["listenersReleased"], true);
+        assert_eq!(actual["animationFramesReleased"], true);
+    }
+
+    #[test]
+    fn permission_and_recognition_apis_handle_success_denial_and_late_results() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const frames = new Map();
+let nextFrame = 1;
+const requestFrame = (callback) => {{ const id = nextFrame++; frames.set(id, callback); return id; }};
+const cancelFrame = (id) => frames.delete(id);
+const notificationEvents = [];
+class Notification {{ static permission = "default"; static async requestPermission() {{ notificationEvents.push("request"); Notification.permission = "granted"; return "granted"; }} constructor(title, options) {{ notificationEvents.push([title, options.body, options.icon]); }} }}
+class Recognition {{ constructor() {{ this.commands = []; }} start() {{ this.commands.push("start"); }} stop() {{ this.commands.push("stop"); }} abort() {{ this.commands.push("abort"); }} }}
+let recognition;
+class SpeechRecognition {{ constructor() {{ recognition = new Recognition(); return recognition; }} }}
+let resolveDetection;
+class BarcodeDetector {{ detect() {{ return new Promise((resolve) => {{ resolveDetection = resolve; }}); }} }}
+const video = {{ readyState: 2 }};
+const document = {{ querySelector(selector) {{ return selector === "#video" ? video : null; }}, location: {{ href: "https://example.test" }} }};
+const navigator = {{ async share(data) {{ this.shared = data; if (this.rejectShare) throw new Error("cancelled"); }} }};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "https:" }}, EyeDropper: class {{ async open() {{ return {{ sRGBHex: "#1a2b3c" }}; }} }}, Notification, SpeechRecognition, BarcodeDetector, requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame }};
+const performance = {{ now: () => 0 }};
+{WEB_RUNTIME_PREAMBLE}
+const eyeColor = await createEyeDropperPicker();
+const notificationSent = await createSystemNotification("Build finished", "Ready", "/icon.png");
+const shareSent = await createWebShareTarget("Release", "Version 1", "https://example.test/release");
+navigator.rejectShare = true;
+const shareCancelled = await createWebShareTarget("Release", "Version 1", "https://example.test/release");
+const recognized = [];
+let disposeSpeech;
+const speechController = createRoot((dispose) => {{ disposeSpeech = dispose; return createSpeechRecognizer("en-US", (text, final) => recognized.push([text, final])); }});
+speechController("start"); speechController("stop");
+recognition.onresult({{ resultIndex: 0, results: [Object.assign([{{ transcript: "hello" }}], {{ isFinal: true }})] }});
+disposeSpeech();
+const speechWasDetached = recognition.onresult === null;
+const detected = [];
+const disposeScanner = createBarcodeScanner("#video", (value) => detected.push(value));
+const pendingScan = Array.from(frames.entries()).at(-1);
+frames.delete(pendingScan[0]);
+pendingScan[1](0);
+disposeScanner();
+resolveDetection([{{ rawValue: "late-code" }}]);
+await Promise.resolve(); await Promise.resolve();
+console.log(JSON.stringify({{
+  eyeColor, notificationSent, notificationEvents, shareSent, shareCancelled, shared: navigator.shared,
+  recognized, speechWasDetached, speechCommands: recognition.commands, detected,
+  barcodeFramesAfterDispose: frames.size, notificationGranted: Notification.permission
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["eyeColor"], "#1a2b3c");
+        assert_eq!(actual["notificationSent"], true);
+        assert_eq!(actual["notificationEvents"][0], "request");
+        assert_eq!(actual["notificationEvents"][1][0], "Build finished");
+        assert_eq!(actual["notificationEvents"][1][1], "Ready");
+        assert_eq!(actual["notificationEvents"][1][2], "/icon.png");
+        assert_eq!(actual["shareSent"], true);
+        assert_eq!(actual["shareCancelled"], false);
+        assert_eq!(actual["shared"]["url"], "https://example.test/release");
+        assert_eq!(actual["recognized"], serde_json::json!([["hello", true]]));
+        assert_eq!(actual["speechWasDetached"], true);
+        assert_eq!(
+            actual["speechCommands"],
+            serde_json::json!(["start", "stop", "abort"])
+        );
+        assert_eq!(actual["detected"], serde_json::json!([]));
+        assert_eq!(actual["barcodeFramesAfterDispose"], 0);
+        assert_eq!(actual["notificationGranted"], "granted");
+    }
+
+    #[test]
+    fn keyframes_sorting_gamepad_and_orientation_follow_browser_contracts() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const listeners = new Map();
+const target = {{
+  addEventListener(event, callback) {{ if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(callback); }},
+  removeEventListener(event, callback) {{ listeners.get(event)?.delete(callback); }}
+}};
+const first = {{ closest() {{ return this; }} }};
+const second = {{ closest() {{ return this; }} }};
+const container = {{ ...target, children: [first, second], contains(node) {{ return this.children.includes(node); }} }};
+const animationCalls = [];
+const animated = {{ animate(keyframes, options) {{ animationCalls.push(["animate", keyframes, options]); return {{ play() {{ animationCalls.push(["play"]); }}, pause() {{ animationCalls.push(["pause"]); }}, reverse() {{ animationCalls.push(["reverse"]); }}, finish() {{ animationCalls.push(["finish"]); }}, cancel() {{ animationCalls.push(["cancel"]); }} }}; }} }};
+let orientationFailure = false;
+let unlocked = false;
+const screen = {{ orientation: {{ async lock(value) {{ if (orientationFailure) throw new Error("denied"); this.value = value; }}, unlock() {{ unlocked = true; }} }} }};
+const navigator = {{ getGamepads() {{ return [{{ id: "Test Pad", connected: true, axes: [0.25, -1], buttons: [{{ pressed: true, value: 1 }}, {{ pressed: false, value: 0.4 }}] }}]; }} }};
+const document = {{ querySelector(selector) {{ return selector === "#list" ? container : selector === "#animated" ? animated : null; }} }};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "https:" }} }};
+{WEB_RUNTIME_PREAMBLE}
+let animationController;
+const disposeAnimation = createRoot((dispose) => {{ animationController = createKeyframeAnimation("#animated", JSON.stringify([{{ opacity: 0 }}, {{ opacity: 1 }}]), JSON.stringify({{ duration: 250 }})); return dispose; }});
+animationController("pause"); animationController("reverse"); animationController("finish");
+disposeAnimation();
+const reordered = [];
+const disposeSortable = createSortableList("#list", (from, to) => reordered.push([from, to]));
+const added = listeners.get("dragstart");
+for (const callback of Array.from(added || [])) callback({{ target: first, dataTransfer: {{ setData(type, value) {{ this.value = [type, value]; }} }} }});
+let prevented = 0;
+for (const callback of Array.from(listeners.get("dragover") || [])) callback({{ preventDefault() {{ prevented++; }}, dataTransfer: {{}} }});
+for (const callback of Array.from(listeners.get("drop") || [])) callback({{ target: second, preventDefault() {{ prevented++; }}, dataTransfer: {{}} }});
+disposeSortable();
+const gamepad = JSON.parse(createGamepad(0)());
+const orientationLocked = await createScreenOrientationLock("landscape-primary");
+orientationFailure = true;
+const orientationDenied = await createScreenOrientationLock("portrait");
+unlockScreenOrientationLock();
+console.log(JSON.stringify({{
+  animationCalls, reordered, prevented, sortableListenersReleased: Array.from(listeners.values()).every((set) => set.size === 0),
+  gamepad, orientationLocked, orientationDenied, orientation: screen.orientation.value, unlocked
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["animationCalls"][0][0], "animate");
+        assert_eq!(actual["animationCalls"][0][2]["duration"], 250);
+        assert_eq!(actual["animationCalls"][1][0], "pause");
+        assert_eq!(actual["animationCalls"][2][0], "reverse");
+        assert_eq!(actual["animationCalls"][3][0], "finish");
+        assert_eq!(actual["animationCalls"][4][0], "cancel");
+        assert_eq!(actual["reordered"], serde_json::json!([[0, 1]]));
+        assert_eq!(actual["prevented"], 2);
+        assert_eq!(actual["sortableListenersReleased"], true);
+        assert_eq!(actual["gamepad"]["id"], "Test Pad");
+        assert_eq!(actual["gamepad"]["axes"], serde_json::json!([0.25, -1]));
+        assert_eq!(actual["gamepad"]["buttons"][1]["value"], 0.4);
+        assert_eq!(actual["orientationLocked"], true);
+        assert_eq!(actual["orientationDenied"], false);
+        assert_eq!(actual["orientation"], "landscape-primary");
+        assert_eq!(actual["unlocked"], true);
+    }
+
+    #[test]
+    fn canvas_recorder_stops_captured_tracks_and_returns_recorded_blob_url() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"let trackStops = 0;
+const track = {{ stop() {{ trackStops++; }} }};
+const stream = {{ getTracks() {{ return [track]; }} }};
+const canvas = {{ captureStream(fps) {{ this.fps = fps; return stream; }} }};
+class MediaRecorder {{ constructor(value, options) {{ this.stream = value; this.options = options; this.state = "inactive"; }} start() {{ this.state = "recording"; this.ondataavailable({{ data: new Blob(["recorded"], {{ type: this.options.mimeType }}) }}); }} stop() {{ this.state = "inactive"; this.onstop(); }} }}
+const anchor = {{ click() {{}} }};
+const document = {{ querySelector(selector) {{ return selector === "#canvas" ? canvas : null; }} }};
+const URL = {{ createObjectURL(blob) {{ return `blob:recording:${{blob.size}}:${{blob.type}}`; }} }};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "https:" }} }};
+{WEB_RUNTIME_PREAMBLE}
+const control = createCanvasRecorder("#canvas", "video/webm");
+const startResult = await control("start");
+const stopResult = await control("stop");
+const secondStop = await control("stop");
+console.log(JSON.stringify({{ startResult, stopResult, secondStop, trackStops, fps: canvas.fps }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["startResult"], "recording");
+        assert_eq!(actual["stopResult"], "blob:recording:8:video/webm");
+        assert_eq!(actual["secondStop"], "");
+        assert_eq!(actual["trackStops"], 1);
+        assert_eq!(actual["fps"], 30);
+    }
+
+    #[test]
+    fn viewport_prefetch_focus_worker_and_router_alias_helpers_work() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const timers = new Map();
+let nextTimer = 1;
+const browserSetTimeout = (callback) => {{ const id = nextTimer++; timers.set(id, callback); return id; }};
+const browserClearTimeout = (id) => timers.delete(id);
+const runTimer = (id) => {{ const callback = timers.get(id); if (callback) {{ timers.delete(id); callback(); }} }};
+const targetListeners = new Map();
+const focusTarget = {{
+  addEventListener(event, callback) {{ if (!targetListeners.has(event)) targetListeners.set(event, new Set()); targetListeners.get(event).add(callback); }},
+  removeEventListener(event, callback) {{ targetListeners.get(event)?.delete(callback); }},
+  querySelectorAll() {{ return [first, last]; }}
+}};
+let active = null;
+const first = {{ focus() {{ active = this; }} }};
+const last = {{ focus() {{ active = this; }} }};
+const target = {{}};
+const observers = [];
+class IntersectionObserver {{ constructor(callback) {{ this.callback = callback; this.disconnected = false; observers.push(this); }} observe(element) {{ this.element = element; }} disconnect() {{ this.disconnected = true; }} }}
+const links = [];
+const document = {{ activeElement: last, head: {{ appendChild(link) {{ links.push(link); }} }}, createElement(tag) {{ return {{ tag }}; }}, querySelector(selector) {{ return selector === "#visible" ? target : selector === "#focus" ? focusTarget : selector === "#hover" ? hoverTarget : null; }} }};
+const hoverListeners = new Map();
+const hoverTarget = {{ addEventListener(event, callback) {{ if (!hoverListeners.has(event)) hoverListeners.set(event, new Set()); hoverListeners.get(event).add(callback); }}, removeEventListener(event, callback) {{ hoverListeners.get(event)?.delete(callback); }} }};
+let worker;
+class Worker {{ constructor(url) {{ this.url = url; worker = this; }} postMessage(data) {{ this.sent = data; }} terminate() {{ this.terminated = true; }} }}
+const windowListeners = new Map();
+const window = {{ location: {{ hash: "#top", pathname: "/", search: "?q=tyrus", protocol: "https:" }}, setTimeout: browserSetTimeout, clearTimeout: browserClearTimeout, addEventListener(event, callback) {{ if (!windowListeners.has(event)) windowListeners.set(event, new Set()); windowListeners.get(event).add(callback); }}, removeEventListener(event, callback) {{ windowListeners.get(event)?.delete(callback); }} }};
+{WEB_RUNTIME_PREAMBLE}
+let visible;
+let disposeViewport;
+createRoot((dispose) => {{ visible = inViewport("#visible"); disposeViewport = dispose; }});
+await Promise.resolve();
+observers[0].callback([{{ isIntersecting: true }}]);
+const visibleResult = visible();
+disposeViewport();
+const viewportObserverDisconnected = observers[0].disconnected;
+const disposeFocus = trapFocusWithin("#focus");
+let focusPrevented = 0;
+for (const callback of Array.from(targetListeners.get("keydown") || [])) callback({{ key: "Tab", shiftKey: false, preventDefault() {{ focusPrevented++; }} }});
+const focusWrapped = active === first;
+disposeFocus();
+const prefetchDispose = prefetchOnHover("#hover", "/chunks/page.js", 10);
+for (const callback of Array.from(hoverListeners.get("mouseenter") || [])) callback();
+runTimer(Array.from(timers.keys()).at(-1));
+prefetchDispose();
+const workerResultPromise = runWorkerTask("/worker.js", JSON.stringify({{ task: 1 }}));
+worker.onmessage({{ data: {{ answer: 42 }} }});
+const workerResult = await workerResultPromise;
+const routeLocation = useLocation();
+const routeParams = useParams();
+console.log(JSON.stringify({{
+  visibleResult, viewportObserverDisconnected, focusPrevented, focusWrapped,
+  prefetchHref: links[0].href, prefetchRel: links[0].rel, prefetchListenersReleased: Array.from(hoverListeners.values()).every((set) => set.size === 0),
+  workerResult, workerSent: worker.sent, workerTerminated: worker.terminated,
+  routePath: routeLocation.pathname(), routeSearch: routeLocation.search(), routeHash: routeLocation.hash(),
+  routeParamsType: typeof routeParams, routeParamsValue: routeParams()
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["visibleResult"], true);
+        assert_eq!(actual["viewportObserverDisconnected"], true);
+        assert_eq!(actual["focusPrevented"], 1);
+        assert_eq!(actual["focusWrapped"], true);
+        assert_eq!(actual["prefetchHref"], "/chunks/page.js");
+        assert_eq!(actual["prefetchRel"], "prefetch");
+        assert_eq!(actual["prefetchListenersReleased"], true);
+        assert_eq!(actual["workerResult"], "{\"answer\":42}");
+        assert_eq!(actual["workerSent"], "{\"task\":1}");
+        assert_eq!(actual["workerTerminated"], true);
+        assert_eq!(actual["routePath"], "/");
+        assert_eq!(actual["routeSearch"], "?q=tyrus");
+        assert_eq!(actual["routeHash"], "#top");
+        assert_eq!(actual["routeParamsType"], "function");
+        assert_eq!(actual["routeParamsValue"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn audio_visualizer_and_fps_meter_draw_and_cancel_animation_frames() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const frames = new Map();
+let nextFrame = 1;
+const requestFrame = (callback) => {{ const id = nextFrame++; frames.set(id, callback); return id; }};
+const cancelFrame = (id) => frames.delete(id);
+const drawCalls = [];
+const ctx = {{ clearRect() {{ drawCalls.push("clear"); }}, fillRect(x, y, width, height) {{ drawCalls.push([x, y, width, height]); }} }};
+const canvas = {{ width: 64, height: 32, getContext() {{ return ctx; }} }};
+const audio = {{}};
+let audioContextClosed = false;
+let sampledFrequencies = 0;
+class AudioContext {{ constructor() {{ this.destination = {{}}; }} createAnalyser() {{ return {{ fftSize: 0, get frequencyBinCount() {{ return 32; }}, getByteFrequencyData(data) {{ data.fill(128); sampledFrequencies++; }}, connect() {{}} }}; }} createMediaElementSource() {{ return {{ connect() {{}} }}; }} close() {{ audioContextClosed = true; }} }}
+const document = {{ querySelector(selector) {{ return selector === "#audio" ? audio : selector === "#canvas" ? canvas : null; }} }};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "https:" }}, AudioContext, requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame }};
+let time = 0;
+const performance = {{ now: () => time }};
+{WEB_RUNTIME_PREAMBLE}
+const disposeVisualizer = createAudioVisualizer("#audio", "#canvas", "line");
+let fpsCalls = [];
+const disposeFpsMeter = createFpsMeter((fps) => fpsCalls.push(fps));
+const initialFrameIds = Array.from(frames.keys());
+const visualizerFrame = initialFrameIds[0];
+frames.delete(visualizerFrame);
+const fpsFrame = initialFrameIds[1];
+const currentFpsCallback = frames.get(fpsFrame);
+frames.delete(fpsFrame);
+if (currentFpsCallback) currentFpsCallback(0);
+time = 1000;
+const nextFpsFrame = Array.from(frames.keys()).at(-1);
+const nextFpsCallback = frames.get(nextFpsFrame);
+frames.delete(nextFpsFrame);
+if (nextFpsCallback) nextFpsCallback(1000);
+disposeVisualizer();
+disposeFpsMeter();
+console.log(JSON.stringify({{
+  drawnBars: drawCalls.filter((call) => Array.isArray(call)).length,
+  sampledFrequencies, audioContextClosed, fpsCalls, pendingFrames: frames.size
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert!(
+            actual["drawnBars"].as_u64().unwrap_or_default() >= 32,
+            "unexpected visualizer output: {actual}"
+        );
+        assert!(actual["sampledFrequencies"].as_u64().unwrap_or_default() >= 1);
+        assert_eq!(actual["audioContextClosed"], true);
+        assert_eq!(actual["pendingFrames"], 0);
+    }
+
+    #[test]
+    fn peer_connection_creates_descriptions_relays_events_and_closes() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"let connection;
+class RTCPeerConnection {{ constructor(config) {{ this.config = config; connection = this; }} async createOffer() {{ return {{ type: "offer", sdp: "offer-sdp" }}; }} async createAnswer() {{ return {{ type: "answer", sdp: "answer-sdp" }}; }} async setLocalDescription(value) {{ this.local = value; }} async setRemoteDescription(value) {{ this.remote = value; }} async addIceCandidate(value) {{ this.candidate = value; }} close() {{ this.closed = true; }} }}
+class RTCSessionDescription {{ constructor(value) {{ Object.assign(this, value); }} }}
+class RTCIceCandidate {{ constructor(value) {{ Object.assign(this, value); }} }}
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "https:" }} }};
+{WEB_RUNTIME_PREAMBLE}
+const candidates = [];
+const tracks = [];
+const controller = createPeerConnection(JSON.stringify({{ iceServers: [] }}), (candidate) => candidates.push(JSON.parse(candidate)), (kind) => tracks.push(kind));
+connection.onicecandidate({{ candidate: {{ candidate: "candidate:1", sdpMid: "0" }} }});
+connection.ontrack({{ track: {{ kind: "video" }} }});
+const offer = JSON.parse(await controller("createoffer"));
+const answer = JSON.parse(await controller("createanswer"));
+const remoteResult = await controller("setremote", JSON.stringify({{ type: "answer", sdp: "remote-sdp" }}));
+const iceResult = await controller("addice", JSON.stringify({{ candidate: "candidate:2" }}));
+const closeResult = await controller("close");
+console.log(JSON.stringify({{ config: connection.config, local: connection.local, remote: connection.remote, candidate: connection.candidate, candidates, tracks, offer, answer, remoteResult, iceResult, closeResult, closed: connection.closed }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
+        assert_eq!(actual["config"]["iceServers"], serde_json::json!([]));
+        assert_eq!(actual["offer"]["type"], "offer");
+        assert_eq!(actual["local"]["sdp"], "answer-sdp");
+        assert_eq!(actual["answer"]["type"], "answer");
+        assert_eq!(actual["remote"]["sdp"], "remote-sdp");
+        assert_eq!(actual["candidate"]["candidate"], "candidate:2");
+        assert_eq!(actual["candidates"][0]["sdpMid"], "0");
+        assert_eq!(actual["tracks"], serde_json::json!(["video"]));
+        assert_eq!(actual["remoteResult"], "ok");
+        assert_eq!(actual["iceResult"], "ok");
+        assert_eq!(actual["closeResult"], "closed");
+        assert_eq!(actual["closed"], true);
     }
 
     #[test]
@@ -10166,7 +15391,7 @@ const childView = () => ({{ tag: "button", props: {{ onClick: () => {{ if (fail)
 let resetBoundary;
 const boundaryView = () => ErrorBoundary({{ fallback: (error, reset) => {{ resetBoundary = reset; return {{ tag: "button", props: {{ onClick: reset }}, children: [error.message], __isVNode: true }}; }} }}, [childView()]);
 const unmount = mount(container, boundaryView());
-container.childNodes[0].dispatch("click");
+container.childNodes[0].childNodes[0].dispatch("click");
 const syncCaptured = container.textContent === "sync event failure";
 fail = false;
 resetBoundary();
@@ -10174,7 +15399,7 @@ const resetRestoredChildren = container.textContent === "child";
 unmount();
 const asyncBoundary = ErrorBoundary({{ fallback: (error) => ({{ tag: "p", props: {{}}, children: [error.message], __isVNode: true }}) }}, [{{ tag: "button", props: {{ onClick: () => Promise.reject(new Error("async event failure")) }}, children: ["async"], __isVNode: true }}]);
 mount(container, asyncBoundary);
-container.childNodes[0].dispatch("click");
+container.childNodes[0].childNodes[0].dispatch("click");
 await Promise.resolve();
 await Promise.resolve();
 const asyncCaptured = container.textContent === "async event failure";
@@ -10450,7 +15675,7 @@ console.log(JSON.stringify({{ outsideOwnerHeading, listenersOutsideOwner, listen
       listeners.get(name).add(handler);
     }},
     removeEventListener(name, handler) {{ listeners.get(name)?.delete(handler); }},
-    dispatch(name) {{ for (const handler of listeners.get(name) || []) handler(); }},
+    dispatch(name, event = {{}}) {{ for (const handler of listeners.get(name) || []) handler(event); }},
     count(name) {{ return listeners.get(name)?.size || 0; }}
   }};
 }}
@@ -10472,6 +15697,19 @@ class ResizeObserver {{
   disconnect() {{ this.disconnected = true; }}
 }}
 window.ResizeObserver = ResizeObserver;
+const mutationObservers = [];
+class MutationObserver {{
+  constructor(callback) {{ this.callback = callback; this.disconnected = false; mutationObservers.push(this); }}
+  observe() {{}}
+  disconnect() {{ this.disconnected = true; }}
+}}
+const intersectionObservers = [];
+class IntersectionObserver {{
+  constructor(callback) {{ this.callback = callback; this.disconnected = false; intersectionObservers.push(this); }}
+  observe() {{}}
+  disconnect() {{ this.disconnected = true; }}
+}}
+window.IntersectionObserver = IntersectionObserver;
 class BroadcastChannel {{
   constructor() {{ this.target = makeTarget(); }}
   addEventListener(name, handler) {{ this.target.addEventListener(name, handler); }}
@@ -10485,18 +15723,44 @@ let readWindowSize;
 let readWindowScroll;
 let readPeerWindowValues;
 let onlineCleanupCount = 0;
+let primaryOwner;
+let observerCallbackCount = 0;
+let observerOwnerRestored = true;
+let observerCleanupCount = 0;
+let broadcastCallbackCount = 0;
+let broadcastOwnerRestored = false;
+let visibilityCallbackCount = 0;
 windowSize();
 windowScroll();
 const listenersOutsideOwner = window.count("resize") + window.count("scroll");
 const dispose = createRoot((disposeRoot) => {{
-  disposeVisibility = onVisibilityChange(() => {{}});
+  primaryOwner = currentOwner;
+  disposeVisibility = onVisibilityChange(() => visibilityCallbackCount++);
   onOnlineChange(() => onCleanup(() => onlineCleanupCount++));
-  createResizeObserver("#observed", () => {{}});
+  createResizeObserver("#observed", () => {{
+    observerCallbackCount++;
+    observerOwnerRestored = observerOwnerRestored && currentOwner === primaryOwner;
+    onCleanup(() => observerCleanupCount++);
+  }});
+  createIntersectionObserver("#observed", () => {{
+    observerCallbackCount++;
+    observerOwnerRestored = observerOwnerRestored && currentOwner === primaryOwner;
+    onCleanup(() => observerCleanupCount++);
+  }});
+  createMutationObserver("#observed", () => {{
+    observerCallbackCount++;
+    observerOwnerRestored = observerOwnerRestored && currentOwner === primaryOwner;
+    onCleanup(() => observerCleanupCount++);
+  }});
   const [width, height] = windowSize();
   const [scrollX, scrollY] = windowScroll();
   readWindowSize = () => [width(), height()];
   readWindowScroll = () => [scrollX(), scrollY()];
-  broadcastSubscribe("owner-test", () => {{}});
+  broadcastSubscribe("owner-test", () => {{
+    broadcastCallbackCount++;
+    broadcastOwnerRestored = currentOwner === primaryOwner;
+    onCleanup(() => observerCleanupCount++);
+  }});
   channel = __get_or_create_broadcast("owner-test");
   return disposeRoot;
 }});
@@ -10511,6 +15775,13 @@ const disposePeer = createRoot((disposeRoot) => {{
 }});
 const sharedListenersWhileOwnersActive = window.count("resize") === 1 && window.count("scroll") === 1 && window.count("online") === 1 && window.count("offline") === 1;
 window.dispatch("online");
+document.dispatch("visibilitychange");
+resizeObservers[0].callback([{{ contentRect: {{ width: 7, height: 9 }} }}]);
+intersectionObservers[0].callback([{{ isIntersecting: true }}]);
+mutationObservers[0].callback([{{ addedNodes: [{{}}], removedNodes: [] }}]);
+channel.target.dispatch("message", {{ data: "before-dispose" }});
+const observerCallbacksBeforeDispose = observerCallbackCount;
+const broadcastCallbacksBeforeDispose = broadcastCallbackCount;
 disposeVisibility();
 disposeVisibility();
 const visibilityAfterManualDispose = document.count("visibilitychange");
@@ -10523,6 +15794,12 @@ window.dispatch("scroll");
 const windowValuesUpdated = JSON.stringify(readWindowSize()) === "[1024,768]" && JSON.stringify(readWindowScroll()) === "[35,80]";
 dispose();
 dispose();
+resizeObservers[0].callback([{{ contentRect: {{ width: 8, height: 10 }} }}]);
+intersectionObservers[0].callback([{{ isIntersecting: false }}]);
+mutationObservers[0].callback([{{ addedNodes: [{{}}], removedNodes: [] }}]);
+channel.target.dispatch("message", {{ data: "late" }});
+document.dispatch("visibilitychange");
+const lateEventsSuppressed = observerCallbackCount === observerCallbacksBeforeDispose && broadcastCallbackCount === broadcastCallbacksBeforeDispose && visibilityCallbackCount === 1;
 const listenersAfterFirstOwnerDispose = window.count("resize") + window.count("scroll");
 const onlineListenersAfterFirstOwnerDispose = window.count("online") + window.count("offline");
 const onlineCleanupAfterFirstOwnerDispose = onlineCleanupCount;
@@ -10544,7 +15821,15 @@ console.log(JSON.stringify({{
   onlineListenersAfterFirstOwnerDispose,
   onlineCleanupAfterFirstOwnerDispose,
   onlineCleanupAfterLastOwnerDispose,
+  observerCallbacksBeforeDispose,
+  observerOwnerRestored,
+  observerCleanupCount,
+  lateEventsSuppressed,
+  mutationObserverDisconnected: mutationObservers[0].disconnected,
+  intersectionObserverDisconnected: intersectionObservers[0].disconnected,
   resizeObserverDisconnected: resizeObservers[0].disconnected,
+  broadcastCallbackCount,
+  broadcastOwnerRestored,
   broadcastListenersAfterOwnerDispose: channel.target.count("message")
 }}));
 "##
@@ -10563,7 +15848,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"visibilityAfterManualDispose":0,"visibilityAfterOwnerDispose":0,"onlineAfterOwnerDispose":0,"offlineAfterOwnerDispose":0,"resizeAfterOwnerDispose":0,"scrollAfterOwnerDispose":0,"listenersOutsideOwner":0,"sharedListenersWhileOwnersActive":true,"windowValuesUpdated":true,"peerValuesUpdated":true,"listenersAfterFirstOwnerDispose":2,"onlineListenersAfterFirstOwnerDispose":2,"onlineCleanupAfterFirstOwnerDispose":1,"onlineCleanupAfterLastOwnerDispose":2,"resizeObserverDisconnected":true,"broadcastListenersAfterOwnerDispose":0}"#
+            r#"{"visibilityAfterManualDispose":0,"visibilityAfterOwnerDispose":0,"onlineAfterOwnerDispose":0,"offlineAfterOwnerDispose":0,"resizeAfterOwnerDispose":0,"scrollAfterOwnerDispose":0,"listenersOutsideOwner":0,"sharedListenersWhileOwnersActive":true,"windowValuesUpdated":true,"peerValuesUpdated":true,"listenersAfterFirstOwnerDispose":2,"onlineListenersAfterFirstOwnerDispose":2,"onlineCleanupAfterFirstOwnerDispose":1,"onlineCleanupAfterLastOwnerDispose":2,"observerCallbacksBeforeDispose":3,"observerOwnerRestored":true,"observerCleanupCount":4,"lateEventsSuppressed":true,"mutationObserverDisconnected":true,"intersectionObserverDisconnected":true,"resizeObserverDisconnected":true,"broadcastCallbackCount":1,"broadcastOwnerRestored":true,"broadcastListenersAfterOwnerDispose":0}"#
         );
     }
 
@@ -10581,7 +15866,8 @@ console.log(JSON.stringify({{
             Err(error) => panic!("failed to start Node.js: {error}"),
         };
         let script = format!(
-            r##"const sockets = [];
+            r##"const window = {{ location: {{ hash: "", pathname: "/", protocol: "http:" }}, history: {{ pushState() {{}} }}, addEventListener() {{}}, removeEventListener() {{}} }};
+const sockets = [];
 class WebSocket {{
   static OPEN = 1;
   constructor(url) {{ this.url = url; this.readyState = 1; this.closed = false; sockets.push(this); }}
@@ -10652,6 +15938,160 @@ console.log(JSON.stringify({{
     }
 
     #[test]
+    fn owner_disposal_cancels_worker_queues_and_suppresses_late_socket_callbacks() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"const window = {{ location: {{ hash: "", pathname: "/", protocol: "http:" }}, history: {{ pushState() {{}} }}, addEventListener() {{}}, removeEventListener() {{}} }};
+const sockets = [];
+class WebSocket {{
+  static OPEN = 1;
+  constructor(url) {{ this.url = url; this.readyState = 1; this.closed = false; this.sendCount = 0; sockets.push(this); }}
+  close() {{ this.closed = true; this.readyState = 3; }}
+  send() {{ this.sendCount++; }}
+}}
+const workers = [];
+class Worker {{
+  constructor(url) {{ this.url = url; this.terminated = false; workers.push(this); }}
+  postMessage(payload) {{ this.payload = payload; }}
+  terminate() {{ this.terminated = true; }}
+}}
+const broadcastChannels = [];
+class BroadcastChannel {{
+  constructor(name) {{ this.name = name; this.closed = false; this.postCount = 0; broadcastChannels.push(this); }}
+  postMessage() {{ this.postCount++; }}
+  close() {{ this.closed = true; }}
+}}
+const sharedWorkers = [];
+class SharedWorker {{
+  constructor(url) {{
+    this.url = url;
+    this.port = {{
+      closed: false,
+      postCount: 0,
+      start() {{}},
+      close() {{ this.closed = true; }},
+      postMessage() {{ this.postCount++; }}
+    }};
+    sharedWorkers.push(this);
+  }}
+}}
+{WEB_RUNTIME_PREAMBLE}
+let socketOwner;
+let socket;
+let send;
+let sendBroadcast;
+let sendShared;
+let broadcastChannel;
+let sharedWorker;
+let callbackCount = 0;
+let callbackOwnerRestored = false;
+let cleanupCount = 0;
+let broadcastCallbackCount = 0;
+let broadcastOwnerRestored = false;
+let sharedCallbackCount = 0;
+let sharedOwnerRestored = false;
+const disposeSocket = createRoot((disposeRoot) => {{
+  socketOwner = currentOwner;
+  send = createWebSocketClient("wss://example.test", () => {{}}, () => {{
+    callbackCount++;
+    callbackOwnerRestored = currentOwner === socketOwner;
+    onCleanup(() => cleanupCount++);
+  }}, () => {{}});
+  socket = sockets[0];
+  sendBroadcast = createBroadcastChannel("owner-channel", () => {{
+    broadcastCallbackCount++;
+    broadcastOwnerRestored = currentOwner === socketOwner;
+  }});
+  broadcastChannel = broadcastChannels[0];
+  sendShared = createSharedWorker("shared-worker.js", () => {{
+    sharedCallbackCount++;
+    sharedOwnerRestored = currentOwner === socketOwner;
+  }});
+  sharedWorker = sharedWorkers[0];
+  socket.onmessage({{ data: "before-dispose" }});
+  broadcastChannel.onmessage({{ data: "before-dispose" }});
+  sharedWorker.port.onmessage({{ data: "before-dispose" }});
+  return disposeRoot;
+}});
+const callbackBeforeDispose = callbackCount;
+const broadcastCallbacksBeforeDispose = broadcastCallbackCount;
+const sharedCallbacksBeforeDispose = sharedCallbackCount;
+disposeSocket();
+socket.onmessage({{ data: "late" }});
+send("after-dispose");
+broadcastChannel.onmessage({{ data: "late" }});
+sharedWorker.port.onmessage({{ data: "late" }});
+sendBroadcast("after-dispose");
+sendShared("after-dispose");
+
+let disposeQueue;
+let queueRunner;
+const queueRoot = createRoot((disposeRoot) => {{
+  queueRunner = createWorkerTaskQueue("queue-worker.js", 1);
+  const results = [queueRunner("active"), queueRunner("queued")]
+    .map((promise) => promise.then(() => "fulfilled", () => "rejected"));
+  disposeQueue = async () => {{
+    disposeRoot();
+    return Promise.all(results);
+  }};
+  return disposeRoot;
+}});
+const queueResults = await disposeQueue();
+queueRoot();
+const rejectedAfterQueueDispose = await queueRunner("late")
+  .then(() => false, () => true);
+console.log(JSON.stringify({{
+  callbackBeforeDispose,
+  callbackAfterLateEvent: callbackCount,
+  callbackOwnerRestored,
+  cleanupCount,
+  socketClosed: socket.closed,
+  socketSendCountAfterDispose: socket.sendCount,
+  broadcastCallbacksBeforeDispose,
+  broadcastCallbackCount,
+  broadcastOwnerRestored,
+  broadcastClosed: broadcastChannel.closed,
+  broadcastSendCountAfterDispose: broadcastChannel.postCount,
+  sharedCallbacksBeforeDispose,
+  sharedCallbackCount,
+  sharedOwnerRestored,
+  sharedPortClosed: sharedWorker.port.closed,
+  sharedSendCountAfterDispose: sharedWorker.port.postCount,
+  queueResults,
+  queueWorkerTerminated: workers[0].terminated,
+  rejectedAfterQueueDispose
+}}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"callbackBeforeDispose":1,"callbackAfterLateEvent":1,"callbackOwnerRestored":true,"cleanupCount":1,"socketClosed":true,"socketSendCountAfterDispose":0,"broadcastCallbacksBeforeDispose":1,"broadcastCallbackCount":1,"broadcastOwnerRestored":true,"broadcastClosed":true,"broadcastSendCountAfterDispose":0,"sharedCallbacksBeforeDispose":1,"sharedCallbackCount":1,"sharedOwnerRestored":true,"sharedPortClosed":true,"sharedSendCountAfterDispose":0,"queueResults":["rejected","rejected"],"queueWorkerTerminated":true,"rejectedAfterQueueDispose":true}"#
+        );
+    }
+
+    #[test]
     fn show_branch_disposal_cleans_component_owner_and_nested_effects() {
         let mut child = match Command::new("node")
             .args(["--input-type=module"])
@@ -10673,6 +16113,7 @@ console.log(JSON.stringify({{
     children: [],
     listeners: new Map(),
     parentNode: null,
+    style: {{}},
     appendChild(node) {{
       if (node.parentNode) node.parentNode.removeChild(node);
       this.children.push(node);
@@ -10698,12 +16139,14 @@ console.log(JSON.stringify({{
       for (const node of this.children) node.parentNode = null;
       this.children = [];
       for (const node of nodes) this.appendChild(node);
-    }}
+    }},
+    get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.children.map(child => child.textContent).join(""); }}
   }};
 }}
 const container = makeNode(1, "main");
 const document = {{
   querySelector(selector) {{ return selector === "#app" ? container : null; }},
+  createElement(name) {{ return makeNode(1, name); }},
   createTextNode(value) {{ return makeNode(3, null, value); }}
 }};
 {WEB_RUNTIME_PREAMBLE}
@@ -10722,9 +16165,9 @@ mount("#app", Show({{ when: visible, fallback: "hidden" }}, [{{
   children: [],
   __isVNode: true
 }}]));
-const initialText = container.children[0].nodeValue;
+const initialText = container.children[0].textContent;
 setVisible(false);
-const textAfterBranchRemoval = container.children[0].nodeValue;
+const textAfterBranchRemoval = container.children[0].textContent;
 setObserved(1);
 console.log(JSON.stringify({{
   initialText,
@@ -10772,6 +16215,8 @@ console.log(JSON.stringify({{
     nodeValue: value,
     children: [],
     parentNode: null,
+    style: {{}},
+    get childNodes() {{ return this.children; }},
     appendChild(node) {{ this.children.push(node); node.parentNode = this; }},
     replaceChild(next, previous) {{
       const index = this.children.indexOf(previous);
@@ -10785,12 +16230,14 @@ console.log(JSON.stringify({{
       for (const node of this.children) node.parentNode = null;
       this.children = [];
       for (const node of nodes) this.appendChild(node);
-    }}
+    }},
+    get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.children.map(child => child.textContent).join(""); }}
   }};
 }}
 const container = makeNode(1, null);
 const document = {{
   querySelector(selector) {{ return selector === "#switch" ? container : null; }},
+  createElement(name) {{ return makeNode(1, name); }},
   createTextNode(value) {{ return makeNode(3, value); }}
 }};
 {WEB_RUNTIME_PREAMBLE}
@@ -10804,9 +16251,9 @@ const vnode = Switch({{ fallback: "none" }}, [
   Match({{ when: () => !firstSelected() }}, [{{ tag: Second, props: {{}}, children: [], __isVNode: true }}])
 ]);
 const unmount = mount("#switch", vnode);
-const firstText = container.children[0].nodeValue;
+const firstText = container.children[0].textContent;
 setFirstSelected(false);
-const secondText = container.children[0].nodeValue;
+const secondText = container.children[0].textContent;
 const firstDisposedOnSwitch = firstCleanupCount;
 unmount();
 console.log(JSON.stringify({{
@@ -10984,9 +16431,15 @@ console.log(JSON.stringify(result));
     children: [],
     listeners: new Map(),
     get childNodes() {{ return this.children; }},
+    get firstChild() {{ return this.children[0] || null; }},
     get lastChild() {{ return this.children[this.children.length - 1] || null; }},
     parentNode: null,
     style: {{}},
+    value: "",
+    selectionStart: 0,
+    selectionEnd: 0,
+    focus() {{ document.activeElement = this; }},
+    setSelectionRange(start, end) {{ this.selectionStart = start; this.selectionEnd = end; }},
     setAttribute() {{}},
     removeAttribute() {{}},
     addEventListener(name, callback) {{ this.listeners.set(name, callback); }},
@@ -11032,11 +16485,13 @@ console.log(JSON.stringify(result));
 }}
 const container = makeNode(1, "main");
 const document = {{
-  querySelector(selector) {{ return selector === "#app" ? container : null; }},
+  activeElement: null,
+  querySelector(selector) {{ return selector === "#app" ? container : selector === "#nested" ? nestedContainer : null; }},
   createElement(name) {{ return makeNode(1, name); }},
   createTextNode(value) {{ return makeNode(3, null, value); }},
   createDocumentFragment() {{ return makeNode(11, null); }}
 }};
+const nestedContainer = makeNode(1, "main");
 {WEB_RUNTIME_PREAMBLE}
 const first = {{ id: "first", label: "First" }};
 const second = {{ id: "second", label: "Second" }};
@@ -11049,16 +16504,17 @@ const runtimeErrors = [];
 console.error = (...args) => runtimeErrors.push(args.map(value => value && value.stack ? value.stack : String(value)).join(" "));
 const Row = (props) => {{
   const [expanded, setExpanded] = signal(false);
+  if (props.item.extraSignal) signal(false);
   onCleanup(() => disposedItems.push(props.item.id));
   return {{
-    tag: "li",
-    props: {{ onClick: () => {{ setExpanded(value => !value); props.onActivate(props.item.id); }} }},
-    children: [() => `${{props.item.label}}:${{String(props.index)}}:${{String(expanded())}}`],
+    tag: props.item.rootTag || "input",
+    props: {{ value: props.item.reactiveValue ? () => `${{props.item.label}}:${{String(props.index)}}:${{String(expanded())}}` : `${{props.item.label}}:${{String(props.index)}}:${{String(expanded())}}`, onClick: () => {{ setExpanded(value => !value); props.onActivate(props.item.id); }} }},
+    children: [],
     __isVNode: true
   }};
 }};
 const list = For(
-  {{ each: items, keyBy: "id", fallback: "empty" }},
+  {{ get each() {{ return items(); }}, keyBy: "id", fallback: "empty" }},
   [(item, index) => ({{ tag: Row, props: {{ item, index, onActivate: currentCallback }}, children: [], __isVNode: true }})]
 );
 const dispose = mount("#app", list);
@@ -11067,34 +16523,76 @@ const firstSlot = wrapper.children[0];
 const secondSlot = wrapper.children[1];
 if (!firstSlot) throw new Error(runtimeErrors.join(" | "));
 const firstDom = firstSlot.children[0];
+firstDom.focus();
+firstDom.setSelectionRange(2, 4);
 firstDom.listeners.get("click")();
 currentCallback = () => {{ activated = "new"; }};
 const firstUpdated = {{ id: "first", label: "First Updated" }};
 setItems([second, firstUpdated]);
 const reorderedSlotsStable = wrapper.children[0] === secondSlot && wrapper.children[1] === firstSlot;
 const keyedDomStable = firstSlot.children[0] === firstDom;
-const updatedIndexText = firstDom.children[0].nodeValue;
+const updatedIndexText = firstDom.value;
+const focusAndSelectionPreserved = document.activeElement === firstDom && firstDom.selectionStart === 2 && firstDom.selectionEnd === 4;
 firstDom.listeners.get("click")();
 const updatedEventHandler = activated === "new";
 setItems([firstUpdated]);
 const retainedSlotStable = wrapper.children[0] === firstSlot && wrapper.children.length === 1;
+firstSlot.children[0].focus();
+firstSlot.children[0].setSelectionRange(1, 3);
+setItems([{{ ...firstUpdated, rootTag: "textarea" }}]);
+const changedRoot = firstSlot.children[0];
+const changedRootFocusAndSelectionPreserved = changedRoot.tagName === "textarea" && document.activeElement === changedRoot && changedRoot.selectionStart === 1 && changedRoot.selectionEnd === 3;
+setItems([{{ ...firstUpdated, reactiveValue: true }}]);
+const reactiveRoot = firstSlot.children[0];
+setItems([{{ ...firstUpdated, label: "Dynamic Updated", reactiveValue: true }}]);
+const dynamicRootUpdated = firstSlot.children[0] !== reactiveRoot && firstSlot.children[0].value === "Dynamic Updated:0:false" && document.activeElement === firstSlot.children[0] && firstSlot.children[0].selectionStart === 1 && firstSlot.children[0].selectionEnd === 3;
+const [nestedItems, setNestedItems] = signal([{{ id: "nested-first", label: "Nested first" }}, {{ id: "nested-second", label: "Nested second" }}]);
+const NestedRow = (props) => {{
+  const [count, setCount] = signal(0);
+  return {{ tag: "section", props: {{ class: "nested-row" }}, children: [
+    {{ tag: "button", props: {{ onClick: () => setCount(value => value + 1) }}, children: [() => String(count())], __isVNode: true }},
+    {{ tag: "span", props: {{}}, children: [props.item.label], __isVNode: true }}
+  ], __isVNode: true }};
+}};
+const nestedList = For({{ get each() {{ return nestedItems(); }}, keyBy: "id" }}, [(item, index) => ({{ tag: NestedRow, props: {{ item, index }}, children: [], __isVNode: true }})]);
+const disposeNested = mount("#nested", nestedList);
+const nestedFirstSlot = nestedContainer.children[0].children[0];
+const nestedSection = nestedFirstSlot.children[0];
+const nestedButton = nestedSection.children[0];
+nestedButton.listeners.get("click")();
+setNestedItems([{{ id: "nested-second", label: "Nested second" }}, {{ id: "nested-first", label: "Nested first updated" }}]);
+const nestedStableDom = nestedContainer.children[0].children[1].children[0] === nestedSection && nestedSection.children[0] === nestedButton;
+const nestedTextUpdated = nestedSection.children[1].children[0].nodeValue === "Nested first updated";
+nestedButton.listeners.get("click")();
+const nestedSignalAndHandlerPreserved = nestedButton.children[0].children[0].nodeValue === "2";
+disposeNested();
 setItems([]);
 const fallbackText = wrapper.children[0].nodeValue;
 const cleanupBeforeInvalidKeys = [...disposedItems].sort().join(",");
 setItems([{{ id: "duplicate", label: "One" }}, {{ id: "duplicate", label: "Two" }}]);
 const invalidKeysPreserveFallback = wrapper.children[0].nodeValue === "empty";
+setItems([{{ id: "signal-order", label: "Stable", extraSignal: false }}]);
+setItems([{{ id: "signal-order", label: "Changed", extraSignal: true }}]);
+const signalOrderReported = runtimeErrors.some((message) => message.includes("signal() in the same order"));
 dispose();
 console.error = originalConsoleError;
 console.log(JSON.stringify({{
   reorderedSlotsStable,
   keyedDomStable,
   updatedIndexText,
+  focusAndSelectionPreserved,
   updatedEventHandler,
   retainedSlotStable,
+  changedRootFocusAndSelectionPreserved,
+  dynamicRootUpdated,
+  nestedStableDom,
+  nestedTextUpdated,
+  nestedSignalAndHandlerPreserved,
   fallbackText,
   cleanupBeforeInvalidKeys,
   invalidKeysPreserveFallback,
-  invalidKeyReported: runtimeErrors.some((message) => message.includes("must be unique"))
+  invalidKeyReported: runtimeErrors.some((message) => message.includes("must be unique")),
+  signalOrderReported
 }}));
 "##
         );
@@ -11112,7 +16610,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"reorderedSlotsStable":true,"keyedDomStable":true,"updatedIndexText":"First Updated:1:true","updatedEventHandler":true,"retainedSlotStable":true,"fallbackText":"empty","cleanupBeforeInvalidKeys":"first,second","invalidKeysPreserveFallback":true,"invalidKeyReported":true}"#
+            r#"{"reorderedSlotsStable":true,"keyedDomStable":true,"updatedIndexText":"First Updated:1:true","focusAndSelectionPreserved":true,"updatedEventHandler":true,"retainedSlotStable":true,"changedRootFocusAndSelectionPreserved":true,"dynamicRootUpdated":true,"nestedStableDom":true,"nestedTextUpdated":true,"nestedSignalAndHandlerPreserved":true,"fallbackText":"empty","cleanupBeforeInvalidKeys":"first,second","invalidKeysPreserveFallback":true,"invalidKeyReported":true,"signalOrderReported":true}"#
         );
     }
 
@@ -11362,7 +16860,8 @@ console.log(JSON.stringify({{
       for (const node of this.children) node.parentNode = null;
       this.children = [];
       for (const node of nodes) this.appendChild(node);
-    }}
+    }},
+    get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.children.map(child => child.textContent).join(""); }}
   }};
 }}
 const app = makeNode(1, "main");
@@ -11465,7 +16964,8 @@ console.log(JSON.stringify({{
       for (const node of this.children) node.parentNode = null;
       this.children = [];
       for (const node of nodes) this.appendChild(node);
-    }}
+    }},
+    get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.children.map(child => child.textContent).join(""); }}
   }};
 }}
 const app = makeNode(1, "main");
@@ -11557,7 +17057,8 @@ console.log(JSON.stringify({{ initiallyClosed, openedOnSignalChange, closedOnSig
       for (const node of this.children) node.parentNode = null;
       this.children = [];
       for (const node of nodes) this.appendChild(node);
-    }}
+    }},
+    get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.children.map(child => child.textContent).join(""); }}
   }};
 }}
 const app = makeNode(1, "main");
@@ -11584,9 +17085,9 @@ const routeTree = Routes({{}}, [
   Route({{ path: "/second", component: SecondRoute }}, [])
 ]);
 const unmount = mount("#app", h(Router, {{}}, routeTree));
-const initialRoute = app.children[0].children[0].children[0].nodeValue;
+const initialRoute = app.textContent;
 navigate("/second");
-const updatedRoute = app.children[0].children[0].children[0].nodeValue;
+const updatedRoute = app.textContent;
 const cleanupAfterNavigation = firstCleanupCount;
 const normalizedQueryAndHash = __tyrus_normalize_route_path("/second///?tab=one#details") === "/second";
 const malformedParameterIsNoMatch = __tyrus_match_path("/item/:id", "/item/%E0%A4%A") === null;

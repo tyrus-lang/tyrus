@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use tyrus_core::{env as tyrus_env, module_loader, project};
 
+mod source_map;
 #[path = "web.rs"]
 mod web;
 
@@ -43,6 +44,7 @@ pub(super) fn cmd_build(
     compile_target: codegen::CompileTarget,
     sandbox: bool,
     pgo: compile::PgoMode,
+    dev_web_inspector: bool,
 ) -> PathBuf {
     let config = project::load_project(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
@@ -362,6 +364,7 @@ pub(super) fn cmd_build(
             env_schema.as_ref(),
             env_sealed,
             optimized,
+            dev_web_inspector,
         );
     }
 
@@ -370,90 +373,296 @@ pub(super) fn cmd_build(
 }
 
 fn minify_js(src: &str) -> String {
-    let mut out = String::with_capacity(src.len());
-    let mut in_string = None;
-    let mut in_line_comment = false;
-    let mut in_block_comment = false;
+    fn is_word(ch: char) -> bool {
+        ch.is_alphanumeric() || ch == '_' || ch == '$' || !ch.is_ascii()
+    }
+
+    fn needs_separator(left: char, right: char) -> bool {
+        if is_word(left) && is_word(right) {
+            return true;
+        }
+        if left.is_ascii_digit() && right == '.' || left == '.' && right.is_ascii_digit() {
+            return true;
+        }
+        matches!(
+            (left, right),
+            ('+', '+')
+                | ('-', '-')
+                | ('/', '/')
+                | ('/', '*')
+                | ('?', '?')
+                | ('?', '.')
+                | ('*', '*')
+                | ('=', '>')
+                | ('=', '=')
+                | ('!', '=')
+                | ('<', '=')
+                | ('>', '=')
+                | ('&', '&')
+                | ('|', '|')
+                | ('<', '<')
+                | ('>', '>')
+        )
+    }
+
+    fn consume_quoted(chars: &[char], start: usize, quote: char) -> usize {
+        let mut index = start + 1;
+        while index < chars.len() {
+            if chars[index] == '\\' {
+                index = (index + 2).min(chars.len());
+            } else if chars[index] == quote {
+                return index + 1;
+            } else {
+                index += 1;
+            }
+        }
+        index
+    }
+
+    fn consume_template(chars: &[char], start: usize) -> usize {
+        let mut index = start + 1;
+        while index < chars.len() {
+            match chars[index] {
+                '\\' => index = (index + 2).min(chars.len()),
+                '`' => return index + 1,
+                '$' if chars.get(index + 1) == Some(&'{') => {
+                    index = consume_template_expression(chars, index + 2);
+                }
+                _ => index += 1,
+            }
+        }
+        index
+    }
+
+    fn consume_template_expression(chars: &[char], start: usize) -> usize {
+        let mut index = start;
+        let mut depth = 1usize;
+        let mut previous = String::new();
+        while index < chars.len() {
+            let ch = chars[index];
+            let next = chars.get(index + 1).copied().unwrap_or('\0');
+            if ch == '\'' || ch == '"' {
+                let end = consume_quoted(chars, index, ch);
+                previous = "value".to_string();
+                index = end;
+                continue;
+            }
+            if ch == '`' {
+                index = consume_template(chars, index);
+                previous = "value".to_string();
+                continue;
+            }
+            if ch == '/' && next == '/' {
+                index += 2;
+                while index < chars.len() && chars[index] != '\n' && chars[index] != '\r' {
+                    index += 1;
+                }
+                continue;
+            }
+            if ch == '/' && next == '*' {
+                index += 2;
+                while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                    index += 1;
+                }
+                index = (index + 2).min(chars.len());
+                continue;
+            }
+            if ch == '/' && regex_can_start(&previous) {
+                index += 1;
+                let mut in_class = false;
+                while index < chars.len() {
+                    match chars[index] {
+                        '\\' => index = (index + 2).min(chars.len()),
+                        '[' => {
+                            in_class = true;
+                            index += 1;
+                        }
+                        ']' => {
+                            in_class = false;
+                            index += 1;
+                        }
+                        '/' if !in_class => {
+                            index += 1;
+                            while index < chars.len() && chars[index].is_ascii_alphabetic() {
+                                index += 1;
+                            }
+                            break;
+                        }
+                        '\n' | '\r' => break,
+                        _ => index += 1,
+                    }
+                }
+                previous = "value".to_string();
+                continue;
+            }
+            if ch == '{' {
+                depth += 1;
+                previous = "{".to_string();
+            } else if ch == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    return index + 1;
+                }
+                previous = "}".to_string();
+            } else if is_word(ch) {
+                let token_start = index;
+                index += 1;
+                while index < chars.len() && is_word(chars[index]) {
+                    index += 1;
+                }
+                previous = chars[token_start..index].iter().collect();
+                continue;
+            } else if !ch.is_whitespace() {
+                previous = ch.to_string();
+            }
+            index += 1;
+        }
+        index
+    }
+
+    fn regex_can_start(previous: &str) -> bool {
+        previous.is_empty()
+            || matches!(
+                previous,
+                "(" | "["
+                    | "{"
+                    | ":"
+                    | ","
+                    | ";"
+                    | "="
+                    | "!"
+                    | "?"
+                    | "&&"
+                    | "||"
+                    | "??"
+                    | "+"
+                    | "-"
+                    | "*"
+                    | "%"
+                    | "&"
+                    | "|"
+                    | "^"
+                    | "~"
+                    | "<"
+                    | ">"
+                    | "return"
+                    | "throw"
+                    | "case"
+                    | "delete"
+                    | "typeof"
+                    | "void"
+                    | "new"
+                    | "in"
+                    | "of"
+                    | "yield"
+                    | "await"
+                    | "else"
+                    | "do"
+            )
+    }
+
     let chars: Vec<char> = src.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i];
-        let next = if i + 1 < chars.len() {
-            chars[i + 1]
-        } else {
-            '\0'
-        };
+    let mut out = String::with_capacity(src.len());
+    let mut index = 0;
+    let mut previous_token = String::new();
+    let mut pending_space = false;
+    let mut pending_newline = false;
 
-        if in_line_comment {
-            if ch == '\n' {
-                in_line_comment = false;
-                out.push('\n');
-            }
-            i += 1;
+    while index < chars.len() {
+        let ch = chars[index];
+        let next = chars.get(index + 1).copied().unwrap_or('\0');
+
+        if ch.is_whitespace() {
+            pending_newline |= ch == '\n' || ch == '\r';
+            pending_space = true;
+            index += 1;
             continue;
         }
-
-        if in_block_comment {
-            if ch == '*' && next == '/' {
-                in_block_comment = false;
-                i += 2;
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-
-        if let Some(quote) = in_string {
-            out.push(ch);
-            if ch == '\\' && next != '\0' {
-                out.push(next);
-                i += 2;
-                continue;
-            }
-            if ch == quote {
-                in_string = None;
-            }
-            i += 1;
-            continue;
-        }
-
         if ch == '/' && next == '/' {
-            in_line_comment = true;
-            i += 2;
+            index += 2;
+            while index < chars.len() && chars[index] != '\n' && chars[index] != '\r' {
+                index += 1;
+            }
+            pending_space = true;
             continue;
         }
-
         if ch == '/' && next == '*' {
-            in_block_comment = true;
-            i += 2;
+            index += 2;
+            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                pending_newline |= chars[index] == '\n' || chars[index] == '\r';
+                index += 1;
+            }
+            index = (index + 2).min(chars.len());
+            pending_space = true;
             continue;
         }
 
-        if ch == '"' || ch == '\'' || ch == '`' {
-            in_string = Some(ch);
-            out.push(ch);
-            i += 1;
-            continue;
+        let start = index;
+        if ch == '`' {
+            index = consume_template(&chars, index);
+        } else if ch == '\'' || ch == '"' {
+            index = consume_quoted(&chars, index, ch);
+        } else if ch == '/' && regex_can_start(&previous_token) {
+            index += 1;
+            let mut in_class = false;
+            while index < chars.len() {
+                match chars[index] {
+                    '\\' => index = (index + 2).min(chars.len()),
+                    '[' => {
+                        in_class = true;
+                        index += 1;
+                    }
+                    ']' => {
+                        in_class = false;
+                        index += 1;
+                    }
+                    '/' if !in_class => {
+                        index += 1;
+                        while index < chars.len() && chars[index].is_ascii_alphabetic() {
+                            index += 1;
+                        }
+                        break;
+                    }
+                    '\n' | '\r' => break,
+                    _ => index += 1,
+                }
+            }
+        } else if is_word(ch) {
+            index += 1;
+            while index < chars.len() && is_word(chars[index]) {
+                index += 1;
+            }
+        } else {
+            index += 1;
         }
 
-        out.push(ch);
-        i += 1;
+        let token: String = chars[start..index].iter().collect();
+        if pending_newline && !out.is_empty() {
+            out.push('\n');
+        } else if pending_space
+            && let (Some(left), Some(right)) = (out.chars().last(), token.chars().next())
+            && needs_separator(left, right)
+        {
+            out.push(' ');
+        }
+        out.push_str(&token);
+        previous_token = token;
+        pending_space = false;
+        pending_newline = false;
     }
 
-    let mut minified = String::with_capacity(out.len());
-    for line in out.lines() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            minified.push_str(trimmed);
-            minified.push('\n');
-        }
+    if pending_newline && !out.is_empty() {
+        out.push('\n');
     }
-    minified
+    out
 }
 
 fn minify_css(src: &str) -> String {
     let mut out = String::with_capacity(src.len());
     let mut in_comment = false;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut pending_space = false;
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -464,9 +673,23 @@ fn minify_css(src: &str) -> String {
             '\0'
         };
 
+        if let Some(delimiter) = quote {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+
         if in_comment {
             if ch == '*' && next == '/' {
                 in_comment = false;
+                pending_space = true;
                 i += 2;
                 continue;
             }
@@ -480,29 +703,46 @@ fn minify_css(src: &str) -> String {
             continue;
         }
 
+        if ch == '\'' || ch == '"' {
+            if pending_space && out.chars().last().is_some_and(char::is_alphanumeric) {
+                out.push(' ');
+            }
+            pending_space = false;
+            quote = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+
+        if ch.is_whitespace() {
+            pending_space = true;
+            i += 1;
+            continue;
+        }
+
+        if pending_space {
+            let trim_before = matches!(ch, '{' | '}' | ';' | ',' | '>');
+            let trim_after = out
+                .chars()
+                .last()
+                .is_some_and(|previous| matches!(previous, '{' | ':' | ';' | ',' | '>'));
+            let separator_required = out.chars().last().is_some_and(|previous| {
+                previous.is_alphanumeric()
+                    || ch.is_alphanumeric()
+                    || matches!(previous, '+' | '-')
+                    || matches!(ch, '+' | '-')
+                    || matches!(previous, '.' | ')')
+                    || ch == '.'
+            });
+            if !trim_before && !trim_after && separator_required {
+                out.push(' ');
+            }
+            pending_space = false;
+        }
         out.push(ch);
         i += 1;
     }
-
-    let mut minified = String::with_capacity(out.len());
-    let mut last_was_space = false;
-    for ch in out.chars() {
-        if ch.is_whitespace() {
-            if !last_was_space {
-                minified.push(' ');
-                last_was_space = true;
-            }
-        } else {
-            if last_was_space && matches!(ch, '{' | '}' | ':' | ';' | ',' | '>') {
-                if minified.ends_with(' ') {
-                    minified.pop();
-                }
-            }
-            minified.push(ch);
-            last_was_space = matches!(ch, '{' | '}' | ':' | ';' | ',' | '>');
-        }
-    }
-    minified.trim().to_string()
+    out.trim().to_string()
 }
 
 fn emit_web_artifacts(
@@ -513,6 +753,7 @@ fn emit_web_artifacts(
     env_schema: Option<&tyrus_core::env::EnvSchema>,
     env_sealed: bool,
     release: bool,
+    dev_web_inspector: bool,
 ) {
     let public_env = match env_schema {
         Some(schema) => {
@@ -523,16 +764,46 @@ fn emit_web_artifacts(
         }
         None => Vec::new(),
     };
-    let (raw_js, raw_css) =
-        web::emit_web_bundle(program, dir, &public_env).unwrap_or_else(|error| {
+    let bundle = web::emit_web_bundle_with_devtools(program, dir, &public_env, dev_web_inspector)
+        .unwrap_or_else(|error| {
             eprintln!("error: {error}");
             process::exit(1);
         });
     let (js, css) = if release {
-        (minify_js(&raw_js), minify_css(&raw_css))
+        (minify_js(&bundle.app_js), minify_css(&bundle.css))
     } else {
-        (raw_js, raw_css)
+        (bundle.app_js.clone(), bundle.css.clone())
     };
+    let chunks = bundle
+        .chunks
+        .iter()
+        .map(|chunk| {
+            (
+                chunk.file_name.clone(),
+                if release {
+                    minify_js(&chunk.source)
+                } else {
+                    chunk.source.clone()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let chunk_css = bundle
+        .chunks
+        .iter()
+        .filter_map(|chunk| {
+            Some((
+                chunk.css_file_name.clone()?,
+                chunk.css_source.as_ref().map(|css| {
+                    if release {
+                        minify_css(css)
+                    } else {
+                        css.clone()
+                    }
+                })?,
+            ))
+        })
+        .collect::<Vec<_>>();
 
     let web_dir = target_dir.join("web");
     let _ = fs::create_dir_all(&web_dir);
@@ -540,6 +811,17 @@ fn emit_web_artifacts(
     let _ = fs::write(&app_js, &js);
     let debug_app_js = artifact_dir.join("app.js");
     let _ = fs::write(&debug_app_js, &js);
+    write_web_chunks(&web_dir, &chunks);
+    write_web_chunks(artifact_dir, &chunks);
+    write_web_css_chunks(&web_dir, &chunk_css);
+    write_web_css_chunks(artifact_dir, &chunk_css);
+    let source_maps = bundle
+        .chunks
+        .iter()
+        .map(|chunk| (chunk.file_name.clone(), chunk.source_map.as_deref()))
+        .collect::<Vec<_>>();
+    write_web_source_maps(&web_dir, bundle.source_map.as_deref(), &source_maps);
+    write_web_source_maps(artifact_dir, bundle.source_map.as_deref(), &source_maps);
 
     if !css.is_empty() {
         let app_css = web_dir.join("app.css");
@@ -550,7 +832,10 @@ fn emit_web_artifacts(
 
     let dist_dir = dir.join("dist");
     let _ = fs::create_dir_all(&dist_dir);
-    match web::emit_module_graph_manifest(program) {
+    write_web_chunks(&dist_dir, &chunks);
+    write_web_css_chunks(&dist_dir, &chunk_css);
+    write_web_source_maps(&dist_dir, bundle.source_map.as_deref(), &source_maps);
+    match web::emit_module_graph_manifest_with_chunks(program, &bundle.chunks) {
         Ok(manifest) => {
             write_web_artifact(&web_dir.join("module-graph.json"), &manifest, false);
             write_web_artifact(&artifact_dir.join("module-graph.json"), &manifest, false);
@@ -600,6 +885,135 @@ fn emit_web_artifacts(
     let wasm_src_dir = dir.join("src/wasm");
     if wasm_src_dir.is_dir() {
         compile_wasm_folder(&wasm_src_dir, target_dir, dir, &dist_dir);
+    }
+}
+
+fn write_web_chunks(root: &Path, chunks: &[(String, String)]) {
+    let chunk_dir = root.join("chunks");
+    let expected = chunks
+        .iter()
+        .map(|(file_name, _)| file_name.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    if let Ok(entries) = fs::read_dir(&chunk_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_stale_js = entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+                && path.extension().is_some_and(|extension| extension == "js")
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| !expected.contains(name));
+            if is_stale_js {
+                if let Err(error) = fs::remove_file(&path) {
+                    eprintln!(
+                        "warning: could not remove stale chunk `{}`: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+    for (file_name, source) in chunks {
+        let path = chunk_dir.join(file_name);
+        if let Some(parent) = path.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                eprintln!("warning: could not create `{}`: {error}", parent.display());
+                continue;
+            }
+        }
+        if let Err(error) = fs::write(&path, source) {
+            eprintln!("warning: could not write `{}`: {error}", path.display());
+        } else {
+            eprintln!("  Generated → {}", path.display());
+        }
+    }
+}
+
+fn write_web_source_maps(root: &Path, app_map: Option<&str>, chunks: &[(String, Option<&str>)]) {
+    let app_path = root.join("app.js.map");
+    if let Some(source) = app_map {
+        if let Err(error) = fs::write(&app_path, source) {
+            eprintln!("warning: could not write `{}`: {error}", app_path.display());
+        }
+    } else if app_path.exists() {
+        let _ = fs::remove_file(app_path);
+    }
+    let chunk_dir = root.join("chunks");
+    let expected = chunks
+        .iter()
+        .filter(|(_, map)| map.is_some())
+        .map(|(name, _)| format!("{name}.map"))
+        .collect::<std::collections::HashSet<_>>();
+    if let Ok(entries) = fs::read_dir(&chunk_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let stale = entry.file_type().is_ok_and(|kind| kind.is_file())
+                && path.extension().is_some_and(|extension| extension == "map")
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| !expected.contains(name));
+            if stale {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    for (name, source) in chunks {
+        let Some(source) = source else {
+            continue;
+        };
+        let path = chunk_dir.join(format!("{name}.map"));
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(error) = fs::write(&path, source) {
+            eprintln!("warning: could not write `{}`: {error}", path.display());
+        }
+    }
+}
+
+fn write_web_css_chunks(root: &Path, chunks: &[(String, String)]) {
+    let chunk_dir = root.join("chunks");
+    let expected = chunks
+        .iter()
+        .map(|(file_name, _)| file_name.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    if let Ok(entries) = fs::read_dir(&chunk_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_stale_css = entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+                && path.extension().is_some_and(|extension| extension == "css")
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| !expected.contains(name));
+            if is_stale_css {
+                if let Err(error) = fs::remove_file(&path) {
+                    eprintln!(
+                        "warning: could not remove stale chunk stylesheet `{}`: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+    for (file_name, source) in chunks {
+        let path = chunk_dir.join(file_name);
+        if let Some(parent) = path.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                eprintln!("warning: could not create `{}`: {error}", parent.display());
+                continue;
+            }
+        }
+        if let Err(error) = fs::write(&path, source) {
+            eprintln!("warning: could not write `{}`: {error}", path.display());
+        }
     }
 }
 
@@ -941,7 +1355,87 @@ fn llvm_tool_start_error(
 
 #[cfg(test)]
 mod tests {
-    use super::llvm_tool_start_error;
+    use super::{llvm_tool_start_error, minify_css, minify_js, write_web_source_maps};
+
+    #[test]
+    fn web_source_map_artifacts_are_written_and_stale_maps_are_removed() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-web-map-artifacts-{}", std::process::id()));
+        let chunk_dir = root.join("chunks");
+        std::fs::create_dir_all(&chunk_dir).unwrap();
+        std::fs::write(chunk_dir.join("Stale.js.map"), "{}").unwrap();
+        write_web_source_maps(
+            &root,
+            Some("{\"version\":3}"),
+            &[("Route.js".to_string(), Some("{\"version\":3}"))],
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("app.js.map")).unwrap(),
+            "{\"version\":3}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(chunk_dir.join("Route.js.map")).unwrap(),
+            "{\"version\":3}"
+        );
+        assert!(!chunk_dir.join("Stale.js.map").exists());
+        write_web_source_maps(&root, None, &[]);
+        assert!(!root.join("app.js.map").exists());
+        assert!(!chunk_dir.join("Route.js.map").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn javascript_minifier_compacts_code_and_preserves_line_boundaries() {
+        let source =
+            "// banner\nconst value = 1; /* explanation */\nconst label = \"hello world\";\n";
+        assert_eq!(
+            minify_js(source),
+            "const value=1;\nconst label=\"hello world\";\n"
+        );
+    }
+
+    #[test]
+    fn javascript_minifier_preserves_regex_and_template_contents() {
+        let source =
+            "const pattern = /https?:\\/\\//g;\nconst text = `path // ${value} /* kept */`;\n";
+        assert_eq!(
+            minify_js(source),
+            "const pattern=/https?:\\/\\//g;\nconst text=`path // ${value} /* kept */`;\n"
+        );
+    }
+
+    #[test]
+    fn javascript_minifier_preserves_nested_template_expressions() {
+        let source = "const text = `outer ${`inner ${value}`} end`;\n";
+        assert_eq!(
+            minify_js(source),
+            "const text=`outer ${`inner ${value}`} end`;\n"
+        );
+    }
+
+    #[test]
+    fn javascript_minifier_keeps_separators_between_adjacent_tokens() {
+        assert_eq!(
+            minify_js("return value;\na + +b;\n"),
+            "return value;\na+ +b;\n"
+        );
+    }
+
+    #[test]
+    fn css_minifier_preserves_string_contents_and_comment_like_text() {
+        assert_eq!(
+            minify_css(".item { content: \"a /* b */ c\"; color: red; }"),
+            ".item{content:\"a /* b */ c\";color:red;}"
+        );
+        assert_eq!(
+            minify_css(".box { width: calc(100% - 2px); }"),
+            ".box{width:calc(100% - 2px);}"
+        );
+        assert_eq!(
+            minify_css(".card :hover { color: red; }"),
+            ".card :hover{color:red;}"
+        );
+    }
 
     #[test]
     fn llvm_tool_start_errors_name_the_platform_neutral_override() {

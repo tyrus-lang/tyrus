@@ -62,6 +62,7 @@ export const Navigation = () => {
 | `title` | `string?` | Título nativo da âncora. |
 | `aria-label` | `string?` | Nome acessível da âncora. |
 | `onClick` | `unknown?` | Handler opcional; use `preventDefault()` para cancelar a navegação do roteador. |
+| `prefetch` | `bool?` | Carrega uma rota sob demanda correspondente ao passar o ponteiro ou ao receber foco pelo teclado quando `true`; o padrão é `false`. |
 
 ### NavLinkProps
 
@@ -80,3 +81,4 @@ export const Navigation = () => {
 | `aria-label` | `string?` | Nome acessível da âncora. |
 | `aria-current` | `string?` | Valor usado enquanto ativa; o padrão é `"page"`. |
 | `onClick` | `unknown?` | Handler opcional; use `preventDefault()` para cancelar a navegação do roteador. |
+| `prefetch` | `bool?` | Carrega uma rota sob demanda correspondente ao passar o ponteiro ou ao receber foco pelo teclado quando `true`; o padrão é `false`. |

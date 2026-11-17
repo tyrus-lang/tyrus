@@ -22,11 +22,11 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suprime notificaciones intermedias y aplica actualizaciones de señales en lote. |
 | [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Ejecuta una función leyendo señales sin registrar dependencias en el ámbito reactivo que la invoca. |
 | [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Crea una raiz de computo aislada con callback de descarte manual. |
-| [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Renderizado condicional declarativo sin desmontar todo el árbol. |
-| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderizado de listas con reconciliación opcional por `keyBy`, ámbitos por elemento y fallback. |
+| [`Show`](./types/showprops.md) | `(props: ShowProps) => VNode` | Renderizado condicional declarativo sin desmontar todo el árbol. |
+| [`For`](./for.md) | `(props: ForProps) => VNode` | Renderizado de listas con reconciliación opcional por `keyBy`, ámbitos por elemento y fallback. |
 | [`VirtualFor`](./virtual-for.md) | `(props: VirtualForProps) => VNode` | Renderiza una ventana de colección keyed con altura fija, margen adicional y contenedor accesible. |
-| [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Contenedor condicional exclusivo que renderiza la primera rama coincidente. |
-| [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Rama condicional evaluada secuencialmente dentro de `<Switch>`. |
+| [`Switch`](./types/switchprops.md) | `(props?: SwitchProps) => VNode` | Contenedor condicional exclusivo que renderiza la primera rama coincidente. |
+| [`Match`](./types/matchprops.md) | `(props: MatchProps) => VNode` | Rama condicional evaluada secuencialmente dentro de `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura fallos de renderización, efectos, controladores de eventos y fetchers de recursos hijos, y muestra una interfaz de contingencia. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordina recursos y Promises devueltas por controladores de eventos, effects y callbacks `onMount` descendientes. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Crea un recurso de datos reactivo asíncrono con estados pendiente, éxito y error, conserva el último valor durante la actualización y cancela solicitudes obsoletas o descartadas cuando es posible. |
@@ -105,7 +105,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`releaseWakeLock`](./lifecycle.md) | `() => Promise<void>` | Libera el bloqueo de pantalla del dispositivo. |
 | [`broadcastPost`](./lifecycle.md) | `(channel: string, message: string) => void` | Transmite mensaje entre pestañas del navegador. |
 | [`broadcastSubscribe`](./lifecycle.md) | `(channel: string, handler: (message: string) => void) => () => void` | Se suscribe a mensajes de broadcast entre pestañas. |
-| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registra Service Worker para soporte offline. |
+| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registra un script Service Worker; el manejo offline de solicitudes depende de la implementación del worker. |
 | [`unregisterServiceWorker`](./lifecycle.md) | `() => Promise<boolean>` | Elimina el Service Worker activo. |
 | [`announce`](./lifecycle.md) | `(message: string) => void` | Inyecta mensaje en región viva ARIA. |
 | [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa intersección de elemento en el viewport. |
@@ -155,6 +155,22 @@ async function loadPosts(): Promise<void> {
 
 `WebError.code` es estable y sirve para la lógica del programa. Los prefijos son `FETCH`, `POST`, `PUT`, `PATCH`, `DELETE` y `TEXT`; cada método usa códigos de solicitud, HTTP y lectura apropiados, y los métodos con cuerpo también pueden devolver `*_SERIALIZE`.
 
+## Propiedad reactiva
+
+Un componente funcional es propietario del subárbol renderizado y lo descarta cuando se elimina la rama o la ruta. Un effect es propietario de sus suscripciones y de la limpieza de cada ejecución; un valor computed se descarta junto con el owner donde se creó. Un resource aborta la solicitud activa cuando se descarta ese owner. Los listeners DOM y helpers del navegador que documentan soporte para owners registran su disposer en el owner activo; llama directamente al disposer devuelto cuando el trabajo deba terminar antes. Los owners y disposers son idempotentes.
+
+## Inspector de desarrollo
+
+Cuando un proyecto web se ejecuta con `tyrus dev`, el navegador recibe un inspector reactivo disponible solo durante el desarrollo. Ábrelo con `Alt+Shift+Y` para inspeccionar signals, valores computed, effects activos, resources, owners, IDs de dependencias y la línea de tiempo reciente de eventos. Los filtros incluyen componente, ruta, tipo de nodo y búsqueda de texto. Los registros de signals y effects apuntan al archivo, línea y columna de Tyrus mediante source maps de desarrollo del bundle principal y los chunks lazy; la ubicación corresponde al statement emitido más cercano. El contenido de las cadenas y los valores de objetos se ocultan, la línea de tiempo en memoria se limita a 500 eventos y no se envían datos de depuración fuera del navegador. Selecciona **Open separate window** para mover el inspector a un panel de desarrollo a pantalla completa y dejar libre el área de la aplicación; el panel lee la instantánea de la ventana de la aplicación en el mismo origen.
+
 ## Metadatos de Build
 
-`tyrus build` también escribe `target/web/module-graph.json` y `dist/module-graph.json`. Este archivo determinista de inspección registra módulos Tyrus, imports estáticos resueltos, imports solo de tipo, el intervalo de cada módulo en el programa aplanado y los símbolos exportados del compilador. Permite que las herramientas consulten el origen de los módulos; no contiene chunks ejecutables ni habilita imports dinámicos.
+`tyrus build` escribe `target/web/module-graph.json` y `dist/module-graph.json`. El manifiesto registra módulos Tyrus, imports estáticos resueltos, imports solo de tipo, el intervalo de cada módulo en el programa aplanado, símbolos exportados por el compilador y chunks de ruta con sus hojas de estilo con ámbito. Los exports de módulos importados usados como valores `component` de rutas se emiten en chunks JavaScript separados y se cargan en la primera renderización; los módulos compartidos y el runtime permanecen en `app.js`. Un estado de carga y un botón para reintentar gestionan la descarga. `Link` y `NavLink` aceptan `prefetch={true}` para cargar la ruta correspondiente al pasar el puntero o al recibir foco del teclado; está desactivado de forma predeterminada y comparte cargas en curso con la navegación. Los componentes inline y las rutas con `element` permanecen en el bundle inicial.
+
+## Publicación
+
+El manifiesto versión 3 permanece en `dist/module-graph.json`; `dynamicImports` relaciona la entrada `app.js` con los módulos de ruta, y `lazyChunks` registra cada chunk, export y hoja de estilos opcional. Los nombres de los chunks JavaScript y CSS incluyen huellas del contenido, por lo que un host estático puede almacenar esos archivos como inmutables; mantén `app.js`, `app.css` y el manifiesto sujetos a revalidación para que una nueva compilación pueda apuntar a los nombres actuales de los chunks. Las referencias generadas a la entrada y a los chunks son relativas, así que la salida puede ubicarse bajo un subdirectorio de URL cuando el host conserve la estructura `app.js` y `chunks/`. Tyrus no genera un service worker ni una caché sin conexión, y todavía no ofrece una configuración de ruta base.
+
+## Builds de producción
+
+`tyrus build --release` compila el programa nativo con optimizaciones de release y escribe JavaScript compacto en `dist/app.js` y en cada chunk de ruta; cuando la aplicación genera CSS, también se compacta `dist/app.css`. El build elimina comentarios JavaScript y espacios innecesarios, y conserva los límites de línea, las cadenas, las expresiones regulares y el contenido de los template literals. No renombra identificadores ni aplica tree shaking.

@@ -66,14 +66,28 @@ Usage:
     process::exit(0);
 }
 
+fn dev_web_inspector_from(args: &[String]) -> Result<bool, String> {
+    let enabled = args.iter().any(|arg| arg == "--__dev-web-inspector");
+    if enabled && args.iter().any(|arg| arg == "--release") {
+        return Err(
+            "error: the development web inspector cannot be included in a release build"
+                .to_string(),
+        );
+    }
+    Ok(enabled)
+}
+
 fn validate_build_args(args: &[String]) -> Result<Option<PathBuf>, String> {
     let mut index = 0;
     let mut entry = None;
     while index < args.len() {
         match args[index].as_str() {
-            "--release" | "--rotate-seal-key" | "--sandbox" | "--pgo-generate" | "--pgo-use" => {
-                index += 1
-            }
+            "--release"
+            | "--rotate-seal-key"
+            | "--sandbox"
+            | "--pgo-generate"
+            | "--pgo-use"
+            | "--__dev-web-inspector" => index += 1,
             "--compile-target" => {
                 let Some(value) = args.get(index + 1) else {
                     return Err("error: `--compile-target` requires `native` or `wasm`".into());
@@ -136,6 +150,10 @@ pub(super) fn run() {
             let compile_target = parse_compile_target(&args[2..]);
             let sandbox = args.iter().any(|arg| arg == "--sandbox");
             let release = args.iter().any(|arg| arg == "--release");
+            let dev_web_inspector = dev_web_inspector_from(&args[2..]).unwrap_or_else(|error| {
+                eprintln!("{error}");
+                process::exit(1);
+            });
             let pgo = parse_pgo_mode(&args[2..], release);
             cmd_build(
                 &dir,
@@ -146,6 +164,7 @@ pub(super) fn run() {
                 compile_target,
                 sandbox,
                 pgo,
+                dev_web_inspector,
             );
         }
         Some("pgo-merge") => {
@@ -212,6 +231,7 @@ pub(super) fn run() {
                 compile_target,
                 false,
                 compile::PgoMode::Off,
+                false,
             );
             let project_target = project::load_project(&dir)
                 .ok()
@@ -281,7 +301,7 @@ pub(super) fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_build_args;
+    use super::{dev_web_inspector_from, validate_build_args};
     use std::path::PathBuf;
 
     fn strings(args: &[&str]) -> Vec<String> {
@@ -302,6 +322,16 @@ mod tests {
             validate_build_args(&strings(&["src/main.tyr"])).unwrap(),
             Some(PathBuf::from("src/main.tyr"))
         );
+    }
+
+    #[test]
+    fn development_inspector_cannot_be_enabled_for_release_builds() {
+        assert!(
+            dev_web_inspector_from(&strings(&["--__dev-web-inspector"]))
+                .expect("development inspector should be accepted")
+        );
+        assert!(dev_web_inspector_from(&strings(&["--release", "--__dev-web-inspector"])).is_err());
+        assert!(!dev_web_inspector_from(&[]).expect("inspector should default off"));
     }
 
     #[test]

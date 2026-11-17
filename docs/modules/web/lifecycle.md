@@ -83,13 +83,15 @@ const NetworkStatus = () => {
 };
 ```
 
-`createWebSocket` closes its connection and `createWorker` terminates its worker when the active owner is disposed; a worker sender becomes a no-op after disposal. `createWorkerPool` terminates every worker, including busy workers, and rejects queued and active tasks when its owner is disposed. It also rejects tasks if no worker could be created. Calls made without an active owner remain the caller's responsibility.
+`createWebSocket` and `createWebSocketClient` close their connections when the active owner is disposed; their senders become no-ops and late callbacks are ignored. `createWorker` and `createSharedWorker` terminate or close their ports, disable senders, and ignore late messages. `createWorkerPool` terminates every worker, including busy workers, and rejects queued and active tasks when its owner is disposed. `runWorkerTask` terminates its worker and rejects its pending promise on owner disposal; `createWorkerTaskQueue` rejects queued and active tasks and stops dispatching. `createBroadcastChannel` closes its channel, disables its sender, and ignores later messages. Calls made without an active owner remain the caller's responsibility.
 
 Each function component rendered by `tyrus:web` runs under a child owner. Effects, resources, and `onCleanup` callbacks created during that component call belong to it. When a reactive branch such as `Show` replaces the component, its owner and nested effects are disposed before the replacement is rendered.
 
 `Show` and `Switch` dispose the active branch whenever its condition changes, then create a fresh owner for the selected branch. Selecting a previously visible branch later creates new component instances and runs their mount callbacks again.
 
 `requestAnimationFrame`, `requestIdleCallback`, `createEventSource`, `animateElement`, `createSpatialAudio`, and `createA11yAnnouncer` also bind their browser resources to the active owner. Completed frame callbacks release their cleanup records; disposal cancels pending callbacks, closes event streams and audio contexts, cancels animations, and disables announcements. The shared accessibility live region is removed only when Tyrus created it and its last owning announcer is disposed.
+
+Messages from `createWebSocket`, `createWebSocketClient`, `createEventSource`, `createWorker`, `createSharedWorker`, `createBroadcastChannel`, `broadcastSubscribe`, and observer callbacks run with the owner, error boundary, and suspense context that created the resource. Disposed owners ignore later messages, and cleanup registered by a message callback belongs to that owner.
 
 ## onCleanup
 
@@ -147,6 +149,8 @@ const ViewportInfo = () => {
 
 `tyrus:web` exports browser timers and page utilities directly:
 
+Browser metadata helpers report values from the available browser APIs. When an API is absent, unknown screen dimensions, memory, processor count, and network measurements use zero; network type uses `unknown`; user agent and language use an empty string; and preferred languages use an empty list. Connectivity and document visibility/focus return `false`. `isLowPowerMode` currently reflects the reduced-motion media preference as a hint and does not detect battery or operating-system power mode. `isWasmSupported` checks the JavaScript runtime's WebAssembly support.
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `setInterval` | `(fn: () => void, ms: i32) => i32` | Repeatedly calls a function with a fixed time delay between each call. |
@@ -155,7 +159,7 @@ const ViewportInfo = () => {
 | `clearTimeout` | `(id: i32) => void` | Cancels a timeout previously established by `setTimeout`. |
 | `setTitle` | `(title: string) => void` | Updates the browser document title (`document.title`). |
 | `setMeta` | `(name: string, content: string) => void` | Sets or updates a `<meta>` element in the document `<head>`. |
-| `getStorageItem` | `(key: string) => string?` | Reads an entry from browser `localStorage`. |
+| `getStorageItem` | `(key: string) => string?` | Reads an entry from browser `localStorage`; returns absence when access is unavailable or denied. |
 | `setStorageItem` | `(key: string, value: string) => void` | Writes an entry to browser `localStorage`. |
 | `removeStorageItem` | `(key: string) => void` | Removes an entry from browser `localStorage`. |
 | `clearStorage` | `() => void` | Clears all entries from browser `localStorage`. |
@@ -163,7 +167,7 @@ const ViewportInfo = () => {
 | `setSessionItem` | `(key: string, value: string) => void` | Writes an entry to browser `sessionStorage`. |
 | `removeSessionItem` | `(key: string) => void` | Removes an entry from browser `sessionStorage`. |
 | `clearSession` | `() => void` | Clears all entries from browser `sessionStorage`. |
-| `getCookie` | `(name: string) => string?` | Reads a cookie value by name from `document.cookie`. |
+| `getCookie` | `(name: string) => string?` | Reads percent-encoded cookie names and values from `document.cookie`; malformed value escapes return absence. |
 | `setCookie` | `(name: string, value: string) => void` | Writes a cookie to `document.cookie`. |
 | `removeCookie` | `(name: string) => void` | Deletes a cookie by setting its expiration in the past. |
 | `clipboardWriteText` | `(text: string) => Promise<void>` | Writes text asynchronously to the system clipboard. |
@@ -202,7 +206,7 @@ const ViewportInfo = () => {
 | `releaseWakeLock` | `() => Promise<void>` | Releases an active screen wake lock. |
 | `broadcastPost` | `(channel: string, message: string) => void` | Broadcasts a message to all tabs on a BroadcastChannel. |
 | `broadcastSubscribe` | `(channel: string, handler: (message: string) => void) => () => void` | Subscribes to broadcast channel messages with auto-cleanup. |
-| `registerServiceWorker` | `(scriptUrl: string) => Promise<boolean>` | Registers a Service Worker for offline background processing. |
+| `registerServiceWorker` | `(scriptUrl: string) => Promise<boolean>` | Registers a Service Worker script; offline request handling depends on the worker implementation. |
 | `unregisterServiceWorker` | `() => Promise<boolean>` | Unregisters the active Service Worker registration. |
 | `announce` | `(message: string) => void` | Injects an accessible message into an ARIA live region. |
 | `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observes element visibility within the viewport. |
@@ -223,21 +227,21 @@ const ViewportInfo = () => {
 | `printPage` | `() => void` | Opens the browser native print dialog. |
 | `beep` | `(freq?: f64, durationMs?: f64) => void` | Synthesizes an audio tone using the Web Audio API. |
 | `onShortcut` | `(keyCombo: string, handler: () => void) => () => void` | Registers a keyboard shortcut with automatic cleanup. |
-| `idbSet` | `(key: string, value: string) => Promise<boolean>` | Stores a key-value pair in IndexedDB. |
-| `idbGet` | `(key: string) => Promise<string>` | Retrieves a value by key from IndexedDB. |
-| `idbDelete` | `(key: string) => Promise<boolean>` | Deletes an entry by key from IndexedDB. |
-| `idbClear` | `() => Promise<boolean>` | Clears all stored key-value records in IndexedDB. |
+| `idbSet` | `(key: string, value: string) => Promise<boolean>` | Stores a string key-value pair in the shared `tyrus_storage_db/keyval` store and returns `false` on failure or when IndexedDB is unavailable. |
+| `idbGet` | `(key: string) => Promise<string>` | Retrieves a value from the shared `tyrus_storage_db/keyval` store; missing keys and failures return an empty string. |
+| `idbDelete` | `(key: string) => Promise<boolean>` | Deletes an entry from the shared `tyrus_storage_db/keyval` store and returns `false` on failure or when IndexedDB is unavailable. |
+| `idbClear` | `() => Promise<boolean>` | Clears the shared `tyrus_storage_db/keyval` store and returns `false` on failure or when IndexedDB is unavailable. |
 | `watchPosition` | `(callback: (pos: GeoPosition) => void) => i32` | Continuously monitors the device geographic position. |
 | `clearWatch` | `(watchId: i32) => void` | Cancels a geographic location watch action. |
 | `createWebSocket` | `(url: string, onMessage: (msg: string) => void) => (data: string) => void` | Opens a WebSocket connection and returns a message sender function. |
 | `createEventSource` | `(url: string, onMessage: (msg: string) => void) => () => void` | Establishes a Server-Sent Events (SSE) connection and returns a close callback. |
 | `createWorker` | `(scriptUrl: string, onMessage: (msg: string) => void) => (data: string) => void` | Spawns a dedicated Web Worker thread and returns a postMessage sender. |
 | `createMutationObserver` | `(selector: string, callback: () => void) => () => void` | Observes DOM tree mutations on elements matching selector and returns cleanup callback. |
-| `getUserMedia` | `() => Promise<boolean>` | Requests access to user media input devices (camera/microphone). |
-| `getDisplayMedia` | `() => Promise<boolean>` | Prompts user to select a display surface or window for screen capture. |
-| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Stores a response in the browser Cache Storage API. |
-| `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Retrieves cached response content from Cache Storage. |
-| `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Deletes an entry from Cache Storage. |
+| `getUserMedia` | `(video: boolean, audio: boolean) => Promise<boolean>` | Requests camera/microphone permission, stops every acquired track, and returns whether a stream was acquired. |
+| `getDisplayMedia` | `() => Promise<boolean>` | Prompts the user to select a display surface, stops every acquired track, and returns whether a stream was acquired. |
+| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Stores a text response in Cache Storage; returns `false` when the API is unavailable or the operation fails. |
+| `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Retrieves cached response text, returning an empty string when no entry is found or the API is unavailable. |
+| `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Deletes an entry from Cache Storage and returns `false` when it is absent, unavailable, or the operation fails. |
 | `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Creates a context provider and consumer accessor pair for tree dependency injection. |
 | `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Creates a deeply reactive proxy store for complex state structures. |
 | `windowSize` | `() => [() => i32, () => i32]` | Returns reactive getters for window innerWidth and innerHeight. |
@@ -260,8 +264,8 @@ const ViewportInfo = () => {
 | `putJson` | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP PUT request with JSON payload. |
 | `patchJson` | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP PATCH request with JSON payload. |
 | `deleteJson` | `<T>(url: string) => Promise<T>` | Performs an HTTP DELETE request and parses JSON response. |
-| `base64Encode` | `(raw: string) => string` | Encodes a UTF-8 string into Base64 format. |
-| `base64Decode` | `(encoded: string) => string` | Decodes a Base64 string into plain text. |
+| `base64Encode` | `(raw: string) => string` | Encodes a string's UTF-8 bytes as Base64; returns an empty string if encoding is unavailable or fails. |
+| `base64Decode` | `(encoded: string) => string` | Decodes Base64 bytes as UTF-8; returns an empty string for invalid input or unavailable decoding APIs. |
 | `encodeUri` | `(str: string) => string` | Encodes URI component replacing special characters with hex escapes. |
 | `decodeUri` | `(str: string) => string` | Decodes encoded URI component back to normal string. |
 | `createBlobUrl` | `(content: string, mimeType?: string) => string` | Creates a unique blob URL representing the string content. |
@@ -275,7 +279,7 @@ const ViewportInfo = () => {
 | `getHardwareConcurrency` | `() => i32` | Returns the number of logical processor cores available to the browser. |
 | `getDeviceMemory` | `() => f64` | Returns approximate device RAM capacity in gigabytes. |
 | `supportsCss` | `(property: string, value: string) => boolean` | Checks whether the browser supports a specific CSS property and value pair. |
-| `getStorageEstimate` | `() => Promise<StorageEstimate>` | Retrieves client quota and usage metrics via the StorageManager API. |
+| `getStorageEstimate` | `() => Promise<StorageEstimate>` | Retrieves client quota and usage metrics via StorageManager, returning zero values when unavailable or denied. |
 | `isStoragePersisted` | `() => Promise<boolean>` | Checks whether persistent storage permission has been granted. |
 | `requestStoragePersistence` | `() => Promise<boolean>` | Requests persistent storage permission to prevent automatic browser eviction. |
 | `getElementRect` | `(selector: string) => DomRect` | Computes element layout geometry coordinates and dimensions via getBoundingClientRect. |
@@ -302,14 +306,14 @@ const ViewportInfo = () => {
 | `hasElementAttribute` | `(selector: string, name: string) => boolean` | Checks whether an element matching selector has the given attribute. |
 | `getFormData` | `(selector: string) => string` | Returns form entries as JSON, preserving repeated names as arrays and files as metadata objects. |
 | `serializeForm` | `(selector: string) => string` | Serializes form fields into a URL-encoded query string and preserves repeated names. |
-| `playTone` | `(freq: f64, durationMs: f64, typeName?: string) => void` | Synthesizes an audio oscillator tone via the Web Audio API. |
+| `playTone` | `(freq: f64, durationMs: f64, typeName?: string) => void` | Synthesizes an audio oscillator tone through a shared Web Audio analyser and the audio output. |
 | `performanceMark` | `(markName: string) => void` | Creates a timestamp mark in the browser performance timeline. |
 | `performanceMeasure` | `(measureName: string, startMark?: string, endMark?: string) => f64` | Measures elapsed duration between performance marks in milliseconds. |
 | `clearPerformanceMarks` | `(name?: string) => void` | Clears stored performance marks from browser memory. |
 | `clearPerformanceMeasures` | `(name?: string) => void` | Clears stored performance measures from browser memory. |
 | `calculateVirtualWindow` | `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow` | Clamps inputs to integer bounds, keeps the visible range within the item count even when scrollTop exceeds the content, and saturates pixel metrics at i32::MAX. |
 | `buildUrl` | `(base: string, paramsJson: string) => string` | Formats a URL string with serialized search query parameters. |
-| `matchRoute` | `(pattern: string, path: string) => string?` | Matches a route template pattern against a path and returns parameters JSON string. |
+| `matchRoute` | `(pattern: string, path: string) => string?` | Matches a route template pattern against a path and returns parameters as JSON; malformed percent escapes return no match. |
 | `setElementStyle` | `(selector: string, property: string, value: string) => void` | Directly modifies inline CSS style property on the matched element. |
 | `getElementStyle` | `(selector: string, property: string) => string` | Retrieves computed CSS style property value from the matched element. |
 | `insertHtml` | `(selector: string, position: string, html: string) => void` | Inserts HTML markup adjacent to the element matching selector. |
@@ -321,10 +325,10 @@ const ViewportInfo = () => {
 | `formatRelativeTime` | `(value: f64, unit: string, locale?: string) => string` | Formats relative time difference using Intl.RelativeTimeFormat. |
 | `getDevicePixelRatio` | `() => f64` | Returns display device pixel ratio resolution multiplier. |
 | `isTouchDevice` | `() => boolean` | Detects whether the device hardware supports touchscreen interactions. |
-| `idbGetAllKeys` | `() => Promise<string[]>` | Retrieves all record primary keys from the default IndexedDB store. |
-| `idbCount` | `() => Promise<i32>` | Counts total stored key-value records in the default IndexedDB store. |
-| `compressString` | `(data: string, format?: string) => Promise<string>` | Compresses text data using modern CompressionStream and returns base64. |
-| `decompressString` | `(base64Data: string, format?: string) => Promise<string>` | Decompresses base64 payload using DecompressionStream back to text. |
+| `idbGetAllKeys` | `() => Promise<string[]>` | Retrieves all keys from the shared `tyrus_storage_db/keyval` store; failures return an empty array. |
+| `idbCount` | `() => Promise<i32>` | Counts records in the shared `tyrus_storage_db/keyval` store; failures return zero. |
+| `compressString` | `(data: string, format?: string) => Promise<string>` | Compresses text using CompressionStream and returns base64; unsupported formats or failures return an empty string. |
+| `decompressString` | `(base64Data: string, format?: string) => Promise<string>` | Decompresses base64 text using DecompressionStream; invalid data, unsupported formats, or failures return an empty string. |
 | `requestPointerLock` | `(selector: string) => Promise<boolean>` | Requests pointer capture lock for mouse interaction in gaming/canvas. |
 | `exitPointerLock` | `() => void` | Releases active pointer capture lock. |
 | `isPointerLocked` | `() => boolean` | Checks whether pointer lock is currently active on any element. |
@@ -334,7 +338,7 @@ const ViewportInfo = () => {
 | `decodeUriComponent` | `(val: string) => string` | Decodes a previously encoded URI component back to its original characters. |
 | `getReferrer` | `() => string` | Returns the URL of the document that linked to the current page. |
 | `sleep` | `(ms: i32) => Promise<void>` | Pauses async execution for the specified number of milliseconds. |
-| `playAudio` | `(url: string) => Promise<void>` | Plays an audio resource directly from an URL via the HTML Audio API. |
+| `playAudio` | `(url: string) => Promise<void>` | Plays an audio resource directly from a URL via the HTML Audio API; `stopAllAudio` and owner disposal stop playback started by this helper. |
 | `scrollToTop` | `() => void` | Smoothly scrolls the window to the very top (scrollY: 0). |
 | `scrollToBottom` | `() => void` | Smoothly scrolls the window to the very bottom of the document body. |
 | `setDocumentFavicon` | `(url: string) => void` | Updates or creates the document icon link in the page head. |
@@ -354,14 +358,14 @@ const ViewportInfo = () => {
 | `onHover` | `(selector: string, onEnter: () => void, onLeave: () => void) => () => void` | Listens for mouse enter and leave events on the matched element. |
 | `createInfiniteScroll` | `(selector: string, onLoadMore: () => void, distance?: i32) => () => void` | Observes container scroll to trigger automated content pagination. |
 | `escapeHtml` | `(raw: string) => string` | Escapes special HTML characters to prevent cross-site scripting (XSS). |
-| `unescapeHtml` | `(escaped: string) => string` | Decodes escaped HTML entities back to raw text. |
+| `unescapeHtml` | `(escaped: string) => string` | Decodes one pass of the `amp`, `lt`, `gt`, `quot`, and `#039` entities to text. |
 | `stripHtml` | `(html: string) => string` | Removes all HTML tags returning clean plain text content. |
-| `truncate` | `(text: string, maxLength: i32, suffix?: string) => string` | Truncates text exceeding max length and appends a customizable suffix. |
-| `slugify` | `(text: string) => string` | Converts arbitrary string into an URL-friendly alphanumeric slug. |
-| `hexToRgb` | `(hex: string) => string` | Converts hex color code string into CSS rgb format. |
+| `truncate` | `(text: string, maxLength: i32, suffix?: string) => string` | Truncates text to at most `maxLength` UTF-16 code units, including the suffix. |
+| `slugify` | `(text: string) => string` | Converts text to a lowercase URL-friendly slug and folds common Latin diacritics. |
+| `hexToRgb` | `(hex: string) => string` | Converts a valid three- or six-digit hexadecimal color to CSS `rgb`; invalid input returns black. |
 | `rgbToHex` | `(r: i32, g: i32, b: i32) => string` | Converts red, green and blue integer components to hex color code. |
-| `isDarkColor` | `(hex: string) => boolean` | Computes perceived luminance to determine if a color is visually dark. |
-| `adjustBrightness` | `(hex: string, percent: i32) => string` | Adjusts brightness percentage of a hex color code. |
+| `isDarkColor` | `(hex: string) => boolean` | Computes perceived luminance for a valid three- or six-digit hexadecimal color; invalid input returns `false`. |
+| `adjustBrightness` | `(hex: string, percent: i32) => string` | Adjusts brightness of a valid three- or six-digit hexadecimal color; invalid input returns black. |
 | `downloadBlob` | `(content: string, filename: string, mimeType?: string) => void` | Triggers client-side browser file download from string content. |
 | `setElementStyles` | `(selector: string, stylesJson: string) => void` | Applies multiple CSS styles at once to the element via JSON dictionary. |
 | `getElementScroll` | `(selector: string) => string` | Returns container scroll positions as JSON string with x and y coordinates. |
@@ -369,7 +373,7 @@ const ViewportInfo = () => {
 | `isPictureInPictureSupported` | `() => boolean` | Checks whether Picture-in-Picture video mode is enabled by the browser. |
 | `isPictureInPictureActive` | `() => boolean` | Checks whether any video element is currently playing in Picture-in-Picture. |
 | `copyElementText` | `(selector: string) => Promise<boolean>` | Reads element text content and writes it directly to system clipboard. |
-| `stopAllAudio` | `() => void` | Pauses and resets playback on all active audio elements on the page. |
+| `stopAllAudio` | `() => void` | Pauses page audio elements and stops synthesized oscillators and audio resources started by `tyrus:web`. |
 | `createSpring` | `(initial: f64, stiffness?: f64, damping?: f64) => [f64, (target: f64) => void]` | Creates a reactive physics spring tracking numerical target value. |
 | `createTween` | `(initial: f64, durationMs?: f64, easing?: string) => [f64, (target: f64) => void]` | Creates an eased numeric interpolation signal with configurable easing. |
 | `createDraggable` | `(selector: string, onDrag: (x: f64, y: f64) => void) => () => void` | Binds pointer drag listeners and emits relative offset deltas. |
@@ -379,7 +383,7 @@ const ViewportInfo = () => {
 | `lockScroll` | `() => void` | Locks document body scrolling compensating for scrollbar width. |
 | `unlockScroll` | `() => void` | Restores document body scrolling and original padding. |
 | `measureElement` | `(selector: string) => string` | Returns bounding client rectangle dimensions as JSON string. |
-| `getAudioFrequencyData` | `(fftSize?: i32) => string` | Returns Web Audio analyser byte frequency spectrum bins as JSON string. |
+| `getAudioFrequencyData` | `(fftSize?: i32) => string` | Returns the first 16 Web Audio analyser frequency bins as JSON; it reads an active microphone meter when present, otherwise the shared synthesized audio analyser. The requested size is normalized to a supported power of two from 32 through 2048; unavailable or invalid analyzer states return `[]`. |
 | `getNetworkType` | `() => string` | Returns active network connection type (wifi, cellular, ethernet, unknown). |
 | `createHistoryState` | `(key: string, value: string) => void` | Updates or stores key-value pair directly in window history state. |
 | `createPinchZoom` | `(selector: string, onScale: (scale: f64) => void) => () => void` | Detects multi-touch pinch gestures and reports relative scale factor. |
@@ -397,13 +401,13 @@ const ViewportInfo = () => {
 | `createAudioOscillator` | `(freq: f64, waveType?: string) => (newFreq: f64) => void` | Generates continuous synthesized audio waveform with real-time frequency control. |
 | `prefetchOnHover` | `(selector: string, url: string, delayMs?: i32) => () => void` | Predictively preloads link resources upon pointer hover intent to eliminate navigation lag. |
 | `createInteractionTelemetry` | `(componentName: string, onSample: (metricJson: string) => void) => () => void` | Collects Real User Monitoring interaction telemetry and click timing samples. |
-| `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<string>` | Records HTML5 canvas animation directly into a video stream and returns download blob URL. |
-| `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Battery-aware dynamic scheduler that scales timer frequency according to device load. |
-| `isLowPowerMode` | `() => boolean` | Checks whether device or operating system is currently running in power-saving mode. |
+| `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<string>` | Records HTML5 canvas animation directly into a video stream, returns a download blob URL, and stops captured tracks after recording ends. |
+| `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Uses 2.5 times the base interval when the battery is below 20% and is not charging; disposal cancels pending work, including an in-flight battery lookup. |
+| `isLowPowerMode` | `() => boolean` | Reports the reduced-motion media preference as a hint; it does not detect battery or operating-system power mode. |
 | `cryptoHmacSha256` | `(key: string, message: string) => Promise<string>` | Generates SHA-256 HMAC authentication digest hex string via Web Crypto API. |
 | `secureErase` | `(selector: string) => void` | Clears and zeroes sensitive form inputs and passwords from memory and DOM tree. |
-| `computeMetrics` | `(numbersJson: string) => string` | Computes statistical metrics (mean, stdDev, min, max, median, p95, p99) in JSON format. |
-| `createSyncedStore` | `(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void` | Synchronizes state across all browser tabs with storage replication and broadcast. |
+| `computeMetrics` | `(numbersJson: string) => string` | Computes statistical metrics (mean, stdDev, min, max, median, p95, p99) in JSON format, ignores non-finite values, and uses nearest-rank percentiles. Invalid or empty input returns `{}`. |
+| `createSyncedStore` | `(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void` | Initializes from the stored value or `initialJson`, then synchronizes updates through BroadcastChannel with the `storage` event as a fallback; owned listeners and channels are released on disposal. |
 | `serializeSignalSnapshot` | `() => string` | Serializes state of all registered reactive signals into portable JSON string. |
 | `restoreSignalSnapshot` | `(snapshotJson: string) => void` | Restores values of registered reactive signals from previous JSON snapshot atomically. |
 | `createScrollProgress` | `(onProgress: (percent: f64) => void, selector?: string) => () => void` | Continuously calculates scroll progress percentage for reading indicators. |
@@ -419,10 +423,12 @@ const ViewportInfo = () => {
 | `createFileDropZone` | `(selector: string, onFiles: (manifestJson: string) => void) => () => void` | Drag-and-drop file upload target extracting file names, sizes, and MIME types. |
 | `clipboardWriteBlob` | `(blobData: string, mimeType: string) => Promise<boolean>` | Writes rich media or image blobs directly to the system clipboard via Async Clipboard API. |
 | `takePhoto` | `(videoSelector: string) => string` | Captures an instantaneous snapshot from a webcam video element into a PNG data URL. |
-| `getAudioInputVolume` | `(streamSelector?: string) => f64` | Returns real-time microphone input VU volume level from 0.0 to 1.0. |
+| `getAudioInputVolume` | `(meterId: string) => f64` | Returns the latest RMS sample for the matching active audio input meter, between 0.0 and 1.0; returns zero before a sample or when no matching meter exists. |
+| `createAudioInputMeter` | `(meterId: string, onVolume: (volume: f64) => void, onError?: (errorName: string) => void) => () => void` | Requests microphone access, reports normalized RMS volume samples, and returns a disposer that stops the tracks, animation loop, and AudioContext; reports browser error names including `NotSupportedError`, and should be called from a user gesture in a secure context. |
+| `stopAudioInputMeter` | `(meterId: string) => void` | Stops and releases the active microphone meter with this identifier; it is safe to call when no matching meter is active. |
 | `isFoldableDevice` | `() => boolean` | Detects dual-screen and foldable devices using CSS screen-spanning media queries. |
 | `isHdrSupported` | `() => boolean` | Checks whether the current display hardware supports High Dynamic Range (HDR) content. |
-| `getDisplayRefreshRate` | `() => Promise<i32>` | Measures display refresh rate in Hertz (such as 60, 120, or 144 Hz) via frame sampling. |
+| `getDisplayRefreshRate` | `() => Promise<i32>` | Measures display refresh rate in Hertz via frame sampling and returns `60` when the browser does not provide `requestAnimationFrame`. |
 | `resizeImage` | `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) => Promise<string>` | Resizes an image on the client side using HTML5 canvas while preserving aspect ratio. |
 | `cropImage` | `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) => Promise<string>` | Crops a rectangular sub-region of an image client-side into a PNG data URL. |
 | `getVisualViewportHeight` | `() => f64` | Returns accurate visual viewport height accounting for mobile on-screen keyboards. |
@@ -438,10 +444,10 @@ const ViewportInfo = () => {
 | `createSkeleton` | `(selector: string, animationType?: string) => () => void` | Injects shimmer or pulse skeleton loading animation placeholder into element. |
 | `runWorkerTask` | `(workerScriptUrl: string, payloadJson: string) => Promise<string>` | Dispatches one-off computation task to dedicated Web Worker and returns JSON result. |
 | `createWorkerPool` | `(workerScriptUrl: string, poolSize?: i32) => (taskPayload: string) => Promise<string>` | Manages round-robin pool of reusable Web Workers executing parallel asynchronous jobs. |
-| `createSpeechRecognizer` | `(lang: string, onResult: (text: string, isFinal: boolean) => void) => (cmd: string) => void` | Controls Web Speech API speech-to-text recognition with start, stop, and abort commands. |
+| `createSpeechRecognizer` | `(lang: string, onResult: (text: string, isFinal: boolean) => void) => (cmd: string) => void` | Controls Web Speech API speech-to-text recognition with start, stop, and abort commands; detaches its result handler and ignores results after its owner is disposed. |
 | `speakText` | `(text: string, lang?: string, pitch?: f64, rate?: f64) => void` | Synthesizes voice speech from text string using Web Speech SpeechSynthesis API. |
 | `createSpatialAudio` | `(audioSelector: string, x: f64, y: f64, z: f64) => (newX: f64, newY: f64, newZ: f64) => void` | Configures 3D spatialized audio panner positioning sound sources in virtual space. |
-| `createBarcodeScanner` | `(videoSelector: string, onDetected: (code: string) => void) => () => void` | Continuously scans QR codes and barcodes from video stream using BarcodeDetector API. |
+| `createBarcodeScanner` | `(videoSelector: string, onDetected: (code: string) => void) => () => void` | Continuously scans QR codes and barcodes from video stream using BarcodeDetector API; ignores detection results that arrive after disposal. |
 | `extractDominantColor` | `(dataUrl: string) => Promise<string>` | Samples pixel data from image data URL and extracts dominant RGB hex color code. |
 | `createGamepad` | `(gamepadIndex?: i32) => () => string` | Polls connected hardware gamepad axis positions and button press states as JSON. |
 | `vibrateDevicePattern` | `(patternCsv: string) => boolean` | Triggers complex multi-pulse vibration pattern on supported mobile devices. |
@@ -475,7 +481,7 @@ const ViewportInfo = () => {
 | `createThrottleDispatcher` | `(intervalMs: i32, onTrigger: (arg: string) => void) => (arg: string) => void` | Throttles string event dispatching ensuring execution at most once every interval milliseconds. |
 | `createWebSocketClient` | `(url: string, onOpen: () => void, onMessage: (msg: string) => void, onClose: () => void) => (msg: string) => void` | Manages persistent bidirectional WebSocket connection with lifecycle events and message dispatcher. |
 | `isTouchScreenDevice` | `() => boolean` | Detects whether device possesses physical touch input hardware via navigator.maxTouchPoints. |
-| `createIndexedDbClient` | `(dbName: string, storeName: string) => (action: string, key?: string, value?: string) => Promise<string>` | Asynchronous key-value store interface wrapping IndexedDB with get, set, delete, and clear actions. |
+| `createIndexedDbClient` | `(dbName: string, storeName: string) => (action: string, key?: string, value?: string) => Promise<string>` | Asynchronous IndexedDB key-value client; get returns the stored value or an empty string, successful mutations return `ok`, invalid actions and failures return an empty string, and each opened connection closes when its transaction ends. |
 | `createPointerLock` | `(selector: string, onMove: (dx: f64, dy: f64) => void) => () => void` | Locks pointer cursor within target element for high-precision 3D and canvas movements. |
 | `isPointerLockActive` | `() => boolean` | Checks whether mouse pointer lock is currently active on any document element. |
 | `createIdleCallback` | `(onIdle: (timeRemaining: f64) => void, timeoutMs?: i32) => () => void` | Defers low-priority background execution to browser idle periods via requestIdleCallback. |
@@ -490,9 +496,9 @@ const ViewportInfo = () => {
 | `isOnlineConnection` | `() => boolean` | Returns boolean indicating whether browser currently has active internet connectivity. |
 | `createFontLoader` | `(fontFamily: string, fontUrl: string) => Promise<boolean>` | Dynamically loads and registers web font into document fonts collection asynchronously. |
 | `isFontAvailable` | `(fontFamily: string) => boolean` | Checks whether specified font family is available and loaded in document font manager. |
-| `createCookieStore` | `(cookieName: string) => (action: string, value?: string, maxAgeSecs?: i32) => string` | Provides scoped cookie accessor supporting get, set, delete, and has actions. |
+| `createCookieStore` | `(cookieName: string) => (action: string, value?: string, maxAgeSecs?: i32) => string` | Provides a scoped cookie accessor with percent-encoded names and values; `has` returns the string `true` or `false`, and malformed stored values return an empty string. |
 | `createDomMutationWatcher` | `(selector: string, onMutation: (mutatedCount: i32) => void) => () => void` | Observes DOM child list and attribute mutations on element notifying mutation count. |
-| `getDeviceCpuCores` | `() => i32` | Returns logical hardware processor core count via navigator.hardwareConcurrency. |
+| `getDeviceCpuCores` | `() => i32` | Returns the logical processor count from `navigator.hardwareConcurrency`, or `0` when the value is unavailable. |
 | `createWorkerTaskQueue` | `(workerUrl: string, concurrency?: i32) => (taskPayload: string) => Promise<string>` | Dispatches parallel tasks to pool of Web Workers returning resolved promise results. |
 | `createPageVisibilityTracker` | `(onVisible: () => void, onHidden: () => void) => () => void` | Tracks page visibility changes firing callbacks when tab becomes visible or hidden. |
 | `createScreenOrientationLock` | `(orientation: string) => Promise<boolean>` | Locks screen display orientation to portrait or landscape on supported mobile devices. |
@@ -508,3 +514,19 @@ const ViewportInfo = () => {
 | `createSmoothScrollTop` | `(smooth?: boolean) => void` | Scrolls window or main document smoothly or instantly to top offset position. |
 | `createSmoothScrollBottom` | `(smooth?: boolean) => void` | Scrolls window or main document smoothly or instantly to bottom offset position. |
 | `createDynamicFavicon` | `(emojiOrUrl: string) => void` | Dynamically updates document favicon link with image URL or rendered canvas emoji. |
+
+## Browser API Requirements
+
+Browser capabilities have different security and permission gates. Trigger APIs that require transient activation directly from a user event, and handle denial or missing support in the application.
+
+| Browser capability | Requirements |
+|--------------------|--------------|
+| [Geolocation](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation_API) | Secure context and user permission; no transient user activation is required by the API. |
+| [Camera and microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) | Secure context and explicit user permission; browser and Permissions Policy may deny access. |
+| [Screen capture](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia) | Secure context, transient user activation, and a fresh user choice for each capture request. |
+| [Clipboard write](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText) | Secure context; browsers may require transient activation or clipboard permission. |
+| [Notifications](https://developer.mozilla.org/en-US/docs/Web/API/Notifications_API) | Secure context and user permission; request permission from a user gesture. |
+| [Web Share](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API) | Secure context, transient user activation, and permission under the `web-share` Permissions Policy; support varies by browser and device. |
+| [Fullscreen](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestFullscreen) | Secure context, transient user activation, and permission under the `fullscreen` Permissions Policy. |
+
+The browser integration harness was run with Google Chrome 157.0.8103.78 and validates signal-driven DOM updates, route chunks, prefetch, retry, and the development inspector. It does not grant or exercise device permissions, clipboard access, notifications, sharing, or fullscreen; those capabilities and other browser versions are not covered by that result. Check the linked platform documentation and test the target browser and device before relying on them.

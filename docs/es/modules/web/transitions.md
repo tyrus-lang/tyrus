@@ -1,6 +1,6 @@
 ---
 title: Transiciones
-description: Coordina transiciones reactivas de estado sin bloqueo e indicadores de espera en tyrus:web.
+description: Sigue callbacks síncronos o asíncronos y expone indicadores de espera en tyrus:web.
 ---
 
 # Transiciones
@@ -11,7 +11,7 @@ description: Coordina transiciones reactivas de estado sin bloqueo e indicadores
 
 ## Uso
 
-Utiliza `transition` para obtener una señal de espera junto con el activador de transición:
+Utiliza `transition` para obtener una señal de espera junto con un ejecutor de callbacks:
 
 ```tyrus
 import { transition, signal, Show } from "tyrus:web";

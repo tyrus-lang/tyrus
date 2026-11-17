@@ -62,6 +62,7 @@ export const Navigation = () => {
 | `title` | `string?` | Native anchor title. |
 | `aria-label` | `string?` | Accessible name for the anchor. |
 | `onClick` | `unknown?` | Optional click handler; call `preventDefault()` to cancel router navigation. |
+| `prefetch` | `bool?` | Load a matching lazy route on pointer hover or keyboard focus when `true`; defaults to `false`. |
 
 ### NavLinkProps
 
@@ -80,3 +81,4 @@ export const Navigation = () => {
 | `aria-label` | `string?` | Accessible name for the anchor. |
 | `aria-current` | `string?` | Value used while active; defaults to `"page"`. |
 | `onClick` | `unknown?` | Optional click handler; call `preventDefault()` to cancel router navigation. |
+| `prefetch` | `bool?` | Load a matching lazy route on pointer hover or keyboard focus when `true`; defaults to `false`. |

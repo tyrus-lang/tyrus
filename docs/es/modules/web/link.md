@@ -62,6 +62,7 @@ export const Navigation = () => {
 | `title` | `string?` | Título nativo del ancla. |
 | `aria-label` | `string?` | Nombre accesible del ancla. |
 | `onClick` | `unknown?` | Controlador opcional; usa `preventDefault()` para cancelar la navegación del enrutador. |
+| `prefetch` | `bool?` | Carga una ruta diferida coincidente al pasar el puntero o al recibir foco del teclado cuando es `true`; el valor predeterminado es `false`. |
 
 ### NavLinkProps
 
@@ -80,3 +81,4 @@ export const Navigation = () => {
 | `aria-label` | `string?` | Nombre accesible del ancla. |
 | `aria-current` | `string?` | Valor usado mientras está activo; por defecto es `"page"`. |
 | `onClick` | `unknown?` | Controlador opcional; usa `preventDefault()` para cancelar la navegación del enrutador. |
+| `prefetch` | `bool?` | Carga una ruta diferida coincidente al pasar el puntero o al recibir foco del teclado cuando es `true`; el valor predeterminado es `false`. |

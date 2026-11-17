@@ -87,6 +87,32 @@ fn resolves_local_and_native_named_imports() {
 }
 
 #[test]
+fn native_modules_keep_distinct_battery_info_layouts() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-native-interface-identity-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { BatteryInfo as OsBatteryInfo } from "tyrus:os";
+            import { BatteryInfo, getBattery } from "tyrus:web";
+
+            const osBatteryTime = (value: OsBatteryInfo): u32 => value.timeToEmpty ?? 0;
+            const webBatteryTime = (value: BatteryInfo): f64 => value.chargingTime;
+            const readWebBattery = async (): Promise<BatteryInfo> => await getBattery();
+        "#,
+    )
+    .unwrap();
+
+    load_program(&root.join("main.tyr"), None)
+        .expect("aliased interfaces from separate native modules should resolve independently");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn inferred_orm_onfail_exposes_db_error_fields_without_db_error_import() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-db-onfail-fields-test-{}",

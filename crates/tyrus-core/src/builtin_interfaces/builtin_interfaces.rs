@@ -32,6 +32,8 @@ use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type};
 use crate::collections::HashMap;
 use crate::span::Span;
 
+pub const WEB_BATTERY_INFO_TYPE: &str = "__TyrusWebBatteryInfo";
+
 fn field(name: &str, ty: Type) -> Field {
     Field {
         name: name.to_string(),
@@ -1692,12 +1694,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         crate::web::dynamic_props_fields(),
     );
     interfaces.insert("GeoPosition".to_string(), crate::web::geo_position_fields());
-    // `BatteryInfo` is also exported by `tyrus:web` with a different shape.
-    // Its fields are carried by the module export metadata, while this global
-    // layout table must preserve the `tyrus:os` ABI used by native codegen.
-    interfaces
-        .entry("BatteryInfo".to_string())
-        .or_insert_with(crate::web::battery_info_fields);
+    interfaces.insert(
+        WEB_BATTERY_INFO_TYPE.to_string(),
+        crate::web::battery_info_fields(),
+    );
     interfaces.insert("ScreenInfo".to_string(), crate::web::screen_info_fields());
     interfaces.insert("NetworkInfo".to_string(), crate::web::network_info_fields());
     interfaces.insert("DragEvent".to_string(), crate::web::drag_event_fields());
@@ -1822,5 +1822,21 @@ mod tests {
             };
             assert_eq!(names(&checker), names(&abi));
         }
+    }
+
+    #[test]
+    fn os_and_web_battery_info_have_distinct_codegen_layouts() {
+        let interfaces = builtin_interfaces();
+        let os_fields = interfaces
+            .get("BatteryInfo")
+            .expect("the operating system ABI keeps the public BatteryInfo key");
+        let web_fields = interfaces
+            .get(WEB_BATTERY_INFO_TYPE)
+            .expect("the web interface has its own codegen identity");
+
+        assert!(os_fields.iter().any(|field| field.name == "timeToEmpty"));
+        assert!(!os_fields.iter().any(|field| field.name == "chargingTime"));
+        assert!(web_fields.iter().any(|field| field.name == "chargingTime"));
+        assert!(!web_fields.iter().any(|field| field.name == "timeToEmpty"));
     }
 }

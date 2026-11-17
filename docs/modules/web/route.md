@@ -57,3 +57,21 @@ Use `*` to catch any route that did not match an earlier pattern, commonly used 
 ```tyrus
 <Route path="*" component={NotFoundPage} />
 ```
+
+## Route-Based Chunks
+
+Web builds emit each imported module that exports a component used by a route as a separate JavaScript chunk. The route component and its matching scoped stylesheet load on first render; the initial view shows a loading status, and a failed download shows a retry button. Shared modules and the reactive runtime stay in `app.js`, and route chunks import their shared symbols from that entry. Generated files are written to `target/web/chunks/` and `dist/chunks/`; `module-graph.json` lists each lazy chunk and stylesheet. Chunk filenames include a content fingerprint so changed route code or styles receive new URLs.
+
+This split is automatic for route `component={...}` references to imported Tyrus module exports. Inline components, `element={...}`, and non-route imports remain in the initial bundle.
+
+Use `<Link to="/reports" prefetch={true}>Reports</Link>` or the same prop on `<NavLink>` to start loading a matching route chunk on pointer hover or keyboard focus. Prefetching is opt-in; without the prop, route code is downloaded only when that route renders. Concurrent prefetch and navigation share one in-flight load.
+
+```tyrus
+import { Link } from "tyrus:web";
+
+export const ReportsLink = () => <Link to="/reports" prefetch={true}>Reports</Link>;
+```
+
+## Browser Integration Check
+
+After building the example application in `../tyrus-web`, run `npm run web:browser:test` from the Tyrus repository. The check requires Google Chrome or Chromium (set `CHROME_BIN` when it is not on `PATH`) and verifies signal-driven DOM updates, route owner disposal and remount, initial chunk isolation, prefetch reuse, recoverable download failure and retry, and the separate development inspector window. When the app bundle includes development instrumentation, it also checks that source maps resolve positions from the app entry and a lazy route chunk to Tyrus files.

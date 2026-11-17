@@ -22,11 +22,11 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suprime notificações intermediárias e aplica atualizações de sinais em lote. |
 | [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Executa uma função lendo sinais sem registrar dependências no escopo reativo chamador. |
 | [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Cria uma raiz de computacao isolada com callback de descarte manual. |
-| [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Renderização condicional declarativa sem desmontar toda a árvore. |
-| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | Renderização de listas com reconciliação opcional por `keyBy`, escopos por item e fallback. |
+| [`Show`](./types/showprops.md) | `(props: ShowProps) => VNode` | Renderização condicional declarativa sem desmontar toda a árvore. |
+| [`For`](./for.md) | `(props: ForProps) => VNode` | Renderização de listas com reconciliação opcional por `keyBy`, escopos por item e fallback. |
 | [`VirtualFor`](./virtual-for.md) | `(props: VirtualForProps) => VNode` | Renderiza uma janela de coleção keyed com altura fixa, margem adicional e contêiner acessível. |
-| [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Contêiner condicional exclusivo que renderiza a primeira ramificação verdadeira. |
-| [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Ramo condicional avaliado sequencialmente dentro de `<Switch>`. |
+| [`Switch`](./types/switchprops.md) | `(props?: SwitchProps) => VNode` | Contêiner condicional exclusivo que renderiza a primeira ramificação verdadeira. |
+| [`Match`](./types/matchprops.md) | `(props: MatchProps) => VNode` | Ramo condicional avaliado sequencialmente dentro de `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura falhas de renderização, efeitos, manipuladores de eventos e fetchers de recursos filhos e exibe interface de contingência. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordena recursos e Promises retornadas por manipuladores de eventos, effects e callbacks `onMount` descendentes. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados pendente, sucesso e erro, preserva o último valor durante a atualização e cancela requisições obsoletas ou descartadas quando possível. |
@@ -105,7 +105,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`releaseWakeLock`](./lifecycle.md) | `() => Promise<void>` | Libera trava de tela do dispositivo. |
 | [`broadcastPost`](./lifecycle.md) | `(channel: string, message: string) => void` | Transmite mensagem entre abas do navegador. |
 | [`broadcastSubscribe`](./lifecycle.md) | `(channel: string, handler: (message: string) => void) => () => void` | Inscreve-se em mensagens de broadcast entre abas. |
-| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registra Service Worker para suporte offline. |
+| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registra um script Service Worker; o tratamento offline de requisições depende da implementação do worker. |
 | [`unregisterServiceWorker`](./lifecycle.md) | `() => Promise<boolean>` | Remove Service Worker ativo. |
 | [`announce`](./lifecycle.md) | `(message: string) => void` | Injeta mensagem em região viva ARIA. |
 | [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa intersecção de elemento no viewport. |
@@ -155,6 +155,22 @@ async function loadPosts(): Promise<void> {
 
 `WebError.code` é estável e pode ser usado em lógica do programa. Os prefixos são `FETCH`, `POST`, `PUT`, `PATCH`, `DELETE` e `TEXT`; cada método usa códigos de requisição, HTTP e leitura apropriados, e os métodos com corpo também podem retornar `*_SERIALIZE`.
 
+## Propriedade reativa
+
+Um componente funcional é proprietário da subárvore renderizada e a descarta quando o ramo ou a rota é removido. Um effect é proprietário de suas inscrições e das limpezas de cada execução; um valor computed é descartado junto do owner em que foi criado. Um resource aborta a solicitação ativa quando esse owner é descartado. Listeners de DOM e helpers do navegador que documentam suporte a owners registram seu disposer no owner ativo; chame o disposer retornado diretamente quando o trabalho precisar terminar antes. Owners e disposers são idempotentes.
+
+## Inspetor de desenvolvimento
+
+Quando um projeto web é executado por `tyrus dev`, o navegador recebe um inspetor reativo disponível apenas em desenvolvimento. Abra-o com `Alt+Shift+Y` para inspecionar signals, valores computed, effects ativos, resources, owners, IDs de dependências e a linha do tempo recente de eventos. Os filtros abrangem componente, rota, tipo de nó e busca textual. Os registros de signals e effects apontam para arquivo, linha e coluna Tyrus por meio de source maps de desenvolvimento do bundle principal e dos chunks lazy; a localização corresponde ao statement emitido mais próximo. O conteúdo de strings e os valores de objetos são redigidos, a linha do tempo em memória é limitada a 500 eventos e nenhum dado de depuração é enviado para fora do navegador. Selecione **Open separate window** para mover o inspetor a um painel de desenvolvimento em tela cheia e deixar a área da aplicação livre; o painel lê o snapshot da janela da aplicação na mesma origem.
+
 ## Metadados do Build
 
-`tyrus build` também grava `target/web/module-graph.json` e `dist/module-graph.json`. Esse arquivo determinístico para inspeção registra módulos Tyrus, imports estáticos resolvidos, imports apenas de tipo, o intervalo de cada módulo no programa achatado e símbolos exportados do compilador. Ele permite que ferramentas consultem a origem dos módulos; não contém chunks executáveis nem habilita imports dinâmicos.
+`tyrus build` grava `target/web/module-graph.json` e `dist/module-graph.json`. O manifesto registra módulos Tyrus, imports estáticos resolvidos, imports apenas de tipo, o intervalo de cada módulo no programa achatado, símbolos exportados pelo compilador e chunks de rota com suas folhas de estilo com escopo. Exports de módulos importados usados como valores `component` de rotas são emitidos em chunks JavaScript separados e carregados na primeira renderização; módulos compartilhados e o runtime permanecem em `app.js`. Um estado de carregamento e um botão de nova tentativa tratam o download. `Link` e `NavLink` aceitam `prefetch={true}` para carregar a rota correspondente ao passar o ponteiro ou ao receber foco pelo teclado; isso fica desativado por padrão e compartilha carregamentos em andamento com a navegação. Componentes inline e rotas com `element` permanecem no bundle inicial.
+
+## Publicação
+
+O manifesto versão 3 permanece em `dist/module-graph.json`; `dynamicImports` mapeia a entrada `app.js` para os módulos de rota, e `lazyChunks` registra cada chunk, export e folha de estilos opcional. Os nomes dos chunks JavaScript e CSS incluem impressões digitais do conteúdo, então um host estático pode armazenar esses arquivos como imutáveis; mantenha `app.js`, `app.css` e o manifesto sujeitos à revalidação para que um novo build possa apontar para os nomes atuais dos chunks. As referências geradas à entrada e aos chunks são relativas, então a saída pode ficar sob um subdiretório de URL quando o host preservar a estrutura `app.js` e `chunks/`. O Tyrus não gera service worker nem cache offline e ainda não oferece uma configuração de caminho-base.
+
+## Builds de produção
+
+`tyrus build --release` compila o programa nativo com otimizações de release e grava JavaScript compacto em `dist/app.js` e em cada chunk de rota; quando a aplicação gera CSS, `dist/app.css` também é compactado. O build remove comentários JavaScript e espaços desnecessários, preservando limites de linha, strings, expressões regulares e o conteúdo de template literals. Ele não renomeia identificadores nem faz tree shaking.

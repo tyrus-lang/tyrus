@@ -7,6 +7,8 @@ description: Un `<VirtualFor>` renderiza solo la parte visible de una colección
 
 Un `<VirtualFor>` renderiza solo la parte visible de una colección grande, más un margen configurable. Las filas deben tener una altura fija y positiva para que la geometría de los espaciadores siga siendo exacta durante el desplazamiento.
 
+<SignatureBlock label="Firma">VirtualFor(props: VirtualForProps): VNode</SignatureBlock>
+
 Usa `keyBy` para dar una identidad estable a cada fila. El valor debe ser una propiedad propia con una cadena única o un número finito. Las dimensiones no válidas, las claves ausentes o duplicadas y la falta de la función de renderizado se notifican como errores de runtime.
 
 Esta primera versión admite filas de altura fija y un área visible de altura fija. Para contenido de altura variable, usa `<For>` o mide y normaliza las alturas antes de renderizar. El componente usa el contenedor de desplazamiento del navegador y no instala timers ni listeners globales.
@@ -30,4 +32,4 @@ export const LargeList = () => (
 );
 ```
 
-`VirtualForProps` describes the component properties. `itemHeight` and `height` are pixel values. `overscan` defaults to 3 rows before and after the visible range. `fallback` is rendered for an empty collection; `className` and `aria-label` are forwarded to the scroll container.
+`VirtualForProps` describe las propiedades del componente. `itemHeight` y `height` son valores en píxeles. `overscan` agrega 3 filas antes y después del intervalo visible de forma predeterminada. `fallback` se renderiza para una colección vacía; `className` y `aria-label` se envían al contenedor de desplazamiento. Consulta la [referencia de VirtualForProps](./types/virtualforprops.md) para ver todas las propiedades.

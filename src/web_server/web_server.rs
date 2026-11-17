@@ -11,8 +11,10 @@ pub const DEFAULT_PORT: u16 = 7140;
 
 static RUNNING_SERVER: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 static SERVER_ROOT: OnceLock<Mutex<PathBuf>> = OnceLock::new();
+static DEV_INSPECTOR_ENABLED: AtomicBool = AtomicBool::new(false);
 
-pub fn ensure_dev_server(root: &Path, port: u16) {
+pub fn ensure_dev_server_with_inspector(root: &Path, port: u16, dev_inspector: bool) {
+    DEV_INSPECTOR_ENABLED.store(dev_inspector, Ordering::Relaxed);
     if let Some(mutex) = SERVER_ROOT.get() {
         if let Ok(mut guard) = mutex.lock() {
             *guard = root.to_path_buf();
@@ -38,6 +40,7 @@ pub fn ensure_dev_server(root: &Path, port: u16) {
 }
 
 pub fn serve_blocking(root: &Path, port: u16) {
+    DEV_INSPECTOR_ENABLED.store(false, Ordering::Relaxed);
     let running = Arc::new(AtomicBool::new(true));
     run_server(root, port, running);
 }
@@ -127,6 +130,19 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     }
 
     let sanitized = decoded_path.trim_start_matches('/');
+    if let Some((status_code, status_text, content_type, body)) =
+        dev_inspector_response(sanitized, DEV_INSPECTOR_ENABLED.load(Ordering::Relaxed))
+    {
+        send_response(
+            &mut stream,
+            status_code,
+            status_text,
+            content_type,
+            body,
+            !is_head,
+        );
+        return;
+    }
     let target_file = if sanitized.is_empty() {
         root.join("index.html")
     } else {
@@ -163,7 +179,7 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     if target_file.is_file() {
         if let Ok(content) = fs::read(&target_file) {
             let mime = guess_mime_type(&target_file);
-            send_response(&mut stream, 200, "OK", mime, &content, !is_head);
+            send_file_response(&mut stream, mime, content, !is_head);
             return;
         }
     }
@@ -172,29 +188,16 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     if public_fallback.is_file() {
         if let Ok(content) = fs::read(&public_fallback) {
             let mime = guess_mime_type(&public_fallback);
-            send_response(&mut stream, 200, "OK", mime, &content, !is_head);
+            send_file_response(&mut stream, mime, content, !is_head);
             return;
         }
     }
 
-    if sanitized == "app.js" {
-        for candidate in [
-            root.join("target/web/app.js"),
-            root.join("target/debug/app.js"),
-        ] {
-            if candidate.is_file() {
-                if let Ok(content) = fs::read(&candidate) {
-                    send_response(
-                        &mut stream,
-                        200,
-                        "OK",
-                        "application/javascript; charset=utf-8",
-                        &content,
-                        !is_head,
-                    );
-                    return;
-                }
-            }
+    if let Some(candidate) = resolve_dev_artifact(root, sanitized) {
+        if let Ok(content) = fs::read(&candidate) {
+            let mime = guess_mime_type(&candidate);
+            send_file_response(&mut stream, mime, content, !is_head);
+            return;
         }
     }
 
@@ -218,14 +221,7 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     if !sanitized.contains('.') {
         let index = root.join("index.html");
         if let Ok(content) = fs::read(&index) {
-            send_response(
-                &mut stream,
-                200,
-                "OK",
-                "text/html; charset=utf-8",
-                &content,
-                !is_head,
-            );
+            send_file_response(&mut stream, "text/html; charset=utf-8", content, !is_head);
             return;
         }
     }
@@ -238,6 +234,237 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
         b"404 Not Found",
         !is_head,
     );
+}
+
+fn resolve_dev_artifact(root: &Path, relative_path: &str) -> Option<PathBuf> {
+    [root.join("target/web"), root.join("target/debug")]
+        .into_iter()
+        .map(|directory| directory.join(relative_path))
+        .find(|candidate| candidate.is_file())
+}
+
+fn send_file_response(stream: &mut TcpStream, mime: &str, mut content: Vec<u8>, send_body: bool) {
+    if DEV_INSPECTOR_ENABLED.load(Ordering::Relaxed) && mime.starts_with("text/html") {
+        content = inject_inspector_script(content);
+    }
+    send_response(stream, 200, "OK", mime, &content, send_body);
+}
+
+fn inject_inspector_script(content: Vec<u8>) -> Vec<u8> {
+    let Ok(html) = String::from_utf8(content.clone()) else {
+        return content;
+    };
+    let script = "<script src=\"/__tyrus/devtools.js\"></script>";
+    let injected = if let Some(index) = html.to_ascii_lowercase().rfind("</body>") {
+        format!("{}{}{}", &html[..index], script, &html[index..])
+    } else {
+        format!("{html}{script}")
+    };
+    injected.into_bytes()
+}
+
+fn dev_inspector_response(
+    path: &str,
+    enabled: bool,
+) -> Option<(u16, &'static str, &'static str, &'static [u8])> {
+    let (content_type, body) = match path {
+        "__tyrus/inspector" => ("text/html; charset=utf-8", DEV_INSPECTOR_HTML.as_bytes()),
+        "__tyrus/devtools.js" => (
+            "application/javascript; charset=utf-8",
+            DEV_INSPECTOR_SCRIPT.as_bytes(),
+        ),
+        _ => return None,
+    };
+    if enabled {
+        Some((200, "OK", content_type, body))
+    } else {
+        Some((404, "Not Found", "text/plain", b"Not Found"))
+    }
+}
+
+const DEV_INSPECTOR_SCRIPT: &str = r#"(() => {
+  if (window.__tyrusInspectorInstalled) return;
+  window.__tyrusInspectorInstalled = true;
+  const runtimeWindow = window.opener && !window.opener.closed && window.opener.__TYRUS_WEB_DEVTOOLS__ ? window.opener : window;
+  const standalone = window.location.pathname.endsWith("/__tyrus/inspector");
+  const host = document.createElement("div");
+  host.id = "__tyrus_devtools_host";
+  host.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:#e5e7eb";
+  const shadow = host.attachShadow({ mode: "closed" });
+  const style = document.createElement("style");
+  style.textContent = `:host{all:initial}button,input,select{font:inherit}button{cursor:pointer;color:inherit;background:#263244;border:1px solid #475569;border-radius:6px;padding:6px 9px}button:hover{background:#334155}.toggle{border-radius:999px;background:#101827;border-color:#65d9ad;color:#65d9ad;box-shadow:0 4px 18px #0008}.panel{display:none;width:min(680px,calc(100vw - 32px));height:min(520px,calc(100vh - 80px));margin-bottom:8px;background:#101827;border:1px solid #334155;border-radius:10px;box-shadow:0 12px 40px #0009;overflow:hidden}.panel.open{display:flex;flex-direction:column}.head{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #334155}.title{font-weight:700;color:#65d9ad}.filters,.tabs{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid #273449}.filters input{flex:1;min-width:80px;background:#0b1220;border:1px solid #475569;border-radius:5px;padding:6px;color:inherit}.tabs button.active{border-color:#65d9ad;color:#65d9ad}.content{overflow:auto;padding:10px;flex:1}.row{padding:8px 9px;margin-bottom:6px;background:#182234;border-radius:6px;overflow-wrap:anywhere}.muted{color:#94a3b8}.badge{color:#65d9ad}.empty{padding:16px;color:#94a3b8} .foot{padding:7px 10px;color:#94a3b8;border-top:1px solid #273449}`;
+  const panel = document.createElement("section"); panel.className = "panel";
+  const head = document.createElement("header"); head.className = "head";
+  const title = document.createElement("span"); title.className = "title"; title.textContent = "Tyrus Reactive Inspector";
+  const detached = document.createElement("button"); detached.textContent = "Open separate window";
+  detached.addEventListener("click", () => window.open("/__tyrus/inspector", "tyrus-reactive-inspector", "popup,width=980,height=760,resizable=yes,scrollbars=yes"));
+  const close = document.createElement("button"); close.textContent = "Close";
+  head.append(title, detached, close);
+  const filters = document.createElement("div"); filters.className = "filters";
+  const search = document.createElement("input"); search.type = "search"; search.placeholder = "Search ids, names, routes, or dependencies";
+  const kind = document.createElement("select"); kind.setAttribute("aria-label", "Filter by reactive node type");
+  const componentFilter = document.createElement("select"); componentFilter.setAttribute("aria-label", "Filter by component");
+  const routeFilter = document.createElement("select"); routeFilter.setAttribute("aria-label", "Filter by route");
+  for (const value of ["all", "signal", "computed", "effect", "owner", "resource", "event"]) { const option = document.createElement("option"); option.value = value; option.textContent = value; kind.append(option); }
+  filters.append(search, kind, componentFilter, routeFilter);
+  const tabs = document.createElement("nav"); tabs.className = "tabs";
+  const content = document.createElement("main"); content.className = "content";
+  const foot = document.createElement("footer"); foot.className = "foot"; foot.textContent = "Values are redacted by default. Shortcut: Alt+Shift+Y. No data leaves this browser.";
+  const views = ["signals", "effects", "resources", "owners", "timeline"]; let active = "signals";
+  const buttons = new Map();
+  for (const view of views) { const button = document.createElement("button"); button.textContent = view; button.addEventListener("click", () => { active = view; render(); }); buttons.set(view, button); tabs.append(button); }
+  panel.append(head, filters, tabs, content, foot);
+  const toggle = document.createElement("button"); toggle.className = "toggle"; toggle.textContent = "◉ Tyrus";
+  const setOpen = value => { panel.classList.toggle("open", value); toggle.setAttribute("aria-expanded", String(value)); if (value) render(); };
+  close.addEventListener("click", () => setOpen(false)); toggle.addEventListener("click", () => setOpen(!panel.classList.contains("open")));
+  shadow.append(style, panel, ...(standalone ? [] : [toggle])); document.documentElement.append(host);
+  const render = () => {
+    for (const [view, button] of buttons) button.classList.toggle("active", view === active);
+    content.replaceChildren();
+    const state = runtimeWindow.__TYRUS_WEB_DEVTOOLS__?.snapshot?.();
+    if (!state) { const waiting = document.createElement("div"); waiting.className = "empty"; waiting.textContent = "Waiting for the application runtime…"; content.append(waiting); return; }
+    const ownerById = new Map(state.owners.map(owner => [owner.id, owner]));
+    const signalById = new Map(state.signals.map(signal => [signal.id, signal]));
+    const effectById = new Map(state.effects.map(effect => [effect.id, effect]));
+    const resourceById = new Map(state.resources.map(resource => [resource.id, resource]));
+    const updateOptions = (select, title, values) => {
+      const previous = select.value;
+      select.replaceChildren();
+      const all = document.createElement("option"); all.value = "all"; all.textContent = title; select.append(all);
+      for (const value of values) { const option = document.createElement("option"); option.value = value; option.textContent = value; select.append(option); }
+      if (values.includes(previous)) select.value = previous;
+    };
+    updateOptions(componentFilter, "All components", [...new Set(state.owners.map(owner => owner.label).filter(Boolean))].sort());
+    updateOptions(routeFilter, "All routes", [...new Set([state.route, ...state.owners.map(owner => owner.route), ...state.signals.map(signal => signal.route), ...state.effects.map(effect => effect.route), ...state.resources.map(resource => resource.route)].filter(Boolean))].sort());
+    const list = active === "signals" ? state.signals : active === "effects" ? state.effects : active === "resources" ? state.resources : active === "owners" ? state.owners : state.timeline;
+    const itemKind = item => active === "effects" ? "effect" : active === "owners" ? "owner" : active === "resources" ? "resource" : item.kind;
+    const rows = list.filter(item => {
+      const related = item.signal ? signalById.get(item.signal) : item.effect ? effectById.get(item.effect) : item.resource ? resourceById.get(item.resource) : null;
+      let owner = ownerById.get(item.owner ?? related?.owner);
+      let componentName = item.label || "";
+      let ownerRoute = "";
+      while (owner) {
+        if (!componentName && owner.label) componentName = owner.label;
+        if (!ownerRoute && owner.route) ownerRoute = owner.route;
+        owner = ownerById.get(owner.parent);
+      }
+      const componentMatches = componentFilter.value === "all" || componentName === componentFilter.value;
+      const routeMatches = routeFilter.value === "all" || item.route === routeFilter.value || related?.route === routeFilter.value || ownerRoute === routeFilter.value;
+      return componentMatches && routeMatches && (kind.value === "all" || active === "timeline" || itemKind(item) === kind.value) && JSON.stringify(item).toLowerCase().includes(search.value.toLowerCase());
+    });
+    foot.textContent = `Route: ${state.route || "unknown"}. Values are redacted by default. Shortcut: Alt+Shift+Y. No data leaves this browser.`;
+    if (active === "timeline" && state.warnings.length) { const warning = document.createElement("div"); warning.className = "row"; warning.textContent = state.warnings.join(" "); content.append(warning); }
+    if (!rows.length && !(active === "timeline" && state.warnings.length)) { const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = `No ${active} match the current filters.`; content.append(empty); return; }
+    for (const item of rows.slice(-300).reverse()) { const row = document.createElement("article"); row.className = "row"; const location = item.location ? ` · ${item.location.file}:${item.location.line}:${item.location.column}` : ""; const label = active === "signals" ? `${item.kind} #${item.id} = ${JSON.stringify(item.value)} · owner ${item.owner ?? "root"}${location}` : active === "effects" ? `effect #${item.id} · ${item.active ? "active" : "disposed"} · ${item.runs} runs · ${item.durationMs} ms · reads signals ${item.dependencies.join(", ") || "none"} · owner ${item.owner ?? "root"}${location}` : active === "resources" ? `resource #${item.id} · ${item.status} · ${JSON.stringify(item.value)} · owner ${item.owner ?? "root"}` : active === "owners" ? `scope #${item.id} · ${item.label || "anonymous"} · parent ${item.parent ?? "root"} · active` : `${new Date(item.time).toLocaleTimeString()} · ${item.type} · ${JSON.stringify(item)}`; row.textContent = label; content.append(row); }
+  };
+  search.addEventListener("input", render); kind.addEventListener("change", render); componentFilter.addEventListener("change", render); routeFilter.addEventListener("change", render);
+  window.addEventListener("keydown", event => { if (event.altKey && event.shiftKey && event.key.toLowerCase() === "y") { event.preventDefault(); if (standalone) { window.focus(); render(); } else setOpen(!panel.classList.contains("open")); } });
+  window.setInterval(() => { if (panel.classList.contains("open")) render(); }, 750);
+  if (standalone) {
+    host.style.cssText = "position:fixed;inset:0;z-index:2147483647;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:#e5e7eb;background:#0b1220";
+    panel.classList.add("open"); panel.style.width = "100%"; panel.style.height = "100%"; panel.style.margin = "0"; panel.style.borderRadius = "0"; panel.style.boxSizing = "border-box";
+    detached.hidden = true;
+    close.textContent = "Close window"; close.addEventListener("click", () => window.close());
+    render();
+  }
+})();"#;
+
+const DEV_INSPECTOR_HTML: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Tyrus Reactive Inspector</title></head><body><script src=\"/__tyrus/devtools.js\"></script></body></html>";
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DEV_INSPECTOR_HTML, DEV_INSPECTOR_SCRIPT, dev_inspector_response, inject_inspector_script,
+        resolve_dev_artifact,
+    };
+    use std::fs;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn inspector_script_is_inserted_before_body_end() {
+        let html = inject_inspector_script(b"<html><body><main></main></body></html>".to_vec());
+        let html = String::from_utf8(html).expect("HTML should remain UTF-8");
+        assert!(
+            html.contains("<main></main><script src=\"/__tyrus/devtools.js\"></script></body>")
+        );
+    }
+
+    #[test]
+    fn inspector_script_handles_documents_without_body_and_invalid_utf8() {
+        assert_eq!(
+            inject_inspector_script(b"<main></main>".to_vec()),
+            b"<main></main><script src=\"/__tyrus/devtools.js\"></script>"
+        );
+        assert_eq!(inject_inspector_script(vec![0xff, 0xfe]), vec![0xff, 0xfe]);
+    }
+
+    #[test]
+    fn standalone_inspector_and_script_are_unavailable_without_dev_instrumentation() {
+        for path in ["__tyrus/inspector", "__tyrus/devtools.js"] {
+            assert_eq!(
+                dev_inspector_response(path, false).map(|response| response.0),
+                Some(404)
+            );
+            assert_eq!(
+                dev_inspector_response(path, true).map(|response| response.0),
+                Some(200)
+            );
+        }
+        assert!(dev_inspector_response("__tyrus/unknown", true).is_none());
+        assert!(DEV_INSPECTOR_HTML.contains("/__tyrus/devtools.js"));
+        assert!(DEV_INSPECTOR_HTML.contains("Tyrus Reactive Inspector"));
+    }
+
+    #[test]
+    fn development_server_resolves_built_chunks_from_target_web() {
+        let root = std::env::temp_dir().join(format!("tyrus-dev-server-{}", std::process::id()));
+        let chunk_dir = root.join("target/web/chunks");
+        fs::create_dir_all(&chunk_dir).expect("chunk directory should be created");
+        let chunk = chunk_dir.join("Route-abc.js");
+        fs::write(&chunk, "export const route = true;").expect("chunk should be written");
+        assert_eq!(
+            resolve_dev_artifact(&root, "chunks/Route-abc.js"),
+            Some(chunk)
+        );
+        fs::remove_dir_all(root).expect("temporary server root should be removed");
+    }
+
+    #[test]
+    fn inspector_panel_uses_isolated_safe_dom_and_valid_javascript() {
+        assert!(DEV_INSPECTOR_SCRIPT.contains("attachShadow({ mode: \"closed\" })"));
+        assert!(DEV_INSPECTOR_SCRIPT.contains("componentFilter"));
+        assert!(DEV_INSPECTOR_SCRIPT.contains("routeFilter"));
+        assert!(DEV_INSPECTOR_SCRIPT.contains("window.open(\"/__tyrus/inspector\""));
+        assert!(DEV_INSPECTOR_SCRIPT.contains("runtimeWindow.__TYRUS_WEB_DEVTOOLS__"));
+        assert!(DEV_INSPECTOR_SCRIPT.contains("item.location.file"));
+        assert!(DEV_INSPECTOR_SCRIPT.contains("if (standalone)"));
+        assert!(DEV_INSPECTOR_SCRIPT.contains("textContent = label"));
+        assert!(!DEV_INSPECTOR_SCRIPT.contains("innerHTML"));
+        assert!(DEV_INSPECTOR_HTML.contains("/__tyrus/devtools.js"));
+        let mut child = match Command::new("node")
+            .args(["--check"])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(DEV_INSPECTOR_SCRIPT.as_bytes())
+            .expect("inspector script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "inspector script syntax failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 fn send_response(
@@ -270,7 +497,7 @@ fn guess_mime_type(path: &Path) -> &'static str {
         "html" | "htm" => "text/html; charset=utf-8",
         "js" | "mjs" => "application/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
-        "json" => "application/json; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",

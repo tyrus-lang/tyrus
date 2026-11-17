@@ -1,6 +1,6 @@
 ---
 title: Transições
-description: Coordene transições reativas de estado sem bloqueio e indicadores de pendência em tyrus:web.
+description: Acompanhe callbacks síncronos ou assíncronos e exponha indicadores de pendência em tyrus:web.
 ---
 
 # Transições
@@ -11,7 +11,7 @@ description: Coordene transições reativas de estado sem bloqueio e indicadores
 
 ## Uso
 
-Utilize `transition` para obter um sinal de pendência junto com o disparador de transição:
+Utilize `transition` para obter um sinal de pendência junto com um executor de callbacks:
 
 ```tyrus
 import { transition, signal, Show } from "tyrus:web";

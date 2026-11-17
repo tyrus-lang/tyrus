@@ -397,6 +397,7 @@ pub(super) fn build_test_entry(dir: &Path, entry: &Path) -> PathBuf {
         codegen::CompileTarget::Native,
         false,
         compile::PgoMode::Off,
+        false,
     )
 }
 

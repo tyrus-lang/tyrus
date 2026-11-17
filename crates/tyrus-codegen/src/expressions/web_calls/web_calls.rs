@@ -1259,6 +1259,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "setElementStyle"
                 | "insertHtml"
                 | "removeElement"
+                | "stopAudioInputMeter"
                 | "exitPointerLock"
                 | "scrollToElement"
                 | "scrollToTop"
@@ -1325,6 +1326,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SET_ELEMENT_STYLE_TARGET
                 | tyrus_core::web::INSERT_HTML_TARGET
                 | tyrus_core::web::REMOVE_ELEMENT_TARGET
+                | tyrus_core::web::STOP_AUDIO_INPUT_METER_TARGET
                 | tyrus_core::web::EXIT_POINTER_LOCK_TARGET
                 | tyrus_core::web::SCROLL_TO_ELEMENT_TARGET
                 | tyrus_core::web::SCROLL_TO_TOP_TARGET
@@ -1391,6 +1393,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "setElementStyle"
                 | "insertHtml"
                 | "removeElement"
+                | "stopAudioInputMeter"
                 | "exitPointerLock"
                 | "scrollToElement"
                 | "scrollToTop"
@@ -1674,6 +1677,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "createClickRipple"
                 | "createScrollSpy"
                 | "createMediaQueryList"
+                | "createAudioInputMeter"
                 | "createAudioVisualizer"
                 | "createDebounceDispatcher"
                 | "createThrottleDispatcher"
@@ -1764,6 +1768,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::CREATE_CLICK_RIPPLE_TARGET
                 | tyrus_core::web::CREATE_SCROLL_SPY_TARGET
                 | tyrus_core::web::CREATE_MEDIA_QUERY_LIST_TARGET
+                | tyrus_core::web::CREATE_AUDIO_INPUT_METER_TARGET
                 | tyrus_core::web::CREATE_AUDIO_VISUALIZER_TARGET
                 | tyrus_core::web::CREATE_DEBOUNCE_DISPATCHER_TARGET
                 | tyrus_core::web::CREATE_THROTTLE_DISPATCHER_TARGET
@@ -1854,6 +1859,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "createClickRipple"
                 | "createScrollSpy"
                 | "createMediaQueryList"
+                | "createAudioInputMeter"
                 | "createAudioVisualizer"
                 | "createDebounceDispatcher"
                 | "createThrottleDispatcher"

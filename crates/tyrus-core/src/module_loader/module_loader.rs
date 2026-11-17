@@ -41,6 +41,103 @@ pub fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> Stri
     )
 }
 
+fn native_interface_identity(source: &str, name: &str) -> String {
+    if source == "tyrus:web" && name == "BatteryInfo" {
+        crate::builtin_interfaces::WEB_BATTERY_INFO_TYPE.to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+fn qualify_native_type(source: &str, ty: &Type) -> Type {
+    let qualify = |ty: &Type| qualify_native_type(source, ty);
+    match ty {
+        Type::Named(name) => Type::Named(native_interface_identity(source, name)),
+        Type::Array(inner) => Type::Array(Box::new(qualify(inner))),
+        Type::Tuple(items) => Type::Tuple(items.iter().map(qualify).collect()),
+        Type::Readonly(inner) => Type::Readonly(Box::new(qualify(inner))),
+        Type::Ref(inner) => Type::Ref(Box::new(qualify(inner))),
+        Type::MutRef(inner) => Type::MutRef(Box::new(qualify(inner))),
+        Type::Optional(inner) => Type::Optional(Box::new(qualify(inner))),
+        Type::Result { success, error } => Type::Result {
+            success: Box::new(qualify(success)),
+            error: Box::new(qualify(error)),
+        },
+        Type::Range(inner) => Type::Range(Box::new(qualify(inner))),
+        Type::Function { params, ret } => Type::Function {
+            params: params.iter().map(qualify).collect(),
+            ret: Box::new(qualify(ret)),
+        },
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => Type::GenericFunction {
+            type_params: type_params
+                .iter()
+                .map(|param| TypeParam {
+                    name: param.name.clone(),
+                    constraint: param.constraint.as_ref().map(qualify),
+                })
+                .collect(),
+            params: params.iter().map(qualify).collect(),
+            ret: Box::new(qualify(ret)),
+        },
+        Type::Throws { function, effects } => Type::Throws {
+            function: Box::new(qualify(function)),
+            effects: effects.iter().map(qualify).collect(),
+        },
+        Type::Object(fields) => Type::Object(
+            fields
+                .iter()
+                .map(|field| Field {
+                    ty: qualify(&field.ty),
+                    ..field.clone()
+                })
+                .collect(),
+        ),
+        Type::Union(items) => Type::Union(items.iter().map(qualify).collect()),
+        Type::Apply { name, args } => Type::Apply {
+            name: name.clone(),
+            args: args.iter().map(qualify).collect(),
+        },
+        Type::KeyOf(inner) => Type::KeyOf(Box::new(qualify(inner))),
+        Type::Conditional {
+            check,
+            bound,
+            then,
+            otherwise,
+        } => Type::Conditional {
+            check: Box::new(qualify(check)),
+            bound: Box::new(qualify(bound)),
+            then: Box::new(qualify(then)),
+            otherwise: Box::new(qualify(otherwise)),
+        },
+        Type::Map(key, value) => Type::Map(Box::new(qualify(key)), Box::new(qualify(value))),
+        Type::Set(inner) => Type::Set(Box::new(qualify(inner))),
+        Type::BinaryHeap(inner) => Type::BinaryHeap(Box::new(qualify(inner))),
+        Type::BinomialHeap(inner) => Type::BinomialHeap(Box::new(qualify(inner))),
+        Type::UnionFind(inner) => Type::UnionFind(Box::new(qualify(inner))),
+        Type::Counter(inner) => Type::Counter(Box::new(qualify(inner))),
+        Type::Deque(inner) => Type::Deque(Box::new(qualify(inner))),
+        Type::LinkedList(inner) => Type::LinkedList(Box::new(qualify(inner))),
+        Type::DoubleLinkedList(inner) => Type::DoubleLinkedList(Box::new(qualify(inner))),
+        Type::AvlTree(inner) => Type::AvlTree(Box::new(qualify(inner))),
+        Type::RedBlackTree(inner) => Type::RedBlackTree(Box::new(qualify(inner))),
+        Type::SplayTree(inner) => Type::SplayTree(Box::new(qualify(inner))),
+        Type::Treap(inner) => Type::Treap(Box::new(qualify(inner))),
+        Type::SortedSet(inner) => Type::SortedSet(Box::new(qualify(inner))),
+        Type::SkipList(inner) => Type::SkipList(Box::new(qualify(inner))),
+        Type::SortedMap(key, value) => {
+            Type::SortedMap(Box::new(qualify(key)), Box::new(qualify(value)))
+        }
+        Type::Graph(vertex, weight) => {
+            Type::Graph(Box::new(qualify(vertex)), Box::new(qualify(weight)))
+        }
+        _ => ty.clone(),
+    }
+}
+
 pub fn dir_entry_type_enum() -> ResolvedEnum {
     ResolvedEnum {
         repr: Type::I32,
@@ -1024,24 +1121,29 @@ impl ModuleLoader<'_> {
                         let local = namespace_member_binding(&specifier.local, name);
                         symbols.insert(local.clone(), target.target.clone());
                         if self.validator_targets.contains(&target.target) {
-                            import_validators.insert(local.clone(), target.ty.clone());
+                            import_validators.insert(
+                                local.clone(),
+                                qualify_native_type(&import.source, &target.ty),
+                            );
                             validator_bindings.insert(local.clone());
                         }
                         let ty = if target.enum_info.is_some() {
                             Type::Named(local.clone())
                         } else {
-                            target.ty.clone()
+                            qualify_native_type(&import.source, &target.ty)
                         };
                         import_types.insert(local.clone(), ty);
                         if let Some(fields) = &target.interface_fields {
                             import_interfaces.insert(local.clone(), fields.clone());
                             if is_native {
+                                let identity = native_interface_identity(&import.source, name);
+                                import_interfaces.insert(identity.clone(), fields.clone());
                                 import_interfaces
                                     .entry(name.clone())
                                     .or_insert_with(|| fields.clone());
-                                if local != name.as_str() {
+                                if local != name.as_str() || identity != *name {
                                     import_type_aliases
-                                        .insert(local.clone(), Type::Named(name.clone()));
+                                        .insert(local.clone(), Type::Named(identity));
                                 }
                             }
                         }
@@ -1049,7 +1151,10 @@ impl ModuleLoader<'_> {
                             import_behaviors.insert(local.clone(), behavior.clone());
                         }
                         if let Some(alias_ty) = &target.type_alias_ty {
-                            import_type_aliases.insert(local.clone(), alias_ty.clone());
+                            import_type_aliases.insert(
+                                local.clone(),
+                                qualify_native_type(&import.source, alias_ty),
+                            );
                         }
                         if let Some(enum_info) = &target.enum_info {
                             import_enums.insert(local.clone(), enum_info.clone());
@@ -1059,7 +1164,14 @@ impl ModuleLoader<'_> {
                             }
                         }
                         if !target.throws.is_empty() {
-                            import_throws.insert(local.clone(), target.throws.clone());
+                            import_throws.insert(
+                                local.clone(),
+                                target
+                                    .throws
+                                    .iter()
+                                    .map(|ty| qualify_native_type(&import.source, ty))
+                                    .collect(),
+                            );
                         }
                         if let Some(model) = &target.db_model {
                             import_db_models.insert(local.clone(), model.clone());
@@ -1101,20 +1213,21 @@ impl ModuleLoader<'_> {
                 let ty = if target.enum_info.is_some() {
                     Type::Named(specifier.local.clone())
                 } else {
-                    target.ty.clone()
+                    qualify_native_type(&import.source, &target.ty)
                 };
                 import_types.insert(specifier.local.clone(), ty);
                 if let Some(fields) = &target.interface_fields {
                     import_interfaces.insert(specifier.local.clone(), fields.clone());
                     if is_native {
+                        let identity =
+                            native_interface_identity(&import.source, &specifier.imported);
+                        import_interfaces.insert(identity.clone(), fields.clone());
                         import_interfaces
                             .entry(specifier.imported.clone())
                             .or_insert_with(|| fields.clone());
-                        if specifier.local != specifier.imported {
-                            import_type_aliases.insert(
-                                specifier.local.clone(),
-                                Type::Named(specifier.imported.clone()),
-                            );
+                        if specifier.local != specifier.imported || identity != specifier.imported {
+                            import_type_aliases
+                                .insert(specifier.local.clone(), Type::Named(identity));
                         }
                     }
                 }
@@ -1122,7 +1235,10 @@ impl ModuleLoader<'_> {
                     import_behaviors.insert(specifier.local.clone(), behavior.clone());
                 }
                 if let Some(alias_ty) = &target.type_alias_ty {
-                    import_type_aliases.insert(specifier.local.clone(), alias_ty.clone());
+                    import_type_aliases.insert(
+                        specifier.local.clone(),
+                        qualify_native_type(&import.source, alias_ty),
+                    );
                 }
                 if let Some(enum_info) = &target.enum_info {
                     import_enums.insert(specifier.local.clone(), enum_info.clone());
@@ -1134,7 +1250,14 @@ impl ModuleLoader<'_> {
                     }
                 }
                 if !target.throws.is_empty() {
-                    import_throws.insert(specifier.local.clone(), target.throws.clone());
+                    import_throws.insert(
+                        specifier.local.clone(),
+                        target
+                            .throws
+                            .iter()
+                            .map(|ty| qualify_native_type(&import.source, ty))
+                            .collect(),
+                    );
                 }
             }
             if !is_native {

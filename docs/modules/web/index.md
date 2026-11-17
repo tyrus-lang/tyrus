@@ -22,11 +22,11 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suppresses intermediate notifications and commits state changes at once. |
 | [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Evaluates a function without registering dependencies in the calling reactive scope. |
 | [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Runs an isolated computation root with a manual disposal callback. |
-| [`Show`](./types.md#showprops) | `(props: ShowProps) => VNode` | Declarative conditional rendering without unmounting the entire tree. |
-| [`For`](./types.md#forprops) | `(props: ForProps) => VNode` | List rendering with optional `keyBy` reconciliation, item scopes, and fallback. |
+| [`Show`](./types/showprops.md) | `(props: ShowProps) => VNode` | Declarative conditional rendering without unmounting the entire tree. |
+| [`For`](./for.md) | `(props: ForProps) => VNode` | List rendering with optional `keyBy` reconciliation, item scopes, and fallback. |
 | [`VirtualFor`](./virtual-for.md) | `(props: VirtualForProps) => VNode` | Renders a fixed-height keyed collection window with overscan and accessible scroll container. |
-| [`Switch`](./types.md#switchprops) | `(props?: SwitchProps) => VNode` | Multi-branch conditional container rendering the first matching branch. |
-| [`Match`](./types.md#matchprops) | `(props: MatchProps) => VNode` | Conditional branch evaluated sequentially inside `<Switch>`. |
+| [`Switch`](./types/switchprops.md) | `(props?: SwitchProps) => VNode` | Multi-branch conditional container rendering the first matching branch. |
+| [`Match`](./types/matchprops.md) | `(props: MatchProps) => VNode` | Conditional branch evaluated sequentially inside `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Catches child rendering, effect, event handler, and resource fetcher failures and displays fallback UI. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates resources and Promises returned from descendant event handlers, effects, and `onMount` callbacks. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with pending, success, and error states, preserves the last value during refetch, and cancels stale or disposed requests when supported. |
@@ -105,7 +105,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`releaseWakeLock`](./lifecycle.md) | `() => Promise<void>` | Releases active screen wake lock. |
 | [`broadcastPost`](./lifecycle.md) | `(channel: string, message: string) => void` | Broadcasts message across browser tabs. |
 | [`broadcastSubscribe`](./lifecycle.md) | `(channel: string, handler: (message: string) => void) => () => void` | Subscribes to cross-tab broadcast messages. |
-| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registers Service Worker for offline use. |
+| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registers a Service Worker script; offline request handling depends on the worker implementation. |
 | [`unregisterServiceWorker`](./lifecycle.md) | `() => Promise<boolean>` | Unregisters active Service Worker. |
 | [`announce`](./lifecycle.md) | `(message: string) => void` | Injects message into ARIA live region. |
 | [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observes viewport element intersection. |
@@ -155,6 +155,22 @@ async function loadPosts(): Promise<void> {
 
 `WebError.code` is stable and suitable for programmatic handling. Prefixes are `FETCH`, `POST`, `PUT`, `PATCH`, `DELETE`, and `TEXT`; each method uses request, HTTP, and body-reading codes as appropriate, and methods with a body can also return `*_SERIALIZE`.
 
+## Reactive Ownership
+
+A functional component owns its rendered subtree and disposes it when the branch or route is removed. An effect owns its subscriptions and per-run cleanup; a computed value is disposed with its creating owner. A resource aborts its active request when that owner is disposed. DOM listeners and browser helpers that document owner support register their disposer with the active owner; call the returned disposer directly when work must end earlier. Owners and disposers are idempotent.
+
+## Development Inspector
+
+When a web project runs through `tyrus dev`, the browser receives a development-only reactive inspector. Open it with `Alt+Shift+Y` to inspect signals, computed values, active effects, resources, owners, dependency IDs, and the recent event timeline. Filters cover component, route, node kind, and text search. Signal and effect records resolve to Tyrus source file, line, and column through development source maps for the app entry and lazy route chunks; locations point to the nearest emitted statement mapping. String contents and object values are redacted, the in-memory timeline is limited to 500 events, and no debug data is sent outside the browser. Select **Open separate window** to move the inspector into a full-window development panel while keeping the application viewport unobstructed; the panel reads the snapshot from the same-origin application window.
+
 ## Build Metadata
 
-`tyrus build` also writes `target/web/module-graph.json` and `dist/module-graph.json`. This deterministic inspection file records Tyrus modules, resolved static imports, type-only imports, each module's range in the flattened program, and exported compiler symbols. It supports tooling that needs module provenance; it does not contain executable chunks or enable dynamic imports.
+`tyrus build` writes `target/web/module-graph.json` and `dist/module-graph.json`. The manifest records Tyrus modules, resolved static imports, type-only imports, each module's range in the flattened program, exported compiler symbols, and route chunks with their scoped stylesheets. Imported module exports used as route `component` values are emitted as separate JavaScript chunks and loaded on first render; shared modules and the runtime remain in `app.js`. A loading status and retry control handle download state. `Link` and `NavLink` accept `prefetch={true}` to load a matching route on pointer hover or keyboard focus; this is disabled by default and shares in-flight requests with navigation. Inline components and `element` routes remain in the initial bundle.
+
+## Deployment
+
+The version 3 manifest stays at `dist/module-graph.json`; `dynamicImports` maps the `app.js` entry to route modules, and `lazyChunks` records each chunk, export, and optional stylesheet. JavaScript and CSS chunk names include content fingerprints, so a static host can cache those files as immutable; keep `app.js`, `app.css`, and the manifest revalidated so a new build can point to the current chunk names. The generated entry and chunk references are relative, so the output can live under a URL subdirectory when the host preserves the `app.js` and `chunks/` layout. Tyrus does not generate a service worker or offline cache, and it does not currently provide a base-path setting.
+
+## Production Builds
+
+`tyrus build --release` compiles the native program with release optimizations and writes compact JavaScript for `dist/app.js` and every route chunk; when the application emits CSS, `dist/app.css` is compacted as well. The build removes JavaScript comments and unnecessary whitespace while preserving line boundaries, strings, regular expressions, and template literal contents. It does not rename identifiers or perform tree shaking.

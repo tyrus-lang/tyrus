@@ -1,6 +1,6 @@
 ---
 title: Transitions
-description: Coordinate non-blocking reactive state transitions and pending indicators in tyrus:web.
+description: Track synchronous or asynchronous callback work and expose pending indicators in tyrus:web.
 ---
 
 # Transitions
@@ -11,7 +11,7 @@ description: Coordinate non-blocking reactive state transitions and pending indi
 
 ## Usage
 
-Use `transition` to access a pending state signal alongside a transition dispatcher:
+Use `transition` to access a pending state signal alongside a callback runner:
 
 ```tyrus
 import { transition, signal, Show } from "tyrus:web";

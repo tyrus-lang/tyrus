@@ -7,6 +7,8 @@ description: A `<VirtualFor>` renders only the visible portion of a large collec
 
 A `<VirtualFor>` renders only the visible portion of a large collection, plus a configurable overscan. Rows must have a fixed positive height so the spacer geometry remains exact while scrolling.
 
+<SignatureBlock label="Signature">VirtualFor(props: VirtualForProps): VNode</SignatureBlock>
+
 Use `keyBy` to give every row a stable identity. The value must be an own property containing a unique string or finite number. Invalid dimensions, missing keys, duplicate keys, and a missing render function are reported as runtime errors.
 
 This first version supports fixed-height rows and a fixed viewport height. For variable-height content, use `<For>` or measure and normalize row heights before rendering. The component uses the browser scroll container and does not install timers or global listeners.
@@ -30,4 +32,4 @@ export const LargeList = () => (
 );
 ```
 
-`VirtualForProps` describes the component properties. `itemHeight` and `height` must be positive `i32` values in pixels, and `overscan` must be an integer from 0 to 1000. The scroll container is a keyboard-focusable region.
+`VirtualForProps` describes the component properties. `itemHeight` and `height` must be positive `i32` values in pixels, and `overscan` must be an integer from 0 to 1000. The scroll container is a keyboard-focusable region. See the [VirtualForProps reference](./types/virtualforprops.md) for every property.

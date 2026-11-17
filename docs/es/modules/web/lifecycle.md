@@ -83,13 +83,15 @@ const NetworkStatus = () => {
 };
 ```
 
-`createWebSocket` cierra la conexión y `createWorker` termina su worker cuando se descarta el ámbito activo; el emisor del worker no hace nada después del descarte. `createWorkerPool` termina todos los workers, incluidos los ocupados, y rechaza las tareas pendientes y activas cuando se descarta su ámbito. También rechaza tareas si no se pudo crear ningún worker. Sin un ámbito activo, quien llama debe terminar estos recursos.
+`createWebSocket` y `createWebSocketClient` cierran sus conexiones cuando se descarta el ámbito activo; sus emisores no hacen nada y se ignoran los callbacks tardíos. `createWorker` y `createSharedWorker` terminan el worker o cierran sus puertos, desactivan los emisores e ignoran los mensajes tardíos. `createWorkerPool` termina todos los workers, incluidos los ocupados, y rechaza las tareas pendientes y activas cuando se descarta su ámbito. `runWorkerTask` termina su worker y rechaza su promesa pendiente al descartar el ámbito; `createWorkerTaskQueue` rechaza las tareas en cola y activas y detiene los nuevos despachos. `createBroadcastChannel` cierra el canal, desactiva el emisor e ignora los mensajes posteriores. Sin un ámbito activo, quien llama debe terminar estos recursos.
 
 Cada componente funcional renderizado por `tyrus:web` se ejecuta bajo un ámbito hijo. Los effects, recursos y callbacks de `onCleanup` creados durante la llamada del componente pertenecen a ese ámbito. Cuando una rama reactiva como `Show` reemplaza el componente, su ámbito y sus effects anidados se descartan antes de renderizar el reemplazo.
 
 `Show` y `Switch` descartan la rama activa cada vez que cambia su condición y crean un ámbito nuevo para la rama seleccionada. Al volver a seleccionar una rama ya mostrada, se crean nuevas instancias de componentes y se ejecutan de nuevo sus callbacks de montaje.
 
 `requestAnimationFrame`, `requestIdleCallback`, `createEventSource`, `animateElement`, `createSpatialAudio` y `createA11yAnnouncer` también vinculan sus recursos del navegador al ámbito activo. Los callbacks de frame ejecutados liberan sus registros de limpieza; el descarte cancela callbacks pendientes, cierra flujos de eventos y contextos de audio, cancela animaciones y desactiva los anuncios. La región de accesibilidad compartida solo se elimina si la creó Tyrus y se descarta su último announcer propietario.
+
+Los mensajes de `createWebSocket`, `createWebSocketClient`, `createEventSource`, `createWorker`, `createSharedWorker`, `createBroadcastChannel`, `broadcastSubscribe` y los callbacks de observadores se ejecutan con el ámbito, el límite de errores y el contexto de suspense que crearon el recurso. Los ámbitos descartados ignoran mensajes posteriores, y las limpiezas registradas por un callback de mensaje pertenecen a ese ámbito.
 
 ## onCleanup
 
@@ -147,6 +149,8 @@ const ViewportInfo = () => {
 
 El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de página directamente:
 
+Los utilitarios de metadatos devuelven valores de las API disponibles en el navegador. Cuando una API no existe, dimensiones de pantalla, memoria, núcleos de CPU y métricas de red desconocidos usan cero; el tipo de red usa `unknown`; user agent e idioma usan una cadena vacía; y la lista de idiomas usa una lista vacía. Conectividad, visibilidad y foco del documento devuelven `false`. `isLowPowerMode` usa actualmente la preferencia de movimiento reducido como indicación y no detecta batería ni el modo de energía del sistema operativo. `isWasmSupported` consulta el soporte de WebAssembly del runtime JavaScript.
+
 | Función | Firma | Descripción |
 |---------|-------|-------------|
 | `setInterval` | `(fn: () => void, ms: i32) => i32` | Ejecuta repetidamente una función con un retraso de tiempo fijo entre cada llamada. |
@@ -155,7 +159,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `clearTimeout` | `(id: i32) => void` | Cancela un timeout establecido previamente por `setTimeout`. |
 | `setTitle` | `(title: string) => void` | Actualiza el título del documento en el navegador (`document.title`). |
 | `setMeta` | `(name: string, content: string) => void` | Establece o actualiza una etiqueta `<meta>` en el `<head>` del documento. |
-| `getStorageItem` | `(key: string) => string?` | Lee una entrada de `localStorage` del navegador. |
+| `getStorageItem` | `(key: string) => string?` | Lee una entrada de `localStorage` del navegador; devuelve ausencia cuando el acceso no está disponible o se deniega. |
 | `setStorageItem` | `(key: string, value: string) => void` | Escribe una entrada en `localStorage` del navegador. |
 | `removeStorageItem` | `(key: string) => void` | Elimina una entrada de `localStorage` del navegador. |
 | `clearStorage` | `() => void` | Limpia todas las entradas de `localStorage` del navegador. |
@@ -163,7 +167,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `setSessionItem` | `(key: string, value: string) => void` | Escribe una entrada en `sessionStorage` del navegador. |
 | `removeSessionItem` | `(key: string) => void` | Elimina una entrada de `sessionStorage` del navegador. |
 | `clearSession` | `() => void` | Limpia todas las entradas de `sessionStorage` del navegador. |
-| `getCookie` | `(name: string) => string?` | Lee el valor de una cookie desde `document.cookie`. |
+| `getCookie` | `(name: string) => string?` | Lee nombres y valores de cookie codificados por porcentaje desde `document.cookie`; los escapes de valor malformados devuelven ausencia. |
 | `setCookie` | `(name: string, value: string) => void` | Escribe una cookie en `document.cookie`. |
 | `removeCookie` | `(name: string) => void` | Elimina una cookie fijando su caducidad en el pasado. |
 | `clipboardWriteText` | `(text: string) => Promise<void>` | Escribe texto de forma asíncrona en el portapapeles del sistema. |
@@ -202,7 +206,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `releaseWakeLock` | `() => Promise<void>` | Libera el bloqueo de pantalla activo permitiendo el reposo normal. |
 | `broadcastPost` | `(channel: string, message: string) => void` | Emite un mensaje a todas las pestañas en el canal indicado. |
 | `broadcastSubscribe` | `(channel: string, handler: (message: string) => void) => () => void` | Se suscribe a mensajes en un canal de difusión con limpieza automática. |
-| `registerServiceWorker` | `(scriptUrl: string) => Promise<boolean>` | Registra un Service Worker para almacenamiento en caché y soporte offline. |
+| `registerServiceWorker` | `(scriptUrl: string) => Promise<boolean>` | Registra un script Service Worker; el manejo offline de solicitudes depende de la implementación del worker. |
 | `unregisterServiceWorker` | `() => Promise<boolean>` | Elimina el registro activo del Service Worker. |
 | `announce` | `(message: string) => void` | Inyecta un mensaje accesible en una región viva ARIA. |
 | `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa la visibilidad de un elemento en el viewport. |
@@ -223,21 +227,21 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `printPage` | `() => void` | Abre el cuadro de diálogo de impresión nativo del navegador. |
 | `beep` | `(freq?: f64, durationMs?: f64) => void` | Sintetiza un tono de audio utilizando la Web Audio API. |
 | `onShortcut` | `(keyCombo: string, handler: () => void) => () => void` | Registra un atajo de teclado global con limpieza automática. |
-| `idbSet` | `(key: string, value: string) => Promise<boolean>` | Almacena un par clave-valor en IndexedDB. |
-| `idbGet` | `(key: string) => Promise<string>` | Recupera un registro por clave desde IndexedDB. |
-| `idbDelete` | `(key: string) => Promise<boolean>` | Elimina una entrada por clave en IndexedDB. |
-| `idbClear` | `() => Promise<boolean>` | Borra todos los registros almacenados en IndexedDB. |
+| `idbSet` | `(key: string, value: string) => Promise<boolean>` | Almacena un par de cadenas en el almacén compartido `tyrus_storage_db/keyval` y devuelve `false` si falla o IndexedDB no está disponible. |
+| `idbGet` | `(key: string) => Promise<string>` | Recupera un valor del almacén compartido `tyrus_storage_db/keyval`; las claves ausentes y los errores devuelven una cadena vacía. |
+| `idbDelete` | `(key: string) => Promise<boolean>` | Elimina una entrada del almacén compartido `tyrus_storage_db/keyval` y devuelve `false` si falla o IndexedDB no está disponible. |
+| `idbClear` | `() => Promise<boolean>` | Limpia el almacén compartido `tyrus_storage_db/keyval` y devuelve `false` si falla o IndexedDB no está disponible. |
 | `watchPosition` | `(callback: (pos: GeoPosition) => void) => i32` | Monitorea continuamente la posicion geografica del dispositivo. |
 | `clearWatch` | `(watchId: i32) => void` | Cancela el monitoreo de posicion geografica. |
 | `createWebSocket` | `(url: string, onMessage: (msg: string) => void) => (data: string) => void` | Abre una conexion WebSocket y devuelve una funcion emisora de mensajes. |
 | `createEventSource` | `(url: string, onMessage: (msg: string) => void) => () => void` | Establece conexion Server-Sent Events (SSE) y devuelve callback de cierre. |
 | `createWorker` | `(scriptUrl: string, onMessage: (msg: string) => void) => (data: string) => void` | Crea un hilo dedicado de Web Worker y devuelve la funcion postMessage. |
 | `createMutationObserver` | `(selector: string, callback: () => void) => () => void` | Observa mutaciones en el arbol DOM en el selector y devuelve limpieza. |
-| `getUserMedia` | `() => Promise<boolean>` | Solicita acceso a dispositivos multimedia (camara y microfono). |
-| `getDisplayMedia` | `() => Promise<boolean>` | Solicita al usuario la captura de pantalla o ventana del sistema. |
-| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Almacena una respuesta en la Cache Storage API del navegador. |
-| `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Recupera contenido almacenado en la Cache Storage API. |
-| `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Elimina una entrada de la Cache Storage API. |
+| `getUserMedia` | `(video: boolean, audio: boolean) => Promise<boolean>` | Solicita permiso para camara y microfono, detiene todas las pistas obtenidas e indica si se obtuvo un flujo. |
+| `getDisplayMedia` | `() => Promise<boolean>` | Solicita seleccionar una pantalla, detiene todas las pistas obtenidas e indica si se obtuvo un flujo. |
+| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Almacena una respuesta de texto en Cache Storage; devuelve `false` cuando la API no está disponible o la operación falla. |
+| `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Recupera el texto de la respuesta almacenada; devuelve una cadena vacía cuando la entrada o la API no está disponible. |
+| `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Elimina una entrada de Cache Storage y devuelve `false` cuando no existe, la API no está disponible o la operación falla. |
 | `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Crea un par de proveedor y consumidor de contexto para inyeccion en el arbol. |
 | `createStore` | `<T>(initialValue: T) => [T, (updater: (prev: T) => T) => void]` | Crea un store reactivo con proxy para estructuras de estado complejas. |
 | `windowSize` | `() => [() => i32, () => i32]` | Devuelve lectores reactivos para innerWidth e innerHeight de la ventana. |
@@ -260,8 +264,8 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `putJson` | `<T>(url: string, body: unknown) => Promise<T>` | Ejecuta solicitud HTTP PUT con carga util JSON. |
 | `patchJson` | `<T>(url: string, body: unknown) => Promise<T>` | Ejecuta solicitud HTTP PATCH con carga util JSON. |
 | `deleteJson` | `<T>(url: string) => Promise<T>` | Ejecuta solicitud HTTP DELETE y analiza respuesta JSON. |
-| `base64Encode` | `(raw: string) => string` | Codifica una cadena UTF-8 en formato Base64. |
-| `base64Decode` | `(encoded: string) => string` | Descodifica una cadena Base64 a texto plano. |
+| `base64Encode` | `(raw: string) => string` | Codifica los bytes UTF-8 de una cadena en Base64; devuelve una cadena vacía si la codificación no está disponible o falla. |
+| `base64Decode` | `(encoded: string) => string` | Decodifica bytes Base64 como UTF-8; devuelve una cadena vacía para entradas inválidas o APIs de decodificación no disponibles. |
 | `encodeUri` | `(str: string) => string` | Codifica componente de URI reemplazando caracteres especiales. |
 | `decodeUri` | `(str: string) => string` | Descodifica componente de URI al texto original. |
 | `createBlobUrl` | `(content: string, mimeType?: string) => string` | Crea una URL de blob exclusiva representando el contenido indicado. |
@@ -275,7 +279,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `getHardwareConcurrency` | `() => i32` | Retorna el numero de nucleos logicos del procesador disponibles en el navegador. |
 | `getDeviceMemory` | `() => f64` | Retorna la cantidad aproximada de memoria RAM en gigabytes. |
 | `supportsCss` | `(property: string, value: string) => boolean` | Valida si el motor CSS soporta el par de propiedad y valor. |
-| `getStorageEstimate` | `() => Promise<StorageEstimate>` | Consulta cuota y uso de almacenamiento mediante StorageManager API. |
+| `getStorageEstimate` | `() => Promise<StorageEstimate>` | Consulta cuota y uso mediante StorageManager, con valores cero cuando no está disponible o se deniega. |
 | `isStoragePersisted` | `() => Promise<boolean>` | Verifica si el almacenamiento persistente fue concedido al sitio. |
 | `requestStoragePersistence` | `() => Promise<boolean>` | Solicita persistencia permanente de datos frente a desalojo automatico. |
 | `getElementRect` | `(selector: string) => DomRect` | Obtiene coordenadas geometricas y dimensiones del elemento via getBoundingClientRect. |
@@ -302,14 +306,14 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `hasElementAttribute` | `(selector: string, name: string) => boolean` | Comprueba si un elemento coincidente con el selector tiene el atributo especificado. |
 | `getFormData` | `(selector: string) => string` | Devuelve las entradas como JSON, conserva los nombres repetidos como arrays y los archivos como objetos de metadatos. |
 | `serializeForm` | `(selector: string) => string` | Serializa campos en una cadena de consulta y conserva los nombres repetidos. |
-| `playTone` | `(freq: f64, durationMs: f64, typeName?: string) => void` | Sintetiza un tono oscilador de audio a traves de la Web Audio API. |
+| `playTone` | `(freq: f64, durationMs: f64, typeName?: string) => void` | Sintetiza un tono de audio mediante el analizador Web Audio compartido y la salida de audio. |
 | `performanceMark` | `(markName: string) => void` | Crea una marca temporal en la linea de tiempo de rendimiento del navegador. |
 | `performanceMeasure` | `(measureName: string, startMark?: string, endMark?: string) => f64` | Mide la duracion transcurrida entre marcas de rendimiento en milisegundos. |
 | `clearPerformanceMarks` | `(name?: string) => void` | Borra las marcas de rendimiento almacenadas de la memoria del navegador. |
 | `clearPerformanceMeasures` | `(name?: string) => void` | Borra las medidas de rendimiento almacenadas de la memoria del navegador. |
 | `calculateVirtualWindow` | `(totalItems: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32, overscan?: i32) => VirtualWindow` | Limita las entradas a enteros válidos, mantiene el rango visible dentro del número de elementos aunque scrollTop supere el contenido y limita las métricas en píxeles a i32::MAX. |
 | `buildUrl` | `(base: string, paramsJson: string) => string` | Da formato a una cadena de URL con parametros de busqueda serializados. |
-| `matchRoute` | `(pattern: string, path: string) => string?` | Compara un patron de plantilla de ruta con una ruta y devuelve parametros JSON. |
+| `matchRoute` | `(pattern: string, path: string) => string?` | Compara un patrón de ruta con una ruta y devuelve los parámetros como JSON; los escapes de porcentaje mal formados no coinciden. |
 | `setElementStyle` | `(selector: string, property: string, value: string) => void` | Modifica directamente la propiedad de estilo CSS en linea en el elemento. |
 | `getElementStyle` | `(selector: string, property: string) => string` | Obtiene el valor computado de la propiedad de estilo CSS del elemento. |
 | `insertHtml` | `(selector: string, position: string, html: string) => void` | Inserta marcado HTML adyacente al elemento coincidente con el selector. |
@@ -321,10 +325,10 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `formatRelativeTime` | `(value: f64, unit: string, locale?: string) => string` | Da formato a diferencia de tiempo relativo usando Intl.RelativeTimeFormat. |
 | `getDevicePixelRatio` | `() => f64` | Devuelve el multiplicador de resolucion de relacion de pixeles del dispositivo. |
 | `isTouchDevice` | `() => boolean` | Detecta si el hardware del dispositivo admite interacciones tactiles. |
-| `idbGetAllKeys` | `() => Promise<string[]>` | Recupera todas las claves principales del almacen predeterminado de IndexedDB. |
-| `idbCount` | `() => Promise<i32>` | Cuenta el total de registros almacenados en el almacen de IndexedDB. |
-| `compressString` | `(data: string, format?: string) => Promise<string>` | Comprime datos de texto usando CompressionStream y devuelve en base64. |
-| `decompressString` | `(base64Data: string, format?: string) => Promise<string>` | Descomprime carga util en base64 usando DecompressionStream a texto. |
+| `idbGetAllKeys` | `() => Promise<string[]>` | Recupera todas las claves del almacén compartido `tyrus_storage_db/keyval`; los errores devuelven un array vacío. |
+| `idbCount` | `() => Promise<i32>` | Cuenta los registros del almacén compartido `tyrus_storage_db/keyval`; los errores devuelven cero. |
+| `compressString` | `(data: string, format?: string) => Promise<string>` | Comprime texto con CompressionStream y devuelve base64; los formatos no compatibles o los errores devuelven una cadena vacía. |
+| `decompressString` | `(base64Data: string, format?: string) => Promise<string>` | Descomprime texto base64 con DecompressionStream; los datos no válidos, formatos no compatibles o errores devuelven una cadena vacía. |
 | `requestPointerLock` | `(selector: string) => Promise<boolean>` | Solicita bloqueo de captura de puntero para interacciones de raton. |
 | `exitPointerLock` | `() => void` | Libera el bloqueo de captura de puntero activo. |
 | `isPointerLocked` | `() => boolean` | Comprueba si el bloqueo de puntero esta activo en algun elemento. |
@@ -334,7 +338,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `decodeUriComponent` | `(val: string) => string` | Decodifica un componente de URI previamente codificado de vuelta a sus caracteres originales. |
 | `getReferrer` | `() => string` | Devuelve la URL del documento de referencia que enlazo a la pagina actual. |
 | `sleep` | `(ms: i32) => Promise<void>` | Pausa la ejecucion asincrona durante el numero especificado de milisegundos. |
-| `playAudio` | `(url: string) => Promise<void>` | Reproduce un recurso de audio directamente desde una URL a traves de la API de Audio HTML. |
+| `playAudio` | `(url: string) => Promise<void>` | Reproduce un recurso de audio directamente desde una URL mediante la API de Audio HTML; `stopAllAudio` y el descarte del owner detienen la reproducción iniciada por esta función. |
 | `scrollToTop` | `() => void` | Desplaza suavemente la ventana hasta la parte superior absoluta (scrollY: 0). |
 | `scrollToBottom` | `() => void` | Desplaza suavemente la ventana hasta el final del cuerpo del documento. |
 | `setDocumentFavicon` | `(url: string) => void` | Actualiza o crea el enlace del icono (favicon) en el encabezado de la pagina. |
@@ -354,14 +358,14 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `onHover` | `(selector: string, onEnter: () => void, onLeave: () => void) => () => void` | Escucha eventos de entrada y salida del raton en el elemento coincidente. |
 | `createInfiniteScroll` | `(selector: string, onLoadMore: () => void, distance?: i32) => () => void` | Observa el desplazamiento del contenedor para activar paginacion automatica. |
 | `escapeHtml` | `(raw: string) => string` | Escapa caracteres HTML especiales para evitar ataques de inyeccion XSS. |
-| `unescapeHtml` | `(escaped: string) => string` | Decodifica entidades HTML escapadas de vuelta a texto sin formato. |
+| `unescapeHtml` | `(escaped: string) => string` | Decodifica una pasada de las entidades `amp`, `lt`, `gt`, `quot` y `#039` a texto. |
 | `stripHtml` | `(html: string) => string` | Elimina todas las etiquetas HTML devolviendo contenido de texto limpio. |
-| `truncate` | `(text: string, maxLength: i32, suffix?: string) => string` | Trunca el texto que excede la longitud maxima anadiendo sufijo configurable. |
-| `slugify` | `(text: string) => string` | Convierte texto arbitrario en un slug alfanumerico apto para URL. |
-| `hexToRgb` | `(hex: string) => string` | Convierte codigo de color hexadecimal al formato CSS rgb. |
+| `truncate` | `(text: string, maxLength: i32, suffix?: string) => string` | Trunca el texto a un máximo de `maxLength` unidades UTF-16, incluido el sufijo. |
+| `slugify` | `(text: string) => string` | Convierte texto en un slug URL en minúsculas y pliega diacríticos latinos comunes. |
+| `hexToRgb` | `(hex: string) => string` | Convierte un color hexadecimal válido de tres o seis dígitos a CSS `rgb`; la entrada inválida devuelve negro. |
 | `rgbToHex` | `(r: i32, g: i32, b: i32) => string` | Convierte componentes enteros rojo, verde y azul a codigo de color hexadecimal. |
-| `isDarkColor` | `(hex: string) => boolean` | Calcula la luminancia percibida para determinar si un color es visualmente oscuro. |
-| `adjustBrightness` | `(hex: string, percent: i32) => string` | Ajusta el porcentaje de brillo de un color en codigo hexadecimal. |
+| `isDarkColor` | `(hex: string) => boolean` | Calcula la luminancia percibida de un color hexadecimal válido de tres o seis dígitos; la entrada inválida devuelve `false`. |
+| `adjustBrightness` | `(hex: string, percent: i32) => string` | Ajusta el brillo de un color hexadecimal válido de tres o seis dígitos; la entrada inválida devuelve negro. |
 | `downloadBlob` | `(content: string, filename: string, mimeType?: string) => void` | Activa la descarga de archivos en el navegador a partir de texto. |
 | `setElementStyles` | `(selector: string, stylesJson: string) => void` | Aplica multiples estilos CSS a la vez en el elemento mediante diccionario JSON. |
 | `getElementScroll` | `(selector: string) => string` | Devuelve posiciones de desplazamiento del contenedor como JSON con coordenadas x e y. |
@@ -369,7 +373,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `isPictureInPictureSupported` | `() => boolean` | Comprueba si el modo Picture-in-Picture de video esta habilitado por el navegador. |
 | `isPictureInPictureActive` | `() => boolean` | Comprueba si algun elemento de video se esta reproduciendo en Picture-in-Picture. |
 | `copyElementText` | `(selector: string) => Promise<boolean>` | Lee el contenido textual del elemento y lo copia al portapapeles del sistema. |
-| `stopAllAudio` | `() => void` | Pausa y reinicia la reproduccion de todos los elementos de audio activos en la pagina. |
+| `stopAllAudio` | `() => void` | Pausa los elementos de audio de la página y detiene los osciladores sintetizados y los recursos de audio iniciados por `tyrus:web`. |
 | `createSpring` | `(initial: f64, stiffness?: f64, damping?: f64) => [f64, (target: f64) => void]` | Crea un muelle fisico reactivo que rastrea un valor numerico objetivo. |
 | `createTween` | `(initial: f64, durationMs?: f64, easing?: string) => [f64, (target: f64) => void]` | Crea una senal de interpolacion numerica suave con transicion configurable. |
 | `createDraggable` | `(selector: string, onDrag: (x: f64, y: f64) => void) => () => void` | Vincula oyentes de arrastre con puntero y emite deltas relativos. |
@@ -379,7 +383,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `lockScroll` | `() => void` | Bloquea desplazamiento del cuerpo del documento compensando el ancho de la barra. |
 | `unlockScroll` | `() => void` | Restaura el desplazamiento del cuerpo del documento y el espaciado original. |
 | `measureElement` | `(selector: string) => string` | Devuelve dimensiones del rectangulo delimitador del elemento como JSON. |
-| `getAudioFrequencyData` | `(fftSize?: i32) => string` | Devuelve bandas de espectro de frecuencia de bytes del analizador de audio como JSON. |
+| `getAudioFrequencyData` | `(fftSize?: i32) => string` | Devuelve las primeras 16 bandas de frecuencia del analizador Web Audio como JSON; lee un medidor de micrófono activo o, en su defecto, el analizador de audio sintetizado compartido. El tamaño solicitado se normaliza a una potencia de dos admitida entre 32 y 2048; los estados no válidos o sin analizador devuelven `[]`. |
 | `getNetworkType` | `() => string` | Devuelve el tipo de conexion de red activa (wifi, cellular, ethernet, unknown). |
 | `createHistoryState` | `(key: string, value: string) => void` | Actualiza o almacena par clave-valor directamente en el estado del historial. |
 | `createPinchZoom` | `(selector: string, onScale: (scale: f64) => void) => () => void` | Detecta gestos de pellizco multitactil e informa el factor de escala relativo. |
@@ -397,13 +401,13 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createAudioOscillator` | `(freq: f64, waveType?: string) => (newFreq: f64) => void` | Genera onda de audio sintetizada continua con control de frecuencia en tiempo real. |
 | `prefetchOnHover` | `(selector: string, url: string, delayMs?: i32) => () => void` | Precarga predictivamente recursos de enlaces al pasar el raton para anular latencia. |
 | `createInteractionTelemetry` | `(componentName: string, onSample: (metricJson: string) => void) => () => void` | Recopila telemetria de interaccion de usuarios reales y latencia de clics. |
-| `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<string>` | Graba animacion de canvas HTML5 en flujo de video y devuelve URL blob de descarga. |
-| `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Temporizador adaptativo segun nivel de bateria y carga del hardware. |
-| `isLowPowerMode` | `() => boolean` | Comprueba si el dispositivo o sistema operativo esta en modo de ahorro de bateria. |
+| `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<string>` | Graba animación de canvas HTML5 en flujo de video, devuelve una URL blob de descarga y detiene las pistas capturadas al finalizar la grabación. |
+| `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Usa 2,5 veces el intervalo base cuando la batería está por debajo del 20 % y no se está cargando; al descartarlo cancela el trabajo pendiente, incluso una consulta de batería en curso. |
+| `isLowPowerMode` | `() => boolean` | Usa la preferencia de movimiento reducido como indicación; no detecta batería ni el modo de energía del sistema operativo. |
 | `cryptoHmacSha256` | `(key: string, message: string) => Promise<string>` | Genera resumen de autenticacion HMAC SHA-256 en hexadecimal mediante Web Crypto API. |
 | `secureErase` | `(selector: string) => void` | Limpia y borra entradas sensibles de formularios y contrasenas de la memoria y DOM. |
-| `computeMetrics` | `(numbersJson: string) => string` | Calcula metricas estadisticas (media, desviacion, min, max, mediana, p95, p99) en JSON. |
-| `createSyncedStore` | `(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void` | Sincroniza estado entre pestanas del navegador con persistencia y difusion. |
+| `computeMetrics` | `(numbersJson: string) => string` | Calcula métricas estadísticas (media, desviación estándar, mínimo, máximo, mediana, p95, p99) en JSON, omite valores no finitos y usa percentiles por el método nearest-rank. Las entradas no válidas o vacías devuelven `{}`. |
+| `createSyncedStore` | `(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void` | Se inicializa con el valor persistido o `initialJson`, sincroniza las actualizaciones mediante BroadcastChannel con el evento `storage` como alternativa y libera los listeners y canales asociados al owner al descartarlo. |
 | `serializeSignalSnapshot` | `() => string` | Serializa el estado de todas las senales reactivas registradas en cadena JSON. |
 | `restoreSignalSnapshot` | `(snapshotJson: string) => void` | Restaura valores de senales reactivas desde una instantanea JSON previa de forma atomica. |
 | `createScrollProgress` | `(onProgress: (percent: f64) => void, selector?: string) => () => void` | Calcula continuamente el porcentaje de desplazamiento para barras de lectura. |
@@ -419,10 +423,12 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createFileDropZone` | `(selector: string, onFiles: (manifestJson: string) => void) => () => void` | Zona para soltar archivos extrayendo nombres, tamanos y tipos MIME. |
 | `clipboardWriteBlob` | `(blobData: string, mimeType: string) => Promise<boolean>` | Escribe contenido multimedia o imagenes directamente en el portapapeles mediante Async Clipboard API. |
 | `takePhoto` | `(videoSelector: string) => string` | Captura instantanea de fotograma de elemento de video webcam a PNG data URL. |
-| `getAudioInputVolume` | `(streamSelector?: string) => f64` | Devuelve nivel de volumen VU en tiempo real de entrada de microfono de 0.0 a 1.0. |
+| `getAudioInputVolume` | `(meterId: string) => f64` | Devuelve la última muestra RMS del medidor de entrada activo correspondiente, entre 0.0 y 1.0; devuelve cero antes de la primera muestra o si no hay un medidor correspondiente. |
+| `createAudioInputMeter` | `(meterId: string, onVolume: (volume: f64) => void, onError?: (errorName: string) => void) => () => void` | Solicita acceso al micrófono, informa muestras RMS normalizadas y devuelve una función de limpieza que detiene las pistas, el ciclo de animación y AudioContext; informa nombres de errores del navegador, incluido `NotSupportedError`, y debe llamarse por un gesto del usuario en un contexto seguro. |
+| `stopAudioInputMeter` | `(meterId: string) => void` | Detiene y libera el medidor de micrófono activo con este identificador; es seguro llamarla cuando no hay un medidor correspondiente activo. |
 | `isFoldableDevice` | `() => boolean` | Detecta dispositivos de pantalla dual y plegables mediante media queries CSS screen-spanning. |
 | `isHdrSupported` | `() => boolean` | Comprueba si la pantalla actual soporta contenido de alto rango dinamico (HDR). |
-| `getDisplayRefreshRate` | `() => Promise<i32>` | Mide frecuencia de actualizacion de la pantalla en Hercios (como 60, 120 o 144 Hz) por muestreo. |
+| `getDisplayRefreshRate` | `() => Promise<i32>` | Mide la frecuencia de actualización de la pantalla en hercios mediante muestreo de fotogramas y devuelve `60` cuando el navegador no proporciona `requestAnimationFrame`. |
 | `resizeImage` | `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) => Promise<string>` | Redimensiona imagen en el lado del cliente mediante canvas HTML5 preservando proporcion. |
 | `cropImage` | `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) => Promise<string>` | Recorta region rectangular de imagen en el cliente generando PNG data URL. |
 | `getVisualViewportHeight` | `() => f64` | Devuelve altura exacta del visual viewport compensando teclado virtual en moviles. |
@@ -438,10 +444,10 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createSkeleton` | `(selector: string, animationType?: string) => () => void` | Inyecta animacion de carga de esqueleto (shimmer o pulse) en el elemento destino. |
 | `runWorkerTask` | `(workerScriptUrl: string, payloadJson: string) => Promise<string>` | Despacha computo puntual a un Web Worker dedicado y devuelve resultado en JSON. |
 | `createWorkerPool` | `(workerScriptUrl: string, poolSize?: i32) => (taskPayload: string) => Promise<string>` | Gestiona pool round-robin de Web Workers reutilizables para tareas asincronas paralelas. |
-| `createSpeechRecognizer` | `(lang: string, onResult: (text: string, isFinal: boolean) => void) => (cmd: string) => void` | Controla reconocimiento de voz Web Speech API con comandos start, stop y abort. |
+| `createSpeechRecognizer` | `(lang: string, onResult: (text: string, isFinal: boolean) => void) => (cmd: string) => void` | Controla reconocimiento de voz Web Speech API con comandos start, stop y abort; desconecta el handler de resultados e ignora resultados después de descartar su owner. |
 | `speakText` | `(text: string, lang?: string, pitch?: f64, rate?: f64) => void` | Sintetiza voz hablada a partir de texto mediante la API Web Speech SpeechSynthesis. |
 | `createSpatialAudio` | `(audioSelector: string, x: f64, y: f64, z: f64) => (newX: f64, newY: f64, newZ: f64) => void` | Configura panner de audio 3D espacializado posicionando fuentes sonoras en espacio virtual. |
-| `createBarcodeScanner` | `(videoSelector: string, onDetected: (code: string) => void) => () => void` | Escanea continuamente codigos QR y de barras desde transmision de video con BarcodeDetector. |
+| `createBarcodeScanner` | `(videoSelector: string, onDetected: (code: string) => void) => () => void` | Escanea continuamente códigos QR y de barras desde la transmisión de video con BarcodeDetector; ignora resultados recibidos después de la limpieza. |
 | `extractDominantColor` | `(dataUrl: string) => Promise<string>` | Muestrea pixeles de data URL de imagen y extrae codigo hex del color RGB dominante. |
 | `createGamepad` | `(gamepadIndex?: i32) => () => string` | Consulta posiciones de ejes y botones de gamepad conectado como cadena JSON. |
 | `vibrateDevicePattern` | `(patternCsv: string) => boolean` | Dispara patron complejo de pulsos de vibracion en dispositivos moviles compatibles. |
@@ -475,7 +481,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createThrottleDispatcher` | `(intervalMs: i32, onTrigger: (arg: string) => void) => (arg: string) => void` | Limita tasa de eventos de cadena ejecutando a lo sumo una vez por intervalo de milisegundos. |
 | `createWebSocketClient` | `(url: string, onOpen: () => void, onMessage: (msg: string) => void, onClose: () => void) => (msg: string) => void` | Gestiona conexion bidireccional WebSocket persistente con eventos de ciclo de vida y emision. |
 | `isTouchScreenDevice` | `() => boolean` | Detecta si el dispositivo cuenta con hardware de entrada tactil via navigator.maxTouchPoints. |
-| `createIndexedDbClient` | `(dbName: string, storeName: string) => (action: string, key?: string, value?: string) => Promise<string>` | Interfaz clave-valor asincrona sobre IndexedDB con operaciones get, set, delete y clear. |
+| `createIndexedDbClient` | `(dbName: string, storeName: string) => (action: string, key?: string, value?: string) => Promise<string>` | Cliente clave-valor asíncrono de IndexedDB; get devuelve el valor o una cadena vacía, las mutaciones correctas devuelven `ok`, las acciones inválidas y los fallos devuelven una cadena vacía, y cada conexión se cierra al terminar la transacción. |
 | `createPointerLock` | `(selector: string, onMove: (dx: f64, dy: f64) => void) => () => void` | Bloquea cursor del raton dentro de elemento para movimiento 3D y control preciso de canvas. |
 | `isPointerLockActive` | `() => boolean` | Comprueba si el bloqueo de cursor del raton se encuentra activo en algun elemento. |
 | `createIdleCallback` | `(onIdle: (timeRemaining: f64) => void, timeoutMs?: i32) => () => void` | Pospone tareas de baja prioridad a periodos inactivos del navegador via requestIdleCallback. |
@@ -490,9 +496,9 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `isOnlineConnection` | `() => boolean` | Devuelve booleano indicando si el navegador tiene conectividad activa a internet. |
 | `createFontLoader` | `(fontFamily: string, fontUrl: string) => Promise<boolean>` | Carga y registra fuente web dinamicamente en el gestor de fuentes del documento. |
 | `isFontAvailable` | `(fontFamily: string) => boolean` | Comprueba si la familia de fuentes especificada esta disponible y cargada en el documento. |
-| `createCookieStore` | `(cookieName: string) => (action: string, value?: string, maxAgeSecs?: i32) => string` | Proporciona descriptor de acceso a cookies con soporte para acciones get, set, delete y has. |
+| `createCookieStore` | `(cookieName: string) => (action: string, value?: string, maxAgeSecs?: i32) => string` | Proporciona un descriptor de cookie con nombres y valores codificados por porcentaje; `has` devuelve la cadena `true` o `false`, y los valores almacenados malformados devuelven una cadena vacía. |
 | `createDomMutationWatcher` | `(selector: string, onMutation: (mutatedCount: i32) => void) => () => void` | Observa mutaciones de hijos y atributos en el DOM del elemento notificando conteo de mutaciones. |
-| `getDeviceCpuCores` | `() => i32` | Devuelve conteo de nucleos logicos del procesador mediante navigator.hardwareConcurrency. |
+| `getDeviceCpuCores` | `() => i32` | Devuelve el número de procesadores lógicos de `navigator.hardwareConcurrency` o `0` cuando el valor no está disponible. |
 | `createWorkerTaskQueue` | `(workerUrl: string, concurrency?: i32) => (taskPayload: string) => Promise<string>` | Despacha tareas paralelas a pool de Web Workers devolviendo resultado en promesa. |
 | `createPageVisibilityTracker` | `(onVisible: () => void, onHidden: () => void) => () => void` | Rastrea visibilidad de pagina ejecutando callbacks cuando la pestana pasa a visible u oculta. |
 | `createScreenOrientationLock` | `(orientation: string) => Promise<boolean>` | Bloquea orientacion de pantalla a vertical u horizontal en dispositivos moviles compatibles. |
@@ -508,3 +514,19 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createSmoothScrollTop` | `(smooth?: boolean) => void` | Desplaza ventana o documento principal suave o instantaneamente hacia la parte superior. |
 | `createSmoothScrollBottom` | `(smooth?: boolean) => void` | Desplaza ventana o documento principal suave o instantaneamente hacia la parte inferior. |
 | `createDynamicFavicon` | `(emojiOrUrl: string) => void` | Actualiza dinamicamente el favicon del documento con URL de imagen o emoji renderizado en canvas. |
+
+## Requisitos de las API del Navegador
+
+Las capacidades del navegador tienen distintos requisitos de seguridad y permisos. Activa las API que requieren activación transitoria directamente desde un evento del usuario y gestiona la denegación o la falta de compatibilidad en la aplicación.
+
+| Capacidad del navegador | Requisitos |
+|-------------------------|------------|
+| [Geolocalización](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation_API) | Contexto seguro y permiso del usuario; la API no requiere activación transitoria del usuario. |
+| [Cámara y micrófono](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) | Contexto seguro y permiso explícito del usuario; el navegador y la Permissions Policy pueden denegar el acceso. |
+| [Captura de pantalla](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia) | Contexto seguro, activación transitoria del usuario y una nueva elección del usuario para cada solicitud de captura. |
+| [Escritura en el portapapeles](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText) | Contexto seguro; los navegadores pueden requerir activación transitoria o permiso para el portapapeles. |
+| [Notificaciones](https://developer.mozilla.org/en-US/docs/Web/API/Notifications_API) | Contexto seguro y permiso del usuario; solicita el permiso en respuesta a un gesto del usuario. |
+| [Web Share](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API) | Contexto seguro, activación transitoria del usuario y permiso en la Permissions Policy `web-share`; la compatibilidad varía según el navegador y el dispositivo. |
+| [Pantalla completa](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestFullscreen) | Contexto seguro, activación transitoria del usuario y permiso en la Permissions Policy `fullscreen`. |
+
+El harness de integración en el navegador se ejecutó con Google Chrome 157.0.8103.78 y valida actualizaciones del DOM mediante signals, chunks de ruta, precarga, reintentos y el inspector de desarrollo. No concede ni prueba permisos de dispositivos, portapapeles, notificaciones, uso compartido ni pantalla completa; esas capacidades y otras versiones del navegador no están cubiertas por ese resultado. Consulta la documentación vinculada de la plataforma y prueba en el navegador y dispositivo de destino antes de depender de estas capacidades.

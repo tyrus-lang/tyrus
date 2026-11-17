@@ -261,6 +261,8 @@ pub const LOCK_SCROLL_TARGET: &str = "__tyrus_web_lock_scroll";
 pub const UNLOCK_SCROLL_TARGET: &str = "__tyrus_web_unlock_scroll";
 pub const MEASURE_ELEMENT_TARGET: &str = "__tyrus_web_measure_element";
 pub const GET_AUDIO_FREQUENCY_DATA_TARGET: &str = "__tyrus_web_get_audio_frequency_data";
+pub const CREATE_AUDIO_INPUT_METER_TARGET: &str = "__tyrus_web_create_audio_input_meter";
+pub const STOP_AUDIO_INPUT_METER_TARGET: &str = "__tyrus_web_stop_audio_input_meter";
 pub const GET_NETWORK_TYPE_TARGET: &str = "__tyrus_web_get_network_type";
 pub const CREATE_HISTORY_STATE_TARGET: &str = "__tyrus_web_create_history_state";
 pub const CREATE_PINCH_ZOOM_TARGET: &str = "__tyrus_web_create_pinch_zoom";
@@ -885,6 +887,7 @@ pub fn link_props_fields() -> Vec<Field> {
         web_optional_field("download", Type::Union(vec![Type::Str, Type::Bool])),
         web_optional_field("aria-label", Type::Str),
         web_optional_field("onClick", Type::Unknown),
+        web_optional_field("prefetch", Type::Bool),
     ]
 }
 
@@ -904,6 +907,7 @@ pub fn nav_link_props_fields() -> Vec<Field> {
         web_optional_field("aria-label", Type::Str),
         web_optional_field("aria-current", Type::Str),
         web_optional_field("onClick", Type::Unknown),
+        web_optional_field("prefetch", Type::Bool),
     ]
 }
 
@@ -3420,6 +3424,27 @@ fn create_str_f64_to_void_closure_type() -> Type {
                 params: vec![Type::F64],
                 ret: Box::new(Type::Void),
             },
+        ],
+        ret: Box::new(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+    }
+}
+
+/// The `(meterId, onVolume, onError?) -> () => void` microphone meter function type.
+fn create_audio_input_meter_type() -> Type {
+    Type::Function {
+        params: vec![
+            Type::Str,
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::Void),
+            },
+            Type::Optional(Box::new(Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            })),
         ],
         ret: Box::new(Type::Function {
             params: Vec::new(),
@@ -8111,6 +8136,32 @@ fn populate_web_builtins_listeners(map: &mut HashMap<String, ExportInfo>) {
             },
         ),
         (
+            "createAudioInputMeter".to_string(),
+            ExportInfo {
+                target: CREATE_AUDIO_INPUT_METER_TARGET.to_string(),
+                ty: create_audio_input_meter_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "stopAudioInputMeter".to_string(),
+            ExportInfo {
+                target: STOP_AUDIO_INPUT_METER_TARGET.to_string(),
+                ty: str_to_void_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "isFoldableDevice".to_string(),
             ExportInfo {
                 target: IS_FOLDABLE_DEVICE_TARGET.to_string(),
@@ -9260,4 +9311,22 @@ fn populate_web_builtins_advanced(map: &mut HashMap<String, ExportInfo>) {
             },
         ),
     ]);
+}
+
+#[cfg(test)]
+mod route_prefetch_type_tests {
+    use super::{link_props_fields, nav_link_props_fields};
+    use crate::ast::Type;
+
+    #[test]
+    fn route_prefetch_is_an_optional_boolean_on_both_link_types() {
+        for fields in [link_props_fields(), nav_link_props_fields()] {
+            let prefetch = fields
+                .iter()
+                .find(|field| field.name == "prefetch")
+                .expect("Link props should expose prefetch");
+            assert!(prefetch.optional);
+            assert_eq!(prefetch.ty, Type::Bool);
+        }
+    }
 }
