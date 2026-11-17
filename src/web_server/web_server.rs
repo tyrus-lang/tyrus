@@ -340,7 +340,7 @@ const DEV_INSPECTOR_SCRIPT: &str = r#"(() => {
   host.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:#e5e7eb";
   const shadow = host.attachShadow({ mode: "closed" });
   const style = document.createElement("style");
-  style.textContent = `:host{all:initial}button,input,select{font:inherit}button{cursor:pointer;color:inherit;background:#263244;border:1px solid #475569;border-radius:6px;padding:6px 9px}button:hover{background:#334155}.toggle{border-radius:999px;background:#101827;border-color:#65d9ad;color:#65d9ad;box-shadow:0 4px 18px #0008}.panel{display:none;width:min(680px,calc(100vw - 32px));height:min(520px,calc(100vh - 80px));margin-bottom:8px;background:#101827;border:1px solid #334155;border-radius:10px;box-shadow:0 12px 40px #0009;overflow:hidden}.panel.open{display:flex;flex-direction:column}.head{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #334155}.title{font-weight:700;color:#65d9ad}.filters,.tabs{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid #273449}.filters input{flex:1;min-width:80px;background:#0b1220;border:1px solid #475569;border-radius:5px;padding:6px;color:inherit}.tabs button.active{border-color:#65d9ad;color:#65d9ad}.content{overflow:auto;padding:10px;flex:1}.row{padding:8px 9px;margin-bottom:6px;background:#182234;border-radius:6px;overflow-wrap:anywhere}.muted{color:#94a3b8}.badge{color:#65d9ad}.empty{padding:16px;color:#94a3b8} .foot{padding:7px 10px;color:#94a3b8;border-top:1px solid #273449}`;
+  style.textContent = `:host{all:initial}button,input,select{font:inherit}button{cursor:pointer;color:inherit;background:#263244;border:1px solid #475569;border-radius:6px;padding:6px 9px}button:hover{background:#334155}.panel{display:none;width:min(680px,calc(100vw - 32px));height:min(520px,calc(100vh - 80px));margin-bottom:8px;background:#101827;border:1px solid #334155;border-radius:10px;box-shadow:0 12px 40px #0009;overflow:hidden}.panel.open{display:flex;flex-direction:column}.head{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #334155}.title{font-weight:700;color:#65d9ad}.filters,.tabs{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid #273449}.filters input{flex:1;min-width:80px;background:#0b1220;border:1px solid #475569;border-radius:5px;padding:6px;color:inherit}.tabs button.active{border-color:#65d9ad;color:#65d9ad}.content{overflow:auto;padding:10px;flex:1}.row{padding:8px 9px;margin-bottom:6px;background:#182234;border-radius:6px;overflow-wrap:anywhere}.muted{color:#94a3b8}.badge{color:#65d9ad}.empty{padding:16px;color:#94a3b8} .foot{padding:7px 10px;color:#94a3b8;border-top:1px solid #273449}`;
   const panel = document.createElement("section"); panel.className = "panel";
   const head = document.createElement("header"); head.className = "head";
   const title = document.createElement("span"); title.className = "title"; title.textContent = "Tyrus Reactive Inspector";
@@ -362,10 +362,10 @@ const DEV_INSPECTOR_SCRIPT: &str = r#"(() => {
   const buttons = new Map();
   for (const view of views) { const button = document.createElement("button"); button.textContent = view; button.addEventListener("click", () => { active = view; render(); }); buttons.set(view, button); tabs.append(button); }
   panel.append(head, filters, tabs, content, foot);
-  const toggle = document.createElement("button"); toggle.className = "toggle"; toggle.textContent = "◉"; toggle.title = "Open reactive inspector"; toggle.setAttribute("aria-label", "Open reactive inspector");
-  const setOpen = value => { panel.classList.toggle("open", value); toggle.setAttribute("aria-expanded", String(value)); if (value) render(); };
-  close.addEventListener("click", () => setOpen(false)); toggle.addEventListener("click", () => setOpen(!panel.classList.contains("open")));
-  shadow.append(style, panel, ...(standalone ? [] : [toggle])); document.documentElement.append(host);
+  const setOpen = value => { if (value && !host.isConnected) document.documentElement.append(host); panel.classList.toggle("open", value); if (!value && !standalone) host.remove(); if (value) render(); };
+  close.addEventListener("click", () => standalone ? window.close() : setOpen(false));
+  shadow.append(style, panel);
+  if (standalone) document.documentElement.append(host);
   const render = () => {
     for (const [view, button] of buttons) button.classList.toggle("active", view === active);
     content.replaceChildren();
@@ -412,7 +412,7 @@ const DEV_INSPECTOR_SCRIPT: &str = r#"(() => {
     host.style.cssText = "position:fixed;inset:0;z-index:2147483647;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:#e5e7eb;background:#0b1220";
     panel.classList.add("open"); panel.style.width = "100%"; panel.style.height = "100%"; panel.style.margin = "0"; panel.style.borderRadius = "0"; panel.style.boxSizing = "border-box";
     detached.hidden = true;
-    close.textContent = "Close window"; close.addEventListener("click", () => window.close());
+    close.textContent = "Close window";
     render();
   }
 })();"#;
@@ -506,12 +506,11 @@ mod tests {
         assert!(DEV_INSPECTOR_SCRIPT.contains("routeFilter"));
         assert!(DEV_INSPECTOR_SCRIPT.contains("window.open(\"/__tyrus/inspector\""));
         assert!(DEV_INSPECTOR_SCRIPT.contains("runtimeWindow.__TYRUS_WEB_DEVTOOLS__"));
-        assert!(DEV_INSPECTOR_SCRIPT.contains("toggle.textContent = \"◉\""));
+        assert!(!DEV_INSPECTOR_SCRIPT.contains("const toggle = document.createElement"));
+        assert!(!DEV_INSPECTOR_SCRIPT.contains(".toggle{"));
         assert!(
-            DEV_INSPECTOR_SCRIPT
-                .contains("toggle.setAttribute(\"aria-label\", \"Open reactive inspector\")")
+            DEV_INSPECTOR_SCRIPT.contains("if (standalone) document.documentElement.append(host)")
         );
-        assert!(!DEV_INSPECTOR_SCRIPT.contains("toggle.textContent = \"◉ Tyrus\""));
         assert!(DEV_INSPECTOR_SCRIPT.contains("item.location.file"));
         assert!(DEV_INSPECTOR_SCRIPT.contains("if (standalone)"));
         assert!(DEV_INSPECTOR_SCRIPT.contains("textContent = label"));

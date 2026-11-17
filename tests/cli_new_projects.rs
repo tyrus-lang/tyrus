@@ -184,6 +184,7 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(project.join("public/favicon.png").is_file());
     assert!(project.join("dist/index.html").is_file());
     assert!(project.join("dist/app.css").is_file());
+    assert!(project.join("target/web/app.css").is_file());
     let app = fs::read_to_string(project.join("src/main.tyr")).unwrap();
     let page = fs::read_to_string(project.join("src/pages/home.tyr")).unwrap();
     let counter_component = fs::read_to_string(project.join("src/components/counter.tyr")).unwrap();
@@ -194,6 +195,15 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(page.contains("width=\"96\" height=\"96\""));
     assert!(page.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
     assert!(html.contains("./public/favicon.png"));
+    let dist_html = fs::read_to_string(project.join("dist/index.html")).unwrap();
+    assert!(dist_html.contains("href=\"./app.css\""));
+    let dist_css = fs::read_to_string(project.join("dist/app.css")).unwrap();
+    assert!(dist_css.contains("radial-gradient"));
+    assert!(dist_css.contains(".counter-card"));
+    assert!(dist_css.contains(".docs-card"));
+    let dev_css = fs::read_to_string(project.join("target/web/app.css")).unwrap();
+    assert!(dev_css.contains("radial-gradient"));
+    assert!(dev_css.contains(".counter-card"));
     let stylesheet = fs::read_to_string(project.join("style.css")).unwrap();
     assert!(stylesheet.contains("body {\n"));
     assert!(!stylesheet.contains(".app-container"));
