@@ -1,10 +1,18 @@
 import { defineConfig } from 'vitepress'
 import type { LanguageRegistration, ShikiTransformer } from 'shiki'
+import dotenvGrammar from 'shiki/langs/dotenv.mjs'
 import { createNav, nav } from './nav'
 import { createSidebar, sidebar } from './sidebars'
 import tyrusGrammarJson from '../../editors/vscode/syntaxes/tyrus.tmLanguage.json'
 
-const tyrusGrammar = tyrusGrammarJson as unknown as LanguageRegistration
+const tyrusGrammar = {
+  ...tyrusGrammarJson,
+  aliases: ['tyr']
+} as unknown as LanguageRegistration
+const envGrammar = {
+  ...dotenvGrammar[0],
+  aliases: ['env']
+} as LanguageRegistration
 
 const logo = { src: '/tyrus-logo.png', alt: 'tyrus' }
 
@@ -145,8 +153,9 @@ export default defineConfig({
       light: 'light-plus',
       dark: 'monokai'
     },
-    languages: ['typescript', 'javascript', 'bash', 'markdown', tyrusGrammar],
+    languages: ['typescript', 'javascript', 'bash', 'markdown', tyrusGrammar, envGrammar],
     languageLabel: {
+      tyr: 'tyr',
       tyrus: 'tyrus'
     },
     codeTransformers: [splitDecoratedIndent],
