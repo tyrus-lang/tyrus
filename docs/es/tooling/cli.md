@@ -23,6 +23,10 @@ Para el target API, la CLI pregunta si se debe configurar ninguna base de datos,
 Al elegir el target API en las preguntas de `tyrus new`, la CLI crea una estructura orientada a API y defaults de lint para las capas route, controller, service y repository. La CLI también pregunta qué SGBD configurar; elegir ninguna base de datos deja esa configuración fuera de `tyrus.json`.
 :::
 
+::: tip Proyectos web
+Al elegir el target web, la CLI crea un starter pequeño de `tyrus:web` con un contador basado en signal, el logotipo de Tyrus en `public/`, una entrada `TYRUS_ENV=development` en `.env` y un enlace a la documentación del módulo web. La pregunta interactiva es `Configure Tailwind CSS?`; `--tailwind true|false` selecciona la respuesta sin prompt y la elección se registra en el `tyrus.json` generado.
+:::
+
 ## Comandos comunes
 
 <!-- @include: ../../.fragments/tooling/cli-common-commands.md -->

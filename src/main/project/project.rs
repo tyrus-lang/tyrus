@@ -257,7 +257,7 @@ pub(super) fn resolve_project_name(name_arg: Option<&str>) -> String {
     }
     if !std::io::stdin().is_terminal() {
         eprintln!(
-            "error: missing project name\nUsage: tyrus new <name> [--target script|cli|api|web] [--database none|sqlite|postgresql|mysql|mongodb]"
+            "error: missing project name\nUsage: tyrus new <name> [--target script|cli|api|web] [--database none|sqlite|postgresql|mysql|mongodb] [--tailwind true|false]"
         );
         process::exit(1);
     }
@@ -322,15 +322,44 @@ pub(super) fn resolve_new_database(target: Target, database_arg: Option<&str>) -
     }
 }
 
+pub(super) fn resolve_new_tailwind(target: Target, tailwind_arg: Option<&str>) -> bool {
+    if let Some(value) = tailwind_arg {
+        if !matches!(target, Target::Web) {
+            eprintln!("error: `--tailwind` is only valid with `--target web`");
+            process::exit(1);
+        }
+        return match value {
+            "true" | "yes" => true,
+            "false" | "no" => false,
+            _ => {
+                eprintln!("error: invalid Tailwind choice `{value}` (expected true or false)");
+                process::exit(1);
+            }
+        };
+    }
+    if !matches!(target, Target::Web) || !std::io::stdin().is_terminal() {
+        return false;
+    }
+    inquire::Confirm::new("Configure Tailwind CSS?")
+        .with_default(false)
+        .prompt()
+        .unwrap_or_else(|_| {
+            eprintln!("error: project creation cancelled");
+            process::exit(1);
+        })
+}
+
 pub(super) fn cmd_new(
     name_arg: Option<&str>,
     target_arg: Option<&str>,
     database_arg: Option<&str>,
+    tailwind_arg: Option<&str>,
 ) {
     let name = resolve_project_name(name_arg);
     let name = name.trim();
     let target = resolve_target(target_arg);
     let database = resolve_new_database(target, database_arg);
+    let tailwind = resolve_new_tailwind(target, tailwind_arg);
     let root = Path::new(name);
 
     if root.exists() {
@@ -341,12 +370,24 @@ pub(super) fn cmd_new(
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("target")).unwrap();
 
-    let project_config = project::project_config_json_with_database(
-        name,
-        Some(target.as_str()),
-        database.project_config(),
-    );
-    fs::write(root.join("tyrus.json"), project_config).unwrap();
+    let mut project_config: serde_json::Value =
+        serde_json::from_str(&project::project_config_json_with_database(
+            name,
+            Some(target.as_str()),
+            database.project_config(),
+        ))
+        .expect("the generated project configuration is valid JSON");
+    if matches!(target, Target::Web) {
+        project_config
+            .as_object_mut()
+            .expect("the generated project configuration is an object")
+            .insert("tailwind".to_string(), serde_json::Value::Bool(tailwind));
+    }
+    fs::write(
+        root.join("tyrus.json"),
+        serde_json::to_string_pretty(&project_config).unwrap() + "\n",
+    )
+    .unwrap();
     if matches!(database, NewDatabase::Sqlite) {
         fs::create_dir_all(root.join("data")).unwrap();
     }
@@ -663,37 +704,47 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
             fs::write(
                 root.join("src/main.tyr"),
                 concat!(
-                    "import { mount, VNode } from \"tyrus:web\";\n",
+                    "import { mount } from \"tyrus:web\";\n",
                     "\n",
                     "import { Counter } from \"./counter\";\n",
                     "\n",
-                    "export const App = (): VNode => {\n",
+                    "export const App = () => {\n",
                     "    return (\n",
                     "        <main class=\"app-container\">\n",
+                    "            <header class=\"app-header\">\n",
+                    "                <img src=\"./public/tyrus-logo.png\" alt=\"Tyrus logo\" width=\"56\" height=\"56\" />\n",
+                    "                <div><p class=\"eyebrow\">TYRUS:WEB</p><h1>Reactive web, natively.</h1></div>\n",
+                    "            </header>\n",
                     "            <Counter />\n",
+                    "            <a class=\"docs-link\" href=\"https://tyruslang.org/docs/modules/web/\" target=\"_blank\" rel=\"noreferrer\">Read the tyrus:web documentation</a>\n",
                     "        </main>\n",
                     "    );\n",
                     "};\n",
                     "\n",
-                    "mount(\"#app\", <App />);\n",
+                    "const main = () => {\n",
+                    "    mount(\"#app\", <App />);\n",
+                    "};\n",
                 ),
             )
             .unwrap();
             fs::write(
                 root.join("src/counter.tyr"),
                 concat!(
-                    "import { signal, VNode } from \"tyrus:web\";\n",
+                    "import { signal } from \"tyrus:web\";\n",
                     "\n",
-                    "export const Counter = (): VNode => {\n",
-                    "    const [count, setCount] = signal<i32>(0);\n",
+                    "export const Counter = () => {\n",
+                    "    let [count, setCount] = signal<i32>(0);\n",
                     "\n",
                     "    return (\n",
-                    "        <div>\n",
-                    "            <h1>Counter</h1>\n",
-                    "            <p>Current value: {count}</p>\n",
-                    "            <button onClick={() => count++}>Increment</button>\n",
-                    "            <button onClick={() => setCount(0)}>Reset</button>\n",
-                    "        </div>\n",
+                    "        <section class=\"counter-card\" aria-label=\"Counter\">\n",
+                    "            <p class=\"counter-label\">Count</p>\n",
+                    "            <output class=\"counter-value\" aria-live=\"polite\">{count}</output>\n",
+                    "            <div class=\"counter-actions\">\n",
+                    "                <button type=\"button\" aria-label=\"Decrease count\" onClick={() => count--}>-</button>\n",
+                    "                <button type=\"button\" aria-label=\"Reset count\" onClick={() => setCount(0)}>Reset</button>\n",
+                    "                <button type=\"button\" aria-label=\"Increase count\" onClick={() => count++}>+</button>\n",
+                    "            </div>\n",
+                    "        </section>\n",
                     "    );\n",
                     "};\n",
                 ),
@@ -707,7 +758,10 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
                     "<head>\n",
                     "    <meta charset=\"UTF-8\">\n",
                     "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
-                    "    <title>Tyrus Web App</title>\n",
+                    "    <meta name=\"theme-color\" content=\"#10151d\">\n",
+                    "    <title>Tyrus Web Starter</title>\n",
+                    "    <link rel=\"stylesheet\" href=\"./target/web/app.css\">\n",
+                    "    <link rel=\"icon\" href=\"./public/tyrus-logo.png\">\n",
                     "</head>\n",
                     "<body>\n",
                     "    <div id=\"app\"></div>\n",
@@ -717,9 +771,21 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
                 ),
             )
             .unwrap();
+            fs::create_dir_all(root.join("public")).unwrap();
+            fs::write(
+                root.join("public/tyrus-logo.png"),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/docs/public/tyrus-logo.png"
+                )),
+            )
+            .unwrap();
+            fs::write(root.join("style.css"), WEB_STARTER_CSS).unwrap();
         }
     }
 }
+
+const WEB_STARTER_CSS: &str = "* { box-sizing: border-box; }\nbody { margin: 0; min-width: 320px; min-height: 100vh; color: #f2f5f9; background: radial-gradient(ellipse at top, #26374a, #10151d 62%); font-family: Inter, ui-sans-serif, system-ui, sans-serif; }\nbutton, a { font: inherit; }\n.app-container { width: min(680px, calc(100% - 40px)); margin: 0 auto; padding: 72px 0; }\n.app-header { display: flex; align-items: center; gap: 18px; margin-bottom: 42px; }\n.app-header img { object-fit: contain; }\n.eyebrow, .counter-label { color: #9eb0c5; font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }\nh1 { margin: 5px 0 0; font-size: clamp(26px, 6vw, 38px); letter-spacing: -.04em; }\n.counter-card { padding: 28px; border: 1px solid #ffffff1c; border-radius: 20px; background: #ffffff0a; box-shadow: 0 24px 80px #0004; }\n.counter-label { margin: 0 0 10px; }\n.counter-value { display: block; margin-bottom: 24px; font-size: 72px; font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: -.06em; }\n.counter-actions { display: flex; gap: 12px; }\n.counter-actions button { min-height: 48px; padding: 0 20px; border: 1px solid #ffffff2b; border-radius: 10px; color: inherit; background: #ffffff0c; cursor: pointer; }\n.counter-actions button:first-child, .counter-actions button:last-child { min-width: 54px; font-size: 22px; }\n.counter-actions button:hover { border-color: #70d6ad; background: #70d6ad1a; }\n.docs-link { display: inline-block; margin-top: 24px; color: #8fe0bb; text-underline-offset: 4px; }\n";
 
 pub(super) fn api_lint_config_json() -> String {
     concat!(

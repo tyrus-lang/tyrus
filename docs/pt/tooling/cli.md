@@ -23,6 +23,10 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 Ao escolher o target API nas perguntas de `tyrus new`, a CLI cria uma estrutura orientada a API e defaults de lint para camadas route, controller, service e repository. A CLI também pergunta qual SGBD configurar; escolher nenhum banco deixa essa configuração fora do `tyrus.json`.
 :::
 
+::: tip Projetos web
+Ao escolher o target web, a CLI cria um starter pequeno de `tyrus:web` com um contador baseado em signal, o logotipo do Tyrus em `public/`, uma entrada `TYRUS_ENV=development` no `.env` e um link para a documentação do módulo web. A pergunta interativa é `Configure Tailwind CSS?`; `--tailwind true|false` seleciona a resposta sem prompt e a escolha é registrada no `tyrus.json` gerado.
+:::
+
 ## Comandos comuns
 
 <!-- @include: ../../.fragments/tooling/cli-common-commands.md -->

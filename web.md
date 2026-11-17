@@ -1469,3 +1469,11 @@ A primeira auditoria do contrato assíncrono corrigiu o alias `Resource<T>` para
 - [ ] Completar e validar o roteador para rotas aninhadas, wildcard, caminhos-base e navegação voltar/avançar; especificar preservação de query, hash e estado do histórico, cobrir combinações e descarte em testes de runtime e Chrome real, e documentar configuração e limites nos três locales.
 - [ ] Padronizar falhas recuperáveis das APIs de navegador com `Result` e erros estruturados, diferenciando API ausente, permissão negada, falta de contexto seguro e erro transitório; documentar ativação do usuário e requisitos por API, expor handles de cancelamento quando necessários e validar a matriz em navegadores e dispositivos compatíveis com testes automatizados e manuais registrados.
 
+# Implementação: template web e integração Tailwind
+
+- [x] Manter `web` como target de `tyrus new` e ampliar o template para um starter pequeno com `.env` contendo `TYRUS_ENV=development`, pasta `public/` com o logotipo oficial, página inicial com contador reativo (`+`, `-`, reset), estilos globais e link para a documentação do `tyrus:web`.
+- [x] Adicionar a pergunta interativa em inglês `Configure Tailwind CSS?` para projetos web, com opção explícita não interativa para testes e automação, e registrar `tailwind: true|false` no `tyrus.json` somente para esse target.
+- [ ] Implementar processamento Tailwind no build do `tyrus:web` sem exigir arquivos de configuração ou dependências Node do usuário; descobrir classes usadas no código e CSS, gerar CSS de produção e preservar a ordem/cascade com CSS global e CSS escopado.
+- [ ] Garantir que o CSS escopado dos componentes continue isolado quando o Tailwind estiver ativo, incluindo variantes responsivas/estados sem vazar regras globais para componentes.
+- [ ] Cobrir opções do gerador, conteúdo/layout do starter, compilação do projeto gerado, validação de `tyrus.json`, geração/minificação do CSS e coexistência Tailwind/CSS escopado com testes focados.
+- [ ] Documentar `tyrus new --target web`, o campo `tailwind` e o fluxo de build nos três locales de `docs/`, atualizar README se necessário e manter o exemplo gerado executável.

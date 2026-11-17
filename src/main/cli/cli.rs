@@ -6,7 +6,7 @@ fn usage() -> ! {
         r#"tyrus, TypeScript syntax, Rust semantics
 
 Usage:
-  tyrus new [name] [--target script|cli|api|web] [--database none|sqlite|postgresql|mysql|mongodb]
+  tyrus new [name] [--target script|cli|api|web] [--database none|sqlite|postgresql|mysql|mongodb] [--tailwind true|false]
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus --default           Reset tyrus.json to project defaults (removes custom values)
@@ -126,9 +126,17 @@ pub(super) fn run() {
                 .windows(2)
                 .find(|w| w[0] == "--database")
                 .map(|w| w[1].clone());
+            let tailwind_arg = args
+                .windows(2)
+                .find(|w| w[0] == "--tailwind")
+                .map(|w| w[1].clone());
             let name_arg = args.iter().enumerate().skip(2).find_map(|(index, arg)| {
                 if arg.starts_with('-')
-                    || index > 2 && matches!(args[index - 1].as_str(), "--target" | "--database")
+                    || index > 2
+                        && matches!(
+                            args[index - 1].as_str(),
+                            "--target" | "--database" | "--tailwind"
+                        )
                 {
                     None
                 } else {
@@ -139,6 +147,7 @@ pub(super) fn run() {
                 name_arg.as_deref(),
                 target_arg.as_deref(),
                 database_arg.as_deref(),
+                tailwind_arg.as_deref(),
             );
         }
         Some("build") => {

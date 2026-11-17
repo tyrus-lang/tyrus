@@ -36,6 +36,10 @@
         }
       }
     },
+    "tailwind": {
+      "type": "boolean",
+      "description": "Tailwind CSS selection written by the web project generator."
+    },
     "build": {
       "type": "object",
       "additionalProperties": false,

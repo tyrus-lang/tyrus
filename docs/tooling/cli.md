@@ -23,6 +23,10 @@ For an API target, the CLI asks whether to configure no database, SQLite, Postgr
 Choosing the API target in the `tyrus new` prompts creates API-oriented structure and lint defaults for route, controller, service, and repository layers. The CLI also asks which database backend to configure; choosing no database leaves database setup out of `tyrus.json`.
 :::
 
+::: tip Web projects
+Choosing the web target creates a small `tyrus:web` starter with a signal-based counter, the Tyrus logo under `public/`, a `TYRUS_ENV=development` entry in `.env`, and a link to the web module documentation. The interactive prompt asks `Configure Tailwind CSS?`; `--tailwind true|false` selects the answer without a prompt and the choice is recorded in the generated `tyrus.json`.
+:::
+
 ## Common Commands
 
 <!-- @include: ../.fragments/tooling/cli-common-commands.md -->

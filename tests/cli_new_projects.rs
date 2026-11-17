@@ -147,3 +147,49 @@ fn the_api_project_builds_as_generated() {
         .unwrap();
     assert_success(&lint, "linting the generated API project");
 }
+
+#[test]
+fn the_web_project_generates_the_starter_and_builds() {
+    let (_workspace, project) = build_generated_project("web");
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.join("tyrus.json")).unwrap()).unwrap();
+    assert_eq!(config["project"]["target"], "web");
+    assert_eq!(config["tailwind"], false);
+    assert!(
+        fs::read_to_string(project.join(".env"))
+            .unwrap()
+            .contains("TYRUS_ENV=development")
+    );
+    assert!(project.join("public/tyrus-logo.png").is_file());
+    assert!(project.join("dist/index.html").is_file());
+    assert!(project.join("dist/app.css").is_file());
+    let app = fs::read_to_string(project.join("src/main.tyr")).unwrap();
+    let counter = fs::read_to_string(project.join("src/counter.tyr")).unwrap();
+    assert!(app.contains("https://tyruslang.org/docs/modules/web/"));
+    assert!(counter.contains("count++"));
+    assert!(counter.contains("count--"));
+    assert!(counter.contains("setCount(0)"));
+    assert!(!app.contains("VNode"));
+    assert!(!counter.contains("VNode"));
+}
+
+#[test]
+fn web_project_records_the_tailwind_choice() {
+    let workspace = Workspace::new("web-tailwind");
+    let created = workspace.tyrus(
+        &workspace.root,
+        &[
+            "new",
+            "web-tailwind",
+            "--target",
+            "web",
+            "--tailwind",
+            "true",
+        ],
+    );
+    assert_success(&created, "tyrus new with Tailwind enabled");
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.root.join("web-tailwind/tyrus.json")).unwrap())
+            .unwrap();
+    assert_eq!(config["tailwind"], true);
+}
