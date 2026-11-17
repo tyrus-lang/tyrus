@@ -2458,6 +2458,13 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         return true;
     }
     if let Type::Union(variants) = expected {
+        if let ValueType::Known(Type::Union(actual_variants)) = actual {
+            return actual_variants.iter().all(|actual_variant| {
+                variants.iter().any(|expected_variant| {
+                    is_assignable(expected_variant, &ValueType::Known(actual_variant.clone()))
+                })
+            });
+        }
         return variants
             .iter()
             .any(|variant| is_assignable(variant, actual));

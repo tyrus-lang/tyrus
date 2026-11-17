@@ -19,6 +19,22 @@ fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
 }
 
 #[test]
+fn accepts_callbacks_with_matching_union_return_types() {
+    assert_well_typed(
+        r#"
+            interface HttpResponse {
+                statusCode: i32;
+            }
+            type PreHandler = (request: string) => HttpResponse | true;
+            function guard(request: string): HttpResponse | true {
+                return true;
+            }
+            const handlers: PreHandler[] = [guard];
+        "#,
+    );
+}
+
+#[test]
 fn preserves_native_handle_types_in_result_match_bindings() {
     assert_well_typed(
         r#"
