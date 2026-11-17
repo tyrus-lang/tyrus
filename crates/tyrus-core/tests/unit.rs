@@ -28,7 +28,7 @@ use tyrus_core::borrow_checker::BorrowChecker;
 use tyrus_core::doc_comments::{DocComment, doc_comment_before_decl, extract_doc_comments};
 use tyrus_core::env::{
     EnvSchema, EnvVarDecl, check_env_schema, parse_env_source, parse_env_value,
-    render_env_diagnostic, render_env_example,
+    render_env_diagnostic, render_env_example, resolve_web_public_env,
 };
 use tyrus_core::lexer::Token;
 use tyrus_core::module_loader::{entry_symbol, load_program, native_export_info};

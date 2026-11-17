@@ -50,7 +50,38 @@ export const Clock = () => {
 
 Los temporizadores creados mientras hay un ámbito reactivo activo se cancelan automáticamente al descartar ese ámbito. Esto incluye los temporizadores creados dentro de `onMount` y `effect`; llamar a `clearInterval` o `clearTimeout` antes también quita el temporizador de la lista de limpieza del ámbito, y un timeout libera su propiedad en cuanto se ejecuta.
 
+Los handlers DOM declarados con propiedades como `onClick` y `onInput` se ejecutan con el owner, el límite de errores y el contexto de Suspense capturados al renderizar el elemento. Los listeners, incluidos `bind:value` y `bind:checked`, se eliminan al descartar el owner. Se ignora cualquier evento pendiente de un owner ya descartado. Así, los recursos creados sincrónicamente por un handler, como `deviceOrientation`, siguen el ciclo de vida del componente sin limpieza manual.
+
+```tyrus
+import { deviceOrientation, getDeviceHeading, signal } from "tyrus:web";
+
+const Compass = () => {
+    const [heading, setHeading] = signal<f64>(getDeviceHeading());
+
+    return (
+        <button onClick={() => deviceOrientation((alpha) => setHeading(alpha))}>
+            Start compass: {heading()}
+        </button>
+    );
+};
+```
+
 Los descartadores devueltos por `broadcastSubscribe`, `createIntersectionObserver`, `createResizeObserver`, `createMutationObserver`, `onShortcut`, `deviceOrientation`, `deviceMotion`, `onVisibilityChange`, `onOnlineChange`, `onClickOutside`, `onHover` y `createInfiniteScroll` se registran en el ámbito activo. Cada descartador es idempotente y puede llamarse antes de descartar el ámbito; las llamadas realizadas sin un ámbito activo deben ser descartadas explícitamente por quien las llama.
+
+`onOnlineChange` comparte un listener `online` y otro `offline` entre las suscripciones activas. Sus callbacks se ejecutan con el owner, el límite de errores y el contexto de Suspense capturados al suscribirse, por lo que los recursos creados por el callback se descartan con ese owner. Si se llama sin un owner activo, devuelve un disposer manual y mantiene la suscripción hasta que se invoque.
+
+```tyrus
+import { isOnline, onOnlineChange, signal } from "tyrus:web";
+
+const NetworkStatus = () => {
+    const [online, setOnline] = signal<boolean>(isOnline());
+    onOnlineChange((nextOnline: boolean): void => {
+        setOnline(nextOnline);
+    });
+
+    return <p>Network: {online() ? "Online" : "Offline"}</p>;
+};
+```
 
 `createWebSocket` cierra la conexión y `createWorker` termina su worker cuando se descarta el ámbito activo; el emisor del worker no hace nada después del descarte. `createWorkerPool` termina todos los workers, incluidos los ocupados, y rechaza las tareas pendientes y activas cuando se descarta su ámbito. También rechaza tareas si no se pudo crear ningún worker. Sin un ámbito activo, quien llama debe terminar estos recursos.
 
@@ -96,6 +127,23 @@ export const WindowTracker = () => {
 ```
 
 ## Temporizadores y Utilidades
+
+### Dimensiones Reactivas de la Ventana
+
+`windowSize()` y `windowScroll()` devuelven pares de getters reactivos `i32`. Se suscriben solo cuando se llaman dentro de un componente activo o de un owner creado con `createRoot`. Todos los llamadores activos comparten un listener `resize` y un listener `scroll`, sin importar cuántos getters u owners haya; descartar un owner elimina solo sus suscripciones, y el listener del navegador se elimina al descartar al último suscriptor. Las llamadas fuera de un owner devuelven la lectura actual sin instalar listeners globales. Las medidas fraccionarias del navegador se truncan para ajustarse a la API `i32`.
+
+```tyrus
+import { windowScroll, windowSize } from "tyrus:web";
+
+const ViewportInfo = () => {
+    const [width, height] = windowSize();
+    const [scrollX, scrollY] = windowScroll();
+
+    return (
+        <p>Viewport: {width()} x {height()}, scroll: {scrollX()}, {scrollY()}</p>
+    );
+};
+```
 
 El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de página directamente:
 
@@ -366,7 +414,7 @@ El módulo `tyrus:web` exporta temporizadores del navegador y utilidades de pág
 | `createKeyframeAnimation` | `(selector: string, keyframesJson: string, optionsJson?: string) => (cmd: string) => void` | Controlador de reproduccion Web Animations API (WAAPI) con play, pause, reverse y cancel. |
 | `createPanZoom` | `(containerSelector: string, optionsJson?: string) => () => void` | Lienzo interactivo de desplazamiento y zoom con arrastre de cursor y rueda del raton. |
 | `createPeerConnection` | `(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void) => (action: string, payload?: string) => Promise<string>` | Conexion P2P WebRTC en tiempo real gestionando intercambio de offer, answer y candidatos ICE. |
-| `getDeviceHeading` | `() => f64` | Devuelve el rumbo de la brujula magnetica en grados de 0.0 a 360.0. |
+| `getDeviceHeading` | `() => f64` | Devuelve el rumbo magnético más reciente de la brújula en grados de 0.0 a 360.0. Al llamarse bajo un owner activo, comparte un listener de orientación y lo elimina al descartar el último owner; fuera de un owner, devuelve la lectura actual sin suscribirse al evento. |
 | `calculateGeoDistance` | `(lat1: f64, lon1: f64, lat2: f64, lon2: f64) => f64` | Calcula distancia geodesica entre dos coordenadas en metros mediante la formula de Haversine. |
 | `createFileDropZone` | `(selector: string, onFiles: (manifestJson: string) => void) => () => void` | Zona para soltar archivos extrayendo nombres, tamanos y tipos MIME. |
 | `clipboardWriteBlob` | `(blobData: string, mimeType: string) => Promise<boolean>` | Escribe contenido multimedia o imagenes directamente en el portapapeles mediante Async Clipboard API. |

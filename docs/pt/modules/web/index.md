@@ -9,7 +9,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Importações
 
-<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, patchJson, postJson, putJson, deleteJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, onOnlineChange, params, patchJson, postJson, putJson, deleteJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack, windowScroll, windowSize } from "tyrus:web";</SignatureBlock>
 
 ## Itens Exportados
 
@@ -36,6 +36,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Monta nós de virtual DOM em um elemento DOM de destino ou no document.body. |
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza um componente ou tag decidido dinamicamente em tempo de execucao. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Agenda um callback de ciclo de vida para rodar após a montagem no DOM. |
+| [`onOnlineChange`](./lifecycle.md) | `(callback: (online: boolean) => void) => () => void` | Assina mudanças de conectividade do navegador com listeners compartilhados e contexto do callback vinculado ao owner. |
 | [Formulários](./forms.md) | `createForm` e `createFieldValidator` | Valores reativos, validação, campos repetidos de formulário e estado de envio. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra uma rotina de descarte para limpeza do escopo reativo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => () => void` | Monta uma árvore de virtual DOM e retorna uma função idempotente para descartá-la. |
@@ -94,8 +95,10 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`clearAppBadge`](./lifecycle.md) | `() => Promise<void>` | Remove contador do ícone do aplicativo. |
 | [`windowWidth`](./lifecycle.md) | `() => i32` | Retorna largura interna da janela em pixels. |
 | [`windowHeight`](./lifecycle.md) | `() => i32` | Retorna altura interna da janela em pixels. |
+| [`windowSize`](./lifecycle.md#dimensoes-reativas-da-janela) | `() => [() => i32, () => i32]` | Retorna largura e altura reativas da janela, compartilhando um listener de redimensionamento entre owners ativos. |
 | [`windowScrollX`](./lifecycle.md) | `() => i32` | Retorna coordenada horizontal de rolagem da janela. |
 | [`windowScrollY`](./lifecycle.md) | `() => i32` | Retorna coordenada vertical de rolagem da janela. |
+| [`windowScroll`](./lifecycle.md#dimensoes-reativas-da-janela) | `() => [() => i32, () => i32]` | Retorna coordenadas reativas de rolagem horizontal e vertical, compartilhando um listener entre owners ativos. |
 | [`getCurrentPosition`](./lifecycle.md) | `() => Promise<GeoPosition>` | Obtém coordenadas geográficas atuais. |
 | [`getBattery`](./lifecycle.md) | `() => Promise<BatteryInfo>` | Retorna telemetria de bateria do dispositivo. |
 | [`requestWakeLock`](./lifecycle.md) | `() => Promise<boolean>` | Impede que a tela do dispositivo apague. |
@@ -115,6 +118,19 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 - [WebAssembly](./wasm.md): compile e execute módulos `.wasm` de alto desempenho diretamente de `src/wasm/`.
 - [Virtual DOM (`VNode`)](./vnode.md): representação de nós virtuais com inferência automática de tipo pelo compilador.
 - [Tipos e Erros](./types.md): interfaces estruturadas para propriedades de rota, links e erros.
+
+## Variáveis de Ambiente no Navegador
+
+Bundles do navegador são arquivos públicos. Um build web inclui como literais JavaScript somente as variáveis declaradas em `security.envFile` cujos nomes começam com `TYRUS_PUBLIC_`; nunca coloque credenciais, chaves de assinatura ou tokens privados nesse prefixo. O ambiente do build tem precedência sobre o valor do arquivo env, exceto quando `security.envSealed` está habilitado, como no runtime nativo. Os valores são interpretados conforme o `@type` declarado e verificados pelos validadores antes da emissão. Acesse-os com `process.env.TYRUS_PUBLIC_API_URL`. O acesso a uma variável privada ou ao objeto `process.env` inteiro interrompe o build web, para que valores privados não sejam inseridos silenciosamente no código do navegador. Considere todo valor `TYRUS_PUBLIC_*` visível para qualquer pessoa que baixe o bundle.
+
+```env
+# @type(string)
+TYRUS_PUBLIC_API_URL=https://api.example.com
+```
+
+```tyrus
+const apiUrl: string = process.env.TYRUS_PUBLIC_API_URL;
+```
 
 ## Tratamento de Resultados JSON
 

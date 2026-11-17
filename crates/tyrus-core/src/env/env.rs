@@ -797,6 +797,65 @@ pub fn parse_env_value(raw_value: &str, declared_type: &Type) -> Option<Expr> {
     }
 }
 
+/// Resolve values that are explicitly allowed in a browser bundle.
+/// Browser bundles are public artifacts, so only `TYRUS_PUBLIC_` variables are
+/// considered. The host environment takes precedence over the configured file,
+/// matching the native runtime's lookup order.
+pub fn resolve_web_public_env(
+    schema: &EnvSchema,
+    sealed: bool,
+) -> Result<Vec<(String, Expr)>, String> {
+    let entries = schema
+        .vars
+        .iter()
+        .map(|var| (var.name.clone(), var.raw_value.clone(), var.interpolatable))
+        .collect::<Vec<_>>();
+    let resolved = tyrus_validators::env_resolve(&entries);
+    let mut output = Vec::new();
+
+    for (var, file_value) in schema.vars.iter().zip(resolved) {
+        if !var.name.starts_with("TYRUS_PUBLIC_") {
+            continue;
+        }
+        let file_value = file_value.map_err(|error| {
+            format!(
+                "could not resolve public environment variable `{}`: {error:?}",
+                var.name
+            )
+        })?;
+        let value = if sealed {
+            file_value
+        } else {
+            match std::env::var(&var.name) {
+                Ok(value) => value,
+                Err(std::env::VarError::NotPresent) => file_value,
+                Err(std::env::VarError::NotUnicode(_)) => {
+                    return Err(format!(
+                        "public environment variable `{}` is not valid Unicode",
+                        var.name
+                    ));
+                }
+            }
+        };
+        let expr = parse_env_value(&value, &var.declared_type).ok_or_else(|| {
+            format!(
+                "public environment variable `{}` is not a valid `{}` value",
+                var.name, var.declared_type
+            )
+        })?;
+        for decorator in &var.decorators {
+            if let Some(message) = validate_literal_value(decorator, &expr, &var.declared_type) {
+                return Err(format!(
+                    "public environment variable `{}` failed `@{}` validation: {message}",
+                    var.name, decorator.display_name
+                ));
+            }
+        }
+        output.push((var.name.clone(), expr));
+    }
+    Ok(output)
+}
+
 fn decorator_subject_range(var: &EnvVarDecl, subject: Option<&str>) -> Range<usize> {
     let fallback = var.name_range.clone();
     let Some(subject) = subject else {

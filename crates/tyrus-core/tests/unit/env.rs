@@ -471,3 +471,22 @@ fn raw_decorators_are_fine_without_export() {
     assert_eq!(vars[0].name, "PORT");
     assert!(check_env_schema(&vars).is_empty());
 }
+
+#[test]
+fn web_public_env_resolution_excludes_private_variables() {
+    let vars = parse_ok(
+        "@type(string)\nTYRUS_PUBLIC_TYRUS_TEST_API_URL=https://api.example.test\n@type(string)\nTYRUS_TEST_PRIVATE_TOKEN=do-not-bundle\n",
+    );
+    let schema = EnvSchema {
+        env_file: ".env".to_string(),
+        file_path: std::path::PathBuf::from(".env"),
+        source: String::new(),
+        vars,
+    };
+
+    let values = resolve_web_public_env(&schema, false).expect("public env should resolve");
+    assert_eq!(values.len(), 1);
+    assert!(
+        matches!(values[0].1.kind(), ExprKind::StrLit(value) if value == "https://api.example.test")
+    );
+}

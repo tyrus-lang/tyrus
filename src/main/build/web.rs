@@ -218,6 +218,31 @@ function registerOwnedCleanup(fn, owner = currentOwner) {
     return dispose;
 }
 
+function runWithOwner(owner, boundary, suspense, callback) {
+    if (owner && owner.disposed) return;
+    const prevOwner = currentOwner;
+    const prevBoundary = currentErrorBoundary;
+    const prevSuspense = currentSuspense;
+    currentOwner = owner && !owner.disposed ? owner : null;
+    currentErrorBoundary = boundary;
+    currentSuspense = suspense;
+    try {
+        return callback();
+    } finally {
+        currentOwner = prevOwner;
+        currentErrorBoundary = prevBoundary;
+        currentSuspense = prevSuspense;
+    }
+}
+
+function addOwnedEventListener(target, eventName, handler, options, owner = currentOwner, boundary = currentErrorBoundary, suspense = currentSuspense) {
+    const listener = function (...args) {
+        return runWithOwner(owner, boundary, suspense, () => handler.apply(this, args));
+    };
+    target.addEventListener(eventName, listener, options);
+    return registerOwnedCleanup(() => target.removeEventListener(eventName, listener, options), owner);
+}
+
 function registerOwnedTimer(kind, id) {
     if (!currentOwner || currentOwner.disposed) return id;
     const key = `${kind}:${String(id)}`;
@@ -1181,22 +1206,52 @@ export function createStore(initial) {
     return [storeSignal, updateProp];
 }
 
+const __tyrus_shared_window_events = new Map();
+
+function subscribeSharedWindowEvent(eventName, callback, requireOwner = true) {
+    const owner = currentOwner;
+    if (typeof window === "undefined" || (requireOwner && (!owner || owner.disposed))) return () => {};
+    const subscription = { callback, owner: owner && !owner.disposed ? owner : null, boundary: currentErrorBoundary, suspense: currentSuspense };
+    let entry = __tyrus_shared_window_events.get(eventName);
+    if (!entry) {
+        const subscribers = new Set();
+        const listener = () => {
+            for (const active of Array.from(subscribers)) {
+                runWithOwner(active.owner, active.boundary, active.suspense, active.callback);
+            }
+        };
+        entry = { subscribers, listener };
+        __tyrus_shared_window_events.set(eventName, entry);
+        window.addEventListener(eventName, listener, { passive: true });
+    }
+    entry.subscribers.add(subscription);
+    return registerOwnedCleanup(() => {
+        entry.subscribers.delete(subscription);
+        if (entry.subscribers.size === 0) {
+            window.removeEventListener(eventName, entry.listener);
+            __tyrus_shared_window_events.delete(eventName);
+        }
+    }, owner);
+}
+
 export function windowSize() {
-    const [size, setSize] = signal({ width: typeof window !== "undefined" ? window.innerWidth : 0, height: typeof window !== "undefined" ? window.innerHeight : 0 });
-    if (typeof window !== "undefined") {
-        window.addEventListener("resize", () => {
-            setSize({ width: window.innerWidth, height: window.innerHeight });
-        });
+    const [size, setSize] = signal({ width: typeof window !== "undefined" ? window.innerWidth | 0 : 0, height: typeof window !== "undefined" ? window.innerHeight | 0 : 0 });
+    if (typeof window !== "undefined" && currentOwner && !currentOwner.disposed) {
+        const update = () => {
+            setSize({ width: window.innerWidth | 0, height: window.innerHeight | 0 });
+        };
+        subscribeSharedWindowEvent("resize", update);
     }
     return [() => size().width, () => size().height];
 }
 
 export function windowScroll() {
-    const [pos, setPos] = signal({ x: typeof window !== "undefined" ? window.scrollX : 0, y: typeof window !== "undefined" ? window.scrollY : 0 });
-    if (typeof window !== "undefined") {
-        window.addEventListener("scroll", () => {
-            setPos({ x: window.scrollX, y: window.scrollY });
-        }, { passive: true });
+    const [pos, setPos] = signal({ x: typeof window !== "undefined" ? (window.scrollX || window.pageXOffset || 0) | 0 : 0, y: typeof window !== "undefined" ? (window.scrollY || window.pageYOffset || 0) | 0 : 0 });
+    if (typeof window !== "undefined" && currentOwner && !currentOwner.disposed) {
+        const update = () => {
+            setPos({ x: (window.scrollX || window.pageXOffset || 0) | 0, y: (window.scrollY || window.pageYOffset || 0) | 0 });
+        };
+        subscribeSharedWindowEvent("scroll", update);
     }
     return [() => pos().x, () => pos().y];
 }
@@ -1373,17 +1428,15 @@ export function onVisibilityChange(callback) {
 
 export function onOnlineChange(callback) {
     if (typeof window === "undefined") return () => {};
-    const onlineHandler = () => {
+    const disposeOnline = subscribeSharedWindowEvent("online", () => {
         if (typeof callback === "function") callback(true);
-    };
-    const offlineHandler = () => {
+    }, false);
+    const disposeOffline = subscribeSharedWindowEvent("offline", () => {
         if (typeof callback === "function") callback(false);
-    };
-    window.addEventListener("online", onlineHandler);
-    window.addEventListener("offline", offlineHandler);
+    }, false);
     return registerOwnedCleanup(() => {
-        window.removeEventListener("online", onlineHandler);
-        window.removeEventListener("offline", offlineHandler);
+        disposeOnline();
+        disposeOffline();
     });
 }
 
@@ -3871,20 +3924,39 @@ export function createPeerConnection(configJson, onIceCandidate, onTrack) {
 }
 
 let __tyrus_device_heading = 0.0;
-if (typeof window !== "undefined") {
-    try {
-        const evtName = "deviceorientationabsolute" in window ? "deviceorientationabsolute" : "deviceorientation";
-        window.addEventListener(evtName, (e) => {
-            if (e.webkitCompassHeading != null) {
-                __tyrus_device_heading = Number(e.webkitCompassHeading) || 0.0;
-            } else if (e.alpha != null) {
-                __tyrus_device_heading = 360 - (Number(e.alpha) || 0.0);
-            }
-        }, { passive: true });
-    } catch (e) {}
-}
+let __tyrus_device_heading_listener = null;
+let __tyrus_device_heading_event = null;
+const __tyrus_device_heading_owners = new Set();
 
 export function getDeviceHeading() {
+    const owner = currentOwner;
+    if (typeof window !== "undefined" && owner && !owner.disposed && !__tyrus_device_heading_owners.has(owner)) {
+        __tyrus_device_heading_owners.add(owner);
+        if (!__tyrus_device_heading_listener) {
+            try {
+                __tyrus_device_heading_event = "deviceorientationabsolute" in window ? "deviceorientationabsolute" : "deviceorientation";
+                __tyrus_device_heading_listener = (e) => {
+                    if (e.webkitCompassHeading != null) {
+                        __tyrus_device_heading = Number(e.webkitCompassHeading) || 0.0;
+                    } else if (e.alpha != null) {
+                        __tyrus_device_heading = 360 - (Number(e.alpha) || 0.0);
+                    }
+                };
+                window.addEventListener(__tyrus_device_heading_event, __tyrus_device_heading_listener, { passive: true });
+            } catch (e) {
+                __tyrus_device_heading_listener = null;
+                __tyrus_device_heading_event = null;
+            }
+        }
+        registerOwnedCleanup(() => {
+            __tyrus_device_heading_owners.delete(owner);
+            if (__tyrus_device_heading_owners.size === 0 && __tyrus_device_heading_listener) {
+                window.removeEventListener(__tyrus_device_heading_event, __tyrus_device_heading_listener);
+                __tyrus_device_heading_listener = null;
+                __tyrus_device_heading_event = null;
+            }
+        }, owner);
+    }
     return __tyrus_device_heading;
 }
 
@@ -6683,7 +6755,7 @@ export function render(vnode) {
                 });
             }
             if (write) {
-                dom.addEventListener("input", (e) => {
+                addOwnedEventListener(dom, "input", (e) => {
                     write(e.target.value);
                 });
             }
@@ -6696,7 +6768,7 @@ export function render(vnode) {
                 });
             }
             if (write) {
-                dom.addEventListener("change", (e) => {
+                addOwnedEventListener(dom, "change", (e) => {
                     write(e.target.checked);
                 });
             }
@@ -6704,7 +6776,8 @@ export function render(vnode) {
             const eventName = key.slice(2).toLowerCase();
             const boundary = currentErrorBoundary;
             const suspense = currentSuspense;
-            dom.addEventListener(eventName, function (...args) {
+            const owner = currentOwner;
+            addOwnedEventListener(dom, eventName, function (...args) {
                 try {
                     const result = value.apply(this, args);
                     if (result && typeof result.then === "function") {
@@ -6719,7 +6792,7 @@ export function render(vnode) {
                     if (boundary) boundary(error);
                     else console.error("Event handler error:", error);
                 }
-            });
+            }, undefined, owner, boundary, suspense);
         } else if (typeof value === "function") {
             effect(() => {
                 const val = value();
@@ -7584,7 +7657,11 @@ export const __tyrus_web_create_smooth_scroll_bottom = createSmoothScrollBottom;
 export const __tyrus_web_create_dynamic_favicon = createDynamicFavicon;
 "##;
 
-pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String) {
+pub fn emit_web_bundle(
+    program: &Program,
+    project_dir: &Path,
+    public_env: &[(String, Expr)],
+) -> Result<(String, String), String> {
     let src_dir = project_dir.join("src");
     let component_styles = discover_component_styles(&src_dir);
     let all_scoped_css = component_styles
@@ -7605,9 +7682,22 @@ pub fn emit_web_bundle(program: &Program, project_dir: &Path) -> (String, String
         format!("{global_css}\n\n{all_scoped_css}")
     };
 
-    let mut emitter = WebEmitter::new(component_styles, all_scoped_css);
+    let public_env = public_env
+        .iter()
+        .map(|(name, value)| {
+            emit_env_literal(value)
+                .map(|literal| (name.clone(), literal))
+                .ok_or_else(|| {
+                    format!("internal: public environment variable `{name}` is not a literal")
+                })
+        })
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    let mut emitter = WebEmitter::new(component_styles, all_scoped_css, public_env);
     emitter.emit_program(program);
-    (emitter.output, combined_css)
+    if emitter.output.contains("__TYRUS_PRIVATE_ENV_ACCESS__") {
+        return Err("browser code cannot access private `process.env` variables; expose only variables prefixed with `TYRUS_PUBLIC_`".to_string());
+    }
+    Ok((emitter.output, combined_css))
 }
 
 pub fn emit_module_graph_manifest(program: &Program) -> Result<String, String> {
@@ -7650,10 +7740,33 @@ struct WebEmitter {
     component_styles: HashMap<String, String>,
     all_scoped_css: String,
     current_component: Option<String>,
+    public_env: HashMap<String, String>,
+}
+
+fn emit_env_literal(expr: &Expr) -> Option<String> {
+    match expr.kind() {
+        ExprKind::StrLit(value) => serde_json::to_string(value).ok(),
+        ExprKind::BoolLit(value) => Some(value.to_string()),
+        ExprKind::IntLit(value) => Some(value.to_string()),
+        ExprKind::FloatLit(value) => Some(value.text().to_string()),
+        _ => None,
+    }
+}
+
+fn is_process_env_expr(expr: &Expr) -> bool {
+    matches!(
+        expr.kind(),
+        ExprKind::FieldAccess { object, field }
+            if field == "env" && matches!(object.kind(), ExprKind::Ident(name) if name == "process")
+    )
 }
 
 impl WebEmitter {
-    fn new(component_styles: HashMap<String, String>, all_scoped_css: String) -> Self {
+    fn new(
+        component_styles: HashMap<String, String>,
+        all_scoped_css: String,
+        public_env: HashMap<String, String>,
+    ) -> Self {
         Self {
             output: String::new(),
             signals: HashSet::new(),
@@ -7663,6 +7776,7 @@ impl WebEmitter {
             component_styles,
             all_scoped_css,
             current_component: None,
+            public_env,
         }
     }
 
@@ -7676,6 +7790,7 @@ impl WebEmitter {
             component_styles: self.component_styles.clone(),
             all_scoped_css: self.all_scoped_css.clone(),
             current_component: self.current_component.clone(),
+            public_env: self.public_env.clone(),
         }
     }
 
@@ -8269,6 +8384,16 @@ if (typeof document !== 'undefined') {{
             }
 
             ExprKind::FieldAccess { object, field } => {
+                if is_process_env_expr(expr) {
+                    return "__TYRUS_PRIVATE_ENV_ACCESS__".to_string();
+                }
+                if is_process_env_expr(object) {
+                    return self
+                        .public_env
+                        .get(field)
+                        .cloned()
+                        .unwrap_or_else(|| "__TYRUS_PRIVATE_ENV_ACCESS__".to_string());
+                }
                 if let ExprKind::Ident(name) = &object.kind {
                     if self.resources.contains(name)
                         && (field == "loading"
@@ -8891,10 +9016,14 @@ fn scope_component_css(raw_css: &str, component_name: &str) -> String {
 
 #[cfg(test)]
 mod reactive_runtime_tests {
-    use super::{WEB_RUNTIME_PREAMBLE, WebEmitter, emit_module_graph_manifest};
+    use super::{
+        WEB_RUNTIME_PREAMBLE, WebEmitter, emit_env_literal, emit_module_graph_manifest,
+        emit_web_bundle,
+    };
     use std::collections::HashMap;
     use std::io::Write;
     use std::process::{Command, Stdio};
+    use tyrus_core::ast::{Expr, ExprKind};
 
     #[test]
     fn module_graph_manifest_is_stable_and_preserves_module_boundaries() {
@@ -9436,7 +9565,7 @@ console.log(JSON.stringify({{
         let program = tyrus_core::parser::Parser::new(tokens)
             .parse_program()
             .expect("source should parse");
-        let mut emitter = WebEmitter::new(HashMap::new(), String::new());
+        let mut emitter = WebEmitter::new(HashMap::new(), String::new(), HashMap::new());
         emitter.emit_program(&program);
 
         assert!(emitter.output.contains("await fetchData()"));
@@ -9460,7 +9589,7 @@ console.log(JSON.stringify({{
         let program = tyrus_core::parser::Parser::new(tokens)
             .parse_program()
             .expect("source should parse");
-        let mut emitter = WebEmitter::new(HashMap::new(), String::new());
+        let mut emitter = WebEmitter::new(HashMap::new(), String::new(), HashMap::new());
         emitter.emit_program(&program);
 
         assert!(emitter.output.contains("const __tyrus_result_at_"));
@@ -9483,12 +9612,51 @@ print(profile.error);"#;
         let program = tyrus_core::parser::Parser::new(tokens)
             .parse_program()
             .expect("source should parse");
-        let mut emitter = WebEmitter::new(HashMap::new(), String::new());
+        let mut emitter = WebEmitter::new(HashMap::new(), String::new(), HashMap::new());
         emitter.emit_program(&program);
 
         assert!(emitter.output.contains("profile.status"));
         assert!(emitter.output.contains("profile.loading"));
         assert!(emitter.output.contains("profile.error"));
+    }
+
+    #[test]
+    fn web_emitter_inlines_only_explicit_public_environment_values() {
+        let source = "print(process.env.TYRUS_PUBLIC_API_URL);";
+        let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+        let program = tyrus_core::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("source should parse");
+        let public_env = vec![(
+            "TYRUS_PUBLIC_API_URL".to_string(),
+            Expr::synthetic(ExprKind::StrLit("https://api.example.test".to_string())),
+        )];
+        let public_env = public_env
+            .into_iter()
+            .map(|(name, value)| (name, emit_env_literal(&value).unwrap()))
+            .collect();
+        let mut emitter = WebEmitter::new(HashMap::new(), String::new(), public_env);
+        emitter.emit_program(&program);
+
+        assert!(
+            emitter
+                .output
+                .contains("print(\"https://api.example.test\")")
+        );
+        assert!(!emitter.output.contains("process.env"));
+    }
+
+    #[test]
+    fn web_bundle_rejects_private_environment_access() {
+        let tokens =
+            tyrus_core::lexer::lex("print(process.env.PRIVATE_TOKEN);").expect("source should lex");
+        let program = tyrus_core::parser::Parser::new(tokens)
+            .parse_program()
+            .expect("source should parse");
+
+        let error = emit_web_bundle(&program, std::path::Path::new("target/test-web-env"), &[])
+            .expect_err("private environment values must not enter browser bundles");
+        assert!(error.contains("private `process.env` variables"));
     }
 
     #[test]
@@ -10179,6 +10347,87 @@ console.log(JSON.stringify({{
     }
 
     #[test]
+    fn rendered_event_handlers_restore_and_release_their_owner() {
+        let mut child = match Command::new("node")
+            .args(["--input-type=module"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let script = format!(
+            r##"function makeTarget() {{
+  const listeners = new Map();
+  return {{
+    listeners,
+    addEventListener(name, handler) {{ if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(handler); }},
+    removeEventListener(name, handler) {{ listeners.get(name)?.delete(handler); }},
+    dispatch(name, event = {{}}) {{ for (const handler of listeners.get(name) || []) handler.call(this, Object.assign({{ target: this }}, event)); }},
+    count(name) {{ return listeners.get(name)?.size || 0; }}
+  }};
+}}
+const window = Object.assign(makeTarget(), {{ location: {{ hash: "", pathname: "/", protocol: "http:", search: "" }} }});
+const document = {{ createElement() {{ return Object.assign(makeTarget(), {{ appendChild() {{}}, style: {{}}, classList: {{ toggle() {{}} }} }}); }}, createTextNode(value) {{ return {{ nodeType: 3, nodeValue: value }}; }} }};
+{WEB_RUNTIME_PREAMBLE}
+let dispose;
+let disposeHeadingPeer;
+let button;
+let readField;
+let readHeading;
+const outsideOwnerHeading = getDeviceHeading();
+const listenersOutsideOwner = window.count("deviceorientation");
+createRoot((disposeRoot) => {{
+  getDeviceHeading();
+  disposeHeadingPeer = disposeRoot;
+}});
+createRoot((disposeRoot) => {{
+  dispose = disposeRoot;
+  const [field, setField] = signal("");
+  readField = field;
+  getDeviceHeading();
+  readHeading = getDeviceHeading;
+  button = render(h("button", {{ onClick: () => deviceOrientation(() => {{}}), "bind:value": field }}));
+}});
+const clickHandler = button.listeners.get("click").values().next().value;
+button.dispatch("click");
+window.dispatch("deviceorientation", {{ alpha: 90 }});
+button.value = "typed";
+button.dispatch("input");
+const listenersWhileMounted = button.count("click") + button.count("input") + window.count("deviceorientation");
+const bindingUpdated = readField() === "typed";
+const headingUpdated = readHeading() === 270;
+dispose();
+const listenersAfterOwnerDispose = button.count("click") + button.count("input") + window.count("deviceorientation");
+disposeHeadingPeer();
+const listenersAfterLastOwnerDispose = button.count("click") + button.count("input") + window.count("deviceorientation");
+clickHandler.call(button, {{ target: button }});
+const listenersAfterStaleCallback = button.count("click") + button.count("input") + window.count("deviceorientation");
+console.log(JSON.stringify({{ outsideOwnerHeading, listenersOutsideOwner, listenersWhileMounted, bindingUpdated, headingUpdated, listenersAfterOwnerDispose, listenersAfterLastOwnerDispose, listenersAfterStaleCallback }}));
+"##
+        );
+        child
+            .stdin
+            .take()
+            .expect("stdin should be available")
+            .write_all(script.as_bytes())
+            .expect("runtime test script should be written");
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "runtime test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            r#"{"outsideOwnerHeading":0,"listenersOutsideOwner":0,"listenersWhileMounted":4,"bindingUpdated":true,"headingUpdated":true,"listenersAfterOwnerDispose":1,"listenersAfterLastOwnerDispose":0,"listenersAfterStaleCallback":0}"#
+        );
+    }
+
+    #[test]
     fn owner_disposal_releases_public_event_and_observer_subscriptions() {
         let mut child = match Command::new("node")
             .args(["--input-type=module"])
@@ -10201,10 +10450,15 @@ console.log(JSON.stringify({{
       listeners.get(name).add(handler);
     }},
     removeEventListener(name, handler) {{ listeners.get(name)?.delete(handler); }},
+    dispatch(name) {{ for (const handler of listeners.get(name) || []) handler(); }},
     count(name) {{ return listeners.get(name)?.size || 0; }}
   }};
 }}
 const window = Object.assign(makeTarget(), {{
+  innerWidth: 800,
+  innerHeight: 600,
+  scrollX: 0,
+  scrollY: 0,
   location: {{ hash: "", pathname: "/", protocol: "http:" }}
 }});
 const element = makeTarget();
@@ -10227,24 +10481,69 @@ class BroadcastChannel {{
 {WEB_RUNTIME_PREAMBLE}
 let disposeVisibility;
 let channel;
+let readWindowSize;
+let readWindowScroll;
+let readPeerWindowValues;
+let onlineCleanupCount = 0;
+windowSize();
+windowScroll();
+const listenersOutsideOwner = window.count("resize") + window.count("scroll");
 const dispose = createRoot((disposeRoot) => {{
   disposeVisibility = onVisibilityChange(() => {{}});
-  onOnlineChange(() => {{}});
+  onOnlineChange(() => onCleanup(() => onlineCleanupCount++));
   createResizeObserver("#observed", () => {{}});
+  const [width, height] = windowSize();
+  const [scrollX, scrollY] = windowScroll();
+  readWindowSize = () => [width(), height()];
+  readWindowScroll = () => [scrollX(), scrollY()];
   broadcastSubscribe("owner-test", () => {{}});
   channel = __get_or_create_broadcast("owner-test");
   return disposeRoot;
 }});
+const disposePeer = createRoot((disposeRoot) => {{
+  onOnlineChange(() => onCleanup(() => onlineCleanupCount++));
+  const [width, height] = windowSize();
+  const [scrollX, scrollY] = windowScroll();
+  windowSize();
+  windowScroll();
+  readPeerWindowValues = () => [width(), height(), scrollX(), scrollY()];
+  return disposeRoot;
+}});
+const sharedListenersWhileOwnersActive = window.count("resize") === 1 && window.count("scroll") === 1 && window.count("online") === 1 && window.count("offline") === 1;
+window.dispatch("online");
 disposeVisibility();
 disposeVisibility();
 const visibilityAfterManualDispose = document.count("visibilitychange");
+window.innerWidth = 1024.9;
+window.innerHeight = 768.9;
+window.dispatch("resize");
+window.scrollX = 35.9;
+window.scrollY = 80.9;
+window.dispatch("scroll");
+const windowValuesUpdated = JSON.stringify(readWindowSize()) === "[1024,768]" && JSON.stringify(readWindowScroll()) === "[35,80]";
 dispose();
 dispose();
+const listenersAfterFirstOwnerDispose = window.count("resize") + window.count("scroll");
+const onlineListenersAfterFirstOwnerDispose = window.count("online") + window.count("offline");
+const onlineCleanupAfterFirstOwnerDispose = onlineCleanupCount;
+const peerValuesUpdated = JSON.stringify(readPeerWindowValues()) === "[1024,768,35,80]";
+disposePeer();
+const onlineCleanupAfterLastOwnerDispose = onlineCleanupCount;
 console.log(JSON.stringify({{
   visibilityAfterManualDispose,
   visibilityAfterOwnerDispose: document.count("visibilitychange"),
   onlineAfterOwnerDispose: window.count("online"),
   offlineAfterOwnerDispose: window.count("offline"),
+  resizeAfterOwnerDispose: window.count("resize"),
+  scrollAfterOwnerDispose: window.count("scroll"),
+  listenersOutsideOwner,
+  sharedListenersWhileOwnersActive,
+  windowValuesUpdated,
+  peerValuesUpdated,
+  listenersAfterFirstOwnerDispose,
+  onlineListenersAfterFirstOwnerDispose,
+  onlineCleanupAfterFirstOwnerDispose,
+  onlineCleanupAfterLastOwnerDispose,
   resizeObserverDisconnected: resizeObservers[0].disconnected,
   broadcastListenersAfterOwnerDispose: channel.target.count("message")
 }}));
@@ -10264,7 +10563,7 @@ console.log(JSON.stringify({{
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            r#"{"visibilityAfterManualDispose":0,"visibilityAfterOwnerDispose":0,"onlineAfterOwnerDispose":0,"offlineAfterOwnerDispose":0,"resizeObserverDisconnected":true,"broadcastListenersAfterOwnerDispose":0}"#
+            r#"{"visibilityAfterManualDispose":0,"visibilityAfterOwnerDispose":0,"onlineAfterOwnerDispose":0,"offlineAfterOwnerDispose":0,"resizeAfterOwnerDispose":0,"scrollAfterOwnerDispose":0,"listenersOutsideOwner":0,"sharedListenersWhileOwnersActive":true,"windowValuesUpdated":true,"peerValuesUpdated":true,"listenersAfterFirstOwnerDispose":2,"onlineListenersAfterFirstOwnerDispose":2,"onlineCleanupAfterFirstOwnerDispose":1,"onlineCleanupAfterLastOwnerDispose":2,"resizeObserverDisconnected":true,"broadcastListenersAfterOwnerDispose":0}"#
         );
     }
 

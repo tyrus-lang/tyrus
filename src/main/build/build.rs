@@ -354,7 +354,15 @@ pub(super) fn cmd_build(
     }
 
     if config.project.target.as_deref() == Some("web") {
-        emit_web_artifacts(&target_dir, &artifact_dir, dir, &program, optimized);
+        emit_web_artifacts(
+            &target_dir,
+            &artifact_dir,
+            dir,
+            &program,
+            env_schema.as_ref(),
+            env_sealed,
+            optimized,
+        );
     }
 
     eprintln!("  Finished → {}", binary_path.display());
@@ -502,9 +510,24 @@ fn emit_web_artifacts(
     artifact_dir: &Path,
     dir: &Path,
     program: &tyrus_core::ast::Program,
+    env_schema: Option<&tyrus_core::env::EnvSchema>,
+    env_sealed: bool,
     release: bool,
 ) {
-    let (raw_js, raw_css) = web::emit_web_bundle(program, dir);
+    let public_env = match env_schema {
+        Some(schema) => {
+            tyrus_core::env::resolve_web_public_env(schema, env_sealed).unwrap_or_else(|error| {
+                eprintln!("error: {error}");
+                process::exit(1);
+            })
+        }
+        None => Vec::new(),
+    };
+    let (raw_js, raw_css) =
+        web::emit_web_bundle(program, dir, &public_env).unwrap_or_else(|error| {
+            eprintln!("error: {error}");
+            process::exit(1);
+        });
     let (js, css) = if release {
         (minify_js(&raw_js), minify_css(&raw_css))
     } else {

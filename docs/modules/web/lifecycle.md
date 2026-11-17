@@ -50,7 +50,38 @@ export const Clock = () => {
 
 Timers created while a reactive owner is active are canceled automatically when that owner is disposed. This includes timers created inside `onMount` and `effect`; calling `clearInterval` or `clearTimeout` early also removes the timer from its owner's cleanup list, and a timeout releases its ownership as soon as it fires.
 
+DOM event handlers declared with `onClick`, `onInput`, and similar props run with the owner, error boundary, and Suspense context captured when their element was rendered. Event listeners, including `bind:value` and `bind:checked`, are removed when that owner is disposed. A queued event for an already disposed owner is ignored. Resources created synchronously by a handler, such as `deviceOrientation`, therefore follow the component lifecycle without manual cleanup.
+
+```tyrus
+import { deviceOrientation, getDeviceHeading, signal } from "tyrus:web";
+
+const Compass = () => {
+    const [heading, setHeading] = signal<f64>(getDeviceHeading());
+
+    return (
+        <button onClick={() => deviceOrientation((alpha) => setHeading(alpha))}>
+            Start compass: {heading()}
+        </button>
+    );
+};
+```
+
 Disposers returned by `broadcastSubscribe`, `createIntersectionObserver`, `createResizeObserver`, `createMutationObserver`, `onShortcut`, `deviceOrientation`, `deviceMotion`, `onVisibilityChange`, `onOnlineChange`, `onClickOutside`, `onHover`, and `createInfiniteScroll` are registered with the active owner. Each disposer is idempotent and can be called early; calls made without an active owner must be disposed explicitly by the caller.
+
+`onOnlineChange` shares one `online` listener and one `offline` listener across active subscriptions. Its callbacks run with the owner, error boundary, and Suspense context captured at subscription time, so resources created by a callback are disposed with that owner. Calling it without an active owner returns a manual disposer and keeps the subscription alive until that disposer is called.
+
+```tyrus
+import { isOnline, onOnlineChange, signal } from "tyrus:web";
+
+const NetworkStatus = () => {
+    const [online, setOnline] = signal<boolean>(isOnline());
+    onOnlineChange((nextOnline: boolean): void => {
+        setOnline(nextOnline);
+    });
+
+    return <p>Network: {online() ? "Online" : "Offline"}</p>;
+};
+```
 
 `createWebSocket` closes its connection and `createWorker` terminates its worker when the active owner is disposed; a worker sender becomes a no-op after disposal. `createWorkerPool` terminates every worker, including busy workers, and rejects queued and active tasks when its owner is disposed. It also rejects tasks if no worker could be created. Calls made without an active owner remain the caller's responsibility.
 
@@ -96,6 +127,23 @@ export const WindowTracker = () => {
 ```
 
 ## Timers and Utilities
+
+### Reactive Window Dimensions
+
+`windowSize()` and `windowScroll()` return pairs of reactive `i32` getters. They subscribe only when called inside a live component or `createRoot` owner. All active callers share one `resize` listener and one `scroll` listener, regardless of how many getters or owners are active; disposing an owner removes only its subscriptions, and the browser listener is removed after the last subscriber is disposed. Calls outside an owner return the current snapshot without installing global listeners. Fractional browser measurements are truncated to match the `i32` API.
+
+```tyrus
+import { windowScroll, windowSize } from "tyrus:web";
+
+const ViewportInfo = () => {
+    const [width, height] = windowSize();
+    const [scrollX, scrollY] = windowScroll();
+
+    return (
+        <p>Viewport: {width()} x {height()}, scroll: {scrollX()}, {scrollY()}</p>
+    );
+};
+```
 
 `tyrus:web` exports browser timers and page utilities directly:
 
@@ -366,7 +414,7 @@ export const WindowTracker = () => {
 | `createKeyframeAnimation` | `(selector: string, keyframesJson: string, optionsJson?: string) => (cmd: string) => void` | Web Animations API (WAAPI) playback controller with play, pause, reverse, and cancel. |
 | `createPanZoom` | `(containerSelector: string, optionsJson?: string) => () => void` | Interactive pan and zoom canvas with pointer drag and mouse wheel scaling. |
 | `createPeerConnection` | `(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void) => (action: string, payload?: string) => Promise<string>` | WebRTC real-time peer connection managing offer, answer, and ICE candidate exchange. |
-| `getDeviceHeading` | `() => f64` | Returns magnetic compass heading in degrees from 0.0 to 360.0. |
+| `getDeviceHeading` | `() => f64` | Returns the latest magnetic compass heading in degrees from 0.0 to 360.0. When called under an active owner, it shares one orientation listener and releases it when the last owner is disposed; outside an owner it returns the current snapshot without subscribing. |
 | `calculateGeoDistance` | `(lat1: f64, lon1: f64, lat2: f64, lon2: f64) => f64` | Calculates geodesic distance between two coordinates in meters using the Haversine formula. |
 | `createFileDropZone` | `(selector: string, onFiles: (manifestJson: string) => void) => () => void` | Drag-and-drop file upload target extracting file names, sizes, and MIME types. |
 | `clipboardWriteBlob` | `(blobData: string, mimeType: string) => Promise<boolean>` | Writes rich media or image blobs directly to the system clipboard via Async Clipboard API. |

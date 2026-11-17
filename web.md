@@ -1143,6 +1143,16 @@ Componentes funcionais recebem owners filhos; `Show` e `Switch` descartam o ramo
 
 Não é necessário expor o helper interno. `mount` e `createRoot` possuem testes focados de descarte; os itens pendentes de DOM real e APIs restantes continuam na Fase 1.
 
+#### Resolvido: handlers DOM não restauravam o contexto proprietário
+
+Antes desta correção, o renderer chamava os handlers de eventos sem restaurar o owner, o limite de erros ou o contexto de Suspense capturados ao criar o elemento. Consequentemente, um `deviceOrientation`, observer, timer ou outro recurso iniciado por um clique podia ficar sem owner e sobreviver à troca de rota; os listeners gerados por `onClick` e `bind:*` também não eram removidos pelo descarte do owner.
+
+A solução adiciona uma fronteira de execução para eventos renderizados: ela restaura os três contextos durante a chamada síncrona, ignora callbacks cujo owner já foi descartado e registra a remoção do listener no owner. O mesmo teste verifica `bind:value`, a instalação lazy e compartilhada do listener de bússola, a atualização do rumo, a remoção dos recursos no descarte e a inércia de um callback pendente (`src/main/build/web.rs`). `getDeviceHeading()` chamado fora de um owner permanece uma leitura de snapshot sem criar um listener global.
+
+#### Resolvido: getters de viewport criavam listeners duplicados
+
+Cada chamada a `windowSize()` e `windowScroll()` instalava um listener próprio, multiplicando callbacks globais conforme componentes e owners se acumulavam. Agora as assinaturas ativas compartilham um listener por evento, cada getter mantém seu próprio signal, o descarte remove somente os subscribers do owner encerrado e o listener global desaparece após o último descarte. A mesma infraestrutura agora é usada por `onOnlineChange`: callbacks compartilham os listeners `online`/`offline`, executam sob o owner e os contextos capturados, e recursos registrados dentro deles são descartados com o owner. `owner_disposal_releases_public_event_and_observer_subscriptions` cobre assinaturas duplicadas, atualizações de getters em dois owners, callback de rede que registra limpeza, descarte parcial e remoção final (`src/main/build/web.rs`).
+
 #### P1: `onCleanup` não mantém o proprietário atual após um `await`
 
 `onMount` executa o trecho síncrono do callback sob o proprietário capturado e registra nesse proprietário a função de limpeza retornada, mesmo se o callback for assíncrono. Porém, `onCleanup` chamado depois de um `await` não consegue recuperar com segurança o proprietário em um runtime JavaScript sem armazenamento de contexto assíncrono; mantenha essa chamada antes do primeiro `await` ou retorne a limpeza pelo callback. `createRoot` retorna o descartador do proprietário e `effect` registra sua própria limpeza no proprietário atual (`src/main/build/web.rs`).
@@ -1302,12 +1312,15 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Executar o trecho síncrono de `onMount` sob o proprietário capturado e registrar nele a função de limpeza retornada por callbacks síncronos ou assíncronos.
 - [x] Cancelar automaticamente timers registrados enquanto um escopo está ativo, remover timers cancelados manualmente da lista de limpeza e liberar a propriedade de timeouts executados; validar descarte repetido e cancelamento explícito com teste focado.
 - [x] Registrar no proprietário ativo os disposers de `broadcastSubscribe`, observers, listeners de ciclo de vida e listeners de DOM; permitir descarte manual antecipado e repetido, validado por teste focado.
+- [x] Restaurar owner, limite de erros e Suspense nos handlers DOM renderizados; vincular listeners de eventos e `bind:*` ao descarte do owner e ignorar callbacks atrasados após descarte, com teste focado.
 - [x] Associar `createWebSocket`, `createWorker` e `createWorkerPool` ao proprietário ativo; encerrar conexões e workers, incluindo os ocupados, tornar inativo o sender de worker e rejeitar tarefas do pool no descarte ou quando nenhum worker puder ser criado, com teste focado.
 - [x] Vincular callbacks pendentes de `requestAnimationFrame` e `requestIdleCallback`, conexões `createEventSource`, animações `animateElement`, contextos `createSpatialAudio` e anúncios acessíveis ao owner; encerrar recursos ao descartar e liberar registros quando callbacks terminarem, com teste focado.
 - [ ] Auditar as APIs restantes de eventos, workers e sockets e associar seus recursos ao proprietário ativo; portais e os demais recursos verificados nesta fase já têm descarte coberto.
 - [x] Fazer `createLongPressListener` aceitar atraso zero, cancelar o temporizador em movimento e cancelamentos de toque/ponteiro, e remover listeners no descarte do owner; validar com teste focado do runtime.
 - [x] Fazer `createClickAwayListener` respeitar caminhos de evento compostos em Shadow DOM e resolver o alvo uma vez; validar cliques internos, externos e descarte.
 - [x] Fazer `createFocusTrapContainer` focar inicialmente um descendente, manter Tab/Shift+Tab dentro do contêiner, tratar a ausência de descendentes focáveis e restaurar foco e atributos temporários no descarte; validar com teste focado do runtime.
+- [x] Fazer `windowSize` e `windowScroll` assinar eventos somente dentro de owners ativos, compartilhar um listener de `resize` e um de `scroll` entre todos os getters, preservar atualizações reativas por owner e remover cada listener após o último descarte; testar assinaturas duplicadas, atualização concorrente e descarte parcial/final, e documentar a semântica nos três locales.
+- [x] Compartilhar os listeners `online` e `offline` entre subscriptions de `onOnlineChange`, restaurar o owner e os contextos capturados nos callbacks, preservar o disposer manual fora de owners e verificar que `onCleanup` registrado dentro do callback roda no descarte; cobrir múltiplos owners e documentar nos três locales.
 - [x] Remover `__tyrus_signal_registry` se não houver uso definido, ou limitar sua retenção e documentar sua finalidade.
 - [x] Cobrir com testes a troca de dependências condicionais, descarte de itens `For`, desmontagem de rota e portal, descarte repetido e ausência de novas execuções em um ramo removido.
 - [ ] Cobrir testes de navegador real para ciclo de vida e APIs dependentes do DOM.
@@ -1334,6 +1347,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Implementar `<VirtualFor>` com janela de altura fixa, identidade keyed obrigatória, overscan, espaçadores de scroll, índice original, descarte de listeners e cobertura de scroll em 10.000 itens; documentar props e limitações nos três locales.
 - [x] Endurecer `calculateVirtualWindow` contra scroll além do conteúdo, valores negativos, fracionários e aritmética acima de i32; validar coleções vazias e limites de pixel com testes de runtime e documentar a saturação.
 - [x] Tornar o contêiner de `<VirtualFor>` navegável por teclado com setas, Page Up/Down e Home/End; limitar o manejo ao próprio contêiner e remover scroll/keydown listeners no descarte, com testes de DOM e documentação nos três locales.
+- [x] Integrar `.env` ao bundle web com substituição em build-time somente para variáveis declaradas `TYRUS_PUBLIC_*`, precedência do ambiente do build respeitando `security.envSealed`, validação de tipo/decorators, rejeição de acessos privados e teste no projeto `../tyrus-web`; documentar que todo valor público fica visível no bundle.
 
 ### Fase 3: Carregamento de rotas sob demanda e divisão em chunks
 

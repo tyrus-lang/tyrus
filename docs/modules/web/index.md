@@ -9,7 +9,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 
 ## Imports
 
-<SignatureBlock label="Imports">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, params, patchJson, postJson, putJson, deleteJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Imports">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, onOnlineChange, params, patchJson, postJson, putJson, deleteJson, rawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack, windowScroll, windowSize } from "tyrus:web";</SignatureBlock>
 
 ## Exported Items
 
@@ -36,6 +36,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Mounts child virtual DOM nodes into a target DOM container or document.body. |
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renders a component or tag determined dynamically at runtime. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Schedules a lifecycle callback to execute once after DOM mounting. |
+| [`onOnlineChange`](./lifecycle.md) | `(callback: (online: boolean) => void) => () => void` | Subscribes to browser connectivity changes with shared listeners and owner-scoped callback context. |
 | [Forms](./forms.md) | `createForm` and `createFieldValidator` | Reactive field values, validation state, repeated browser form fields, and submission tracking. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registers a disposal handler for reactive scope cleanup. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => () => void` | Mounts a virtual DOM tree and returns an idempotent function to dispose it. |
@@ -94,8 +95,10 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`clearAppBadge`](./lifecycle.md) | `() => Promise<void>` | Clears app icon badge. |
 | [`windowWidth`](./lifecycle.md) | `() => i32` | Returns window inner width in pixels. |
 | [`windowHeight`](./lifecycle.md) | `() => i32` | Returns window inner height in pixels. |
+| [`windowSize`](./lifecycle.md#reactive-window-dimensions) | `() => [() => i32, () => i32]` | Returns reactive window width and height, sharing one resize listener across active owners. |
 | [`windowScrollX`](./lifecycle.md) | `() => i32` | Returns window horizontal scroll coordinate. |
 | [`windowScrollY`](./lifecycle.md) | `() => i32` | Returns window vertical scroll coordinate. |
+| [`windowScroll`](./lifecycle.md#reactive-window-dimensions) | `() => [() => i32, () => i32]` | Returns reactive horizontal and vertical scroll coordinates, sharing one listener across active owners. |
 | [`getCurrentPosition`](./lifecycle.md) | `() => Promise<GeoPosition>` | Retrieves geographic coordinates. |
 | [`getBattery`](./lifecycle.md) | `() => Promise<BatteryInfo>` | Returns device battery telemetry. |
 | [`requestWakeLock`](./lifecycle.md) | `() => Promise<boolean>` | Prevents device screen sleep. |
@@ -115,6 +118,19 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 - [WebAssembly](./wasm.md): build and consume high-performance native `.wasm` modules directly from `src/wasm/`.
 - [Virtual DOM (`VNode`)](./vnode.md): opaque element representation with automatic compiler type inference.
 - [Types and Errors](./types.md): structured representations for route properties, links, and errors.
+
+## Browser Environment Variables
+
+Browser bundles are public files. A web build inlines only variables declared in the configured `security.envFile` whose names begin with `TYRUS_PUBLIC_`; never put credentials, signing keys, or private tokens behind this prefix. The build environment overrides the value from the env file unless `security.envSealed` is enabled, matching native lookup precedence. Values are parsed using their declared `@type` and checked against their validators before being emitted as JavaScript literals. Access them with `process.env.TYRUS_PUBLIC_API_URL`. Access to a private variable or to the whole `process.env` object fails the web build, so private values cannot silently become browser code. Treat every `TYRUS_PUBLIC_*` value as visible to anyone who downloads the bundle.
+
+```env
+# @type(string)
+TYRUS_PUBLIC_API_URL=https://api.example.com
+```
+
+```tyrus
+const apiUrl: string = process.env.TYRUS_PUBLIC_API_URL;
+```
 
 ## Handling JSON Results
 
