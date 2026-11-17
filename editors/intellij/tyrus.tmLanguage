@@ -30,8 +30,111 @@
     "jsx": {
       "patterns": [
         { "include": "#jsx-fragment" },
+        { "include": "#jsx-self-closing" },
+        { "include": "#jsx-element" },
         { "include": "#jsx-tag-closing" },
         { "include": "#jsx-tag-opening" }
+      ]
+    },
+    "jsx-self-closing": {
+      "name": "meta.tag.tyr",
+      "begin": "(<)([a-zA-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])(?=[^<>]*/>)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.tyr" },
+        "2": { "name": "entity.name.tag.tyr" }
+      },
+      "end": "/\\s*>",
+      "endCaptures": { "0": { "name": "punctuation.definition.tag.end.tyr" } },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        {
+          "name": "meta.embedded.expression.tyr",
+          "begin": "\\{",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.tyr" } },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.tyr" } },
+          "patterns": [{ "include": "$self" }]
+        },
+        {
+          "match": "([a-zA-Z_][a-zA-Z0-9_-]*)\\s*(=)",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.tyr" },
+            "2": { "name": "keyword.operator.assignment.tyr" }
+          }
+        },
+        {
+          "name": "entity.other.attribute-name.tyr",
+          "match": "\\b[a-zA-Z_][a-zA-Z0-9_-]*\\b"
+        }
+      ]
+    },
+    "jsx-element": {
+      "name": "meta.tag.tyr",
+      "begin": "(?<!\\+\\+|--)(?<=[({\\[,?:=><!*&|;]|return|await|^)\\s*(<)([a-zA-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.tyr" },
+        "2": { "name": "entity.name.tag.tyr" }
+      },
+      "end": "(</)(\\2)(\\s*)(>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.tyr" },
+        "2": { "name": "entity.name.tag.tyr" },
+        "4": { "name": "punctuation.definition.tag.end.tyr" }
+      },
+      "patterns": [
+        { "include": "#jsx-element-body" }
+      ]
+    },
+    "jsx-nested-element": {
+      "name": "meta.tag.tyr",
+      "begin": "(<)([a-zA-Z][a-zA-Z0-9_.-]*)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.tyr" },
+        "2": { "name": "entity.name.tag.tyr" }
+      },
+      "end": "(</)(\\2)(\\s*)(>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.tyr" },
+        "2": { "name": "entity.name.tag.tyr" },
+        "4": { "name": "punctuation.definition.tag.end.tyr" }
+      },
+      "patterns": [
+        { "include": "#jsx-element-body" }
+      ]
+    },
+    "jsx-element-body": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        {
+          "name": "meta.embedded.expression.tyr",
+          "begin": "\\{",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.tyr" } },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.tyr" } },
+          "patterns": [
+            { "include": "$self" }
+          ]
+        },
+        { "include": "#jsx-self-closing" },
+        { "include": "#jsx-nested-element" },
+        { "include": "#jsx-fragment" },
+        {
+          "match": "(\\s*)([a-zA-Z_][a-zA-Z0-9_-]*)(\\s*=)",
+          "captures": {
+            "2": { "name": "entity.other.attribute-name.tyr" },
+            "3": { "name": "keyword.operator.assignment.tyr" }
+          }
+        },
+        {
+          "name": "punctuation.definition.tag.end.tyr",
+          "match": "/?>"
+        },
+        {
+          "name": "meta.jsx.text.tyr",
+          "match": "[^<{}]+"
+        }
       ]
     },
     "jsx-fragment": {
