@@ -121,15 +121,34 @@ async fn download_checksum(client: &reqwest::Client, asset: &str) -> Result<Stri
 fn checksum_for_asset(checksums: &str, asset: &str) -> Result<String, String> {
     checksums
         .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let hash = fields.next()?;
-            let file = fields.next()?;
-            (file.trim_start_matches('*') == asset && hash.len() == 64)
-                .then(|| hash.to_ascii_lowercase())
-        })
+        .filter_map(|line| checksum_entry(line, asset))
         .next()
         .ok_or_else(|| format!("Tailwind checksum file has no entry for `{asset}`"))
+}
+
+fn checksum_entry(line: &str, asset: &str) -> Option<String> {
+    let fields = line.split_whitespace().collect::<Vec<_>>();
+    let checksum = fields.iter().copied().find_map(|field| {
+        let normalized = field.trim_matches(|character: char| !character.is_ascii_hexdigit());
+        is_sha256(normalized).then_some(normalized)
+    })?;
+    let has_asset = fields.iter().any(|field| {
+        let normalized = field
+            .trim_matches(|character: char| {
+                matches!(character, '"' | '\'' | '(' | ')' | '[' | ']' | ',')
+            })
+            .trim_start_matches("./")
+            .trim_start_matches('*');
+        Path::new(normalized)
+            .file_name()
+            .and_then(|name| name.to_str())
+            == Some(asset)
+    });
+    has_asset.then(|| checksum.to_ascii_lowercase())
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 async fn download_to(
@@ -328,7 +347,8 @@ pub(crate) fn compile_css(
 #[cfg(test)]
 mod tests {
     use super::{
-        TAILWIND_VERSION, asset_name, checksum_for_asset, is_trusted_release_host, retry_install,
+        TAILWIND_VERSION, asset_name, checksum_entry, checksum_for_asset, is_trusted_release_host,
+        retry_install,
     };
     #[cfg(unix)]
     use super::{TEMP_SEQUENCE, compile_css};
@@ -387,6 +407,28 @@ mod tests {
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         );
         assert!(checksum_for_asset(checksums, "tailwindcss-linux-arm64").is_err());
+    }
+
+    #[test]
+    fn checksum_lookup_accepts_common_manifest_layouts() {
+        let checksum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        for line in [
+            format!("{checksum}  ./tailwindcss-linux-x64"),
+            format!("*tailwindcss-linux-x64 {checksum}"),
+            format!("SHA256 (tailwindcss-linux-x64) = {checksum}"),
+        ] {
+            assert_eq!(
+                checksum_entry(&line, "tailwindcss-linux-x64").as_deref(),
+                Some(checksum)
+            );
+        }
+        assert!(
+            checksum_entry(
+                "not-a-checksum  tailwindcss-linux-x64",
+                "tailwindcss-linux-x64"
+            )
+            .is_none()
+        );
     }
 
     #[test]
