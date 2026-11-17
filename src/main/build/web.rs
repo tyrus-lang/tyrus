@@ -1005,9 +1005,7 @@ impl WebEmitter {
                     let prev_comp = self.current_component.clone();
                     let matched_scope = self.current_source_path.as_deref().and_then(|path| {
                         let style = self.component_styles.get(path)?;
-                        let stem = Path::new(path).file_stem()?.to_str()?;
-                        (name == stem || name.ends_with(&format!("_{stem}")))
-                            .then(|| style.scope_id.clone())
+                        Some(style.scope_id.clone())
                     });
                     if matched_scope.is_some() {
                         self.current_component = matched_scope;

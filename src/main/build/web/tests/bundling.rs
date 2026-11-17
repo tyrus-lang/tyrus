@@ -1346,8 +1346,8 @@ fn module_graph_manifest_lists_lazy_route_chunks() {
 
 #[test]
 fn route_component_module_is_emitted_as_a_dynamic_chunk() {
-    let source = r#"function __tyrus_module_1_HomePage() { return <div>Home</div>; }
-function main() { const route = <Route path="/" component={__tyrus_module_1_HomePage} />; }"#;
+    let source = r#"function __tyrus_module_1_CounterCard() { return <div>Home</div>; }
+function main() { const route = <Route path="/" component={__tyrus_module_1_CounterCard} />; }"#;
     let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
     let mut program = tyrus_core::parser::Parser::new(tokens)
         .parse_program()
@@ -1360,7 +1360,7 @@ function main() { const route = <Route path="/" component={__tyrus_module_1_Home
             imports: Vec::new(),
             exports: vec![tyrus_core::ast::ModuleGraphExport {
                 name: "HomePage".to_string(),
-                target: "__tyrus_module_1_HomePage".to_string(),
+                target: "__tyrus_module_1_CounterCard".to_string(),
             }],
         });
     let project_dir = std::env::temp_dir().join(format!("tyrus-web-chunks-{}", std::process::id()));
@@ -1425,12 +1425,12 @@ function main() { const route = <Route path="/" component={__tyrus_module_1_Home
     assert!(
         bundle.chunks[0]
             .source
-            .contains("const __tyrus_module_1_HomePage =")
+            .contains("const __tyrus_module_1_CounterCard =")
     );
     assert!(
         bundle.chunks[0]
             .source
-            .contains("export { __tyrus_module_1_HomePage as HomePage }")
+            .contains("export { __tyrus_module_1_CounterCard as HomePage }")
     );
     assert!(bundle.chunks[0].source.contains("from \"../app.js\""));
     std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");

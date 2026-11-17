@@ -447,7 +447,14 @@ pub(super) fn cmd_new(
     println!();
     println!("  Get started:");
     println!("    cd {name}");
-    println!("    tyrus run");
+    println!(
+        "    tyrus {}",
+        if matches!(target, Target::Web) {
+            "dev"
+        } else {
+            "run"
+        }
+    );
 }
 
 fn new_project_config(name: &str, target: Target, database: NewDatabase, tailwind: bool) -> String {

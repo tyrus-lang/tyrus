@@ -71,7 +71,15 @@ fn build_generated_project(target: &str) -> (Workspace, PathBuf) {
     let created = workspace.tyrus(&workspace.root, &["new", &name, "--target", target]);
     assert_success(&created, "tyrus new");
     let created_stdout = String::from_utf8_lossy(&created.stdout);
-    assert!(created_stdout.contains("    tyrus run\n"));
+    let expected_command = if target == "web" {
+        "    tyrus dev\n"
+    } else {
+        "    tyrus run\n"
+    };
+    assert!(
+        created_stdout.contains(expected_command),
+        "{created_stdout}"
+    );
     assert!(!created_stdout.contains("    tyrus test\n"));
     let config: serde_json::Value =
         serde_json::from_slice(&fs::read(workspace.root.join(&name).join("tyrus.json")).unwrap())
