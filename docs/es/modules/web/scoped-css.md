@@ -25,13 +25,13 @@ No es necesario escribir `import "./Header.css"` en su componente ni `@import` e
 ## Aislamiento de Selectores
 
 Durante la compilación, el compilador de Tyrus:
-1. Marca los elementos producidos por el componente con un atributo exclusivo `data-tyr="<Componente>"`.
+1. Marca los elementos producidos por el componente con un atributo estable derivado de la ruta normalizada del módulo relativa al proyecto, como `data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"`; así, los componentes con el mismo nombre base permanecen diferenciados.
 2. Añade como prefijo a cada selector del archivo `.css` el selector del atributo del componente.
 
 Por ejemplo, un selector escrito en `Header.css`:
 
 ```css
-.nav-link {
+.nav-link:is(.primary, .active) {
     color: #4a90e2;
 }
 
@@ -43,18 +43,20 @@ Por ejemplo, un selector escrito en `Header.css`:
 Se transforma en:
 
 ```css
-[data-tyr="Header"] .nav-link,
-[data-tyr="Header"].nav-link {
+[data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"] .nav-link:is(.primary, .active),
+[data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"].nav-link:is(.primary, .active) {
     color: #4a90e2;
 }
 
-[data-tyr="Header"] .brand,
-[data-tyr="Header"].brand {
+[data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"] .brand,
+[data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"].brand {
     font-weight: 700;
 }
 ```
 
-Esto garantiza que las reglas de `Header` nunca afecten ni entren en conflicto con clases del mismo nombre en otros componentes.
+Las listas de selectores se dividen solo en las comas de nivel superior, por lo que las comas dentro de `:is()`, `:not()`, selectores de atributos, cadenas y comentarios se conservan. Las reglas de agrupación como `@media`, `@supports`, `@container` y `@layer` reciben el ámbito de forma recursiva; los keyframes y las at-rules de declaración se conservan. Los selectores globales como `html`, `body` y `:root`, las importaciones, los namespaces, las declaraciones de charset, las at-rules desconocidas, las reglas de estilo anidadas y las propiedades personalizadas con valores entre llaves se rechazan con un error de compilación en lugar de reescribirse incorrectamente; mueve esas reglas al `style.css` global hasta que sean compatibles. Los nombres de keyframes siguen siendo globales en CSS y deben ser únicos en la aplicación.
+
+Estos atributos derivados de la ruta impiden que componentes con el mismo nombre base compartan el ámbito de los selectores. Así, los estilos definidos para `Header` no afectan clases coincidentes de otro componente.
 
 ## Hoja de Estilos Unificada para Producción
 

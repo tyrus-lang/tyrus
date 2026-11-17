@@ -3146,6 +3146,7 @@ pub(super) fn is_builtin_type_name(name: &str) -> bool {
             | "Range"
             | "Error"
             | "AggregateError"
+            | "__TyrusWebResource"
             | "__HttpReplyStatus"
             | "DigestStream"
     )

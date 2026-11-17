@@ -29,7 +29,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`Match`](./types/matchprops.md) | `(props: MatchProps) => VNode` | Conditional branch evaluated sequentially inside `<Switch>`. |
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Catches child rendering, effect, event handler, and resource fetcher failures and displays fallback UI. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates resources and Promises returned from descendant event handlers, effects, and `onMount` callbacks. |
-| [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with pending, success, and error states, preserves the last value during refetch, and cancels stale or disposed requests when supported. |
+| [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>, initial?: T) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with pending, success, and error states, preserves the last value during refetch, and cancels stale or disposed requests when supported. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Tracks overlapping work with a scoped pending signal. |
 | [`startTransition`](./transitions.md) | `(fn: () => unknown) => Promise<void>` | Tracks overlapping work globally without scheduling rendering. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renders a virtual DOM component tree to a static HTML string. |

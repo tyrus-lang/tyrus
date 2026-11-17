@@ -597,6 +597,12 @@ impl GenericDefs {
             "Signal" if args.len() == 1 => {
                 return args.into_iter().next().unwrap();
             }
+            "Resource" if args.len() == 1 => {
+                return Type::Apply {
+                    name: "__TyrusWebResource".to_string(),
+                    args,
+                };
+            }
             "__TyrusWebResource" if args.len() == 1 => {
                 return Type::Apply {
                     name: "__TyrusWebResource".to_string(),

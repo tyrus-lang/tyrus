@@ -187,9 +187,10 @@ impl Codegen<'_> {
                     if is_mount { Some(Type::Void) } else { None }
                 })
                 .or_else(|| {
-                    let is_raw_html = callee == "rawHtml"
-                        || callee == tyrus_core::web::RAW_HTML_TARGET
-                        || tyrus_core::module_loader::original_global_name(callee) == "rawHtml";
+                    let is_raw_html = callee == "unsafeRawHtml"
+                        || callee == tyrus_core::web::UNSAFE_RAW_HTML_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "unsafeRawHtml";
                     if is_raw_html {
                         Some(Type::Named("VNode".to_string()))
                     } else {

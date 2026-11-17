@@ -539,9 +539,9 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.i32_type().const_zero().into()));
         }
 
-        let is_raw_html = callee == "rawHtml"
-            || callee == tyrus_core::web::RAW_HTML_TARGET
-            || tyrus_core::module_loader::original_global_name(callee) == "rawHtml";
+        let is_raw_html = callee == "unsafeRawHtml"
+            || callee == tyrus_core::web::UNSAFE_RAW_HTML_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "unsafeRawHtml";
         if is_raw_html {
             let html_arg = args
                 .first()

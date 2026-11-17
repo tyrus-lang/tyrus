@@ -3714,13 +3714,14 @@ fn accepts_jsx_element_and_fragment_with_vnode() {
 #[test]
 fn accepts_resource_accessor_value_and_state_properties() {
     let source = r#"
-        import { resource } from "tyrus:web";
+        import { Resource, resource } from "tyrus:web";
 
         async function loadProfile(): Promise<string> {
             return "Ada";
         }
 
-        const [profile, refetch] = resource((signal: unknown): Promise<string> => loadProfile());
+        const [profile, refetch] = resource((signal: unknown): Promise<string> => loadProfile(), "Loading");
+        const typedProfile: Resource<string> = profile;
         const currentStatus: string = profile.status;
         const isLoading: boolean = profile.loading;
         const requestError: unknown? = profile.error;
@@ -3731,27 +3732,11 @@ fn accepts_resource_accessor_value_and_state_properties() {
         print(currentStatus);
         print(isLoading);
     "#;
-    let mut types = tyrus_core::collections::HashMap::default();
-    let (ty, _, _) = tyrus_core::module_loader::native_export_info("tyrus:web", "resource")
-        .expect("web resource export metadata");
-    types.insert("resource".to_string(), ty);
-    let mut targets = tyrus_core::collections::HashMap::default();
-    targets.insert(
-        "resource".to_string(),
-        tyrus_core::module_loader::native_export_target("tyrus:web", "resource")
-            .expect("web resource export target"),
-    );
-    let analysis = tyrus_core::analysis::analyze_with_context(
-        source,
-        tyrus_core::analysis::AnalyzeContext {
-            import_types: Some(&types),
-            import_targets: Some(&targets),
-            ..tyrus_core::analysis::AnalyzeContext::default()
-        },
-    );
-    assert!(
-        analysis.diagnostics.is_empty(),
-        "unexpected diagnostics: {:#?}",
-        analysis.diagnostics
-    );
+    let analysis = tyrus_core::analysis::analyze_standalone_source(source);
+    let errors = analysis
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
 }

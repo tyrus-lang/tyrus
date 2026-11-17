@@ -25,13 +25,13 @@ You do not need to write `import "./Header.css"` in your component, nor `@import
 ## Selector Isolation
 
 During compilation, the Tyrus compiler:
-1. Tags elements produced by the component with a unique attribute `data-tyr="<Component>"`.
+1. Tags elements produced by the component with a stable attribute derived from its normalized project-relative module path, such as `data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"`; this keeps components with the same basename distinct.
 2. Prefixes every rule in the companion `.css` file with the component attribute selector.
 
 For example, a selector written in `Header.css`:
 
 ```css
-.nav-link {
+.nav-link:is(.primary, .active) {
     color: #4a90e2;
 }
 
@@ -43,18 +43,20 @@ For example, a selector written in `Header.css`:
 Is transformed into:
 
 ```css
-[data-tyr="Header"] .nav-link,
-[data-tyr="Header"].nav-link {
+[data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"] .nav-link:is(.primary, .active),
+[data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"].nav-link:is(.primary, .active) {
     color: #4a90e2;
 }
 
-[data-tyr="Header"] .brand,
-[data-tyr="Header"].brand {
+[data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"] .brand,
+[data-tyr="tyr-src%2Fcomponents%2FHeader.tyr"].brand {
     font-weight: 700;
 }
 ```
 
-This guarantees that styles defined for `Header` never leak to or collide with identically-named classes in other components.
+Selector lists are split only at top-level commas, so commas inside `:is()`, `:not()`, attribute selectors, strings, and comments remain intact. Grouping rules such as `@media`, `@supports`, `@container`, and `@layer` are scoped recursively; keyframes and declaration at-rules are preserved. Global selectors such as `html`, `body`, and `:root`, imports, namespaces, charset declarations, unknown at-rules, nested style rules, and brace-valued custom properties are rejected with a build error instead of being rewritten incorrectly; move those rules to the global `style.css` until supported. Keyframe names remain global CSS names and should be unique across the application.
+
+These path-derived attributes prevent same-basename components from sharing selector scope. Styles defined for `Header` therefore do not leak to matching classes in another component.
 
 ## Unified Production Stylesheet
 

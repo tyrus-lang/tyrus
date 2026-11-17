@@ -624,7 +624,7 @@ export const WasmDemo = () => {
 | `onMount` | Função | Callback disparado após montagem no DOM. |
 | `onCleanup` | Função | Callback de descarte e limpeza de recursos. |
 | `mount` | Função | Monta a árvore no DOM e retorna uma função idempotente que descarta o escopo e os nós montados. |
-| `rawHtml` | Função | Injeção deliberada de HTML confiável não-sanitizado. |
+| `unsafeRawHtml` | Função | Injeção deliberada de HTML sem escape; o nome sinaliza a fronteira insegura e exige sanitização explícita de entrada não confiável. |
 | `fetchJson` | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Requisição HTTP GET no navegador com resposta JSON ou erro estruturado. |
 | `postJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Requisição HTTP POST com corpo JSON e resposta JSON ou erro estruturado. |
 | `loadWasm` | Função genérica | Carregamento e instanciação de binários WebAssembly. |
@@ -1201,11 +1201,11 @@ O boundary captura falhas síncronas durante renderização, effects e manipulad
 
 Pendente: testes de boundaries aninhados e a integração de falhas que não sejam promises retornadas ainda precisam de cobertura. Mantenha explícito que trabalho assíncrono destacado exige tratamento pelo próprio código e que resultados `Err` não acionam o boundary.
 
-#### P1: `rawHtml` é um ponto de injeção de HTML sem escape
+#### P1: `unsafeRawHtml` é um ponto de injeção de HTML sem escape
 
-`rawHtml` guarda uma string que `render` atribui diretamente a `innerHTML`, e `renderToString` a emite sem escape (`src/main/build/web.rs:5610-5615,5667-5671,5464-5466`). Isso pode executar marcação ou atributos de evento controlados por um atacante quando a entrada contém conteúdo não confiável.
+`unsafeRawHtml` guarda uma string que o runtime atribui a `innerHTML` e `renderToString` emite sem escape. O nome antigo `rawHtml` não comunicava claramente a fronteira; o novo nome explicita que qualquer string pode inserir marcação e atributos de evento, então conteúdo não confiável deve passar por `sanitizeHtml`.
 
-Solução: torne explícita a fronteira insegura no nome e na documentação da API, ou aceite somente um tipo marcado como HTML sanitizado produzido por um sanitizador. Nunca trate silenciosamente qualquer `string` como HTML confiável. Adicione testes de segurança para elementos `script`, atributos de evento, payloads SVG e payloads em URLs.
+Solução implementada: renomear a API pública para `unsafeRawHtml`, atualizar o compilador, o exemplo e a documentação nos três locales. `sanitizeHtml` remove elementos executáveis, atributos de evento, marcação SVG e esquemas perigosos, com testes de script, handlers, SVG e URLs. A string sanitizada ainda tem o mesmo tipo estático de uma string comum, por isso a responsabilidade do chamador permanece explícita no nome e no contrato documentado.
 
 #### P1: SSR é apenas um renderizador de strings, não é hidratação
 
@@ -1225,11 +1225,11 @@ Pendente: validar rotas aninhadas e wildcard, caminhos base e navegação voltar
 
 Próximo passo: se o uso real exigir granularidade por propriedade ou provedores associados à árvore, especificar esses contratos separadamente antes de expandir a API.
 
-#### P2: O escopo de CSS colide com nomes de arquivo iguais e usa um parser parcial
+#### Resolvido parcialmente: escopo CSS único por módulo e gramática limitada
 
-Os estilos dos componentes são indexados pelo nome-base do arquivo, não pelo caminho do módulo; assim, dois componentes chamados `Header` sobrescrevem o CSS um do outro e recebem o mesmo escopo `data-tyr` (`src/main/build/web.rs:7701-7712,6775-6783`). O escopador separa listas de seletores em toda vírgula e trata somente alguns at-rules, o que pode corromper seletores com pseudo-classes funcionais e lidar incorretamente com outros recursos válidos de CSS (`src/main/build/web.rs:7718-7840`).
+Os estilos são indexados pelo caminho de módulo normalizado, e o atributo `data-tyr` usa uma codificação estável e sem colisões desse caminho, então componentes com o mesmo nome-base não substituem mais o CSS um do outro. O novo módulo `src/main/build/web/css.rs` preserva vírgulas dentro de funções, seletores de atributo, strings e comentários, escopa regras agrupadas aninhadas e retorna erro com o caminho do arquivo para at-rules desconhecidas ou CSS fora da gramática limitada. Testes focados cobrem componentes de mesmo nome, `:is()`, `:not()`, atributos, strings, comentários, `@media`, keyframes e falhas de sintaxe; o build do `../tyrus-web` e o harness Chrome também passaram.
 
-Solução: derive um ID de escopo estável a partir do caminho normalizado do módulo do componente e use um parser CSS ou uma gramática deliberadamente limitada que informe sintaxes não suportadas em vez de reescrevê-las incorretamente. Adicione testes para nomes-base repetidos, seletores com vírgulas dentro de `:is()`/`:not()`, at-rules aninhados, comentários, keyframes, seletores globais e source maps ou diagnósticos.
+Ainda falta completar o escopo de nomes de keyframes, ampliar os casos de sintaxe CSS suportados sem transformação insegura e cobrir seletores globais e source maps/diagnósticos de CSS. A gramática atual recusa regras de estilo aninhadas, valores de propriedades customizadas com chaves e at-rules desconhecidas; nomes de keyframes permanecem globais e devem ser únicos.
 
 #### Resolvido: inventário de exports e validação de runtime de `tyrus:web`
 
@@ -1288,7 +1288,7 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 ### Conclusão da revisão
 
-A implementação já alinha atribuições de signals, dependências dinâmicas de effects, propriedade de escopos e limpeza de callbacks. `mount` agora devolve um descartador idempotente que libera o escopo raiz e os nós do DOM, timers ativos são cancelados junto de seus proprietários, e testes focados cobrem desmontagem, remontagem, falha de renderização e descarte de timers. O exemplo também recebeu correções de layout responsivo e tipagem inferida. Ainda faltam ambiente de testes com DOM real, cobertura de navegação em navegador para rotas aninhadas e caminhos base, além de suporte a CSS sob demanda e validação visual da transição entre fallback e conteúdo da rota.
+A implementação já alinha atribuições de signals, dependências dinâmicas de effects, propriedade de escopos e limpeza de callbacks. `mount` agora devolve um descartador idempotente que libera o escopo raiz e os nós do DOM, timers ativos são cancelados junto de seus proprietários, e testes focados cobrem desmontagem, remontagem, falha de renderização e descarte de timers. O harness de navegador real valida DOM, rotas, chunks, prefetch, retry e inspetor; CSS de rota já é carregado sob demanda. Continuam pendentes a cobertura em navegador de rotas aninhadas e caminhos-base, a preservação de estado em componentes funcionais aninhados e as lacunas do escopo CSS registradas na revisão abaixo.
 
 ## 13. Plano de implementação
 
@@ -1353,7 +1353,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Fazer `Suspense` acompanhar Promises retornadas por handlers descendentes, effects e `onMount` iniciadas após a renderização inicial, manter o owner do conteúdo vivo enquanto o fallback está visível, descartar o owner do fallback ao restaurar o conteúdo e descartar ambos ao desmontar o limite; cobrir operações concorrentes e ciclo de vida com teste focado.
 - [x] Definir e testar os limites de captura e reset de `ErrorBoundary` para renderização, effects, manipuladores síncronos, promises retornadas por manipuladores e rejeições de fetchers de recursos; documentar que trabalho destacado e valores `Err` exigem tratamento explícito.
 - [x] Definir `transition` e `startTransition` para aceitar callbacks com resultado síncrono ou Promise e retornar `Promise<void>`; alinhar os tipos especiais do codegen, retornar um placeholder LLVM com o tipo correto no alvo web e cobrir o IR, a concorrência e rejeições com testes focados.
-- [x] Expor `sanitizeHtml` com cópia por allowlist de elementos e atributos, remoção de elementos executáveis, handlers, estilos inline e URLs inseguras; documentar o uso com `rawHtml`, integrar ao exemplo e cobrir os filtros de HTML com teste focado.
+- [x] Expor `sanitizeHtml` com cópia por allowlist de elementos e atributos, remoção de elementos executáveis, handlers, estilos inline e URLs inseguras; documentar o uso com `unsafeRawHtml`, integrar ao exemplo e cobrir os filtros de HTML com teste focado.
 - [x] Tornar `createForm` seguro contra chaves de protótipo, completar ações para envio, tocar todos os campos e limpar erros, preservar nomes repetidos e metadados de arquivos em `getFormData`, corrigir limites numéricos de validadores e cobrir os contratos com testes focados e documentação nos três locales.
 - [x] Implementar `<VirtualFor>` com janela de altura fixa, identidade keyed obrigatória, overscan, espaçadores de scroll, índice original, descarte de listeners e cobertura de scroll em 10.000 itens; documentar props e limitações nos três locales.
 - [x] Endurecer `calculateVirtualWindow` contra scroll além do conteúdo, valores negativos, fracionários e aritmética acima de i32; validar coleções vazias e limites de pixel com testes de runtime e documentar a saturação.
@@ -1446,4 +1446,26 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Cobrir `createAudioVisualizer` com leitura de frequências, desenho e fechamento do AudioContext; cobrir `createFpsMeter` com atualização em frame e cancelamento; cobrir `createPeerConnection` em oferta, resposta, eventos ICE/track, aplicação de descrições e fechamento.
 - [x] Concluir a auditoria do catálogo: todas as 402 funções exportadas têm teste comportamental com referência direta, e o teste de inventário verifica assinaturas tipadas e targets de runtime para os 433 exports públicos.
 - [x] Marcar o catálogo como concluído após a auditoria das 433 exportações públicas, com assinaturas e targets validados pelo inventário e testes comportamentais presentes para as 402 funções.
+
+### Fase 6: Prioridade imediata: corrigir o CSS escopado e modularizar a implementação
+
+O CSS escopado e a primeira etapa de modularização foram concluídos. O catálogo do `tyrus:web` agora está dividido em módulos de tipos, interfaces, targets e grupos de exports; o emissor separa CSS, runtime JavaScript e testes por subsistema. Os arquivos Rust extraídos permanecem abaixo do limite de 3.000 linhas. `cargo check --workspace --all-targets`, os testes focados, o build do exemplo `../tyrus-web` e o harness de navegador foram validados.
+
+- [x] Corrigir o escopo CSS para gerar identificadores estáveis a partir do caminho normalizado do módulo, evitando colisões entre componentes com o mesmo nome-base, e substituir o parser parcial por um parser CSS adequado ou por uma gramática limitada que rejeite sintaxes não suportadas com diagnóstico; cobrir `:is()`, `:not()`, listas de seletores aninhadas, at-rules, comentários, keyframes e seletores globais com testes, documentar limites nos três locales e validar o resultado no `../tyrus-web`.
+- [x] Dividir `crates/tyrus-core/src/web/web.rs` e `src/main/build/web.rs` em módulos coesos por subsistema, preservando a API pública, os targets de runtime, a ordem e o conteúdo dos artefatos; manter cada arquivo Rust dentro do limite de 3.000 linhas, manter funções dentro do limite de 300 linhas salvo exceções registradas, migrar os testes relevantes junto dos módulos e validar o workspace e o projeto `../tyrus-web`.
+
+### Fase 7: Segurança e consistência do runtime assíncrono
+
+A primeira auditoria do contrato assíncrono corrigiu o alias `Resource<T>` para representar o acessor chamável com seus estados e métodos, e alinhou `resource(fetcher, initial?)` entre a assinatura, o runtime, os testes e a documentação. A fase permanece aberta porque ainda há cobertura pendente para boundaries aninhados e Promises rejeitadas em effects.
+
+- [x] Tornar explícita a fronteira de segurança do HTML cru renomeando a API pública para `unsafeRawHtml`; integrar a assinatura ao compilador, atualizar o exemplo e os três locales, e testar a sanitização de scripts, atributos de evento, SVG e URLs. A API aceita `string` comum por compatibilidade de representação, mas o prefixo `unsafe` e a documentação tornam a fronteira visível, enquanto `sanitizeHtml` permanece a etapa necessária para conteúdo não confiável.
+- [ ] Completar os contratos de `Resource` e `Suspense`: alinhar tipos públicos e estados com o runtime, definir com testes boundaries aninhados, descarte durante requisição e o comportamento de resolução/rejeição de Promises de effects, validar no navegador e documentar a diferença entre Promise rejeitada e `Result::Err` nos três locales.
+- [ ] Dar suporte seguro ao contexto de owner após `await` para `onCleanup`, por mecanismo assíncrono do runtime Tyrus ou por API explícita de owner; garantir associação e descarte determinísticos sem contexto global compartilhado inseguro, com testes de concorrência, erros e descarte, e documentar o contrato nos três locales.
+- [ ] Preservar owners e estado local de componentes de função aninhados em reconciliação keyed, e definir a política de preservação para `Show`, `Switch` e `Dynamic`; evitar acumular effects ou transferir recursos entre owners, cobrir identidade DOM, atualização de props, remoção e descarte com testes de runtime e navegador, e documentar os formatos suportados nos três locales.
+
+### Fase 8: Renderização, navegação e capacidades do navegador
+
+- [ ] Definir se `renderToString` será serialização estática ou parte de SSR; se SSR fizer parte do objetivo, implementar integração com requisições do `tyrus:http`, IDs determinísticos, serialização e protocolo de hidratação que adote o DOM existente, com testes de paridade servidor/cliente, streaming e falhas, exemplos e documentação nos três locales; caso contrário, alinhar nome, assinatura e documentação para declarar apenas serialização estática.
+- [ ] Completar e validar o roteador para rotas aninhadas, wildcard, caminhos-base e navegação voltar/avançar; especificar preservação de query, hash e estado do histórico, cobrir combinações e descarte em testes de runtime e Chrome real, e documentar configuração e limites nos três locales.
+- [ ] Padronizar falhas recuperáveis das APIs de navegador com `Result` e erros estruturados, diferenciando API ausente, permissão negada, falta de contexto seguro e erro transitório; documentar ativação do usuário e requisitos por API, expor handles de cancelamento quando necessários e validar a matriz em navegadores e dispositivos compatíveis com testes automatizados e manuais registrados.
 
