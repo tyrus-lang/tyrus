@@ -383,20 +383,23 @@ pub(super) fn cmd_new(
         "# Every variable needs a `@type` and a value. Validator Decorations may be raw\n",
         "# (`@type(u32)`) or commented (`# @type(u32)`); Tyrus accepts both forms.\n",
         "# Use the commented form when another .env loader, e.g. Docker, reads this file.\n",
-        "@type(string)\n",
-        "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
-        "TYRUS_ENV=development\n",
     )
     .to_string();
-    if database.connection_backend().is_some() {
-        env.push_str("\n@type(string)\nDATABASE_URL=\n");
-    }
     if matches!(target, Target::Web) {
         env.push_str(concat!(
-            "\n@type(string)\n",
+            "@type(string)\n",
             "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
             "TYRUS_PUBLIC_TYRUS_ENV=development\n",
         ));
+    } else {
+        env.push_str(concat!(
+            "@type(string)\n",
+            "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
+            "TYRUS_ENV=development\n",
+        ));
+    }
+    if database.connection_backend().is_some() {
+        env.push_str("\n@type(string)\nDATABASE_URL=\n");
     }
     fs::write(root.join(".env"), &env).unwrap();
     fs::write(
@@ -726,25 +729,22 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
             .unwrap();
         }
         Target::Web => {
+            fs::create_dir_all(root.join("src/pages")).unwrap();
+            fs::create_dir_all(root.join("src/components")).unwrap();
             fs::write(
                 root.join("src/main.tyr"),
                 concat!(
                     "import { mount } from \"tyrus:web\";\n",
                     "\n",
-                    "import { Counter } from \"./counter\";\n",
+                    "import { Counter } from \"#/counter\";\n",
+                    "import { DocsCard, HomeBrand } from \"#/pages/home\";\n",
                     "\n",
                     "export const App = () => {\n",
                     "    return (\n",
                     "        <main class=\"app-container\">\n",
-                    "            <header class=\"app-header\">\n",
-                    "                <img src=\"./public/tyrus-logo.png\" alt=\"Tyrus logo\" width=\"96\" height=\"96\" />\n",
-                    "                <div><p class=\"eyebrow\">TYRUS:WEB | {process.env.TYRUS_PUBLIC_TYRUS_ENV}</p><h1>Reactive web, natively.</h1></div>\n",
-                    "            </header>\n",
+                    "            <HomeBrand />\n",
                     "            <Counter />\n",
-                    "            <a class=\"docs-card\" href=\"https://tyruslang.org/docs/modules/web/\" target=\"_blank\" rel=\"noreferrer\" aria-label=\"Read the tyrus:web documentation\">\n",
-                    "                <span class=\"docs-card-icon\" aria-hidden=\"true\">WEB</span>\n",
-                    "                <span class=\"docs-card-copy\"><strong>tyrus:web documentation</strong><span>Signals, components, and routing</span></span>\n",
-                    "            </a>\n",
+                    "            <DocsCard />\n",
                     "        </main>\n",
                     "    );\n",
                     "};\n",
@@ -758,9 +758,18 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
             fs::write(
                 root.join("src/counter.tyr"),
                 concat!(
+                    "import { CounterCard } from \"#/components/counter\";\n",
+                    "\n",
+                    "export const Counter = () => <CounterCard />;\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/components/counter.tyr"),
+                concat!(
                     "import { signal } from \"tyrus:web\";\n",
                     "\n",
-                    "export const Counter = () => {\n",
+                    "export const CounterCard = () => {\n",
                     "    let [count, setCount] = signal<i32>(0);\n",
                     "\n",
                     "    return (\n",
@@ -779,6 +788,27 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
             fs::write(
+                root.join("src/pages/home.tyr"),
+                concat!(
+                    "export const HomeBrand = () => {\n",
+                    "    return (\n",
+                    "        <header class=\"app-header\">\n",
+                    "            <img src=\"./public/tyrus-logo.png\" alt=\"Tyrus logo\" width=\"96\" height=\"96\" />\n",
+                    "            <div><p class=\"eyebrow\">TYRUS:WEB | {process.env.TYRUS_PUBLIC_TYRUS_ENV}</p><h1>Reactive web, natively.</h1></div>\n",
+                    "        </header>\n",
+                    "    );\n",
+                    "};\n",
+                    "\n",
+                    "export const DocsCard = () => (\n",
+                    "    <a class=\"docs-card\" href=\"https://tyruslang.org/modules/web/\" target=\"_blank\" rel=\"noreferrer\" aria-label=\"Read the tyrus:web documentation\">\n",
+                    "        <span class=\"docs-card-icon\" aria-hidden=\"true\">WEB</span>\n",
+                    "        <span class=\"docs-card-copy\"><strong>tyrus:web documentation</strong><span>Signals, components, and routing</span></span>\n",
+                    "    </a>\n",
+                    ");\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
                 root.join("index.html"),
                 concat!(
                     "<!DOCTYPE html>\n",
@@ -789,7 +819,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
                     "    <meta name=\"theme-color\" content=\"#10151d\">\n",
                     "    <title>Tyrus Web Starter</title>\n",
                     "    <link rel=\"stylesheet\" href=\"./target/web/app.css\">\n",
-                    "    <link rel=\"icon\" href=\"./public/tyrus-logo.png\">\n",
+                    "    <link rel=\"icon\" href=\"./public/favicon.png\">\n",
                     "</head>\n",
                     "<body>\n",
                     "    <div id=\"app\"></div>\n",
@@ -808,12 +838,33 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
                 )),
             )
             .unwrap();
-            fs::write(root.join("style.css"), WEB_STARTER_CSS).unwrap();
+            fs::write(
+                root.join("public/favicon.png"),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/docs/public/favicon.png"
+                )),
+            )
+            .unwrap();
+            fs::write(root.join("style.css"), WEB_STARTER_GLOBAL_CSS).unwrap();
+            fs::write(root.join("src/main.css"), WEB_STARTER_MAIN_CSS).unwrap();
+            fs::write(root.join("src/pages/home.css"), WEB_STARTER_PAGE_CSS).unwrap();
+            fs::write(
+                root.join("src/components/counter.css"),
+                WEB_STARTER_COUNTER_CSS,
+            )
+            .unwrap();
         }
     }
 }
 
-const WEB_STARTER_CSS: &str = "* { box-sizing: border-box; }\nbody { margin: 0; min-width: 320px; min-height: 100vh; color: #f2f5f9; background: radial-gradient(ellipse at 50% 0, #2a4052, #10151d 64%); font-family: Inter, ui-sans-serif, system-ui, sans-serif; }\nbutton, a { font: inherit; }\n.app-container { display: flex; min-height: 100vh; width: min(560px, calc(100% - 40px)); flex-direction: column; align-items: center; justify-content: center; gap: 20px; margin: 0 auto; padding: 48px 0; }\n.app-header { display: flex; flex-direction: column; align-items: center; gap: 16px; margin-bottom: 8px; text-align: center; }\n.app-header img { width: 96px; height: 96px; object-fit: contain; filter: drop-shadow(0 12px 30px #70d6ad30); }\n.eyebrow, .counter-label { color: #9eb0c5; font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }\n.eyebrow { margin: 0; }\nh1 { margin: 8px 0 0; font-size: clamp(28px, 7vw, 40px); letter-spacing: -.04em; }\n.counter-card { width: 100%; padding: 30px; border: 1px solid #ffffff24; border-radius: 24px; background: linear-gradient(145deg, #ffffff12, #ffffff07); box-shadow: 0 28px 90px #0005; text-align: center; backdrop-filter: blur(14px); }\n.counter-label { margin: 0 0 10px; }\n.counter-value { display: block; margin-bottom: 24px; font-size: clamp(64px, 14vw, 88px); font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: -.06em; line-height: 1.1; }\n.counter-actions { display: flex; justify-content: center; gap: 12px; }\n.counter-actions button { min-height: 48px; padding: 0 20px; border: 1px solid #ffffff2b; border-radius: 12px; color: inherit; background: #ffffff0c; cursor: pointer; transition: border-color 140ms ease, background 140ms ease, transform 140ms ease; }\n.counter-actions button:first-child, .counter-actions button:last-child { min-width: 56px; font-size: 22px; }\n.counter-actions button:hover { transform: translateY(-1px); border-color: #70d6ad; background: #70d6ad1a; }\n.docs-card { display: flex; width: 100%; min-height: 76px; align-items: center; gap: 16px; padding: 16px 20px; border: 1px solid #ffffff1c; border-radius: 18px; color: inherit; background: #ffffff08; text-decoration: none; transition: border-color 140ms ease, background 140ms ease, transform 140ms ease; }\n.docs-card:hover { transform: translateY(-1px); border-color: #70d6ad80; background: #70d6ad0d; }\n.docs-card-icon { display: grid; width: 40px; height: 40px; flex: 0 0 auto; place-items: center; border-radius: 12px; color: #8fe0bb; background: #70d6ad18; font-size: 20px; }\n.docs-card-copy { display: grid; gap: 4px; text-align: left; }\n.docs-card-copy strong { font-size: 14px; }\n.docs-card-copy span { color: #9eb0c5; font-size: 12px; }\n@media (max-width: 420px) { .counter-card { padding: 24px 16px; } .counter-actions { gap: 8px; } .counter-actions button { padding: 0 14px; } }\n";
+const WEB_STARTER_GLOBAL_CSS: &str = "* {\n    box-sizing: border-box;\n}\n\nhtml,\nbody {\n    min-height: 100%;\n}\n\nbody {\n    min-width: 320px;\n    margin: 0;\n    color: #f2f5f9;\n    background: radial-gradient(ellipse at 50% 0, #2a4052, #10151d 64%);\n    font-family: Inter, ui-sans-serif, system-ui, sans-serif;\n}\n\nbutton,\na {\n    font: inherit;\n}\n";
+
+const WEB_STARTER_MAIN_CSS: &str = ".app-container {\n    display: flex;\n    width: min(560px, calc(100% - 40px));\n    min-height: 100vh;\n    flex-direction: column;\n    align-items: center;\n    justify-content: center;\n    gap: 20px;\n    margin: 0 auto;\n    padding: 48px 0;\n}\n";
+
+const WEB_STARTER_PAGE_CSS: &str = ".app-header {\n    display: flex;\n    flex-direction: column;\n    align-items: center;\n    gap: 16px;\n    margin-bottom: 8px;\n    text-align: center;\n}\n\n.app-header img {\n    width: 96px;\n    height: 96px;\n    object-fit: contain;\n    filter: drop-shadow(0 12px 30px #70d6ad30);\n}\n\n.eyebrow {\n    margin: 0;\n    color: #9eb0c5;\n    font-size: 12px;\n    font-weight: 700;\n    letter-spacing: .14em;\n    text-transform: uppercase;\n}\n\nh1 {\n    margin: 8px 0 0;\n    font-size: clamp(28px, 7vw, 40px);\n    letter-spacing: -.04em;\n}\n\n.docs-card {\n    display: flex;\n    width: 100%;\n    min-height: 76px;\n    align-items: center;\n    gap: 16px;\n    padding: 16px 20px;\n    border: 1px solid #ffffff1c;\n    border-radius: 18px;\n    color: inherit;\n    background: #ffffff08;\n    text-decoration: none;\n    transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;\n}\n\n.docs-card:hover {\n    transform: translateY(-1px);\n    border-color: #70d6ad80;\n    background: #70d6ad0d;\n}\n\n.docs-card-icon {\n    display: grid;\n    width: 40px;\n    height: 40px;\n    flex: 0 0 auto;\n    place-items: center;\n    border-radius: 12px;\n    color: #8fe0bb;\n    background: #70d6ad18;\n    font-size: 20px;\n}\n\n.docs-card-copy {\n    display: grid;\n    gap: 4px;\n    text-align: left;\n}\n\n.docs-card-copy strong {\n    font-size: 14px;\n}\n\n.docs-card-copy span {\n    color: #9eb0c5;\n    font-size: 12px;\n}\n";
+
+const WEB_STARTER_COUNTER_CSS: &str = ".counter-card {\n    width: 100%;\n    padding: 30px;\n    border: 1px solid #ffffff24;\n    border-radius: 24px;\n    background: linear-gradient(145deg, #ffffff12, #ffffff07);\n    box-shadow: 0 28px 90px #0005;\n    text-align: center;\n    backdrop-filter: blur(14px);\n}\n\n.counter-label {\n    margin: 0 0 10px;\n    color: #9eb0c5;\n    font-size: 12px;\n    font-weight: 700;\n    letter-spacing: .14em;\n    text-transform: uppercase;\n}\n\n.counter-value {\n    display: block;\n    margin-bottom: 24px;\n    font-size: clamp(64px, 14vw, 88px);\n    font-variant-numeric: tabular-nums;\n    font-weight: 700;\n    letter-spacing: -.06em;\n    line-height: 1.1;\n}\n\n.counter-actions {\n    display: flex;\n    justify-content: center;\n    gap: 12px;\n}\n\n.counter-actions button {\n    min-height: 48px;\n    padding: 0 20px;\n    border: 1px solid #ffffff2b;\n    border-radius: 12px;\n    color: inherit;\n    background: #ffffff0c;\n    cursor: pointer;\n    transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;\n}\n\n.counter-actions button:first-child,\n.counter-actions button:last-child {\n    min-width: 56px;\n    font-size: 22px;\n}\n\n.counter-actions button:hover {\n    transform: translateY(-1px);\n    border-color: #70d6ad;\n    background: #70d6ad1a;\n}\n\n@media (max-width: 420px) {\n    .counter-card {\n        padding: 24px 16px;\n    }\n\n    .counter-actions {\n        gap: 8px;\n    }\n\n    .counter-actions button {\n        padding: 0 14px;\n    }\n}\n";
 
 pub(super) fn api_lint_config_json() -> String {
     concat!(

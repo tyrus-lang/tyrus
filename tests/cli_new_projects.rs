@@ -170,14 +170,10 @@ fn the_web_project_generates_the_starter_and_builds() {
         serde_json::from_slice(&fs::read(project.join("tyrus.json")).unwrap()).unwrap();
     assert_eq!(config["project"]["target"], "web");
     assert_eq!(config["css"]["tailwind"], false);
-    assert!(
-        fs::read_to_string(project.join(".env"))
-            .unwrap()
-            .contains("TYRUS_ENV=development")
-    );
     let env = fs::read_to_string(project.join(".env")).unwrap();
-    assert!(env.contains("TYRUS_ENV=development"));
+    assert!(!env.contains("\nTYRUS_ENV="));
     assert!(env.contains("TYRUS_PUBLIC_TYRUS_ENV=development"));
+    assert_eq!(env.matches("TYRUS_PUBLIC_TYRUS_ENV=").count(), 1);
     assert!(
         fs::read_to_string(project.join(".gitignore"))
             .unwrap()
@@ -185,21 +181,31 @@ fn the_web_project_generates_the_starter_and_builds() {
             .any(|line| line == "dist/")
     );
     assert!(project.join("public/tyrus-logo.png").is_file());
+    assert!(project.join("public/favicon.png").is_file());
     assert!(project.join("dist/index.html").is_file());
     assert!(project.join("dist/app.css").is_file());
     let app = fs::read_to_string(project.join("src/main.tyr")).unwrap();
     let counter = fs::read_to_string(project.join("src/counter.tyr")).unwrap();
-    assert!(app.contains("https://tyruslang.org/docs/modules/web/"));
-    assert!(app.contains("width=\"96\" height=\"96\""));
-    assert!(app.contains("class=\"docs-card\""));
-    assert!(app.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
+    let page = fs::read_to_string(project.join("src/pages/home.tyr")).unwrap();
+    let counter_component = fs::read_to_string(project.join("src/components/counter.tyr")).unwrap();
+    let html = fs::read_to_string(project.join("index.html")).unwrap();
+    assert!(app.contains("import { Counter } from \"#/counter\";"));
+    assert!(counter.contains("#/components/counter"));
+    assert!(page.contains("https://tyruslang.org/modules/web/"));
+    assert!(page.contains("width=\"96\" height=\"96\""));
+    assert!(page.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
+    assert!(html.contains("./public/favicon.png"));
     let stylesheet = fs::read_to_string(project.join("style.css")).unwrap();
-    assert!(stylesheet.contains("justify-content: center"));
-    assert!(stylesheet.contains(".counter-card { width: 100%"));
-    assert!(stylesheet.contains(".docs-card {"));
-    assert!(counter.contains("count++"));
-    assert!(counter.contains("count--"));
-    assert!(counter.contains("setCount(0)"));
+    assert!(stylesheet.contains("body {\n"));
+    assert!(!stylesheet.contains(".app-container"));
+    assert!(!stylesheet.contains(".counter-card"));
+    assert!(!stylesheet.contains(".docs-card"));
+    assert!(project.join("src/main.css").is_file());
+    assert!(project.join("src/pages/home.css").is_file());
+    assert!(project.join("src/components/counter.css").is_file());
+    assert!(counter_component.contains("count++"));
+    assert!(counter_component.contains("count--"));
+    assert!(counter_component.contains("setCount(0)"));
     assert!(!app.contains("VNode"));
     assert!(!counter.contains("VNode"));
 }
