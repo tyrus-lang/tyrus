@@ -185,12 +185,11 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(project.join("dist/index.html").is_file());
     assert!(project.join("dist/app.css").is_file());
     let app = fs::read_to_string(project.join("src/main.tyr")).unwrap();
-    let counter = fs::read_to_string(project.join("src/counter.tyr")).unwrap();
     let page = fs::read_to_string(project.join("src/pages/home.tyr")).unwrap();
     let counter_component = fs::read_to_string(project.join("src/components/counter.tyr")).unwrap();
     let html = fs::read_to_string(project.join("index.html")).unwrap();
-    assert!(app.contains("import { Counter } from \"#/counter\";"));
-    assert!(counter.contains("#/components/counter"));
+    assert!(app.contains("import { CounterCard as Counter } from \"#/components/counter\";"));
+    assert!(!project.join("src/counter.tyr").exists());
     assert!(page.contains("https://tyruslang.org/modules/web/"));
     assert!(page.contains("width=\"96\" height=\"96\""));
     assert!(page.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
@@ -207,5 +206,5 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(counter_component.contains("count--"));
     assert!(counter_component.contains("setCount(0)"));
     assert!(!app.contains("VNode"));
-    assert!(!counter.contains("VNode"));
+    assert!(!counter_component.contains("VNode"));
 }

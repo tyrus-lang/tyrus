@@ -369,7 +369,7 @@ fn cli_target_scaffolds_a_prompts_folder() {
     let root = std::env::temp_dir().join(format!("tyrus-new-cli-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
-    write_target_sources(&root, Target::Cli);
+    write_target_sources(&root, Target::Cli, false);
 
     let setup = fs::read_to_string(root.join("src/prompts/setup.tyr")).unwrap();
     assert!(setup.contains("from \"tyrus:cli\""));
@@ -384,7 +384,7 @@ fn api_target_scaffolds_an_http_server() {
     let root = std::env::temp_dir().join(format!("tyrus-new-api-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
-    write_target_sources(&root, Target::Api);
+    write_target_sources(&root, Target::Api, false);
 
     let main = fs::read_to_string(root.join("src/main.tyr")).unwrap();
     assert!(main.contains("from \"tyrus:http\""));
@@ -423,6 +423,39 @@ fn api_target_scaffolds_an_http_server() {
     assert!(schemas.contains("export interface GetUserRequest"));
     assert!(schemas.contains("export interface CreateUserRequest"));
     assert!(!root.join("src/prompts").exists());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn web_target_scaffold_uses_tailwind_button_colors_only_when_enabled() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-new-web-tailwind-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let tailwind_root = root.join("tailwind");
+    fs::create_dir_all(tailwind_root.join("src")).unwrap();
+    write_target_sources(&tailwind_root, Target::Web, true);
+    let tailwind_component =
+        fs::read_to_string(tailwind_root.join("src/components/counter.tyr")).unwrap();
+    let tailwind_css =
+        fs::read_to_string(tailwind_root.join("src/components/counter.css")).unwrap();
+    assert!(tailwind_component.contains("bg-rose-600 text-white hover:bg-rose-500"));
+    assert!(tailwind_component.contains("bg-emerald-600 text-white hover:bg-emerald-500"));
+    assert!(!tailwind_css.contains("background: #ffffff0c"));
+    assert!(!tailwind_css.contains("background: #70d6ad1a"));
+
+    let plain_root = root.join("plain");
+    fs::create_dir_all(plain_root.join("src")).unwrap();
+    write_target_sources(&plain_root, Target::Web, false);
+    let plain_component =
+        fs::read_to_string(plain_root.join("src/components/counter.tyr")).unwrap();
+    let plain_css = fs::read_to_string(plain_root.join("src/components/counter.css")).unwrap();
+    assert!(!plain_component.contains("bg-rose-600"));
+    assert!(!plain_component.contains("bg-emerald-600"));
+    assert!(plain_css.contains("background: #ffffff0c"));
+    assert!(plain_css.contains("background: #70d6ad1a"));
     fs::remove_dir_all(&root).unwrap();
 }
 

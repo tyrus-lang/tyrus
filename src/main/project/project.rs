@@ -423,7 +423,7 @@ pub(super) fn cmd_new(
     )
     .unwrap();
 
-    write_target_sources(root, target);
+    write_target_sources(root, target, tailwind);
     write_test_scaffold(root, target);
 
     fs::write(
@@ -520,7 +520,7 @@ pub(super) fn write_test_scaffold(root: &Path, target: Target) {
     fs::write(root.join(name), format!("{header}{body}")).unwrap();
 }
 
-pub(super) fn write_target_sources(root: &Path, target: Target) {
+pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) {
     match target {
         Target::Script => {
             fs::write(
@@ -736,7 +736,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
                 concat!(
                     "import { mount } from \"tyrus:web\";\n",
                     "\n",
-                    "import { Counter } from \"#/counter\";\n",
+                    "import { CounterCard as Counter } from \"#/components/counter\";\n",
                     "import { DocsCard, HomeBrand } from \"#/pages/home\";\n",
                     "\n",
                     "export const App = () => {\n",
@@ -755,18 +755,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
                 ),
             )
             .unwrap();
-            fs::write(
-                root.join("src/counter.tyr"),
-                concat!(
-                    "import { CounterCard } from \"#/components/counter\";\n",
-                    "\n",
-                    "export const Counter = () => <CounterCard />;\n",
-                ),
-            )
-            .unwrap();
-            fs::write(
-                root.join("src/components/counter.tyr"),
-                concat!(
+            let counter_source = concat!(
                     "import { signal } from \"tyrus:web\";\n",
                     "\n",
                     "export const CounterCard = () => {\n",
@@ -777,16 +766,32 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
                     "            <p class=\"counter-label\">Count</p>\n",
                     "            <output class=\"counter-value\" aria-live=\"polite\">{count}</output>\n",
                     "            <div class=\"counter-actions\">\n",
-                    "                <button type=\"button\" aria-label=\"Decrease count\" onClick={() => count--}>-</button>\n",
+                    "                <button __MINUS_TAILWIND_CLASSES__ type=\"button\" aria-label=\"Decrease count\" onClick={() => count--}>-</button>\n",
                     "                <button type=\"button\" aria-label=\"Reset count\" onClick={() => setCount(0)}>Reset</button>\n",
-                    "                <button type=\"button\" aria-label=\"Increase count\" onClick={() => count++}>+</button>\n",
+                    "                <button __PLUS_TAILWIND_CLASSES__ type=\"button\" aria-label=\"Increase count\" onClick={() => count++}>+</button>\n",
                     "            </div>\n",
                     "        </section>\n",
                     "    );\n",
                     "};\n",
-                ),
             )
-            .unwrap();
+            .replace(
+                "__MINUS_TAILWIND_CLASSES__",
+                if tailwind {
+                    "class=\"bg-rose-600 text-white hover:bg-rose-500\""
+                } else {
+                    ""
+                },
+            )
+            .replace(
+                "__PLUS_TAILWIND_CLASSES__",
+                if tailwind {
+                    "class=\"bg-emerald-600 text-white hover:bg-emerald-500\""
+                } else {
+                    ""
+                },
+            )
+            ;
+            fs::write(root.join("src/components/counter.tyr"), counter_source).unwrap();
             fs::write(
                 root.join("src/pages/home.tyr"),
                 concat!(
@@ -849,11 +854,12 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
             fs::write(root.join("style.css"), WEB_STARTER_GLOBAL_CSS).unwrap();
             fs::write(root.join("src/main.css"), WEB_STARTER_MAIN_CSS).unwrap();
             fs::write(root.join("src/pages/home.css"), WEB_STARTER_PAGE_CSS).unwrap();
-            fs::write(
-                root.join("src/components/counter.css"),
-                WEB_STARTER_COUNTER_CSS,
-            )
-            .unwrap();
+            let counter_css = if tailwind {
+                WEB_STARTER_COUNTER_CSS.to_string()
+            } else {
+                format!("{WEB_STARTER_COUNTER_CSS}{WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS}")
+            };
+            fs::write(root.join("src/components/counter.css"), counter_css).unwrap();
         }
     }
 }
@@ -864,7 +870,9 @@ const WEB_STARTER_MAIN_CSS: &str = ".app-container {\n    display: flex;\n    wi
 
 const WEB_STARTER_PAGE_CSS: &str = ".app-header {\n    display: flex;\n    flex-direction: column;\n    align-items: center;\n    gap: 16px;\n    margin-bottom: 8px;\n    text-align: center;\n}\n\n.app-header img {\n    width: 96px;\n    height: 96px;\n    object-fit: contain;\n    filter: drop-shadow(0 12px 30px #70d6ad30);\n}\n\n.eyebrow {\n    margin: 0;\n    color: #9eb0c5;\n    font-size: 12px;\n    font-weight: 700;\n    letter-spacing: .14em;\n    text-transform: uppercase;\n}\n\nh1 {\n    margin: 8px 0 0;\n    font-size: clamp(28px, 7vw, 40px);\n    letter-spacing: -.04em;\n}\n\n.docs-card {\n    display: flex;\n    width: 100%;\n    min-height: 76px;\n    align-items: center;\n    gap: 16px;\n    padding: 16px 20px;\n    border: 1px solid #ffffff1c;\n    border-radius: 18px;\n    color: inherit;\n    background: #ffffff08;\n    text-decoration: none;\n    transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;\n}\n\n.docs-card:hover {\n    transform: translateY(-1px);\n    border-color: #70d6ad80;\n    background: #70d6ad0d;\n}\n\n.docs-card-icon {\n    display: grid;\n    width: 40px;\n    height: 40px;\n    flex: 0 0 auto;\n    place-items: center;\n    border-radius: 12px;\n    color: #8fe0bb;\n    background: #70d6ad18;\n    font-size: 20px;\n}\n\n.docs-card-copy {\n    display: grid;\n    gap: 4px;\n    text-align: left;\n}\n\n.docs-card-copy strong {\n    font-size: 14px;\n}\n\n.docs-card-copy span {\n    color: #9eb0c5;\n    font-size: 12px;\n}\n";
 
-const WEB_STARTER_COUNTER_CSS: &str = ".counter-card {\n    width: 100%;\n    padding: 30px;\n    border: 1px solid #ffffff24;\n    border-radius: 24px;\n    background: linear-gradient(145deg, #ffffff12, #ffffff07);\n    box-shadow: 0 28px 90px #0005;\n    text-align: center;\n    backdrop-filter: blur(14px);\n}\n\n.counter-label {\n    margin: 0 0 10px;\n    color: #9eb0c5;\n    font-size: 12px;\n    font-weight: 700;\n    letter-spacing: .14em;\n    text-transform: uppercase;\n}\n\n.counter-value {\n    display: block;\n    margin-bottom: 24px;\n    font-size: clamp(64px, 14vw, 88px);\n    font-variant-numeric: tabular-nums;\n    font-weight: 700;\n    letter-spacing: -.06em;\n    line-height: 1.1;\n}\n\n.counter-actions {\n    display: flex;\n    justify-content: center;\n    gap: 12px;\n}\n\n.counter-actions button {\n    min-height: 48px;\n    padding: 0 20px;\n    border: 1px solid #ffffff2b;\n    border-radius: 12px;\n    color: inherit;\n    background: #ffffff0c;\n    cursor: pointer;\n    transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;\n}\n\n.counter-actions button:first-child,\n.counter-actions button:last-child {\n    min-width: 56px;\n    font-size: 22px;\n}\n\n.counter-actions button:hover {\n    transform: translateY(-1px);\n    border-color: #70d6ad;\n    background: #70d6ad1a;\n}\n\n@media (max-width: 420px) {\n    .counter-card {\n        padding: 24px 16px;\n    }\n\n    .counter-actions {\n        gap: 8px;\n    }\n\n    .counter-actions button {\n        padding: 0 14px;\n    }\n}\n";
+const WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS: &str = "\n.counter-actions button {\n    color: inherit;\n    background: #ffffff0c;\n}\n\n.counter-actions button:hover {\n    background: #70d6ad1a;\n}\n";
+
+const WEB_STARTER_COUNTER_CSS: &str = ".counter-card {\n    width: 100%;\n    padding: 30px;\n    border: 1px solid #ffffff24;\n    border-radius: 24px;\n    background: linear-gradient(145deg, #ffffff12, #ffffff07);\n    box-shadow: 0 28px 90px #0005;\n    text-align: center;\n    backdrop-filter: blur(14px);\n}\n\n.counter-label {\n    margin: 0 0 10px;\n    color: #9eb0c5;\n    font-size: 12px;\n    font-weight: 700;\n    letter-spacing: .14em;\n    text-transform: uppercase;\n}\n\n.counter-value {\n    display: block;\n    margin-bottom: 24px;\n    font-size: clamp(64px, 14vw, 88px);\n    font-variant-numeric: tabular-nums;\n    font-weight: 700;\n    letter-spacing: -.06em;\n    line-height: 1.1;\n}\n\n.counter-actions {\n    display: flex;\n    justify-content: center;\n    gap: 12px;\n}\n\n.counter-actions button {\n    min-height: 48px;\n    padding: 0 20px;\n    border: 1px solid #ffffff2b;\n    border-radius: 12px;\n    cursor: pointer;\n    transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;\n}\n\n.counter-actions button:first-child,\n.counter-actions button:last-child {\n    min-width: 56px;\n    font-size: 22px;\n}\n\n.counter-actions button:hover {\n    transform: translateY(-1px);\n    border-color: #70d6ad;\n}\n\n@media (max-width: 420px) {\n    .counter-card {\n        padding: 24px 16px;\n    }\n\n    .counter-actions {\n        gap: 8px;\n    }\n\n    .counter-actions button {\n        padding: 0 14px;\n    }\n}\n";
 
 pub(super) fn api_lint_config_json() -> String {
     concat!(
