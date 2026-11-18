@@ -403,7 +403,7 @@ As operações de Storage Manager e o bloqueio da orientação da tela diferenci
 | `createAudioOscillator` | `(freq: f64, waveType?: string) => (newFreq: f64) => void` | Gera onda de audio sintetizada continua com controle de frequencia em tempo real. |
 | `prefetchOnHover` | `(selector: string, url: string, delayMs?: i32) => () => void` | Pre-carrega preditivamente recursos de links ao passar o mouse para zerar latencia. |
 | `createInteractionTelemetry` | `(componentName: string, onSample: (metricJson: string) => void) => () => void` | Coleta telemetria de interacao de usuarios reais e latencia de cliques. |
-| `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<string>` | Grava animação de canvas HTML5 em fluxo de vídeo, retorna uma URL blob de download e encerra as tracks capturadas quando a gravação termina. |
+| `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<Result<string, WebError>>` | Grava animação de canvas HTML5 em fluxo de vídeo, retorna uma URL blob de download e informa falhas de configuração, estado, gravação e codificação. O owner encerra as tracks ativas ao ser descartado. |
 | `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Usa 2,5 vezes o intervalo base quando a bateria está abaixo de 20% e não está carregando; o descarte cancela o trabalho pendente, inclusive uma consulta de bateria em andamento. |
 | `isLowPowerMode` | `() => boolean` | Usa a preferência de movimento reduzido como indicação; não detecta bateria nem modo de energia do sistema operacional. |
 | `cryptoHmacSha256` | `(key: string, message: string) => Promise<string>` | Gera resumo de autenticacao HMAC SHA-256 em hexadecimal via Web Crypto API. |
@@ -431,8 +431,8 @@ As operações de Storage Manager e o bloqueio da orientação da tela diferenci
 | `isFoldableDevice` | `() => boolean` | Detecta dispositivos de tela dupla e dobraveis usando media queries CSS screen-spanning. |
 | `isHdrSupported` | `() => boolean` | Verifica se o display atual suporta conteudo de alta faixa dinamica (HDR). |
 | `getDisplayRefreshRate` | `() => Promise<i32>` | Mede a taxa de atualização do monitor em Hertz por amostragem de quadros e retorna `60` quando o navegador não fornece `requestAnimationFrame`. |
-| `resizeImage` | `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) => Promise<string>` | Redimensiona imagem no lado do cliente via canvas HTML5 preservando proporcao. |
-| `cropImage` | `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) => Promise<string>` | Recorta regiao retangular de imagem no lado do cliente gerando PNG data URL. |
+| `resizeImage` | `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) => Promise<Result<string, WebError>>` | Redimensiona a imagem no cliente via canvas HTML5 preservando a proporção ou retorna erro estruturado de decodificação, dimensões, canvas ou transformação. |
+| `cropImage` | `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) => Promise<Result<string, WebError>>` | Recorta uma região retangular da imagem no cliente e gera uma PNG data URL ou retorna erro estruturado de decodificação, limites, canvas ou transformação. |
 | `getVisualViewportHeight` | `() => f64` | Retorna altura exata do visual viewport compensando teclado virtual em dispositivos moveis. |
 | `isVirtualKeyboardOpen` | `() => boolean` | Detecta se o teclado virtual movel na tela esta visivel no momento. |
 | `observeElementSize` | `(selector: string, onResize: (w: f64, h: f64) => void) => () => void` | Observa alteracoes de dimensoes de elemento via ResizeObserver com limpeza automatica. |
@@ -548,6 +548,35 @@ Cada componente funcional renderizado pertence ao owner do ramo de DOM que o cri
 `getCurrentPosition`, `getBattery`, `requestWakeLock`, `releaseWakeLock`, `registerServiceWorker` e `unregisterServiceWorker` são resolvidas com `Ok(value)` em caso de sucesso e `Err(WebError)` em caso de falha; falhas recuperáveis não rejeitam essas Promises. `WebError.code` é estável para a lógica do programa: geolocalização usa `ERR_WEB_GEOLOCATION_UNSUPPORTED`, `ERR_WEB_GEOLOCATION_SECURE_CONTEXT`, `ERR_WEB_GEOLOCATION_PERMISSION_DENIED`, `ERR_WEB_GEOLOCATION_TIMEOUT` e `ERR_WEB_GEOLOCATION_FAILED`; bateria usa `ERR_WEB_BATTERY_UNSUPPORTED` e `ERR_WEB_BATTERY_READ_FAILED`; Wake Lock usa `ERR_WEB_WAKE_LOCK_UNSUPPORTED`, `ERR_WEB_WAKE_LOCK_SECURE_CONTEXT`, `ERR_WEB_WAKE_LOCK_REQUEST_FAILED`, `ERR_WEB_WAKE_LOCK_ABORTED` e `ERR_WEB_WAKE_LOCK_RELEASE_FAILED`; Service Worker usa `ERR_WEB_SERVICE_WORKER_UNSUPPORTED`, `ERR_WEB_SERVICE_WORKER_SECURE_CONTEXT`, `ERR_WEB_SERVICE_WORKER_REGISTER_FAILED` e `ERR_WEB_SERVICE_WORKER_UNREGISTER_FAILED`. `getBatteryStatus` permanece como helper JSON legado e não usa esse contrato `Result`. Tela cheia usa `ERR_WEB_FULLSCREEN_UNSUPPORTED`, `ERR_WEB_FULLSCREEN_SECURE_CONTEXT`, `ERR_WEB_FULLSCREEN_ABORTED`, `ERR_WEB_FULLSCREEN_REQUEST_FAILED` e `ERR_WEB_FULLSCREEN_EXIT_FAILED`. Compartilhamento usa `ERR_WEB_SHARE_UNSUPPORTED`, `ERR_WEB_SHARE_SECURE_CONTEXT`, `ERR_WEB_SHARE_ABORTED`, `ERR_WEB_SHARE_PERMISSION_DENIED` e `ERR_WEB_SHARE_FAILED`; indicadores de aplicativo usam `ERR_WEB_BADGE_UNSUPPORTED`, `ERR_WEB_BADGE_SECURE_CONTEXT`, `ERR_WEB_BADGE_SET_FAILED` e `ERR_WEB_BADGE_CLEAR_FAILED`. Cache Storage usa `ERR_WEB_CACHE_UNSUPPORTED`, `ERR_WEB_CACHE_SECURE_CONTEXT`, `ERR_WEB_CACHE_PUT_FAILED`, `ERR_WEB_CACHE_MATCH_FAILED` e `ERR_WEB_CACHE_DELETE_FAILED`.
 
 Os helpers IndexedDB usam `ERR_WEB_INDEXEDDB_UNSUPPORTED`, `ERR_WEB_INDEXEDDB_OPEN_FAILED` e `ERR_WEB_INDEXEDDB_TRANSACTION_FAILED`; cache miss ainda resulta com sucesso em uma string vazia, e falhas de abertura/transação não se passam por dado vazio ou gravação bem-sucedida. A captura de câmera e microfone usa `ERR_WEB_MEDIA_UNSUPPORTED`, `ERR_WEB_MEDIA_SECURE_CONTEXT`, `ERR_WEB_MEDIA_PERMISSION_DENIED`, `ERR_WEB_MEDIA_ABORTED` e `ERR_WEB_MEDIA_REQUEST_FAILED`; a captura de tela usa os códigos correspondentes com prefixo `ERR_WEB_DISPLAY_CAPTURE_`. Ambas exigem contexto seguro e ativação do usuário; a captura de tela também exige uma nova escolha do usuário em cada solicitação.
+
+`resizeImage` e `cropImage` retornam `Promise<Result<string, WebError>>`; falhas ao decodificar a imagem ou usar o canvas não retornam mais a origem como se a transformação tivesse sido bem-sucedida. Elas usam `ERR_WEB_IMAGE_CANVAS_UNSUPPORTED`, `ERR_WEB_IMAGE_DECODE_FAILED`, `ERR_WEB_IMAGE_DIMENSIONS_INVALID`, `ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS`, `ERR_WEB_IMAGE_CANVAS_CONTEXT_UNAVAILABLE`, `ERR_WEB_IMAGE_CANVAS_FAILED`, `ERR_WEB_IMAGE_TRANSFORM_FAILED` e `ERR_WEB_IMAGE_ENCODE_FAILED`. As dimensões da transformação são limitadas a 16.384 pixels por lado e 64 megapixels para limitar o uso de memória do navegador. As coordenadas do recorte devem permanecer dentro da imagem decodificada.
+
+```tyrus
+import { cropImage, WebError } from "tyrus:web";
+
+const cropAvatar = async (): Promise<void> => {
+    const result = await cropImage("data:image/png;base64,...", 0, 0, 64, 64);
+    match (result) {
+        Ok(imageDataUrl) => { print(imageDataUrl); }
+        Err(error) => { printError(error.code); }
+    }
+};
+```
+
+`createCanvasRecorder` retorna `Ok("recording")` ao iniciar, `Ok(blobUrl)` ao parar e `Ok("")` quando `stop` é chamado sem gravação ativa. Falhas de configuração, início duplicado, ação inválida, gravação, codificação, MIME não suportado e descarte do owner retornam `Err(WebError)` com códigos estáveis: `ERR_WEB_CANVAS_RECORDER_UNSUPPORTED`, `ERR_WEB_CANVAS_RECORDER_INVALID_SELECTOR`, `ERR_WEB_CANVAS_RECORDER_ELEMENT_NOT_FOUND`, `ERR_WEB_CANVAS_RECORDER_MIME_UNSUPPORTED`, `ERR_WEB_CANVAS_RECORDER_ALREADY_ACTIVE`, `ERR_WEB_CANVAS_RECORDER_INVALID_ACTION`, `ERR_WEB_CANVAS_RECORDER_START_FAILED`, `ERR_WEB_CANVAS_RECORDER_STOP_FAILED`, `ERR_WEB_CANVAS_RECORDER_ENCODE_FAILED` e `ERR_WEB_CANVAS_RECORDER_DISPOSED`. O descarte do owner que criou o recorder interrompe a gravação e suas tracks; revogue uma URL blob retornada com `revokeBlobUrl` quando ela deixar de ser necessária.
+
+```tyrus
+import { createCanvasRecorder, revokeBlobUrl, WebError } from "tyrus:web";
+
+const recordCanvas = createCanvasRecorder("#preview", "video/webm");
+const finishRecording = async (): Promise<void> => {
+    const result = await recordCanvas("stop");
+    match (result) {
+        Ok(blobUrl) => { print(blobUrl); revokeBlobUrl(blobUrl); }
+        Err(error) => { printError(error.code); }
+    }
+};
+```
 
 ## Requisitos das APIs do Navegador
 

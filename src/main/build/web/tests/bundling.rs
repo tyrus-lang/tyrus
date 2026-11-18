@@ -260,7 +260,7 @@ console.log(JSON.stringify(result));
 }
 
 #[test]
-fn image_and_canvas_helpers_scale_encode_and_fallback_on_tainted_resources() {
+fn image_transforms_return_structured_results_and_enforce_canvas_limits() {
     let mut child = match Command::new("node")
         .args(["--input-type=module"])
         .stdin(Stdio::piped())
@@ -276,13 +276,14 @@ fn image_and_canvas_helpers_scale_encode_and_fallback_on_tainted_resources() {
         r##"const draws = [];
 const canvases = [];
 let failPixelRead = false;
+let failImageEncode = false;
 const canvasElement = {{ toDataURL(type) {{ if (type === "image/tainted") throw new Error("tainted"); return "existing-canvas:" + type; }} }};
 const video = {{ videoWidth: 640, videoHeight: 480 }};
 const capture = {{ getBoundingClientRect() {{ return {{ width: 120.6, height: 80.4 }}; }}, cloneNode() {{ return {{ tagName: "DIV" }}; }} }};
 class CanvasFixture {{
   constructor() {{ this.width = 0; this.height = 0; this.ctx = {{ font: "", measureText(text) {{ return {{ width: text.length * 12 }}; }}, drawImage(...args) {{ draws.push(args.map((value) => value && value.src ? value.src : value && value.tagName ? value.tagName : value)); }}, getImageData() {{ if (failPixelRead) throw new Error("tainted pixels"); const data = new Uint8ClampedArray(400); for (let i = 0; i < data.length; i += 4) {{ data[i] = 100; data[i + 1] = 150; data[i + 2] = 200; data[i + 3] = 255; }} return {{ data }}; }} }}; }}
   getContext(type) {{ return type === "2d" ? this.ctx : null; }}
-  toDataURL(type, quality) {{ return `${{type}}:${{this.width}}x${{this.height}}:${{quality == null ? "default" : quality}}`; }}
+  toDataURL(type, quality) {{ if (failImageEncode) throw new Error("tainted image canvas"); return `${{type}}:${{this.width}}x${{this.height}}:${{quality == null ? "default" : quality}}`; }}
 }}
 class ImageFixture {{ constructor() {{ this.width = 400; this.height = 200; }} set src(value) {{ this._src = value; if (String(value).startsWith("error:")) this.onerror(); else this.onload(); }} get src() {{ return this._src; }} }}
 globalThis.Image = ImageFixture;
@@ -296,9 +297,15 @@ const taintedCanvas = canvasToDataUrl("#canvas", "image/tainted");
 const photo = takePhoto("#video");
 const resized = await resizeImage("image:source", 200, 100, 1.5);
 const invalidResize = await resizeImage("image:source", 0, 100, 0.8);
+const oversizedResize = await resizeImage("image:source", 16385, 1, 0.8);
+const excessiveAreaResize = await resizeImage("image:source", 10000, 7000, 0.8);
 const failedResize = await resizeImage("error:resize", 200, 100, 0.8);
+failImageEncode = true;
+const encodeFailure = await resizeImage("image:source", 200, 100, 0.8);
+failImageEncode = false;
 const cropped = await cropImage("image:source", 10, 20, 50, 40);
 const invalidCrop = await cropImage("image:source", 0, 0, -1, 10);
+const outOfBoundsCrop = await cropImage("image:source", 390, 0, 20, 10);
 const failedCrop = await cropImage("error:crop", 0, 0, 10, 10);
 const dominant = await extractDominantColor("image:source");
 failPixelRead = true;
@@ -312,7 +319,7 @@ globalThis.document = undefined;
 const missingCanvas = canvasToDataUrl("#canvas", "image/png");
 const fallbackMeasure = measureText("abcd", "12px serif");
 const missingImage = await resizeImage("unchanged", 20, 20, 0.5);
-console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, resized, invalidResize, failedResize, cropped, invalidCrop, failedCrop, dominant, taintedDominant, screenshot, missingScreenshot, resizeDraw, cropDraw, canvasCount: canvases.length, missingCanvas, fallbackMeasure, missingImage }}));
+console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, resized, invalidResize, oversizedResize, excessiveAreaResize, failedResize, encodeFailure, cropped, invalidCrop, outOfBoundsCrop, failedCrop, dominant, taintedDominant, screenshot, missingScreenshot, resizeDraw, cropDraw, canvasCount: canvases.length, missingCanvas, fallbackMeasure, missingImage }}));
 "##
     );
     child
@@ -329,7 +336,7 @@ console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, re
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"measuredText":48,"canvasData":"existing-canvas:image/webp","taintedCanvas":"","photo":"image/png:640x480:default","resized":"image/jpeg:200x100:1","invalidResize":"image:source","failedResize":"error:resize","cropped":"image/png:50x40:default","invalidCrop":"image:source","failedCrop":"error:crop","dominant":"#6496c8","taintedDominant":"#000000","screenshot":"image/png:121x80:default","missingScreenshot":"","resizeDraw":["image:source",0,0,200,100],"cropDraw":["image:source",10,20,50,40,0,0,50,40],"canvasCount":7,"missingCanvas":"","fallbackMeasure":32,"missingImage":"unchanged"}"##
+        r##"{"measuredText":48,"canvasData":"existing-canvas:image/webp","taintedCanvas":"","photo":"image/png:640x480:default","resized":{"tag":0,"value":"image/jpeg:200x100:1"},"invalidResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"oversizedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"excessiveAreaResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"failedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"encodeFailure":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_ENCODE_FAILED","message":"tainted image canvas"}},"cropped":{"tag":0,"value":"image/png:50x40:default"},"invalidCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Crop coordinates must be non-negative integers and dimensions must be positive integers."}},"outOfBoundsCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS","message":"The crop rectangle extends beyond the decoded image."}},"failedCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"dominant":"#6496c8","taintedDominant":"#000000","screenshot":"image/png:121x80:default","missingScreenshot":"","resizeDraw":["image:source",0,0,200,100],"cropDraw":["image:source",10,20,50,40,0,0,50,40],"canvasCount":8,"missingCanvas":"","fallbackMeasure":32,"missingImage":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CANVAS_UNSUPPORTED","message":"Image processing requires browser image and canvas support."}}}"##
     );
 }
 

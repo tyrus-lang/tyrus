@@ -624,6 +624,59 @@ fn web_clipboard_and_permission_helpers_return_structured_results() {
 }
 
 #[test]
+fn web_image_transform_helpers_return_structured_results() {
+    for name in ["resizeImage", "cropImage"] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:web", name)
+            .expect("image transform export");
+        assert!(
+            info.throws.is_empty(),
+            "{name} must return a fulfilled Result"
+        );
+        let Type::Function { ret, .. } = info.ty else {
+            panic!("{name} must be a function");
+        };
+        let Type::Apply {
+            name: promise,
+            args,
+        } = ret.as_ref()
+        else {
+            panic!("{name} must return Promise");
+        };
+        assert_eq!(promise, "Promise");
+        assert!(matches!(
+            args.as_slice(),
+            [Type::Result { success, error }]
+                if **success == Type::Str && **error == Type::Named("WebError".to_string())
+        ));
+    }
+}
+
+#[test]
+fn web_canvas_recorder_action_returns_structured_result() {
+    let info =
+        crate::module_loader::native_export_analysis_info("tyrus:web", "createCanvasRecorder")
+            .expect("canvas recorder export");
+    let Type::Function { ret, .. } = info.ty else {
+        panic!("createCanvasRecorder must be a function");
+    };
+    let Type::Function {
+        ret: action_ret, ..
+    } = ret.as_ref()
+    else {
+        panic!("createCanvasRecorder must return an action function");
+    };
+    let Type::Apply { name, args } = action_ret.as_ref() else {
+        panic!("the canvas recorder action must return Promise");
+    };
+    assert_eq!(name, "Promise");
+    assert!(matches!(
+        args.as_slice(),
+        [Type::Result { success, error }]
+            if **success == Type::Str && **error == Type::Named("WebError".to_string())
+    ));
+}
+
+#[test]
 fn web_switch_and_match_props_interfaces() {
     let switch_props =
         crate::module_loader::native_export_analysis_info("tyrus:web", "SwitchProps")

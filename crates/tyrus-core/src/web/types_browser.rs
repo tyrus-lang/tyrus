@@ -788,16 +788,13 @@ pub fn interaction_telemetry_type() -> Type {
     }
 }
 
-/// Helper for `(canvasSelector: string, mimeType?: string) -> (action: string) => Promise<string>`.
+/// Helper for `(canvasSelector: string, mimeType?: string) -> (action: string) => Promise<Result<string, WebError>>`.
 pub fn canvas_recorder_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
         ret: Box::new(Type::Function {
             params: vec![Type::Str],
-            ret: Box::new(Type::Apply {
-                name: "Promise".to_string(),
-                args: vec![Type::Str],
-            }),
+            ret: Box::new(promise_result_web_error_type(Type::Str)),
         }),
     }
 }
@@ -1024,7 +1021,7 @@ pub fn get_display_refresh_rate_type() -> Type {
     }
 }
 
-/// Helper for `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) -> Promise<string>`.
+/// Helper for `(dataUrl: string, maxW: i32, maxH: i32, quality?: f64) -> Promise<Result<string, WebError>>`.
 pub fn resize_image_type() -> Type {
     Type::Function {
         params: vec![
@@ -1033,21 +1030,15 @@ pub fn resize_image_type() -> Type {
             Type::I32,
             Type::Optional(Box::new(Type::F64)),
         ],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
     }
 }
 
-/// Helper for `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) -> Promise<string>`.
+/// Helper for `(dataUrl: string, x: i32, y: i32, w: i32, h: i32) -> Promise<Result<string, WebError>>`.
 pub fn crop_image_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::I32, Type::I32, Type::I32, Type::I32],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
     }
 }
 

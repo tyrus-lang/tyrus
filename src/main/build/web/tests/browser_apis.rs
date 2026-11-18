@@ -1868,7 +1868,7 @@ fn canvas_recorder_stops_captured_tracks_and_returns_recorded_blob_url() {
 const track = {{ stop() {{ trackStops++; }} }};
 const stream = {{ getTracks() {{ return [track]; }} }};
 const canvas = {{ captureStream(fps) {{ this.fps = fps; return stream; }} }};
-class MediaRecorder {{ constructor(value, options) {{ this.stream = value; this.options = options; this.state = "inactive"; }} start() {{ this.state = "recording"; this.ondataavailable({{ data: new Blob(["recorded"], {{ type: this.options.mimeType }}) }}); }} stop() {{ this.state = "inactive"; this.onstop(); }} }}
+globalThis.MediaRecorder = class {{ static isTypeSupported(type) {{ return type === "video/webm"; }} constructor(value, options) {{ this.stream = value; this.options = options; this.state = "inactive"; }} start() {{ this.state = "recording"; this.ondataavailable({{ data: new Blob(["recorded"], {{ type: this.options.mimeType }}) }}); }} stop() {{ this.state = "inactive"; if (typeof this.onstop === "function") this.onstop(); }} }};
 const anchor = {{ click() {{}} }};
 const document = {{ querySelector(selector) {{ return selector === "#canvas" ? canvas : null; }} }};
 const URL = {{ createObjectURL(blob) {{ return `blob:recording:${{blob.size}}:${{blob.type}}`; }} }};
@@ -1876,9 +1876,20 @@ const window = {{ location: {{ hash: "", pathname: "/", protocol: "https:" }} }}
 {WEB_RUNTIME_PREAMBLE}
 const control = createCanvasRecorder("#canvas", "video/webm");
 const startResult = await control("start");
+const duplicateStart = await control("start");
+const invalidAction = await control("pause");
 const stopResult = await control("stop");
 const secondStop = await control("stop");
-console.log(JSON.stringify({{ startResult, stopResult, secondStop, trackStops, fps: canvas.fps }}));
+const missingControl = createCanvasRecorder("#missing", "video/webm");
+const missingResult = await missingControl("start");
+const unsupportedMimeControl = createCanvasRecorder("#canvas", "video/unknown");
+const unsupportedMimeResult = await unsupportedMimeControl("start");
+let disposeRecorderOwner;
+const scopedControl = createRoot((dispose, registerCleanup) => {{ disposeRecorderOwner = dispose; return createCanvasRecorder("#canvas", "video/webm"); }});
+const scopedStart = await scopedControl("start");
+disposeRecorderOwner();
+const disposedResult = await scopedControl("stop");
+console.log(JSON.stringify({{ startResult, duplicateStart, invalidAction, stopResult, secondStop, missingResult, unsupportedMimeResult, scopedStart, disposedResult, trackStops, fps: canvas.fps }}));
 "##
     );
     child
@@ -1895,10 +1906,33 @@ console.log(JSON.stringify({{ startResult, stopResult, secondStop, trackStops, f
     );
     let actual: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
-    assert_eq!(actual["startResult"], "recording");
-    assert_eq!(actual["stopResult"], "blob:recording:8:video/webm");
-    assert_eq!(actual["secondStop"], "");
-    assert_eq!(actual["trackStops"], 1);
+    assert_eq!(actual["startResult"]["tag"], 0);
+    assert_eq!(actual["startResult"]["value"], "recording");
+    assert_eq!(
+        actual["duplicateStart"]["error"]["code"],
+        "ERR_WEB_CANVAS_RECORDER_ALREADY_ACTIVE"
+    );
+    assert_eq!(
+        actual["invalidAction"]["error"]["code"],
+        "ERR_WEB_CANVAS_RECORDER_INVALID_ACTION"
+    );
+    assert_eq!(actual["stopResult"]["tag"], 0);
+    assert_eq!(actual["stopResult"]["value"], "blob:recording:8:video/webm");
+    assert_eq!(actual["secondStop"]["value"], "");
+    assert_eq!(
+        actual["missingResult"]["error"]["code"],
+        "ERR_WEB_CANVAS_RECORDER_ELEMENT_NOT_FOUND"
+    );
+    assert_eq!(
+        actual["unsupportedMimeResult"]["error"]["code"],
+        "ERR_WEB_CANVAS_RECORDER_MIME_UNSUPPORTED"
+    );
+    assert_eq!(actual["scopedStart"]["value"], "recording");
+    assert_eq!(
+        actual["disposedResult"]["error"]["code"],
+        "ERR_WEB_CANVAS_RECORDER_DISPOSED"
+    );
+    assert_eq!(actual["trackStops"], 2);
     assert_eq!(actual["fps"], 30);
 }
 

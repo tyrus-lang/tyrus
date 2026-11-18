@@ -978,7 +978,7 @@ Recursos avançados exclusivos do Tyrus Web para diferenciação e experiências
 - `createAudioOscillator(freq: f64, waveType?: string): (newFreq: f64) => void`: Oscilador sintetizador Web Audio com modulação contínua de frequência em tempo real.
 - `prefetchOnHover(selector: string, url: string, delayMs?: i32): () => void`: Pré-carregador preditivo disparado por intenção de clique para zerar latência percebida de navegação.
 - `createInteractionTelemetry(componentName: string, onSample: (metricJson: string) => void): () => void`: Monitoramento RUM de telemetria de interação e tempos de resposta do usuário.
-- `createCanvasRecorder(canvasSelector: string, mimeType?: string): (action: string) => Promise<string>`: Gravação direta de renderizações em canvas para arquivo de vídeo via fluxo MediaRecorder.
+- `createCanvasRecorder(canvasSelector: string, mimeType?: string): (action: string) => Promise<Result<string, WebError>>`: Gravação direta de renderizações em canvas para arquivo de vídeo via fluxo MediaRecorder.
 - `createAdaptiveRate(baseIntervalMs: i32, onTick: () => void): () => void`: Usa 2,5 vezes o intervalo base quando a bateria está abaixo de 20% e não está carregando; o descarte cancela timers pendentes e impede que uma consulta de bateria em andamento os recrie.
 - `isLowPowerMode(): boolean`: Detecta se o dispositivo está em modo de economia de energia através das preferências de movimento e status de energia.
 - `cryptoHmacSha256(key: string, message: string): Promise<string>`: Geração de assinatura criptográfica HMAC SHA-256 via Web Crypto Subtle API.
@@ -1011,8 +1011,8 @@ Conjunto massivo de primitivas revolucionárias de arquitetura, formulários, an
 - `isFoldableDevice(): boolean`: Detecção de hardware dobrável e telas duplas via media queries CSS screen-spanning.
 - `isHdrSupported(): boolean`: Verificação de capacidade de exibição HDR do monitor ou display.
 - `getDisplayRefreshRate(): Promise<i32>`: Mede a taxa de atualização do monitor por amostragem de quadros e retorna `60` quando o navegador não fornece `requestAnimationFrame`.
-- `resizeImage(dataUrl: string, maxW: i32, maxH: i32, quality?: f64): Promise<string>`: Redimensionamento de imagens no cliente via canvas preservando proporção de aspecto.
-- `cropImage(dataUrl: string, x: i32, y: i32, w: i32, h: i32): Promise<string>`: Recorte retangular de imagem no lado do cliente gerando PNG data URL.
+- `resizeImage(dataUrl: string, maxW: i32, maxH: i32, quality?: f64): Promise<Result<string, WebError>>`: Redimensionamento de imagens no cliente via canvas preservando proporção de aspecto.
+- `cropImage(dataUrl: string, x: i32, y: i32, w: i32, h: i32): Promise<Result<string, WebError>>`: Recorte retangular de imagem no lado do cliente gerando PNG data URL.
 - `getVisualViewportHeight(): f64`: Altura exata da viewport visual considerando teclado virtual aberto em navegadores móveis.
 - `isVirtualKeyboardOpen(): boolean`: Detecção imediata de exibição de teclado virtual móvel na tela.
 - `observeElementSize(selector: string, onResize: (w: f64, h: f64) => void): () => void`: Observador reativo de dimensões do elemento via ResizeObserver com função de descarte.
@@ -1489,6 +1489,8 @@ A auditoria do contrato assíncrono alinhou o alias `Resource<T>` com o acessor 
 - [x] Migrar `getUserMedia` e `getDisplayMedia` para `Promise<Result<boolean, WebError>>`; diferenciar suporte ausente, contexto inseguro, permissão negada, cancelamento e falha da solicitação, parar todas as tracks adquiridas, preservar os requisitos de ativação do usuário e testar resultados e liberação das tracks.
 - [x] Migrar `getStorageEstimate`, `isStoragePersisted` e `requestStoragePersistence` para `Promise<Result<..., WebError>>`; distinguir contexto inseguro, suporte ausente e falhas de consulta/solicitação, preservar `Ok(false)` como recusa válida do navegador, testar sucesso e erro, e atualizar a documentação e os tipos.
 - [x] Migrar `lockScreenOrientation` e `createScreenOrientationLock` para `Promise<Result<boolean, WebError>>`; distinguir suporte ausente, contexto inseguro, orientação inválida, restrições do contexto de navegação e falhas transitórias, testar os resultados e documentar requisitos de gesto do usuário/tela cheia.
+- [x] Migrar `resizeImage` e `cropImage` para `Promise<Result<string, WebError>>`, classificar falhas de suporte, decodificação, dimensões, limites do recorte, criação do canvas, transformação e codificação, impor limites de memória previsíveis, testar sucesso e falhas e documentar os contratos nos três locales.
+- [x] Migrar a ação retornada por `createCanvasRecorder` para `Promise<Result<string, WebError>>`, validar seletor, MIME, ação e transições de estado, encerrar recorder e tracks no descarte do owner, testar sucesso/falhas/descarte e documentar códigos e revogação de URLs blob nos três locales.
 - [ ] Padronizar falhas recuperáveis das APIs de navegador com `Result` e erros estruturados, diferenciando API ausente, permissão negada, falta de contexto seguro e erro transitório; documentar ativação do usuário e requisitos por API, expor handles de cancelamento quando necessários e validar a matriz em navegadores e dispositivos compatíveis com testes automatizados e manuais registrados.
 
 ### Fase 9: Diferenciais próprios do tyrus:web

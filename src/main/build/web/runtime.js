@@ -3889,46 +3889,133 @@ export function createInteractionTelemetry(componentName, onSample) {
 }
 
 export function createCanvasRecorder(canvasSelector, mimeType) {
-    if (typeof document === "undefined" || !canvasSelector) return async () => "";
-    const canvas = document.querySelector(canvasSelector);
-    if (!canvas || typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
-        return async () => "";
+    let setupError = null;
+    let canvas = null;
+    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
+        setupError = { code: "ERR_WEB_CANVAS_RECORDER_UNSUPPORTED", message: "Canvas recording is unavailable in this browser." };
+    } else if (typeof canvasSelector !== "string" || canvasSelector.length === 0) {
+        setupError = { code: "ERR_WEB_CANVAS_RECORDER_INVALID_SELECTOR", message: "A non-empty canvas selector is required." };
+    } else {
+        try {
+            canvas = document.querySelector(canvasSelector);
+        } catch (error) {
+            setupError = { code: "ERR_WEB_CANVAS_RECORDER_INVALID_SELECTOR", message: __tyrusWebErrorMessage(error) };
+        }
+        if (!setupError && !canvas) setupError = { code: "ERR_WEB_CANVAS_RECORDER_ELEMENT_NOT_FOUND", message: "The selector did not match a canvas element." };
+        if (!setupError && typeof canvas.captureStream !== "function") setupError = { code: "ERR_WEB_CANVAS_RECORDER_UNSUPPORTED", message: "The selected canvas does not support captureStream." };
+        if (!setupError && typeof MediaRecorder.isTypeSupported === "function" && mimeType && !MediaRecorder.isTypeSupported(String(mimeType))) {
+            setupError = { code: "ERR_WEB_CANVAS_RECORDER_MIME_UNSUPPORTED", message: "The requested recording MIME type is not supported." };
+        }
     }
     const type = (mimeType && String(mimeType)) || "video/webm";
     let stream = null;
     let recorder = null;
     let chunks = [];
+    let disposed = false;
+    let pendingStopResolve = null;
+    let recordingError = null;
+
+    const stopTracks = () => {
+        if (!stream || typeof stream.getTracks !== "function") return;
+        try {
+            for (const track of stream.getTracks()) {
+                try { track.stop(); } catch {}
+            }
+        } catch {}
+        stream = null;
+    };
+
+    onCleanup(() => {
+        if (disposed) return;
+        disposed = true;
+        if (recorder) {
+            recorder.ondataavailable = null;
+            recorder.onstop = null;
+            recorder.onerror = null;
+            if (recorder.state !== "inactive") {
+                try { recorder.stop(); } catch {}
+            }
+        }
+        stopTracks();
+        recorder = null;
+        chunks = [];
+        if (pendingStopResolve) {
+            pendingStopResolve(__tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_DISPOSED", message: "The canvas recorder owner was disposed before recording finished." }));
+            pendingStopResolve = null;
+        }
+    });
 
     return async (action) => {
+        if (setupError) return __tyrusWebErr(setupError);
+        if (disposed) return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_DISPOSED", message: "The canvas recorder owner has been disposed." });
         const act = String(action).toLowerCase();
         if (act === "start") {
+            if (recorder && recorder.state !== "inactive") {
+                return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_ALREADY_ACTIVE", message: "Stop the current canvas recording before starting another." });
+            }
             chunks = [];
-            stream = canvas.captureStream(30);
-            recorder = new MediaRecorder(stream, { mimeType: type });
-            recorder.ondataavailable = (e) => {
-                if (e.data && e.data.size > 0) chunks.push(e.data);
-            };
-            recorder.start();
-            return "recording";
+            recordingError = null;
+            try {
+                stream = canvas.captureStream(30);
+                recorder = new MediaRecorder(stream, { mimeType: type });
+                recorder.ondataavailable = (event) => {
+                    if (event.data && event.data.size > 0) chunks.push(event.data);
+                };
+                recorder.onerror = (event) => {
+                    recordingError = event && event.error || new Error("The canvas recording failed.");
+                };
+                recorder.start();
+                return __tyrusWebOk("recording");
+            } catch (error) {
+                stopTracks();
+                recorder = null;
+                return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_START_FAILED", message: __tyrusWebErrorMessage(error) });
+            }
         } else if (act === "stop") {
-            if (!recorder || recorder.state === "inactive") return "";
+            if (!recorder || recorder.state === "inactive") return __tyrusWebOk("");
             return new Promise((resolve) => {
+                pendingStopResolve = resolve;
                 recorder.onstop = () => {
-                    const blob = new Blob(chunks, { type });
-                    const url = URL.createObjectURL(blob);
-                    if (stream && typeof stream.getTracks === "function") {
-                        for (const track of stream.getTracks()) {
-                            try { track.stop(); } catch {}
+                    let result;
+                    if (recordingError) {
+                        result = __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_STOP_FAILED", message: __tyrusWebErrorMessage(recordingError) });
+                    } else {
+                        try {
+                            const blob = new Blob(chunks, { type });
+                            result = __tyrusWebOk(URL.createObjectURL(blob));
+                        } catch (error) {
+                            result = __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_ENCODE_FAILED", message: __tyrusWebErrorMessage(error) });
                         }
                     }
+                    if (pendingStopResolve !== resolve) return;
+                    pendingStopResolve = null;
+                    stopTracks();
                     stream = null;
                     recorder = null;
-                    resolve(url);
+                    chunks = [];
+                    resolve(result);
                 };
-                recorder.stop();
+                recorder.onerror = (event) => {
+                    if (pendingStopResolve !== resolve) return;
+                    recordingError = event && event.error || new Error("The canvas recording failed.");
+                    pendingStopResolve = null;
+                    stopTracks();
+                    recorder = null;
+                    chunks = [];
+                    resolve(__tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_STOP_FAILED", message: __tyrusWebErrorMessage(event && event.error || "The canvas recording failed.") }));
+                };
+                try {
+                    recorder.stop();
+                } catch (error) {
+                    pendingStopResolve = null;
+                    stopTracks();
+                    recorder = null;
+                    chunks = [];
+                    resolve(__tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_STOP_FAILED", message: __tyrusWebErrorMessage(error) }));
+                }
             });
         }
-        return "";
+        return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_INVALID_ACTION", message: "The action must be `start` or `stop`." });
     };
 }
 
@@ -4768,65 +4855,111 @@ export async function getDisplayRefreshRate() {
     });
 }
 
-export async function resizeImage(dataUrl, maxW, maxH, quality) {
-    if (typeof document === "undefined" || typeof Image === "undefined") return dataUrl;
-    const limitW = Number(maxW);
-    const limitH = Number(maxH);
-    if (!Number.isFinite(limitW) || !Number.isFinite(limitH) || limitW <= 0 || limitH <= 0) return dataUrl;
+const __tyrusWebImageMaxDimension = 16384;
+const __tyrusWebImageMaxPixels = 64 * 1024 * 1024;
+const __tyrusWebImageError = (code, message) => __tyrusWebErr({ code, message });
+
+function __tyrusWebDecodeImage(dataUrl) {
+    if (typeof document === "undefined" || typeof Image === "undefined" || typeof document.createElement !== "function") {
+        return Promise.resolve(__tyrusWebImageError("ERR_WEB_IMAGE_CANVAS_UNSUPPORTED", "Image processing requires browser image and canvas support."));
+    }
     return new Promise((resolve) => {
-        let img;
-        try { img = new Image(); } catch (_) { resolve(dataUrl); return; }
-        img.onload = () => {
-            try {
-                let w = img.width;
-                let h = img.height;
-                if (!(w > 0 && h > 0)) { resolve(dataUrl); return; }
-                if (w > limitW || h > limitH) {
-                    const ratio = Math.min(limitW / w, limitH / h);
-                    w = Math.max(1, Math.round(w * ratio));
-                    h = Math.max(1, Math.round(h * ratio));
-                }
-                const canvas = document.createElement("canvas");
-                canvas.width = w;
-                canvas.height = h;
-                const ctx = canvas.getContext("2d");
-                if (!ctx) { resolve(dataUrl); return; }
-                ctx.drawImage(img, 0, 0, w, h);
-                const rawQuality = quality != null ? Number(quality) : 0.92;
-                const q = Number.isFinite(rawQuality) ? Math.max(0, Math.min(1, rawQuality)) : 0.92;
-                resolve(canvas.toDataURL("image/jpeg", q));
-            } catch (_) {
-                resolve(dataUrl);
-            }
-        };
-        img.onerror = () => resolve(dataUrl);
-        try { img.src = dataUrl; } catch (_) { resolve(dataUrl); }
+        let image;
+        try {
+            image = new Image();
+            image.onload = () => resolve(__tyrusWebOk(image));
+            image.onerror = () => resolve(__tyrusWebImageError("ERR_WEB_IMAGE_DECODE_FAILED", "The image source could not be decoded."));
+            image.src = String(dataUrl);
+        } catch (error) {
+            resolve(__tyrusWebImageError("ERR_WEB_IMAGE_DECODE_FAILED", __tyrusWebErrorMessage(error)));
+        }
     });
 }
 
+function __tyrusWebCreateImageCanvas(width, height) {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width > __tyrusWebImageMaxDimension || height > __tyrusWebImageMaxDimension || width * height > __tyrusWebImageMaxPixels) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_DIMENSIONS_INVALID", "Image dimensions exceed the supported pixel limits.");
+    }
+    try {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) return __tyrusWebImageError("ERR_WEB_IMAGE_CANVAS_CONTEXT_UNAVAILABLE", "The browser could not create a 2D canvas context.");
+        return __tyrusWebOk({ canvas, context });
+    } catch (error) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_CANVAS_FAILED", __tyrusWebErrorMessage(error));
+    }
+}
+
+export async function resizeImage(dataUrl, maxW, maxH, quality) {
+    const limitW = Number(maxW);
+    const limitH = Number(maxH);
+    if (!Number.isInteger(limitW) || !Number.isInteger(limitH) || limitW <= 0 || limitH <= 0 || limitW > __tyrusWebImageMaxDimension || limitH > __tyrusWebImageMaxDimension || limitW * limitH > __tyrusWebImageMaxPixels) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_DIMENSIONS_INVALID", "Resize bounds must be positive integers within the supported pixel limits.");
+    }
+    const decoded = await __tyrusWebDecodeImage(dataUrl);
+    if (decoded.tag === 1) return decoded;
+    const image = decoded.value;
+    let width = Number(image.naturalWidth || image.width);
+    let height = Number(image.naturalHeight || image.height);
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width > __tyrusWebImageMaxDimension || height > __tyrusWebImageMaxDimension || width * height > __tyrusWebImageMaxPixels) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_DIMENSIONS_INVALID", "The decoded image dimensions exceed the supported pixel limits.");
+    }
+    if (width > limitW || height > limitH) {
+        const ratio = Math.min(limitW / width, limitH / height);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+    }
+    const created = __tyrusWebCreateImageCanvas(width, height);
+    if (created.tag === 1) return created;
+    const { canvas, context } = created.value;
+    try {
+        context.drawImage(image, 0, 0, width, height);
+    } catch (error) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_TRANSFORM_FAILED", __tyrusWebErrorMessage(error));
+    }
+    const rawQuality = quality != null ? Number(quality) : 0.92;
+    const normalizedQuality = Number.isFinite(rawQuality) ? Math.max(0, Math.min(1, rawQuality)) : 0.92;
+    try {
+        return __tyrusWebOk(canvas.toDataURL("image/jpeg", normalizedQuality));
+    } catch (error) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_ENCODE_FAILED", __tyrusWebErrorMessage(error));
+    }
+}
+
 export async function cropImage(dataUrl, x, y, w, h) {
-    if (typeof document === "undefined" || typeof Image === "undefined") return dataUrl;
-    const sourceX = Number(x), sourceY = Number(y), width = Number(w), height = Number(h);
-    if (![sourceX, sourceY, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return dataUrl;
-    return new Promise((resolve) => {
-        let img;
-        try { img = new Image(); } catch (_) { resolve(dataUrl); return; }
-        img.onload = () => {
-            try {
-                const canvas = document.createElement("canvas");
-                canvas.width = width;
-                canvas.height = height;
-                const ctx = canvas.getContext("2d");
-                if (!ctx) { resolve(dataUrl); return; }
-                ctx.drawImage(img, sourceX, sourceY, width, height, 0, 0, width, height);
-                resolve(canvas.toDataURL("image/png"));
-            } catch (_) {
-                resolve(dataUrl);
-            }
-        };
-        img.onerror = () => resolve(dataUrl);
-        try { img.src = dataUrl; } catch (_) { resolve(dataUrl); }
-    });
+    const sourceX = Number(x);
+    const sourceY = Number(y);
+    const width = Number(w);
+    const height = Number(h);
+    if (![sourceX, sourceY, width, height].every(Number.isInteger) || sourceX < 0 || sourceY < 0 || width <= 0 || height <= 0) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_DIMENSIONS_INVALID", "Crop coordinates must be non-negative integers and dimensions must be positive integers.");
+    }
+    const decoded = await __tyrusWebDecodeImage(dataUrl);
+    if (decoded.tag === 1) return decoded;
+    const image = decoded.value;
+    const imageWidth = Number(image.naturalWidth || image.width);
+    const imageHeight = Number(image.naturalHeight || image.height);
+    if (!Number.isInteger(imageWidth) || !Number.isInteger(imageHeight) || imageWidth <= 0 || imageHeight <= 0 || imageWidth > __tyrusWebImageMaxDimension || imageHeight > __tyrusWebImageMaxDimension || imageWidth * imageHeight > __tyrusWebImageMaxPixels) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_DIMENSIONS_INVALID", "The decoded image dimensions exceed the supported pixel limits.");
+    }
+    if (sourceX + width > imageWidth || sourceY + height > imageHeight) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS", "The crop rectangle extends beyond the decoded image.");
+    }
+    const created = __tyrusWebCreateImageCanvas(width, height);
+    if (created.tag === 1) return created;
+    const { canvas, context } = created.value;
+    try {
+        context.drawImage(image, sourceX, sourceY, width, height, 0, 0, width, height);
+    } catch (error) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_TRANSFORM_FAILED", __tyrusWebErrorMessage(error));
+    }
+    try {
+        return __tyrusWebOk(canvas.toDataURL("image/png"));
+    } catch (error) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_ENCODE_FAILED", __tyrusWebErrorMessage(error));
+    }
 }
 
 export function getVisualViewportHeight() {
