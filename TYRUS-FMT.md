@@ -12,6 +12,7 @@ The formatter reads `tyrus-fmt.json` from the project root. All keys are optiona
 - [`indent_style`](#indent_style)
 - [`indent_width`](#indent_width)
 - [`imports_sort`](#imports_sort)
+- [`jsx_attributes_per_line`](#jsx_attributes_per_line)
 - [`line_width`](#line_width)
 - [`object_expand`](#object_expand)
 - [`pipeline_chain_layout`](#pipeline_chain_layout)
@@ -182,6 +183,19 @@ Controls whether import declarations are sorted alphabetically and grouped by so
 
 - `true`, sort imports alphabetically by module path, ignoring `./`, `../`, `../../` prefixes. Language module imports (`tyrus:…`) are always placed at the top, followed by a blank line, then code imports.
 - `false`, preserve the original import order from the source file.
+
+---
+
+## `jsx_attributes_per_line`
+
+Controls whether JSX opening tag attributes are formatted one per line.
+
+| Default | Values          |
+|---------|-----------------|
+| `true`  | `true`, `false` |
+
+- `true`, place every attribute on its own line and format JSX children as a block.
+- `false`, preserve inline attributes when the opening tag fits on one line.
 
 ---
 

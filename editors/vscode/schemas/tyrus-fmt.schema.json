@@ -60,6 +60,11 @@
       "default": true,
       "description": "Sort imports alphabetically; true enables sorting with language imports (tyrus:…) grouped at top."
     },
+    "jsx_attributes_per_line": {
+      "type": "boolean",
+      "default": true,
+      "description": "Print each JSX attribute on a separate line."
+    },
     "line_width": {
       "type": "integer",
       "default": 80,

@@ -174,6 +174,12 @@ fn the_api_project_builds_as_generated() {
 #[test]
 fn the_web_project_generates_the_starter_and_builds() {
     let (_workspace, project) = build_generated_project("web");
+    let formatted = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .args(["fmt", "--check"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert_success(&formatted, "checking generated web source formatting");
     let config: serde_json::Value =
         serde_json::from_slice(&fs::read(project.join("tyrus.json")).unwrap()).unwrap();
     assert_eq!(config["project"]["target"], "web");
@@ -203,7 +209,8 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(app.contains("import { DocsCard } from \"#/components/DocsCard\";"));
     assert!(app.contains("import { HomeBrand } from \"#/components/HomeBrand\";"));
     assert!(!project.join("src/counter.tyr").exists());
-    assert!(home_brand.contains("width=\"96\" height=\"96\""));
+    assert!(home_brand.contains("width=\"96\"\n"));
+    assert!(home_brand.contains("height=\"96\"\n"));
     assert!(home_brand.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
     assert!(docs_card.contains("https://tyruslang.org/modules/web/"));
     assert!(!project.join("src/pages").exists());

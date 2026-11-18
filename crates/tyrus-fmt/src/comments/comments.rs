@@ -16,6 +16,28 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
     let mut line = 0;
 
     while i < source.len() {
+        if matches!(bytes[i], b'\'' | b'"' | b'`') {
+            let quote = bytes[i];
+            let start = i;
+            i += 1;
+            while i < source.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(source.len());
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            line += bytes[start..i]
+                .iter()
+                .filter(|&&byte| byte == b'\n')
+                .count();
+            continue;
+        }
+
         if i + 1 < source.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
             let start = i;
             i += 2;
@@ -96,5 +118,17 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![1, 2, 4]
         );
+    }
+
+    #[test]
+    fn comment_markers_inside_string_literals_are_not_comments() {
+        let source = r#"const link = "https://tyruslang.org/modules/web/";
+const template = `https://${host}/modules/web/`;
+const actual = "value"; // retained comment
+"#;
+        let comments = extract_comments(source);
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].text, "// retained comment");
+        assert_eq!(comments[0].line, 2);
     }
 }

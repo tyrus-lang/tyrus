@@ -31,6 +31,7 @@ description: Referencia completa de comandos y configuración de tyrus-fmt.
 | [`indent_style`](#indent_style) | `"spaces"` | `"spaces"`, `"tab"` | Selecciona espacios o tabs para indentación. |
 | [`indent_width`](#indent_width) | `4` | entero `>= 0` | Número de espacios por nivel cuando `indent_style` es `"spaces"`. |
 | [`imports_sort`](#imports_sort) | `true` | `true`, `false` | Ordena imports por ruta de módulo y mantiene imports `tyrus:*` primero. |
+| [`jsx_attributes_per_line`](#jsx_attributes_per_line) | `true` | `true`, `false` | Imprime cada atributo JSX en su propia línea. |
 | [`line_width`](#line_width) | `90` | entero `>= 0` | Expande arrays, objetos, argumentos de llamada y ternarios que exceden el ancho configurado. |
 | [`object_expand`](#object_expand) | `"simple"` | `"simple"`, `"expand-all"`, `"off"` | Controla cuándo los objetos literales se expanden a varias líneas. |
 | [`pipeline_chain_layout`](#pipeline_chain_layout) | `"line-by-line"` | `"line-by-line"`, `"inline"`, `"off"` | Controla el layout de chains con más de un `|>`. |
@@ -98,6 +99,12 @@ Controla el número de espacios por nivel de indentación.
 Controla si las declaraciones de import se ordenan alfabéticamente y se agrupan por tipo de origen.
 
 <!-- @include: ../../.fragments/tooling/formatter-imports-sort.md -->
+
+## `jsx_attributes_per_line`
+
+Cuando está activada, imprime cada atributo JSX en una línea separada. Está activada de forma predeterminada y se puede desactivar cuando se prefieren atributos inline.
+
+<!-- @include: ../../.fragments/tooling/formatter-jsx-attributes-per-line.md -->
 
 ## `line_width`
 

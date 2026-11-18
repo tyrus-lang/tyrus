@@ -394,29 +394,28 @@ impl Printer {
     pub(super) fn print_jsx_element(&mut self, elem: &JsxElement) {
         self.push("<");
         self.push(&elem.tag);
-        for attr in &elem.attributes {
-            self.push(" ");
-            self.push(&attr.name);
-            match &attr.value {
-                Some(JsxAttributeValue::Str(s)) => {
-                    self.push("=\"");
-                    self.push(s);
-                    self.push("\"");
-                }
-                Some(JsxAttributeValue::Expr(e)) => {
-                    self.push("={");
-                    self.print_expr(e);
-                    self.push("}");
-                }
-                None => {}
+        let multiline_attributes =
+            self.config.jsx_attributes_per_line && !elem.attributes.is_empty();
+        if multiline_attributes {
+            self.indent += 1;
+            for attr in &elem.attributes {
+                self.newline();
+                self.print_jsx_attribute(attr);
+            }
+            self.indent -= 1;
+            self.newline();
+        } else {
+            for attr in &elem.attributes {
+                self.push(" ");
+                self.print_jsx_attribute(attr);
             }
         }
         if elem.children.is_empty() {
-            self.push(" />");
+            self.push(if multiline_attributes { "/>" } else { " />" });
             return;
         }
         self.push(">");
-        let multiline = jsx_element_is_multiline(elem);
+        let multiline = multiline_attributes || jsx_element_is_multiline(elem);
         if multiline {
             self.indent += 1;
             for child in &elem.children {
@@ -463,6 +462,23 @@ impl Printer {
         self.push("</");
         self.push(&elem.tag);
         self.push(">");
+    }
+
+    fn print_jsx_attribute(&mut self, attr: &JsxAttribute) {
+        self.push(&attr.name);
+        match &attr.value {
+            Some(JsxAttributeValue::Str(value)) => {
+                self.push("=\"");
+                self.push(value);
+                self.push("\"");
+            }
+            Some(JsxAttributeValue::Expr(expr)) => {
+                self.push("={");
+                self.print_expr(expr);
+                self.push("}");
+            }
+            None => {}
+        }
     }
 
     pub(super) fn print_jsx_fragment(&mut self, frag: &JsxFragment) {

@@ -425,6 +425,17 @@ pub(super) fn cmd_new(
 
     write_target_sources(root, target, tailwind);
     write_test_scaffold(root, target);
+    if matches!(target, Target::Web) {
+        for (path, formatted) in tyrus_fmt::format_project(root).unwrap_or_else(|error| {
+            eprintln!("error: could not format the generated web project: {error}");
+            process::exit(1);
+        }) {
+            fs::write(path, formatted).unwrap_or_else(|error| {
+                eprintln!("error: could not write a formatted web source file: {error}");
+                process::exit(1);
+            });
+        }
+    }
 
     fs::write(
         root.join(".gitignore"),
@@ -748,7 +759,9 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                     "\n",
                     "export const App = () => {\n",
                     "    return (\n",
-                    "        <main class=\"app-root\">\n",
+                    "        <main\n",
+                    "            class=\"app-root\"\n",
+                    "        >\n",
                     "            <HomeBrand />\n",
                     "            <CounterCard />\n",
                     "            <DocsCard />\n",
@@ -763,50 +776,103 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
             )
             .unwrap();
             let counter_source = concat!(
-                    "import { signal } from \"tyrus:web\";\n",
-                    "\n",
-                    "export const CounterCard = () => {\n",
-                    "    let [count, setCount] = signal<i32>(0);\n",
-                    "\n",
-                    "    return (\n",
-                    "        <section class=\"counter-card\" aria-label=\"Counter\">\n",
-                    "            <p class=\"counter-label\">Count</p>\n",
-                    "            <output class=\"counter-value\" aria-live=\"polite\">{count}</output>\n",
-                    "            <div class=\"counter-actions\">\n",
-                    "                <button __MINUS_TAILWIND_CLASSES__ type=\"button\" aria-label=\"Decrease count\" onClick={() => count--}>-</button>\n",
-                    "                <button type=\"button\" aria-label=\"Reset count\" onClick={() => setCount(0)}>Reset</button>\n",
-                    "                <button __PLUS_TAILWIND_CLASSES__ type=\"button\" aria-label=\"Increase count\" onClick={() => count++}>+</button>\n",
-                    "            </div>\n",
-                    "        </section>\n",
-                    "    );\n",
-                    "};\n",
+                "import { signal } from \"tyrus:web\";\n",
+                "\n",
+                "export const CounterCard = () => {\n",
+                "    let [count, setCount] = signal<i32>(0);\n",
+                "\n",
+                "    return (\n",
+                "        <section\n",
+                "            class=\"counter-card\"\n",
+                "            aria-label=\"Counter\"\n",
+                "        >\n",
+                "            <p\n",
+                "                class=\"counter-label\"\n",
+                "            >\n",
+                "                Count\n",
+                "            </p>\n",
+                "            <output\n",
+                "                class=\"counter-value\"\n",
+                "                aria-live=\"polite\"\n",
+                "            >\n",
+                "                {count}\n",
+                "            </output>\n",
+                "            <div\n",
+                "                class=\"counter-actions\"\n",
+                "            >\n",
+                "                <button\n",
+                "                    __MINUS_TAILWIND_ATTRIBUTE__\n",
+                "                    type=\"button\"\n",
+                "                    aria-label=\"Decrease count\"\n",
+                "                    onClick={() => {\n",
+                "                        return count--;\n",
+                "                    }}\n",
+                "                >\n",
+                "                    -\n",
+                "                </button>\n",
+                "                <button\n",
+                "                    type=\"button\"\n",
+                "                    aria-label=\"Reset count\"\n",
+                "                    onClick={() => {\n",
+                "                        return setCount(0);\n",
+                "                    }}\n",
+                "                >\n",
+                "                    Reset\n",
+                "                </button>\n",
+                "                <button\n",
+                "                    __PLUS_TAILWIND_ATTRIBUTE__\n",
+                "                    type=\"button\"\n",
+                "                    aria-label=\"Increase count\"\n",
+                "                    onClick={() => {\n",
+                "                        return count++;\n",
+                "                    }}\n",
+                "                >\n",
+                "                    +\n",
+                "                </button>\n",
+                "            </div>\n",
+                "        </section>\n",
+                "    );\n",
+                "};\n",
             )
             .replace(
-                "__MINUS_TAILWIND_CLASSES__",
+                "                    __MINUS_TAILWIND_ATTRIBUTE__\n",
                 if tailwind {
-                    "class=\"bg-rose-600/70 text-white hover:bg-rose-500/80\""
+                    "                    class=\"bg-rose-600/70 text-white hover:bg-rose-500/80\"\n"
                 } else {
                     ""
                 },
             )
             .replace(
-                "__PLUS_TAILWIND_CLASSES__",
+                "                    __PLUS_TAILWIND_ATTRIBUTE__\n",
                 if tailwind {
-                    "class=\"bg-emerald-600/70 text-white hover:bg-emerald-500/80\""
+                    "                    class=\"bg-emerald-600/70 text-white hover:bg-emerald-500/80\"\n"
                 } else {
                     ""
                 },
-            )
-            ;
+            );
             fs::write(root.join("src/components/CounterCard.tyr"), counter_source).unwrap();
             fs::write(
                 root.join("src/components/HomeBrand.tyr"),
                 concat!(
                     "export const HomeBrand = () => {\n",
                     "    return (\n",
-                    "        <header class=\"app-header\">\n",
-                    "            <img src=\"./public/tyrus-logo.png\" alt=\"Tyrus logo\" width=\"96\" height=\"96\" />\n",
-                    "            <div><p class=\"eyebrow\">TYRUS:WEB | {process.env.TYRUS_PUBLIC_TYRUS_ENV}</p><h1>Reactive web, natively.</h1></div>\n",
+                    "        <header\n",
+                    "            class=\"app-header\"\n",
+                    "        >\n",
+                    "            <img\n",
+                    "                src=\"./public/tyrus-logo.png\"\n",
+                    "                alt=\"Tyrus logo\"\n",
+                    "                width=\"96\"\n",
+                    "                height=\"96\"\n",
+                    "            />\n",
+                    "            <div>\n",
+                    "                <p\n",
+                    "                    class=\"eyebrow\"\n",
+                    "                >\n",
+                    "                    TYRUS:WEB | {process.env.TYRUS_PUBLIC_TYRUS_ENV}\n",
+                    "                </p>\n",
+                    "                <h1>Reactive web, natively.</h1>\n",
+                    "            </div>\n",
                     "        </header>\n",
                     "    );\n",
                     "};\n",
@@ -816,12 +882,30 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
             fs::write(
                 root.join("src/components/DocsCard.tyr"),
                 concat!(
-                    "export const DocsCard = () => (\n",
-                    "    <a class=\"docs-card\" href=\"https://tyruslang.org/modules/web/\" target=\"_blank\" rel=\"noreferrer\" aria-label=\"Read the tyrus:web documentation\">\n",
-                    "        <span class=\"docs-card-icon\" aria-hidden=\"true\">WEB</span>\n",
-                    "        <span class=\"docs-card-copy\"><strong>tyrus:web documentation</strong><span>Signals, components, and routing</span></span>\n",
-                    "    </a>\n",
-                    ");\n",
+                    "export const DocsCard = () => {\n",
+                    "    return (\n",
+                    "        <a\n",
+                    "            class=\"docs-card\"\n",
+                    "            href=\"https://tyruslang.org/modules/web/\"\n",
+                    "            target=\"_blank\"\n",
+                    "            rel=\"noreferrer\"\n",
+                    "            aria-label=\"Read the tyrus:web documentation\"\n",
+                    "        >\n",
+                    "            <span\n",
+                    "                class=\"docs-card-icon\"\n",
+                    "                aria-hidden=\"true\"\n",
+                    "            >\n",
+                    "                WEB\n",
+                    "            </span>\n",
+                    "            <span\n",
+                    "                class=\"docs-card-copy\"\n",
+                    "            >\n",
+                    "                <strong>tyrus:web documentation</strong>\n",
+                    "                <span>Signals, components, and routing</span>\n",
+                    "            </span>\n",
+                    "        </a>\n",
+                    "    );\n",
+                    "};\n",
                 ),
             )
             .unwrap();

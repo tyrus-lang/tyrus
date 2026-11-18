@@ -1336,6 +1336,69 @@ mod utility_type_fmt_tests {
     }
 
     #[test]
+    fn formats_jsx_attributes_one_per_line_without_treating_url_slashes_as_comments() {
+        let source = r#"export const DocsCard = () => (
+    <a class="docs-card" href="https://tyruslang.org/modules/web/" target="_blank" rel="noreferrer" aria-label="Read the tyrus:web documentation">
+        <span class="docs-card-copy"><strong>tyrus:web documentation</strong><span>Signals, components, and routing</span></span>
+    </a>
+);
+"#;
+        let out = fmt(source);
+        assert!(
+            out.contains("        <a\n            class=\"docs-card\"\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("            href=\"https://tyruslang.org/modules/web/\"\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("            aria-label=\"Read the tyrus:web documentation\"\n        >"),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches("https://tyruslang.org/modules/web/").count(),
+            1,
+            "{out}"
+        );
+        assert!(
+            !out.contains("//tyruslang.org/modules/web/\" target="),
+            "{out}"
+        );
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn formats_button_attributes_and_event_handlers_on_separate_lines() {
+        let out = fmt(
+            "const CounterButton = () => <button class=\"bg-rose-600/70 text-white hover:bg-rose-500/80\" type=\"button\" aria-label=\"Decrease count\" onClick={() => count--}>-</button>;",
+        );
+        assert!(out.contains("<button\n"), "{out}");
+        assert!(
+            out.contains("class=\"bg-rose-600/70 text-white hover:bg-rose-500/80\"\n"),
+            "{out}"
+        );
+        assert!(out.contains("type=\"button\"\n"), "{out}");
+        assert!(out.contains("aria-label=\"Decrease count\"\n"), "{out}");
+        assert!(out.contains("onClick={() => {\n"), "{out}");
+        assert!(out.contains("return count--;\n"), "{out}");
+        assert!(out.contains("\n        >\n"), "{out}");
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn jsx_attributes_can_remain_inline_when_configured() {
+        let source = "const Link = () => <a href=\"https://example.com\">Docs</a>;";
+        let config: Config =
+            serde_json::from_str(r#"{ "jsx_attributes_per_line": false }"#).unwrap();
+        let out = format_source(source, &config);
+        assert!(
+            out.contains("<a href=\"https://example.com\">Docs</a>"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn preserves_compact_match_arms() {
         let out = fmt(
             "function classify(score: i32): string { match (score) { 1 => \"one\"; _ => \"other\"; } }",
