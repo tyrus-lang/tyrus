@@ -684,6 +684,7 @@ dispatch("document", "visibilitychange");
 let preventedShortcut = 0;
 dispatch("window", "keydown", {{ key: "p", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, preventDefault() {{ preventedShortcut++; }} }});
 const copied = await copyElementText("#copy");
+const missingCopy = await copyElementText("#missing");
 dispose();
 channels[0].dispatch("after disposal");
 dispatch("window", "paste", {{ clipboardData: {{ getData() {{ return "late paste"; }} }} }});
@@ -692,7 +693,7 @@ console.log(JSON.stringify({{
   announcement: liveRegions.get("__tyrus_live_region").textContent,
   liveRegionAttributes: liveRegions.get("__tyrus_live_region").attributes,
   spoken: window.speechSynthesis.spoken, canceledSpeech: window.speechSynthesis.canceled,
-  voices, broadcastSent: channels[0].sent, seenBroadcast, pasted, copied, writtenClipboard,
+  voices, broadcastSent: channels[0].sent, seenBroadcast, pasted, copied, missingCopy, writtenClipboard,
   dirtyUnloadReturn: unloadEvent.returnValue, unloadPrevented, visibility, shortcutCount,
   preventedShortcut, listenersReleased: Array.from(listeners.values()).every((callbacks) => callbacks.size === 0)
 }}));
@@ -728,7 +729,15 @@ console.log(JSON.stringify({{
         serde_json::json!(["before disposal"])
     );
     assert_eq!(actual["pasted"], "pasted text");
-    assert_eq!(actual["copied"], true);
+    assert_eq!(
+        actual["copied"],
+        serde_json::json!({"tag": 0, "value": true})
+    );
+    assert_eq!(actual["missingCopy"]["tag"], 1);
+    assert_eq!(
+        actual["missingCopy"]["error"]["code"],
+        "ERR_WEB_CLIPBOARD_ELEMENT_NOT_FOUND"
+    );
     assert_eq!(actual["writtenClipboard"], serde_json::json!(["copy me"]));
     assert_eq!(actual["dirtyUnloadReturn"], "Leave site?");
     assert_eq!(actual["unloadPrevented"], 1);
@@ -844,7 +853,7 @@ const screen = {{ orientation }};
 const navigator = {{
   wakeLock: {{}}, share() {{ return Promise.resolve(); }},
   geolocation: {{ fail: false, getCurrentPosition(success, error) {{
-    if (this.fail) error({{ message: "permission denied" }});
+    if (this.fail) error({{ code: 1, message: "permission denied" }});
     else success({{ coords: {{ latitude: 51.5, longitude: -0.12, accuracy: 8 }} }});
   }} }}
 }};
@@ -862,13 +871,20 @@ const crypto = {{ randomUUID() {{ return "123e4567-e89b-42d3-a456-426614174000";
 class FontFace {{ constructor(family, source) {{ this.family = family; this.source = source; }} async load() {{ return this; }} }}
 {WEB_RUNTIME_PREAMBLE}
 const position = await getCurrentPosition();
+window.isSecureContext = false;
+const insecurePosition = await getCurrentPosition();
+if (insecurePosition.error?.code !== "ERR_WEB_GEOLOCATION_SECURE_CONTEXT") throw new Error("geolocation secure-context failure was not structured");
+window.isSecureContext = true;
 navigator.geolocation.fail = true;
-const positionError = await getCurrentPosition().then(() => "unexpected success", (error) => error.message);
+const positionError = await getCurrentPosition();
 const hmac = await cryptoHmacSha256("key", "message");
 const uuid = cryptoRandomUUID();
 const fontAvailable = isFontAvailable("Tyrus Sans");
 const fontLoaded = await createFontLoader("Tyrus Sans", "/fonts/tyrus.woff2");
 const orientationLocked = await lockScreenOrientation("landscape-primary");
+window.isSecureContext = false;
+const insecureOrientationLock = await lockScreenOrientation("portrait-primary");
+window.isSecureContext = true;
 unlockScreenOrientation();
 unlockScreenOrientationLock();
 secureErase(".sensitive");
@@ -876,7 +892,7 @@ console.log(JSON.stringify({{
   position, positionError, hmac, uuid, hmacCalls: hmacCalls.length, fontAvailable, fontLoaded, fontsAdded,
   pictureInPictureSupported: isPictureInPictureSupported(), pictureInPictureActive: isPictureInPictureActive(),
   wakeLockSupported: isScreenWakeLockSupported(), webShareSupported: isWebShareSupported(),
-  eyeDropperAvailable: isEyeDropperAvailable(), orientation: getScreenOrientation(), orientationLocked,
+  eyeDropperAvailable: isEyeDropperAvailable(), orientation: getScreenOrientation(), orientationLocked, insecureOrientationLock,
   requestedOrientation: orientation.locked, orientationUnlocks: orientation.unlocks,
   memoryUsage: JSON.parse(getMemoryUsageInfo()), erasedValue: secureFields[0].value,
   erasedText: secureFields.map((field) => field.textContent)
@@ -897,10 +913,15 @@ console.log(JSON.stringify({{
     );
     let actual: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
-    assert_eq!(actual["position"]["latitude"], 51.5);
-    assert_eq!(actual["position"]["longitude"], -0.12);
-    assert_eq!(actual["position"]["accuracy"], 8);
-    assert_eq!(actual["positionError"], "permission denied");
+    assert_eq!(actual["position"]["tag"], 0);
+    assert_eq!(actual["position"]["value"]["latitude"], 51.5);
+    assert_eq!(actual["position"]["value"]["longitude"], -0.12);
+    assert_eq!(actual["position"]["value"]["accuracy"], 8);
+    assert_eq!(actual["positionError"]["tag"], 1);
+    assert_eq!(
+        actual["positionError"]["error"]["code"],
+        "ERR_WEB_GEOLOCATION_PERMISSION_DENIED"
+    );
     assert_eq!(actual["hmac"], "0aff");
     assert_eq!(actual["uuid"], "123e4567-e89b-42d3-a456-426614174000");
     assert_eq!(actual["hmacCalls"], 2);
@@ -913,7 +934,12 @@ console.log(JSON.stringify({{
     assert_eq!(actual["webShareSupported"], true);
     assert_eq!(actual["eyeDropperAvailable"], true);
     assert_eq!(actual["orientation"], "portrait-primary");
-    assert_eq!(actual["orientationLocked"], true);
+    assert_eq!(actual["orientationLocked"]["tag"], 0);
+    assert_eq!(actual["orientationLocked"]["value"], true);
+    assert_eq!(
+        actual["insecureOrientationLock"]["error"]["code"],
+        "ERR_WEB_ORIENTATION_SECURE_CONTEXT"
+    );
     assert_eq!(actual["requestedOrientation"], "landscape-primary");
     assert_eq!(actual["orientationUnlocks"], 2);
     assert_eq!(actual["memoryUsage"]["usedJSHeapSize"], 1024);
@@ -1813,8 +1839,13 @@ console.log(JSON.stringify({{
     assert_eq!(actual["gamepad"]["id"], "Test Pad");
     assert_eq!(actual["gamepad"]["axes"], serde_json::json!([0.25, -1]));
     assert_eq!(actual["gamepad"]["buttons"][1]["value"], 0.4);
-    assert_eq!(actual["orientationLocked"], true);
-    assert_eq!(actual["orientationDenied"], false);
+    assert_eq!(actual["orientationLocked"]["tag"], 0);
+    assert_eq!(actual["orientationLocked"]["value"], true);
+    assert_eq!(actual["orientationDenied"]["tag"], 1);
+    assert_eq!(
+        actual["orientationDenied"]["error"]["code"],
+        "ERR_WEB_ORIENTATION_LOCK_FAILED"
+    );
     assert_eq!(actual["orientation"], "landscape-primary");
     assert_eq!(actual["unlocked"], true);
 }

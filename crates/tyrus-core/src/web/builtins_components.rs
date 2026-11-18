@@ -656,7 +656,7 @@ pub(super) fn populate_web_builtins_components(map: &mut HashMap<String, ExportI
             "lockScreenOrientation".to_string(),
             ExportInfo {
                 target: LOCK_SCREEN_ORIENTATION_TARGET.to_string(),
-                ty: str_to_promise_bool_type(),
+                ty: orientation_lock_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -682,7 +682,7 @@ pub(super) fn populate_web_builtins_components(map: &mut HashMap<String, ExportI
             "copyToClipboard".to_string(),
             ExportInfo {
                 target: COPY_TO_CLIPBOARD_TARGET.to_string(),
-                ty: str_to_promise_bool_type(),
+                ty: copy_to_clipboard_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

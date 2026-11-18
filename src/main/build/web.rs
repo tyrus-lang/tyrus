@@ -1,6 +1,8 @@
 use super::source_map::{self, Mapping as WebSourceMapping};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use tyrus_core::ast::*;
 use tyrus_core::span::Span;
 
@@ -818,6 +820,7 @@ struct WebEmitter {
     current_source_path: Option<String>,
     source_mappings: Vec<WebSourceMapping>,
     source_cache: HashMap<String, String>,
+    temporary_id: Rc<Cell<usize>>,
 }
 
 fn emit_env_literal(expr: &Expr) -> Option<String> {
@@ -861,6 +864,7 @@ impl WebEmitter {
             current_source_path: None,
             source_mappings: Vec::new(),
             source_cache: HashMap::new(),
+            temporary_id: Rc::new(Cell::new(0)),
         }
     }
 
@@ -881,6 +885,7 @@ impl WebEmitter {
             current_source_path: self.current_source_path.clone(),
             source_mappings: self.source_mappings.clone(),
             source_cache: self.source_cache.clone(),
+            temporary_id: self.temporary_id.clone(),
         }
     }
 
@@ -1351,6 +1356,72 @@ if (typeof document !== 'undefined') {{
                 self.output.push_str(&format!("{indent}}}\n"));
             }
 
+            StmtKind::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                let temporary_id = self.temporary_id.get();
+                self.temporary_id.set(temporary_id + 1);
+                let subject_name = format!("__tyrus_match_{temporary_id}");
+                let subject = self.emit_expr_to_string(expr);
+                self.output
+                    .push_str(&format!("{indent}const {subject_name} = {subject};\n"));
+                let mut emitted_arm = false;
+                for arm in arms {
+                    let (condition, binding) = match &arm.pattern {
+                        MatchPattern::ResultVariant { success, binding } => (
+                            format!("{subject_name}.tag === {}", if *success { 0 } else { 1 }),
+                            binding.as_ref().map(|name| {
+                                let field = if *success { "value" } else { "error" };
+                                format!("const {name} = {subject_name}.{field};\n")
+                            }),
+                        ),
+                        MatchPattern::Wildcard => ("true".to_string(), None),
+                        MatchPattern::Binding(name) => (
+                            "true".to_string(),
+                            Some(format!("const {name} = {subject_name};\n")),
+                        ),
+                        MatchPattern::Lit(value) => (
+                            format!("{subject_name} === {}", self.emit_expr_to_string(value)),
+                            None,
+                        ),
+                        _ => ("false".to_string(), None),
+                    };
+                    let condition = if let Some(guard) = &arm.guard {
+                        format!("({condition}) && ({})", self.emit_expr_to_string(guard))
+                    } else {
+                        condition
+                    };
+                    let branch = if emitted_arm { "else if" } else { "if" };
+                    self.output
+                        .push_str(&format!("{indent}{branch} ({condition}) {{\n"));
+                    let nested_indent = format!("{indent}  ");
+                    if let Some(binding) = binding {
+                        for line in binding.lines() {
+                            self.output.push_str(&format!("{nested_indent}{line}\n"));
+                        }
+                    }
+                    for statement in &arm.body {
+                        self.emit_stmt(statement, &nested_indent);
+                    }
+                    self.output.push_str(&format!("{indent}}}"));
+                    emitted_arm = true;
+                }
+                if let Some(default_body) = default {
+                    let branch = if emitted_arm { "else {" } else { "{" };
+                    self.output.push_str(&format!("{indent}{branch}\n"));
+                    let nested_indent = format!("{indent}  ");
+                    for statement in default_body {
+                        self.emit_stmt(statement, &nested_indent);
+                    }
+                    self.output.push_str(&format!("{indent}}}"));
+                }
+                if emitted_arm || default.is_some() {
+                    self.output.push('\n');
+                }
+            }
+
             StmtKind::While { cond, body } => {
                 let cond_str = self.emit_expr_to_string(cond);
                 self.output
@@ -1711,11 +1782,27 @@ if (typeof document !== 'undefined') {{
                         };
                         if !is_multistmt_if {
                             let e_str = self.emit_expr_to_string(e);
+                            let e_str = if matches!(
+                                &e.kind,
+                                ExprKind::ObjectLit(_) | ExprKind::ObjectUpdate { .. }
+                            ) {
+                                format!("({e_str})")
+                            } else {
+                                e_str
+                            };
                             return format!("{async_prefix}({params_str}) => {e_str}");
                         }
                     }
                     if let StmtKind::Return(Some(e)) = &body[0].kind {
                         let e_str = self.emit_expr_to_string(e);
+                        let e_str = if matches!(
+                            &e.kind,
+                            ExprKind::ObjectLit(_) | ExprKind::ObjectUpdate { .. }
+                        ) {
+                            format!("({e_str})")
+                        } else {
+                            e_str
+                        };
                         return format!("{async_prefix}({params_str}) => {e_str}");
                     }
                 }

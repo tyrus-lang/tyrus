@@ -288,7 +288,7 @@ class ImageFixture {{ constructor() {{ this.width = 400; this.height = 200; }} s
 globalThis.Image = ImageFixture;
 globalThis.XMLSerializer = class {{ serializeToString(node) {{ return `<${{node.tagName.toLowerCase()}}>captured</${{node.tagName.toLowerCase()}}>`; }} }};
 globalThis.document = {{ querySelector(selector) {{ return {{ "#canvas": canvasElement, "#video": video, "#capture": capture }}[selector] || null; }}, createElement(tag) {{ if (tag === "canvas") {{ const canvas = new CanvasFixture(); canvases.push(canvas); return canvas; }} return {{}}; }} }};
-globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }} }};
+globalThis.window = {{ isSecureContext: true, location: {{ href: "https://example.test/", pathname: "/", hash: "" }} }};
 {WEB_RUNTIME_PREAMBLE}
 const measuredText = measureText("abcd", "12px serif");
 const canvasData = canvasToDataUrl("#canvas", "image/webp");
@@ -419,17 +419,19 @@ const notificationInstances = [];
 const badgeCalls = [];
 const vibrations = [];
 const wake = {{ requests: 0, releases: 0 }};
+let failShare = false;
+let failBadge = false;
 let clipboardText = "clipboard value";
 const clipboard = {{ async writeText(value) {{ clipboardWrites.push(value); }}, async readText() {{ return clipboardText; }}, async write(items) {{ this.items = items; }} }};
-const browserNavigator = {{ clipboard, shareCalls: [], share(payload) {{ this.shareCalls.push(payload); return Promise.resolve(); }}, canShare(payload) {{ this.canSharePayload = payload; return true; }}, setAppBadge(value) {{ badgeCalls.push(["set", value]); return Promise.resolve(); }}, clearAppBadge() {{ badgeCalls.push(["clear"]); return Promise.resolve(); }}, vibrate(value) {{ vibrations.push(value); return true; }}, wakeLock: {{ async request() {{ wake.requests++; return {{ async release() {{ wake.releases++; }} }}; }} }} }};
+const browserNavigator = {{ clipboard, shareCalls: [], share(payload) {{ this.shareCalls.push(payload); return failShare ? Promise.reject(Object.assign(new Error("cancelled"), {{ name: "AbortError" }})) : Promise.resolve(); }}, canShare(payload) {{ this.canSharePayload = payload; return true; }}, setAppBadge(value) {{ badgeCalls.push(["set", value]); return failBadge ? Promise.reject(new Error("badge denied")) : Promise.resolve(); }}, clearAppBadge() {{ badgeCalls.push(["clear"]); return Promise.resolve(); }}, vibrate(value) {{ vibrations.push(value); return true; }}, wakeLock: {{ async request() {{ wake.requests++; return {{ async release() {{ wake.releases++; }} }}; }} }} }};
 Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: browserNavigator }});
 class ClipboardItemFixture {{ constructor(values) {{ this.values = values; }} }}
 globalThis.ClipboardItem = ClipboardItemFixture;
-class NotificationFixture {{ static permission = "granted"; static async requestPermission() {{ return this.permission; }} constructor(title, options) {{ notificationInstances.push([title, options]); }} }}
+class NotificationFixture {{ static permission = "granted"; static failRequest = false; static async requestPermission() {{ if (this.failRequest) throw Object.assign(new Error("denied"), {{ name: "NotAllowedError" }}); return this.permission; }} constructor(title, options) {{ notificationInstances.push([title, options]); }} }}
 globalThis.Notification = NotificationFixture;
-globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }} }};
+globalThis.window = {{ isSecureContext: true, location: {{ href: "https://example.test/", pathname: "/", hash: "" }} }};
 {WEB_RUNTIME_PREAMBLE}
-await clipboardWriteText("write me");
+const directClipboardWrite = await clipboardWriteText("write me");
 const clipboardRead = await clipboardReadText();
 const copied = await copyToClipboard("copy me");
 const copiedBlob = await clipboardWriteBlob("payload", "text/plain");
@@ -437,29 +439,60 @@ const readCopy = await readFromClipboard();
 const shareAvailable = canShare();
 await share("title", "message", "https://example.test/share");
 const permission = await requestNotificationPermission();
+NotificationFixture.failRequest = true;
+const deniedPermissionRequest = await requestNotificationPermission();
+NotificationFixture.failRequest = false;
+window.isSecureContext = false;
+const insecureNotificationRequest = await requestNotificationPermission();
+window.isSecureContext = true;
 showNotification("Notice", "Body");
 const notificationCount = notificationInstances.length;
-await setAppBadge(4);
-await clearAppBadge();
+const shareSuccess = await share("title", "message", "https://example.test/share");
+const badgeSetSuccess = await setAppBadge(4);
+const badgeClearSuccess = await clearAppBadge();
+if (shareSuccess.tag !== 0 || badgeSetSuccess.tag !== 0 || badgeClearSuccess.tag !== 0) throw new Error("successful share and badge operations must resolve with Ok");
+window.isSecureContext = false;
+const insecureShare = await share("title", "text", "https://example.test/share");
+const insecureBadge = await setAppBadge(6);
+window.isSecureContext = true;
+if (insecureShare.error?.code !== "ERR_WEB_SHARE_SECURE_CONTEXT" || insecureBadge.error?.code !== "ERR_WEB_BADGE_SECURE_CONTEXT") throw new Error("share and badge secure-context failures were not structured");
+failShare = true;
+const cancelledShare = await share("title", "message", "https://example.test/share");
+failShare = false;
+if (cancelledShare.error?.code !== "ERR_WEB_SHARE_ABORTED") throw new Error("share cancellation was not structured");
+failBadge = true;
+const failedBadgeSet = await setAppBadge(5);
+failBadge = false;
+if (failedBadgeSet.error?.code !== "ERR_WEB_BADGE_SET_FAILED") throw new Error("badge failure was not structured");
 const vibrateResult = vibrate(25);
 const patternResult = vibrateDevicePattern("10,invalid,20");
 const wakeRequested = await requestWakeLock();
-await releaseWakeLock();
+const wakeReleased = await releaseWakeLock();
 const screenAwake = await keepScreenAwake(true);
 const screenReleased = await keepScreenAwake(false);
-clipboard.writeText = () => Promise.reject(new Error("denied"));
-clipboard.readText = () => Promise.reject(new Error("denied"));
+clipboard.writeText = () => Promise.reject(Object.assign(new Error("denied"), {{ name: "NotAllowedError" }}));
+clipboard.readText = () => Promise.reject(new Error("transient"));
 const deniedCopy = await copyToClipboard("denied");
 const deniedRead = await readFromClipboard();
-let directWriteRejected = false;
-try {{ await clipboardWriteText("denied"); }} catch (error) {{ directWriteRejected = true; }}
+const deniedDirectWrite = await clipboardWriteText("denied");
+const deniedDirectRead = await clipboardReadText();
+clipboard.readText = () => Promise.reject(Object.assign(new Error("cancelled"), {{ name: "AbortError" }}));
+const abortedRead = await readFromClipboard();
+window.isSecureContext = false;
+const insecureCopy = await copyToClipboard("insecure");
+const insecureWakeLock = await requestWakeLock();
+if (insecureWakeLock.error?.code !== "ERR_WEB_WAKE_LOCK_SECURE_CONTEXT") throw new Error("wake lock secure-context failure was not structured");
+window.isSecureContext = true;
+const directWriteResolvedWithError = deniedDirectWrite.tag === 1;
 NotificationFixture.permission = "denied";
+const deniedNotificationState = await requestNotificationPermission();
 showNotification("Hidden", "Denied permission");
 const deniedNotificationCount = notificationInstances.length;
 Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: {{}} }});
 Object.defineProperty(globalThis, "Notification", {{ configurable: true, value: undefined }});
-const unsupported = {{ share: canShare(), copy: await copyToClipboard("x"), read: await readFromClipboard(), blob: await clipboardWriteBlob("x", "text/plain"), vibrate: vibrate(1), pattern: vibrateDevicePattern("1"), wake: await requestWakeLock(), awake: await keepScreenAwake(true), notificationPermission: await requestNotificationPermission() }};
-console.log(JSON.stringify({{ clipboardWrites, clipboardRead, copied, copiedBlob, readCopy, blobWriteCount: clipboard.items.length, shareAvailable, sharePayload: browserNavigator.shareCalls[0], canSharePayload: browserNavigator.canSharePayload, permission, notificationCount, deniedNotificationCount, badgeCalls, vibrateResult, patternResult, vibrations, wakeRequested, wakeRequests: wake.requests, wakeReleases: wake.releases, screenAwake, screenReleased, deniedCopy, deniedRead, directWriteRejected, unsupported }}));
+const unsupported = {{ share: canShare(), shareResult: await share("title", "body", ""), badgeSet: await setAppBadge(1), badgeClear: await clearAppBadge(), copy: await copyToClipboard("x"), read: await readFromClipboard(), writeText: await clipboardWriteText("x"), readText: await clipboardReadText(), blob: await clipboardWriteBlob("x", "text/plain"), vibrate: vibrate(1), pattern: vibrateDevicePattern("1"), wake: await requestWakeLock(), awake: await keepScreenAwake(true), notificationPermission: await requestNotificationPermission() }};
+if (unsupported.shareResult.error?.code !== "ERR_WEB_SHARE_UNSUPPORTED" || unsupported.badgeSet.error?.code !== "ERR_WEB_BADGE_UNSUPPORTED" || unsupported.badgeClear.error?.code !== "ERR_WEB_BADGE_UNSUPPORTED") throw new Error("unsupported share and badge APIs must return structured errors");
+console.log(JSON.stringify({{ clipboardWrites, clipboardRead, directClipboardWrite, copied, copiedBlob, readCopy, blobWriteCount: clipboard.items.length, shareAvailable, sharePayload: browserNavigator.shareCalls[0], canSharePayload: browserNavigator.canSharePayload, permission, deniedPermissionRequest, insecureNotificationRequest, deniedNotificationState, notificationCount, deniedNotificationCount, badgeCalls, vibrateResult, patternResult, vibrations, wakeRequested, wakeReleased, wakeRequests: wake.requests, wakeReleases: wake.releases, screenAwake, screenReleased, deniedCopy, deniedRead, deniedDirectWrite, deniedDirectRead, abortedRead, insecureCopy, directWriteResolvedWithError, unsupported }}));
 "##
     );
     child
@@ -474,9 +507,61 @@ console.log(JSON.stringify({{ clipboardWrites, clipboardRead, copied, copiedBlob
         "runtime test failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let actual: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"clipboardWrites":["write me","copy me"],"clipboardRead":"clipboard value","copied":true,"copiedBlob":true,"readCopy":"clipboard value","blobWriteCount":1,"shareAvailable":true,"sharePayload":{"title":"title","text":"message","url":"https://example.test/share"},"canSharePayload":{"text":"test"},"permission":"granted","notificationCount":1,"deniedNotificationCount":1,"badgeCalls":[["set",4],["clear"]],"vibrateResult":true,"patternResult":true,"vibrations":[25,[10,20]],"wakeRequested":true,"wakeRequests":2,"wakeReleases":2,"screenAwake":true,"screenReleased":false,"deniedCopy":false,"deniedRead":"","directWriteRejected":true,"unsupported":{"share":false,"copy":false,"read":"","blob":false,"vibrate":false,"pattern":false,"wake":false,"awake":false,"notificationPermission":"denied"}}"##
+        actual["clipboardWrites"],
+        serde_json::json!(["write me", "copy me"])
+    );
+    assert_eq!(actual["clipboardRead"]["value"], "clipboard value");
+    assert_eq!(actual["directClipboardWrite"]["tag"], 0);
+    assert_eq!(actual["copied"]["value"], true);
+    assert_eq!(
+        actual["copiedBlob"],
+        serde_json::json!({"tag": 0, "value": true})
+    );
+    assert_eq!(actual["readCopy"]["value"], "clipboard value");
+    assert_eq!(actual["blobWriteCount"], 1);
+    assert_eq!(actual["permission"]["value"], "granted");
+    assert_eq!(
+        actual["deniedPermissionRequest"]["error"]["code"],
+        "ERR_WEB_NOTIFICATION_PERMISSION_DENIED"
+    );
+    assert_eq!(
+        actual["insecureNotificationRequest"]["error"]["code"],
+        "ERR_WEB_NOTIFICATION_SECURE_CONTEXT"
+    );
+    assert_eq!(actual["deniedNotificationState"]["value"], "denied");
+    assert_eq!(actual["notificationCount"], 1);
+    assert_eq!(actual["deniedNotificationCount"], 1);
+    assert_eq!(actual["wakeRequested"]["tag"], 0);
+    assert_eq!(actual["wakeRequested"]["value"], true);
+    assert_eq!(actual["wakeReleased"]["tag"], 0);
+    assert_eq!(actual["wakeReleases"], 2);
+    assert_eq!(
+        actual["deniedCopy"]["error"]["code"],
+        "ERR_WEB_CLIPBOARD_PERMISSION_DENIED"
+    );
+    assert_eq!(
+        actual["deniedRead"]["error"]["code"],
+        "ERR_WEB_CLIPBOARD_READ_FAILED"
+    );
+    assert_eq!(
+        actual["abortedRead"]["error"]["code"],
+        "ERR_WEB_CLIPBOARD_ABORTED"
+    );
+    assert_eq!(
+        actual["insecureCopy"]["error"]["code"],
+        "ERR_WEB_CLIPBOARD_SECURE_CONTEXT"
+    );
+    assert_eq!(actual["unsupported"]["blob"]["tag"], 1);
+    assert_eq!(
+        actual["unsupported"]["wake"]["error"]["code"],
+        "ERR_WEB_WAKE_LOCK_UNSUPPORTED"
+    );
+    assert_eq!(
+        actual["unsupported"]["blob"]["error"]["code"],
+        "ERR_WEB_CLIPBOARD_RICH_WRITE_UNSUPPORTED"
     );
 }
 
@@ -517,14 +602,21 @@ const updatedHref = window.location.href;
 setHash("#after");
 const updatedHash = getHash();
 const initiallyFullscreen = isFullscreen();
-await requestFullscreen();
+const fullscreenRequest = await requestFullscreen();
+if (fullscreenRequest.tag !== 0) throw new Error("fullscreen success did not use Result");
 const fullscreenAfterRequest = isFullscreen();
-await exitFullscreen();
+const fullscreenExit = await exitFullscreen();
+if (fullscreenExit.tag !== 0) throw new Error("fullscreen exit success did not use Result");
 const fullscreenAfterExit = isFullscreen();
+window.isSecureContext = false;
+const insecureFullscreen = await requestFullscreen();
+if (insecureFullscreen.error?.code !== "ERR_WEB_FULLSCREEN_SECURE_CONTEXT") throw new Error("fullscreen secure-context error was not structured");
+window.isSecureContext = true;
 globalThis.document = undefined;
 globalThis.window = undefined;
-await requestFullscreen();
-await exitFullscreen();
+const unsupportedFullscreenRequest = await requestFullscreen();
+const unsupportedFullscreenExit = await exitFullscreen();
+if (unsupportedFullscreenRequest.error?.code !== "ERR_WEB_FULLSCREEN_UNSUPPORTED" || unsupportedFullscreenExit.error?.code !== "ERR_WEB_FULLSCREEN_UNSUPPORTED") throw new Error("unsupported fullscreen operations were not structured");
 const unsupportedFullscreen = isFullscreen();
 historyBack();
 focus("#field");
@@ -566,13 +658,14 @@ fn permissions_service_workers_battery_and_beacon_resolve_errors_to_contract_fal
     let script = format!(
         r##"const calls = [];
 let failPermission = false;
+let unsupportedPermissionName = false;
 let failRegistration = false;
 let failUnregistration = false;
 let beaconMode = "sent";
 const registration = {{ async unregister() {{ calls.push("unregister"); return true; }} }};
 const browserNavigator = {{
   serviceWorker: {{ async register(url) {{ calls.push(["register", url]); if (failRegistration) throw new Error("registration failed"); return registration; }}, async getRegistration() {{ if (failUnregistration) throw new Error("lookup failed"); return registration; }} }},
-  permissions: {{ async query(options) {{ calls.push(["permission", options.name]); if (failPermission) throw new Error("permission query failed"); return {{ state: "prompt" }}; }} }},
+  permissions: {{ async query(options) {{ calls.push(["permission", options.name]); if (failPermission) throw new Error("permission query failed"); if (unsupportedPermissionName) throw Object.assign(new Error("unsupported"), {{ name: "NotSupportedError" }}); return {{ state: "prompt" }}; }} }},
   async getBattery() {{ return {{ level: 0.4, charging: false, chargingTime: 120, dischargingTime: 0 }}; }},
   sendBeacon(url, payload) {{ calls.push(["beacon", url, payload]); if (beaconMode === "throw") throw new Error("beacon rejected"); return beaconMode === "sent"; }}
 }};
@@ -581,7 +674,19 @@ globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/"
 {WEB_RUNTIME_PREAMBLE}
 const registered = await registerServiceWorker("/sw.js");
 const unregistered = await unregisterServiceWorker();
+window.isSecureContext = false;
+const insecureRegistration = await registerServiceWorker("/insecure-sw.js");
+const insecureUnregistration = await unregisterServiceWorker();
+if (insecureRegistration.error?.code !== "ERR_WEB_SERVICE_WORKER_SECURE_CONTEXT" || insecureUnregistration.error?.code !== "ERR_WEB_SERVICE_WORKER_SECURE_CONTEXT") throw new Error("Service Worker secure-context failures were not structured");
+window.isSecureContext = true;
 const permission = await queryPermission("geolocation");
+const invalidPermissionName = await queryPermission("");
+window.isSecureContext = false;
+const insecurePermission = await queryPermission("camera");
+window.isSecureContext = true;
+unsupportedPermissionName = true;
+const unsupportedPermissionState = await queryPermission("camera");
+unsupportedPermissionName = false;
 const battery = await getBattery();
 const batteryStatus = JSON.parse(await getBatteryStatus());
 const beaconSent = sendBeaconData("/metrics", "ready");
@@ -600,7 +705,7 @@ const failedBattery = await getBattery();
 const failedBatteryStatus = await getBatteryStatus();
 Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: undefined }});
 const unsupported = {{ register: await registerServiceWorker("/sw.js"), unregister: await unregisterServiceWorker(), permission: await queryPermission("camera"), battery: await getBattery(), batteryStatus: await getBatteryStatus(), beacon: sendBeaconData("/metrics", "x") }};
-console.log(JSON.stringify({{ registered, unregistered, permission, battery, batteryStatus, beaconSent, beaconFull, beaconThrow, deniedPermission, failedRegistration, failedUnregistration, failedBattery, failedBatteryStatus, unsupported, calls }}));
+console.log(JSON.stringify({{ registered, unregistered, permission, invalidPermissionName, insecurePermission, unsupportedPermissionState, battery, batteryStatus, beaconSent, beaconFull, beaconThrow, deniedPermission, failedRegistration, failedUnregistration, failedBattery, failedBatteryStatus, unsupported, calls }}));
 "##
     );
     child
@@ -617,7 +722,7 @@ console.log(JSON.stringify({{ registered, unregistered, permission, battery, bat
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"registered":true,"unregistered":true,"permission":"prompt","battery":{"level":0.4,"charging":false,"chargingTime":120},"batteryStatus":{"charging":false,"level":0.4,"chargingTime":120,"dischargingTime":0},"beaconSent":true,"beaconFull":false,"beaconThrow":false,"deniedPermission":"denied","failedRegistration":false,"failedUnregistration":false,"failedBattery":{"level":1,"charging":true,"chargingTime":0},"failedBatteryStatus":"{}","unsupported":{"register":false,"unregister":false,"permission":"denied","battery":{"level":1,"charging":true,"chargingTime":0},"batteryStatus":"{}","beacon":false},"calls":[["register","/sw.js"],"unregister",["permission","geolocation"],["beacon","/metrics","ready"],["beacon","/metrics","busy"],["beacon","/metrics","invalid"],["permission","camera"],["register","/bad-sw.js"]]}"##
+        r##"{"registered":{"tag":0},"unregistered":{"tag":0,"value":true},"permission":{"tag":0,"value":"prompt"},"invalidPermissionName":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_INVALID_NAME","message":"A non-empty browser permission name is required."}},"insecurePermission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_SECURE_CONTEXT","message":"Permission queries require a secure browser context."}},"unsupportedPermissionState":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_NAME_UNSUPPORTED","message":"This browser does not support the requested permission name."}},"battery":{"tag":0,"value":{"level":0.4,"charging":false,"chargingTime":120}},"batteryStatus":{"charging":false,"level":0.4,"chargingTime":120,"dischargingTime":0},"beaconSent":true,"beaconFull":false,"beaconThrow":false,"deniedPermission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_QUERY_FAILED","message":"The browser could not query this permission."}},"failedRegistration":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_REGISTER_FAILED","message":"registration failed"}},"failedUnregistration":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNREGISTER_FAILED","message":"lookup failed"}},"failedBattery":{"tag":1,"error":{"code":"ERR_WEB_BATTERY_READ_FAILED","message":"battery unavailable"}},"failedBatteryStatus":"{}","unsupported":{"register":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNSUPPORTED","message":"Service Workers are not supported by this browser."}},"unregister":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNSUPPORTED","message":"Service Workers are not supported by this browser."}},"permission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_QUERY_UNSUPPORTED","message":"The Permissions API is not supported by this browser."}},"battery":{"tag":1,"error":{"code":"ERR_WEB_BATTERY_UNSUPPORTED","message":"The Battery Status API is not supported by this browser."}},"batteryStatus":"{}","beacon":false},"calls":[["register","/sw.js"],"unregister",["permission","geolocation"],["permission","camera"],["beacon","/metrics","ready"],["beacon","/metrics","busy"],["beacon","/metrics","invalid"],["permission","camera"],["register","/bad-sw.js"]]}"##
     );
 }
 
@@ -938,25 +1043,25 @@ const indexedDB = {{
 }};
 globalThis.window = {{ indexedDB, location: {{ href: "https://example.test/" }} }};
 {WEB_RUNTIME_PREAMBLE}
-const setFirst = await idbSet("first", "Ada");
-const firstValue = await idbGet("first");
-const missingValue = await idbGet("missing");
-const keysAfterSet = await idbGetAllKeys();
-const countAfterSet = await idbCount();
-const deleteFirst = await idbDelete("first");
-const countAfterDelete = await idbCount();
+const setFirst = (await idbSet("first", "Ada")).value;
+const firstValue = (await idbGet("first")).value;
+const missingValue = (await idbGet("missing")).value;
+const keysAfterSet = (await idbGetAllKeys()).value;
+const countAfterSet = (await idbCount()).value;
+const deleteFirst = (await idbDelete("first")).value;
+const countAfterDelete = (await idbCount()).value;
 await idbSet("second", "Grace");
-const clearStore = await idbClear();
-const keysAfterClear = await idbGetAllKeys();
-const countAfterClear = await idbCount();
+const clearStore = (await idbClear()).value;
+const keysAfterClear = (await idbGetAllKeys()).value;
+const countAfterClear = (await idbCount()).value;
 nextTransactionFailure = "error";
-const transactionErrorFallback = await idbSet("failed", "value");
+const transactionErrorFallback = (await idbSet("failed", "value")).error.code;
 nextTransactionFailure = "abort";
-const transactionAbortFallback = await idbCount();
+const transactionAbortFallback = (await idbCount()).error.code;
 const sameDatabase = openedNames.every(name => name === "tyrus_storage_db");
 const allConnectionsClosed = closedConnections === transactionCount;
 window.indexedDB = undefined;
-const unsupported = [await idbSet("x", "y"), await idbGet("x"), await idbDelete("x"), await idbClear(), await idbGetAllKeys(), await idbCount()];
+const unsupported = [await idbSet("x", "y"), await idbGet("x"), await idbDelete("x"), await idbClear(), await idbGetAllKeys(), await idbCount()].map(result => result.error.code);
 console.log(JSON.stringify({{ setFirst, firstValue, missingValue, keysAfterSet, countAfterSet, deleteFirst, countAfterDelete, clearStore, keysAfterClear, countAfterClear, transactionErrorFallback, transactionAbortFallback, sameDatabase, allConnectionsClosed, unsupported }}));
 "##
     );
@@ -974,7 +1079,7 @@ console.log(JSON.stringify({{ setFirst, firstValue, missingValue, keysAfterSet, 
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"setFirst":true,"firstValue":"Ada","missingValue":"","keysAfterSet":["first"],"countAfterSet":1,"deleteFirst":true,"countAfterDelete":0,"clearStore":true,"keysAfterClear":[],"countAfterClear":0,"transactionErrorFallback":false,"transactionAbortFallback":0,"sameDatabase":true,"allConnectionsClosed":true,"unsupported":[false,"",false,false,[],0]}"##
+        r##"{"setFirst":true,"firstValue":"Ada","missingValue":"","keysAfterSet":["first"],"countAfterSet":1,"deleteFirst":true,"countAfterDelete":0,"clearStore":true,"keysAfterClear":[],"countAfterClear":0,"transactionErrorFallback":"ERR_WEB_INDEXEDDB_TRANSACTION_FAILED","transactionAbortFallback":"ERR_WEB_INDEXEDDB_TRANSACTION_FAILED","sameDatabase":true,"allConnectionsClosed":true,"unsupported":["ERR_WEB_INDEXEDDB_UNSUPPORTED","ERR_WEB_INDEXEDDB_UNSUPPORTED","ERR_WEB_INDEXEDDB_UNSUPPORTED","ERR_WEB_INDEXEDDB_UNSUPPORTED","ERR_WEB_INDEXEDDB_UNSUPPORTED","ERR_WEB_INDEXEDDB_UNSUPPORTED"]}"##
     );
 }
 
@@ -1192,9 +1297,16 @@ const cacheMatchResult = await cacheMatch("pages", "/hello");
 const cacheMissingResult = await cacheMatch("pages", "/missing");
 const cacheDeleteResult = await cacheDelete("pages", "/hello");
 const cacheDeleteMissingResult = await cacheDelete("pages", "/hello");
+window.isSecureContext = false;
+const insecureCacheResults = [await cachePut("x", "/", "x"), await cacheMatch("x", "/"), await cacheDelete("x", "/")];
+window.isSecureContext = true;
+if (insecureCacheResults.some((result) => result.error?.code !== "ERR_WEB_CACHE_SECURE_CONTEXT")) throw new Error("Cache Storage secure-context failures were not structured");
 const storageEstimate = await getStorageEstimate();
 const persisted = await isStoragePersisted();
 const persistenceRequested = await requestStoragePersistence();
+window.isSecureContext = false;
+const insecureStorageResults = [await getStorageEstimate(), await isStoragePersisted(), await requestStoragePersistence()];
+window.isSecureContext = true;
 globalThis.caches = {{ async open() {{ throw new Error("denied"); }} }};
 globalThis.navigator.storage = {{
   async estimate() {{ throw new Error("denied"); }},
@@ -1211,7 +1323,7 @@ quotaFailureStorage.setItem = () => {{ throw new Error("quota"); }};
 Object.defineProperty(globalThis, "localStorage", {{ configurable: true, value: quotaFailureStorage }});
 const failingStore = createLocalStorageStore("key", "safe-default");
 const quotaFailureFallback = [failingStore("get"), failingStore("set", "x"), getStorageItem("key")];
-console.log(JSON.stringify({{ localRead, localMissing, sessionRead, sessionMissing, storeValues, cookieRead, cookieStoreSet, cookieStoreRead, cookieStoreHas, cookieStoreDeleted, cookieStoreHasDeleted, malformedCookie, malformedCookieStore, cookieRemoved, cookieNames, storageSupported, cachePutResult, cacheMatchResult, cacheMissingResult, cacheDeleteResult, cacheDeleteMissingResult, storageEstimate, persisted, persistenceRequested, denied, unsupported, quotaFailureFallback }}));
+console.log(JSON.stringify({{ localRead, localMissing, sessionRead, sessionMissing, storeValues, cookieRead, cookieStoreSet, cookieStoreRead, cookieStoreHas, cookieStoreDeleted, cookieStoreHasDeleted, malformedCookie, malformedCookieStore, cookieRemoved, cookieNames, storageSupported, cachePutResult, cacheMatchResult, cacheMissingResult, cacheDeleteResult, cacheDeleteMissingResult, storageEstimate, persisted, persistenceRequested, insecureStorageResults, denied, unsupported, quotaFailureFallback }}));
 "##
     );
     child
@@ -1226,9 +1338,94 @@ console.log(JSON.stringify({{ localRead, localMissing, sessionRead, sessionMissi
         "runtime test failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let actual: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"localRead":"local value","localMissing":null,"sessionRead":"session value","sessionMissing":null,"storeValues":["default","saved","saved","","default","session-default","session-saved","session-saved"],"cookieRead":"hello world","cookieStoreSet":"stored ✓","cookieStoreRead":"stored ✓","cookieStoreHas":"true","cookieStoreDeleted":"","cookieStoreHasDeleted":"false","malformedCookie":null,"malformedCookieStore":"","cookieRemoved":null,"cookieNames":["bad"],"storageSupported":[true,true],"cachePutResult":true,"cacheMatchResult":"cached text","cacheMissingResult":"","cacheDeleteResult":true,"cacheDeleteMissingResult":false,"storageEstimate":{"quota":100,"usage":23},"persisted":true,"persistenceRequested":false,"denied":[false,"",false,{"quota":0,"usage":0},false,false],"unsupported":[false,"",false,{"quota":0,"usage":0},false,false],"quotaFailureFallback":["safe-default","safe-default",null]}"##
+        actual["cachePutResult"],
+        serde_json::json!({"tag": 0, "value": true})
+    );
+    assert_eq!(
+        actual["cacheMatchResult"],
+        serde_json::json!({"tag": 0, "value": "cached text"})
+    );
+    assert_eq!(
+        actual["cacheMissingResult"],
+        serde_json::json!({"tag": 0, "value": ""})
+    );
+    assert_eq!(
+        actual["cacheDeleteResult"],
+        serde_json::json!({"tag": 0, "value": true})
+    );
+    assert_eq!(
+        actual["cacheDeleteMissingResult"],
+        serde_json::json!({"tag": 0, "value": false})
+    );
+    assert_eq!(
+        actual["denied"][0]["error"]["code"],
+        "ERR_WEB_CACHE_PUT_FAILED"
+    );
+    assert_eq!(
+        actual["denied"][1]["error"]["code"],
+        "ERR_WEB_CACHE_MATCH_FAILED"
+    );
+    assert_eq!(
+        actual["denied"][2]["error"]["code"],
+        "ERR_WEB_CACHE_DELETE_FAILED"
+    );
+    assert_eq!(
+        actual["unsupported"][0]["error"]["code"],
+        "ERR_WEB_CACHE_UNSUPPORTED"
+    );
+    assert_eq!(
+        actual["unsupported"][1]["error"]["code"],
+        "ERR_WEB_CACHE_UNSUPPORTED"
+    );
+    assert_eq!(
+        actual["unsupported"][2]["error"]["code"],
+        "ERR_WEB_CACHE_UNSUPPORTED"
+    );
+    assert_eq!(
+        actual["storageEstimate"],
+        serde_json::json!({"tag": 0, "value": {"quota": 100, "usage": 23}})
+    );
+    assert_eq!(
+        actual["persisted"],
+        serde_json::json!({"tag": 0, "value": true})
+    );
+    assert_eq!(
+        actual["persistenceRequested"],
+        serde_json::json!({"tag": 0, "value": false})
+    );
+    for result in actual["insecureStorageResults"].as_array().unwrap() {
+        assert_eq!(result["error"]["code"], "ERR_WEB_STORAGE_SECURE_CONTEXT");
+    }
+    assert_eq!(
+        actual["denied"][3]["error"]["code"],
+        "ERR_WEB_STORAGE_ESTIMATE_FAILED"
+    );
+    assert_eq!(
+        actual["denied"][4]["error"]["code"],
+        "ERR_WEB_STORAGE_PERSISTENCE_STATUS_FAILED"
+    );
+    assert_eq!(
+        actual["denied"][5]["error"]["code"],
+        "ERR_WEB_STORAGE_PERSISTENCE_REQUEST_FAILED"
+    );
+    assert_eq!(
+        actual["unsupported"][3]["error"]["code"],
+        "ERR_WEB_STORAGE_ESTIMATE_UNSUPPORTED"
+    );
+    assert_eq!(
+        actual["unsupported"][4]["error"]["code"],
+        "ERR_WEB_STORAGE_PERSISTENCE_UNSUPPORTED"
+    );
+    assert_eq!(
+        actual["unsupported"][5]["error"]["code"],
+        "ERR_WEB_STORAGE_PERSISTENCE_UNSUPPORTED"
+    );
+    assert_eq!(
+        actual["quotaFailureFallback"],
+        serde_json::json!(["safe-default", "safe-default", null])
     );
 }
 
@@ -1433,6 +1630,91 @@ function main() { const route = <Route path="/" component={__tyrus_module_1_Coun
             .contains("export { __tyrus_module_1_CounterCard as HomePage }")
     );
     assert!(bundle.chunks[0].source.contains("from \"../app.js\""));
+    std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");
+}
+
+#[test]
+fn arrow_functions_emit_parseable_object_returns() {
+    let source = "type Setup = { dispose: () => void; ready: boolean; }; const buildTestOwner = (disposeRoot: () => void, ready: boolean): Setup => ({ dispose: disposeRoot, ready }); function main() {}";
+    let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+    let program = tyrus_core::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("source should parse");
+    let project_dir =
+        std::env::temp_dir().join(format!("tyrus-web-arrow-object-{}", std::process::id()));
+    std::fs::create_dir_all(project_dir.join("src"))
+        .expect("temporary source directory should be created");
+    let (app_js, _) =
+        super::emit_web_bundle(&program, &project_dir, &[]).expect("web bundle should emit");
+    assert!(
+        app_js.contains("const buildTestOwner ="),
+        "the object-returning arrow should be emitted"
+    );
+    let chunk_dir = project_dir.join("target/web");
+    std::fs::create_dir_all(&chunk_dir).expect("temporary output directory should be created");
+    std::fs::write(chunk_dir.join("app.js"), app_js)
+        .expect("generated JavaScript should be written");
+    let status = Command::new("node")
+        .args(["--check", "target/web/app.js"])
+        .current_dir(&project_dir)
+        .status();
+    match status {
+        Ok(status) => assert!(
+            status.success(),
+            "generated JavaScript should parse in Node.js"
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("failed to check generated JavaScript: {error}"),
+    }
+    std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");
+}
+
+#[test]
+fn async_result_matches_emit_and_execute_both_variants() {
+    let source = r#"async function main(): Promise<void> {
+    const result = await Promise.resolve({ tag: 0, value: 7 });
+    match (result) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error.code); }
+    }
+    const failure = await Promise.resolve({ tag: 1, error: { code: "ERR_TEST" } });
+    match (failure) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error.code); }
+    }
+}"#;
+    let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+    let program = tyrus_core::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("source should parse");
+    let project_dir =
+        std::env::temp_dir().join(format!("tyrus-web-async-match-{}", std::process::id()));
+    std::fs::create_dir_all(project_dir.join("src"))
+        .expect("temporary source directory should be created");
+    let (app_js, _) =
+        super::emit_web_bundle(&program, &project_dir, &[]).expect("web bundle should emit");
+    assert!(app_js.contains(".tag === 0"));
+    assert!(app_js.contains(".tag === 1"));
+    std::fs::create_dir_all(project_dir.join("target/web"))
+        .expect("temporary output directory should be created");
+    std::fs::write(project_dir.join("target/web/app.mjs"), app_js)
+        .expect("generated JavaScript should be written");
+    let output = Command::new("node")
+        .args(["target/web/app.mjs"])
+        .current_dir(&project_dir)
+        .output();
+    match output {
+        Ok(output) => {
+            assert!(
+                output.status.success(),
+                "generated program should run: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "7\nERR_TEST\n");
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("failed to run generated JavaScript: {error}"),
+    }
     std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");
 }
 
@@ -1688,7 +1970,15 @@ const navigator = {{ mediaDevices: {{
 {}
 const userGranted = await getUserMedia(true, true);
 const displayGranted = await getDisplayMedia();
-console.log(JSON.stringify({{ userGranted, displayGranted, userTracksStopped: stopped.user === 2, displayTracksStopped: stopped.display === 2 }}));
+navigator.mediaDevices.getUserMedia = async () => {{ throw Object.assign(new Error("permission denied"), {{ name: "NotAllowedError" }}); }};
+const userDenied = await getUserMedia(true, false);
+navigator.mediaDevices.getDisplayMedia = async () => {{ throw Object.assign(new Error("selection cancelled"), {{ name: "AbortError" }}); }};
+const displayCancelled = await getDisplayMedia();
+globalThis.window = {{ isSecureContext: false }};
+const insecureUserMedia = await getUserMedia(true, true);
+navigator.mediaDevices.getUserMedia = undefined;
+const unsupportedUserMedia = await getUserMedia(true, true);
+console.log(JSON.stringify({{ userGranted: userGranted.value, displayGranted: displayGranted.value, userTracksStopped: stopped.user === 2, displayTracksStopped: stopped.display === 2, userDenied: userDenied.error.code, displayCancelled: displayCancelled.error.code, insecureUserMedia: insecureUserMedia.error.code, unsupportedUserMedia: unsupportedUserMedia.error.code }}));
 "#,
         WEB_RUNTIME_PREAMBLE
     );
@@ -1706,7 +1996,7 @@ console.log(JSON.stringify({{ userGranted, displayGranted, userTracksStopped: st
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r#"{"userGranted":true,"displayGranted":true,"userTracksStopped":true,"displayTracksStopped":true}"#
+        r#"{"userGranted":true,"displayGranted":true,"userTracksStopped":true,"displayTracksStopped":true,"userDenied":"ERR_WEB_MEDIA_PERMISSION_DENIED","displayCancelled":"ERR_WEB_DISPLAY_CAPTURE_ABORTED","insecureUserMedia":"ERR_WEB_MEDIA_SECURE_CONTEXT","unsupportedUserMedia":"ERR_WEB_MEDIA_UNSUPPORTED"}"#
     );
 }
 
@@ -1835,6 +2125,53 @@ console.log(JSON.stringify({{ safe, rejectsJavascript: !__tyrus_safe_html_url("j
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
         r#"{"safe":"Hello <strong class=\"safe\">bold</strong><a>blocked link</a><a href=\"/docs\" target=\"_BLANK\" rel=\"external noopener noreferrer\">docs</a><em>kept child</em><img alt=\"image\">","rejectsJavascript":true,"allowsRelative":true,"rawHtmlPreservesSanitizedOutput":true}"#
+    );
+}
+
+#[test]
+fn safe_html_uses_trusted_types_policy_and_escapes_without_dom() {
+    let mut child = match Command::new("node")
+        .args(["--input-type=module"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("failed to start Node.js: {error}"),
+    };
+    let script = format!(
+        r##"const createdPolicies = [];
+const trustedValues = [];
+globalThis.trustedTypes = {{
+  createPolicy(name, rules) {{
+    createdPolicies.push(name);
+    return {{ createHTML(value) {{ const safe = rules.createHTML(value); trustedValues.push(safe); return {{ toString() {{ return safe; }} }}; }} }};
+  }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const sanitized = sanitizeHtml("<script>alert(1)</script>");
+const escaped = escapeHtmlToSafeHtml("<img src=x>");
+const node = rawHtml(sanitized);
+console.log(JSON.stringify({{ createdPolicies, trustedValues, sanitized: String(sanitized), escaped: String(escaped), rawHtml: renderToString(node) }}));
+"##
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin should be available")
+        .write_all(script.as_bytes())
+        .expect("runtime test script should be written");
+    let output = child.wait_with_output().expect("Node.js should finish");
+    assert!(
+        output.status.success(),
+        "runtime test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"createdPolicies":["tyrus-web"],"trustedValues":["&lt;script&gt;alert(1)&lt;/script&gt;","&lt;img src=x&gt;"],"sanitized":"&lt;script&gt;alert(1)&lt;/script&gt;","escaped":"&lt;img src=x&gt;","rawHtml":"&lt;script&gt;alert(1)&lt;/script&gt;"}"#
     );
 }
 

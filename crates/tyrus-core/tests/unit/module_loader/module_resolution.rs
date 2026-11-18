@@ -98,11 +98,31 @@ fn native_modules_keep_distinct_battery_info_layouts() {
         root.join("main.tyr"),
         r#"
             import { BatteryInfo as OsBatteryInfo } from "tyrus:os";
-            import { BatteryInfo, getBattery } from "tyrus:web";
+            import { BatteryInfo, StorageEstimate, WebError, cacheDelete, cacheMatch, cachePut, clearAppBadge, createScreenOrientationLock, getBattery, getDisplayMedia, getStorageEstimate, getUserMedia, idbClear, idbCount, idbDelete, idbGet, idbGetAllKeys, idbSet, isStoragePersisted, lockScreenOrientation, requestFullscreen, requestStoragePersistence, setAppBadge, share } from "tyrus:web";
 
             const osBatteryTime = (value: OsBatteryInfo): u32 => value.timeToEmpty ?? 0;
             const webBatteryTime = (value: BatteryInfo): f64 => value.chargingTime;
-            const readWebBattery = async (): Promise<BatteryInfo> => await getBattery();
+            const readWebBattery: Promise<Result<BatteryInfo, WebError>> = getBattery();
+            const fullscreenRequest: Promise<Result<void, WebError>> = requestFullscreen();
+            const shareRequest: Promise<Result<void, WebError>> = share("title", "text", "https://example.test/");
+            const badgeRequest: Promise<Result<void, WebError>> = setAppBadge(1);
+            const badgeClear: Promise<Result<void, WebError>> = clearAppBadge();
+            const cacheWrite: Promise<Result<boolean, WebError>> = cachePut("cache", "/key", "value");
+            const cacheRead: Promise<Result<string, WebError>> = cacheMatch("cache", "/key");
+            const cacheRemove: Promise<Result<boolean, WebError>> = cacheDelete("cache", "/key");
+            const indexedDbWrite: Promise<Result<boolean, WebError>> = idbSet("key", "value");
+            const indexedDbRead: Promise<Result<string, WebError>> = idbGet("key");
+            const indexedDbRemove: Promise<Result<boolean, WebError>> = idbDelete("key");
+            const indexedDbClear: Promise<Result<boolean, WebError>> = idbClear();
+            const indexedDbKeys: Promise<Result<string[], WebError>> = idbGetAllKeys();
+            const indexedDbCount: Promise<Result<i32, WebError>> = idbCount();
+            const cameraRequest: Promise<Result<boolean, WebError>> = getUserMedia(true, true);
+            const screenRequest: Promise<Result<boolean, WebError>> = getDisplayMedia();
+            const storageEstimate: Promise<Result<StorageEstimate, WebError>> = getStorageEstimate();
+            const storagePersisted: Promise<Result<boolean, WebError>> = isStoragePersisted();
+            const storagePersistence: Promise<Result<boolean, WebError>> = requestStoragePersistence();
+            const orientationLock: Promise<Result<boolean, WebError>> = lockScreenOrientation("landscape-primary");
+            const orientationController: Promise<Result<boolean, WebError>> = createScreenOrientationLock("portrait-primary");
         "#,
     )
     .unwrap();

@@ -847,6 +847,31 @@ fn rejects_at_least_one_with_non_literal_or_non_object_arguments() {
     assert!(non_object.contains(&"E3211"), "got {non_object:?}");
 }
 
+#[test]
+fn rejects_untrusted_values_at_the_raw_html_boundary() {
+    for source in [
+        r#"
+            import { SafeHtml, unsafeRawHtml } from "tyrus:web";
+            const untrusted: string = "<script>bad</script>";
+            unsafeRawHtml(untrusted);
+        "#,
+        r#"
+            import { SafeHtml, unsafeRawHtml } from "tyrus:web";
+            const forged: SafeHtml = {};
+            unsafeRawHtml(forged);
+        "#,
+    ] {
+        let analysis = tyrus_core::analysis::analyze_standalone_source(source);
+        assert!(
+            analysis.diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error
+            }),
+            "untrusted value must not be accepted by unsafeRawHtml: {:#?}",
+            analysis.diagnostics
+        );
+    }
+}
+
 fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
     let (vars, diagnostics) = tyrus_core::env::parse_env_source(env_source);
     assert!(

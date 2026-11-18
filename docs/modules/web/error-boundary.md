@@ -5,7 +5,7 @@ description: Catch runtime errors in component subtrees and display fallback UI 
 
 # ErrorBoundary
 
-`<ErrorBoundary>` catches synchronous errors during child component rendering, reactive effects, and event handlers, plus rejected Promises returned directly by event handlers and rejected Promises from `resource()` fetchers created in its child subtree. It displays fallback UI for these failures. Errors represented as `Err` values, including HTTP helper failures, remain explicit application data and do not activate the boundary.
+`<ErrorBoundary>` catches synchronous errors during child component rendering, reactive effects, and event handlers, plus rejected Promises returned directly by event handlers and effects and rejected Promises from `resource()` fetchers created in its child subtree. Nested boundaries isolate errors in their own subtrees. It displays fallback UI for these failures. Errors represented as `Err` values, including HTTP helper failures, remain explicit application data and do not activate the boundary.
 
 <SignatureBlock label="Signature">&lt;ErrorBoundary fallback={fallbackNode | ((err: WebError, reset: () =&gt; void) =&gt; VNode)}&gt;{children}&lt;/ErrorBoundary&gt;</SignatureBlock>
 

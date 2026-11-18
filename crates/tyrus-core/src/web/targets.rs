@@ -229,6 +229,7 @@ pub const ON_CLICK_OUTSIDE_TARGET: &str = "__tyrus_web_on_click_outside";
 pub const ON_HOVER_TARGET: &str = "__tyrus_web_on_hover";
 pub const CREATE_INFINITE_SCROLL_TARGET: &str = "__tyrus_web_create_infinite_scroll";
 pub const ESCAPE_HTML_TARGET: &str = "__tyrus_web_escape_html";
+pub const ESCAPE_HTML_TO_SAFE_HTML_TARGET: &str = "__tyrus_web_escape_html";
 pub const UNESCAPE_HTML_TARGET: &str = "__tyrus_web_unescape_html";
 pub const STRIP_HTML_TARGET: &str = "__tyrus_web_strip_html";
 pub const TRUNCATE_TARGET: &str = "__tyrus_web_truncate";

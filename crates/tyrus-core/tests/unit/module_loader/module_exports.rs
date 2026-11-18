@@ -454,6 +454,9 @@ fn web_module_exports_signals_and_router_primitives() {
         "onCleanup",
         "mount",
         "unsafeRawHtml",
+        "SafeHtml",
+        "sanitizeHtml",
+        "escapeHtmlToSafeHtml",
         "VNode",
         "Signal",
         "WebError",
@@ -519,6 +522,28 @@ fn web_module_exports_signals_and_router_primitives() {
 }
 
 #[test]
+fn safe_html_constructors_and_raw_html_require_the_opaque_type() {
+    let safe_html = Type::Named("SafeHtml".to_string());
+    for (name, expected_params, expected_ret) in [
+        ("sanitizeHtml", vec![Type::Str], safe_html.clone()),
+        ("escapeHtmlToSafeHtml", vec![Type::Str], safe_html.clone()),
+        (
+            "unsafeRawHtml",
+            vec![safe_html.clone()],
+            Type::Named("VNode".to_string()),
+        ),
+    ] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:web", name)
+            .expect("safe HTML export");
+        let Type::Function { params, ret } = info.ty else {
+            panic!("{name} must be a function");
+        };
+        assert_eq!(params, expected_params, "{name} parameters");
+        assert_eq!(*ret, expected_ret, "{name} return type");
+    }
+}
+
+#[test]
 fn web_json_fetch_helpers_return_promise_result_with_web_error() {
     for name in [
         "fetchJson",
@@ -559,6 +584,43 @@ fn web_json_fetch_helpers_return_promise_result_with_web_error() {
     assert!(
         matches!(args.as_slice(), [Type::Result { success, error }] if **success == Type::Str && **error == Type::Named("WebError".to_string()))
     );
+}
+
+#[test]
+fn web_clipboard_and_permission_helpers_return_structured_results() {
+    for (name, success_type) in [
+        ("clipboardWriteText", Type::Void),
+        ("clipboardReadText", Type::Str),
+        ("copyToClipboard", Type::Bool),
+        ("readFromClipboard", Type::Str),
+        ("copyElementText", Type::Bool),
+        ("clipboardWriteBlob", Type::Bool),
+        ("requestNotificationPermission", Type::Str),
+        ("queryPermission", Type::Str),
+    ] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:web", name)
+            .expect("clipboard helper export");
+        assert!(
+            info.throws.is_empty(),
+            "{name} must return a fulfilled Result"
+        );
+        let Type::Function { ret, .. } = info.ty else {
+            panic!("{name} must be a function");
+        };
+        let Type::Apply {
+            name: promise,
+            args,
+        } = ret.as_ref()
+        else {
+            panic!("{name} must return Promise");
+        };
+        assert_eq!(promise, "Promise");
+        assert!(matches!(
+            args.as_slice(),
+            [Type::Result { success, error }]
+                if **success == success_type && **error == Type::Named("WebError".to_string())
+        ));
+    }
 }
 
 #[test]
@@ -682,7 +744,31 @@ fn web_dynamic_and_create_root_exports() {
     let create_root_info =
         crate::module_loader::native_export_analysis_info("tyrus:web", "createRoot")
             .expect("createRoot export");
-    assert!(matches!(create_root_info.ty, Type::GenericFunction { .. }));
+    match create_root_info.ty {
+        Type::GenericFunction { params, .. } => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(&params[0], Type::Function { params, .. } if params.len() == 2));
+        }
+        other => panic!("createRoot must remain generic, got {other:?}"),
+    }
+}
+
+#[test]
+fn web_router_accepts_an_optional_base_path() {
+    let router = crate::module_loader::native_export_analysis_info("tyrus:web", "Router")
+        .expect("Router export");
+    match router.ty {
+        Type::Function { params, .. } => match &params[0] {
+            Type::Object(fields) => {
+                assert_eq!(fields.len(), 1);
+                assert_eq!(fields[0].name, "base");
+                assert!(fields[0].optional);
+                assert_eq!(fields[0].ty, Type::Str);
+            }
+            other => panic!("Router props must be an inline object, got {other:?}"),
+        },
+        other => panic!("Router must be a function component, got {other:?}"),
+    }
 }
 
 #[test]

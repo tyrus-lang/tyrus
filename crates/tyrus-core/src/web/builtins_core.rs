@@ -3,6 +3,19 @@ use super::*;
 pub(super) fn populate_web_builtins_core(map: &mut HashMap<String, ExportInfo>) {
     map.extend([
         (
+            "SafeHtml".to_string(),
+            ExportInfo {
+                target: "SafeHtml".to_string(),
+                ty: safe_html_type(),
+                interface_fields: Some(vec![web_field("__tyrus_web_safe_html_brand", Type::Never)]),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "signal".to_string(),
             ExportInfo {
                 target: SIGNAL_NEW_TARGET.to_string(),
@@ -110,7 +123,7 @@ pub(super) fn populate_web_builtins_core(map: &mut HashMap<String, ExportInfo>) 
             "sanitizeHtml".to_string(),
             ExportInfo {
                 target: SANITIZE_HTML_TARGET.to_string(),
-                ty: str_to_str_type(),
+                ty: sanitize_html_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -207,7 +220,7 @@ pub(super) fn populate_web_builtins_core(map: &mut HashMap<String, ExportInfo>) 
             "Router".to_string(),
             ExportInfo {
                 target: "Router".to_string(),
-                ty: component_type(),
+                ty: router_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

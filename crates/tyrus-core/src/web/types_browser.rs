@@ -34,13 +34,49 @@ pub fn get_screen_orientation_type() -> Type {
     }
 }
 
-/// The `lockScreenOrientation` and `copyToClipboard` function type: `(arg: string) -> Promise<bool>`.
+/// The `lockScreenOrientation` function type: `(orientation: string) -> Promise<Result<bool, WebError>>`.
 pub fn str_to_promise_bool_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
             args: vec![Type::Bool],
+        }),
+    }
+}
+
+/// The orientation lock function type: `(orientation: string) -> Promise<Result<bool, WebError>>`.
+pub fn orientation_lock_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
+    }
+}
+
+/// The `copyToClipboard` function type: `(text: string) -> Promise<Result<bool, WebError>>`.
+pub fn copy_to_clipboard_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Result {
+                success: Box::new(Type::Bool),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
+        }),
+    }
+}
+
+/// The `copyElementText` function type: `(selector: string) -> Promise<Result<bool, WebError>>`.
+pub fn copy_element_text_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Result {
+                success: Box::new(Type::Bool),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
         }),
     }
 }
@@ -53,13 +89,16 @@ pub fn unlock_screen_orientation_type() -> Type {
     }
 }
 
-/// The `readFromClipboard` function type: `() -> Promise<string>`.
+/// The `readFromClipboard` function type: `() -> Promise<Result<string, WebError>>`.
 pub fn read_from_clipboard_type() -> Type {
     Type::Function {
         params: Vec::new(),
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Str],
+            args: vec![Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
         }),
     }
 }
@@ -944,13 +983,16 @@ pub fn create_file_drop_zone_type() -> Type {
     }
 }
 
-/// Helper for `(blobData: string, mimeType: string) -> Promise<bool>`.
+/// Helper for `(blobData: string, mimeType: string) -> Promise<Result<bool, WebError>>`.
 pub fn clipboard_write_blob_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Str],
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Bool],
+            args: vec![Type::Result {
+                success: Box::new(Type::Bool),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
         }),
     }
 }

@@ -77,18 +77,22 @@ effect((): void => {
 
 ## createRoot
 
-Creates an isolated reactive computation root that is not tracked by any parent effect and provides a manual disposal callback:
+Creates an isolated reactive computation root that is not tracked by any parent effect. The callback receives a disposer and a root-bound cleanup registrar. The registrar remains safe to use after `await` and executes cleanup immediately if the root has already been disposed:
 
 ```tyrus
 import { createRoot, effect, signal } from "tyrus:web";
 
-const dispose = createRoot((disposeRoot: () => void): (() => void) => {
+type CleanupRegistrar = (cleanup: () => void) => void;
+
+const initializeRoot = (disposeRoot: () => void, registerCleanup: CleanupRegistrar): (() => void) => {
     let [count, setCount] = signal<i32>(0);
     effect((): void => {
         print("Root count: " + String(count()));
     });
+    registerCleanup((): void => print("Root resource released"));
     return disposeRoot;
-});
+};
+const dispose = createRoot(initializeRoot);
 
 // Dispose all reactive computations inside the root:
 dispose();

@@ -175,7 +175,12 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             "idbGetAllKeys".to_string(),
             ExportInfo {
                 target: IDB_GET_ALL_KEYS_TARGET.to_string(),
-                ty: promise_str_array_type(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(promise_result_web_error_type(Type::Array(Box::new(
+                        Type::Str,
+                    )))),
+                },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -188,7 +193,10 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             "idbCount".to_string(),
             ExportInfo {
                 target: IDB_COUNT_TARGET.to_string(),
-                ty: promise_i32_type(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(promise_result_web_error_type(Type::I32)),
+                },
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -601,6 +609,19 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             },
         ),
         (
+            "escapeHtmlToSafeHtml".to_string(),
+            ExportInfo {
+                target: ESCAPE_HTML_TO_SAFE_HTML_TARGET.to_string(),
+                ty: escape_html_to_safe_html_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "unescapeHtml".to_string(),
             ExportInfo {
                 target: UNESCAPE_HTML_TARGET.to_string(),
@@ -786,7 +807,7 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             "copyElementText".to_string(),
             ExportInfo {
                 target: COPY_ELEMENT_TEXT_TARGET.to_string(),
-                ty: str_to_promise_bool_type(),
+                ty: copy_element_text_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

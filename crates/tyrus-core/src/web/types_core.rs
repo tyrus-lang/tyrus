@@ -125,16 +125,31 @@ pub fn mount_type() -> Type {
     }
 }
 
-/// The `unsafeRawHtml` function type.
-///
-/// Signature: `unsafeRawHtml(html: string) -> VNode`
-///
-/// Bypasses the auto-escaping that the compiler applies to `{expr}` in
-/// HTML templates. The explicit `unsafe` name marks this as an injection
-/// boundary; callers must sanitize any untrusted input before passing it.
-pub fn unsafe_raw_html_type() -> Type {
+/// The opaque `SafeHtml` type returned only by trusted HTML constructors.
+pub fn safe_html_type() -> Type {
+    Type::Named("SafeHtml".to_string())
+}
+
+/// The `sanitizeHtml` function type: `(html: string) -> SafeHtml`.
+pub fn sanitize_html_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
+        ret: Box::new(safe_html_type()),
+    }
+}
+
+/// The `escapeHtmlToSafeHtml` function type: `(text: string) -> SafeHtml`.
+pub fn escape_html_to_safe_html_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(safe_html_type()),
+    }
+}
+
+/// The `unsafeRawHtml` function type: `(html: SafeHtml) -> VNode`.
+pub fn unsafe_raw_html_type() -> Type {
+    Type::Function {
+        params: vec![safe_html_type()],
         ret: Box::new(Type::Named("VNode".to_string())),
     }
 }
@@ -177,6 +192,14 @@ pub fn create_fragment_type() -> Type {
 pub fn component_type() -> Type {
     Type::Function {
         params: vec![Type::Unknown],
+        ret: Box::new(Type::Named("VNode".to_string())),
+    }
+}
+
+/// The `Router` component type: `(props: { base?: string }) -> VNode`.
+pub fn router_type() -> Type {
+    Type::Function {
+        params: vec![Type::Object(vec![web_optional_field("base", Type::Str)])],
         ret: Box::new(Type::Named("VNode".to_string())),
     }
 }
@@ -368,7 +391,7 @@ pub fn dynamic_props_fields() -> Vec<Field> {
     vec![web_field("component", Type::Unknown)]
 }
 
-/// The `createRoot` function type: `<T>(fn: (dispose: () => void) => T) -> T`.
+/// The `createRoot` function type: `<T>(fn: (dispose: () => void, registerCleanup: (cleanup: () => void) => void) => T) -> T`.
 pub fn create_root_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
@@ -376,10 +399,19 @@ pub fn create_root_type() -> Type {
             constraint: None,
         }],
         params: vec![Type::Function {
-            params: vec![Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Void),
-            }],
+            params: vec![
+                Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Void),
+                },
+                Type::Function {
+                    params: vec![Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Void),
+                    }],
+                    ret: Box::new(Type::Void),
+                },
+            ],
             ret: Box::new(Type::Generic("T".to_string())),
         }],
         ret: Box::new(Type::Generic("T".to_string())),
@@ -518,25 +550,19 @@ pub fn clear_storage_type() -> Type {
     }
 }
 
-/// The `clipboardWriteText` function type: `(text: string) -> Promise<void>`.
+/// The `clipboardWriteText` function type: `(text: string) -> Promise<Result<void, WebError>>`.
 pub fn clipboard_write_text_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Void],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Void)),
     }
 }
 
-/// The `clipboardReadText` function type: `() -> Promise<string>`.
+/// The `clipboardReadText` function type: `() -> Promise<Result<string, WebError>>`.
 pub fn clipboard_read_text_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
     }
 }
 
@@ -615,14 +641,11 @@ pub fn get_css_variable_type() -> Type {
     }
 }
 
-/// The `requestFullscreen` and `exitFullscreen` function type: `() -> Promise<void>`.
+/// The `requestFullscreen` and `exitFullscreen` function type: `() -> Promise<Result<void, WebError>>`.
 pub fn async_fullscreen_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Void],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Void)),
     }
 }
 
@@ -669,14 +692,11 @@ pub fn cancel_speech_type() -> Type {
     }
 }
 
-/// The `share` function type: `(title: string, text: string, url: string) -> Promise<void>`.
+/// The `share` function type: `(title: string, text: string, url: string) -> Promise<Result<void, WebError>>`.
 pub fn share_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Str, Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Void],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Void)),
     }
 }
 
@@ -688,14 +708,22 @@ pub fn can_share_type() -> Type {
     }
 }
 
-/// The `requestNotificationPermission` function type: `() -> Promise<string>`.
+/// Builds a `Promise<Result<T, WebError>>` type for recoverable browser operations.
+pub fn promise_result_web_error_type(success: Type) -> Type {
+    Type::Apply {
+        name: "Promise".to_string(),
+        args: vec![Type::Result {
+            success: Box::new(success),
+            error: Box::new(Type::Named("WebError".to_string())),
+        }],
+    }
+}
+
+/// The `requestNotificationPermission` function type: `() -> Promise<Result<string, WebError>>`.
 pub fn request_notification_permission_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
     }
 }
 
@@ -707,25 +735,19 @@ pub fn show_notification_type() -> Type {
     }
 }
 
-/// The `setAppBadge` function type: `(count: i32) -> Promise<void>`.
+/// The `setAppBadge` function type: `(count: i32) -> Promise<Result<void, WebError>>`.
 pub fn set_app_badge_type() -> Type {
     Type::Function {
         params: vec![Type::I32],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Void],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Void)),
     }
 }
 
-/// The `clearAppBadge` function type: `() -> Promise<void>`.
+/// The `clearAppBadge` function type: `() -> Promise<Result<void, WebError>>`.
 pub fn clear_app_badge_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Void],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Void)),
     }
 }
 
@@ -737,47 +759,39 @@ pub fn window_dim_type() -> Type {
     }
 }
 
-/// The `getCurrentPosition` function type: `() -> Promise<GeoPosition>`.
+/// The `getCurrentPosition` function type: `() -> Promise<Result<GeoPosition, WebError>>`.
 pub fn get_current_position_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Named("GeoPosition".to_string())],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Named(
+            "GeoPosition".to_string(),
+        ))),
     }
 }
 
-/// The `getBattery` function type: `() -> Promise<BatteryInfo>`.
+/// The `getBattery` function type: `() -> Promise<Result<BatteryInfo, WebError>>`.
 pub fn get_battery_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Named("BatteryInfo".to_string())],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Named(
+            "BatteryInfo".to_string(),
+        ))),
     }
 }
 
-/// The `requestWakeLock` function type: `() -> Promise<bool>`.
+/// The `requestWakeLock` function type: `() -> Promise<Result<bool, WebError>>`.
 pub fn request_wake_lock_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
-/// The `releaseWakeLock` function type: `() -> Promise<void>`.
+/// The `releaseWakeLock` function type: `() -> Promise<Result<void, WebError>>`.
 pub fn release_wake_lock_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Void],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Void)),
     }
 }
 
@@ -806,25 +820,19 @@ pub fn broadcast_subscribe_type() -> Type {
     }
 }
 
-/// The `registerServiceWorker` function type: `(scriptUrl: string) -> Promise<bool>`.
+/// The `registerServiceWorker` function type: `(scriptUrl: string) -> Promise<Result<void, WebError>>`.
 pub fn register_service_worker_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Void)),
     }
 }
 
-/// The `unregisterServiceWorker` function type: `() -> Promise<bool>`.
+/// The `unregisterServiceWorker` function type: `() -> Promise<Result<bool, WebError>>`.
 pub fn unregister_service_worker_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
@@ -959,47 +967,35 @@ pub fn on_shortcut_type() -> Type {
     }
 }
 
-/// The `idbSet` function type: `(key: string, value: string) -> Promise<bool>`.
+/// The `idbSet` function type: `(key: string, value: string) -> Promise<Result<bool, WebError>>`.
 pub fn idb_set_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
-/// The `idbGet` function type: `(key: string) -> Promise<string>`.
+/// The `idbGet` function type: `(key: string) -> Promise<Result<string, WebError>>`.
 pub fn idb_get_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
     }
 }
 
-/// The `idbDelete` function type: `(key: string) -> Promise<bool>`.
+/// The `idbDelete` function type: `(key: string) -> Promise<Result<bool, WebError>>`.
 pub fn idb_delete_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
-/// The `idbClear` function type: `() -> Promise<bool>`.
+/// The `idbClear` function type: `() -> Promise<Result<bool, WebError>>`.
 pub fn idb_clear_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
@@ -1090,58 +1086,43 @@ pub fn create_mutation_observer_type() -> Type {
     }
 }
 
-/// The `getUserMedia` function type: `(video: bool, audio: bool) -> Promise<bool>`.
+/// The `getUserMedia` function type: `(video: bool, audio: bool) -> Promise<Result<boolean, WebError>>`.
 pub fn get_user_media_type() -> Type {
     Type::Function {
         params: vec![Type::Bool, Type::Bool],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
-/// The `getDisplayMedia` function type: `() -> Promise<bool>`.
+/// The `getDisplayMedia` function type: `() -> Promise<Result<boolean, WebError>>`.
 pub fn get_display_media_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
-/// The `cachePut` function type: `(cacheName: string, url: string, content: string) -> Promise<bool>`.
+/// The `cachePut` function type: `(cacheName: string, url: string, content: string) -> Promise<Result<bool, WebError>>`.
 pub fn cache_put_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Str, Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
-/// The `cacheMatch` function type: `(cacheName: string, url: string) -> Promise<string>`.
+/// The `cacheMatch` function type: `(cacheName: string, url: string) -> Promise<Result<string, WebError>>`.
 pub fn cache_match_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
     }
 }
 
-/// The `cacheDelete` function type: `(cacheName: string, url: string) -> Promise<bool>`.
+/// The `cacheDelete` function type: `(cacheName: string, url: string) -> Promise<Result<bool, WebError>>`.
 pub fn cache_delete_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
@@ -1231,14 +1212,11 @@ pub fn crypto_random_uuid_type() -> Type {
     }
 }
 
-/// The `queryPermission` function type: `(name: string) -> Promise<string>`.
+/// The `queryPermission` function type: `(name: string) -> Promise<Result<string, WebError>>`.
 pub fn query_permission_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
     }
 }
 
@@ -1402,24 +1380,24 @@ pub fn supports_css_type() -> Type {
     }
 }
 
-/// The `getStorageEstimate` function type: `() -> Promise<StorageEstimate>`.
+/// The `getStorageEstimate` function type: `() -> Promise<Result<StorageEstimate, WebError>>`.
 pub fn get_storage_estimate_type() -> Type {
     Type::Function {
         params: Vec::new(),
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Named("StorageEstimate".to_string())],
+            args: vec![Type::Result {
+                success: Box::new(Type::Named("StorageEstimate".to_string())),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
         }),
     }
 }
 
-/// The `isStoragePersisted` and `requestStoragePersistence` function type: `() -> Promise<bool>`.
+/// The `isStoragePersisted` and `requestStoragePersistence` function type: `() -> Promise<Result<bool, WebError>>`.
 pub fn async_bool_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }

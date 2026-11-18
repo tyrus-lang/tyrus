@@ -879,8 +879,8 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                     "                <img\n",
                     "                    src=\"./public/tyrus-logo.png\"\n",
                     "                    alt=\"Tyrus logo\"\n",
-                    "                    width=\"88\"\n",
-                    "                    height=\"88\"\n",
+                    "                    width=\"120\"\n",
+                    "                    height=\"120\"\n",
                     "                />\n",
                     "                <span class=\"brand-name\">Tyrus</span>\n",
                     "                <span class=\"brand-divider\">/</span>\n",
@@ -1036,16 +1036,16 @@ body {
 
 .app-root {
     display: grid;
-    grid-template-columns: minmax(0, 0.95fr) minmax(360px, 1.05fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
     grid-template-rows: minmax(0, 1fr) auto;
     align-content: center;
     align-items: center;
-    gap: 18px 32px;
-    width: min(1080px, 100%);
+    gap: 14px 28px;
+    width: min(920px, 100%);
     min-height: 100vh;
     min-height: 100svh;
     margin: 0 auto;
-    padding: clamp(18px, 3.5vh, 34px) 32px 18px;
+    padding: clamp(12px, 2.5vh, 24px) 24px 12px;
 }
 
 .content-grid {
@@ -1080,8 +1080,8 @@ button {
         grid-template-columns: minmax(0, 1fr);
         grid-template-rows: auto;
         align-content: start;
-        gap: 22px;
-        padding: 24px 20px 18px;
+        gap: 14px;
+        padding: 14px 18px 12px;
     }
 
     .content-grid {
@@ -1098,9 +1098,9 @@ button {
 
 @media (max-width: 780px) and (max-height: 720px) {
     .app-root {
-        gap: 14px;
-        padding-top: 14px;
-        padding-bottom: 12px;
+        gap: 10px;
+        padding-top: 10px;
+        padding-bottom: 8px;
     }
 
     .hero-tags {
@@ -1112,12 +1112,12 @@ button {
     }
 
     .brand-row img {
-        width: 48px;
-        height: 48px;
+        width: 68px;
+        height: 68px;
     }
 
     .hero-title {
-        font-size: 34px;
+        font-size: 31px;
     }
 
     .hero-description {
@@ -1139,14 +1139,14 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
 
 .brand-row {
     display: flex;
-    min-height: 82px;
+    min-height: 112px;
     align-items: center;
     gap: 10px;
 }
 
 .brand-row img {
-    width: 82px;
-    height: 82px;
+    width: 112px;
+    height: 112px;
     margin-right: 4px;
     object-fit: contain;
     filter: drop-shadow(0 8px 22px rgba(56, 189, 248, 0.24));
@@ -1207,7 +1207,7 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
 
 .hero-title {
     max-width: 700px;
-    font-size: clamp(40px, 5.1vw, 60px);
+    font-size: clamp(36px, 4.4vw, 52px);
     font-weight: 750;
     letter-spacing: -0.065em;
     line-height: 0.98;
@@ -1278,11 +1278,11 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
 
 const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
     display: flex;
-    width: min(100%, 340px);
-    min-height: 68px;
+    width: min(100%, 240px);
+    min-height: 54px;
     align-items: center;
-    gap: 11px;
-    padding: 10px 13px;
+    gap: 8px;
+    padding: 7px 9px;
     border: 1px solid var(--border-color);
     border-radius: 15px;
     color: inherit;
@@ -1304,8 +1304,8 @@ const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
 
 .docs-card-icon {
     display: grid;
-    width: 38px;
-    height: 38px;
+    width: 30px;
+    height: 30px;
     flex: 0 0 auto;
     place-items: center;
     border: 1px solid rgba(56, 189, 248, 0.18);
@@ -1319,18 +1319,18 @@ const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
 
 .docs-card-copy {
     display: grid;
-    gap: 6px;
+    gap: 2px;
     flex: 1;
     text-align: left;
 }
 
 .docs-card-copy strong {
-    font-size: 13px;
+    font-size: 11px;
 }
 
 .docs-card-copy span {
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: 9px;
 }
 
 .docs-card-arrow {

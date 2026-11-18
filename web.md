@@ -98,18 +98,22 @@ effect((): void => {
 
 ### 2.6. `createRoot`
 
-Cria um escopo de computação reativa desacoplado do ciclo de vida de componentes pais, fornecendo uma função explícita de descarte (`dispose`) para liberar subscrições e efeitos colaterais manualmente quando necessário:
+Cria um escopo de computação reativa desacoplado do ciclo de vida de componentes pais. O callback recebe um descarte e um registrador de limpeza ligado ao owner, que continua seguro após `await` e executa imediatamente uma limpeza registrada depois do descarte:
 
 ```tyrus
 import { createRoot, effect, signal } from "tyrus:web";
 
-const dispose = createRoot((disposeRoot: () => void): (() => void) => {
+type CleanupRegistrar = (cleanup: () => void) => void;
+
+const initializeRoot = (disposeRoot: () => void, registerCleanup: CleanupRegistrar): (() => void) => {
     let [count, setCount] = signal<i32>(0);
     effect((): void => {
         print("Valor isolado: " + String(count()));
     });
+    registerCleanup((): void => print("Recurso liberado"));
     return disposeRoot;
-});
+};
+const dispose = createRoot(initializeRoot);
 
 // Mais tarde, quando não for mais necessário:
 dispose();
@@ -291,9 +295,9 @@ export const NavigationTabs = () => {
 };
 ```
 
-### 3.7. Server-Side Rendering (SSR) com `renderToString`
+### 3.7. Serialização estática de HTML com `renderToString`
 
-Converte qualquer árvore de componentes ou VNode em uma string HTML pura e segura, pronta para renderização em servidores HTTP backend (`tyrus:http`), pré-renderização estática ou testes unitários headless:
+Serializa sincronamente uma árvore de componentes ou VNode para uma string HTML. A função é útil para snapshots, testes headless e fragmentos estáticos quando o chamador controla a resposta do documento; ela não integra com `tyrus:http`, não aguarda recursos e não implementa hidratação:
 
 ```tyrus
 import { renderToString } from "tyrus:web";
@@ -301,7 +305,7 @@ import { renderToString } from "tyrus:web";
 export const PageHeader = () => {
     return (
         <header class="app-header">
-            <h1>Layout Renderizado no Servidor</h1>
+            <h1>Static HTML fragment</h1>
         </header>
     );
 };
@@ -609,7 +613,7 @@ export const WasmDemo = () => {
 | `resource` | Função genérica | Criação de recurso reativo assíncrono `[Resource<T>, () => void]`. |
 | `transition` | Função | Coordenação de transições reativas de estado sem bloqueio da UI. |
 | `startTransition` | Função | Agendamento de atualizações em contexto de transição adiada. |
-| `renderToString` | Função | Renderização de componentes virtual DOM para strings HTML puras (SSR). |
+| `renderToString` | Função | Serialização síncrona de árvores virtual DOM para strings HTML estáticas, sem SSR nem hidratação. |
 | `Portal` | Componente | Renderização de elementos filhos em contêiner DOM externo (ex: document.body). |
 | `Dynamic` | Componente | Renderização de componente ou elemento HTML decidido dinamicamente. |
 | `Router` | Componente | Contêiner raiz do roteador SPA. |
@@ -683,28 +687,31 @@ Permite monitorar dimensões de tela, posições de rolagem e intersecções de 
 
 Acesso à área de transferência do sistema operacional e diálogo nativo de compartilhamento:
 
-- `clipboardWriteText(text: string): Promise<void>`: Grava texto na área de transferência do usuário (`navigator.clipboard.writeText`).
-- `clipboardReadText(): Promise<string>`: Lê texto da área de transferência com tratamento de permissões (`navigator.clipboard.readText`).
-- `share(data: { title?: string, text?: string, url?: string }): Promise<void>`: Abre o menu nativo de compartilhamento do dispositivo móvel ou desktop (`navigator.share`).
+- `clipboardWriteText(text: string): Promise<Result<void, WebError>>`: Grava texto na área de transferência e retorna `Err(WebError)` quando o navegador bloqueia ou não suporta a operação.
+- `clipboardReadText(): Promise<Result<string, WebError>>`: Lê texto da área de transferência e retorna `Err(WebError)` quando o navegador bloqueia ou não suporta a operação.
+- `copyToClipboard(text: string): Promise<Result<boolean, WebError>>`: Escreve texto na área de transferência e informa falhas de contexto seguro, suporte, permissão, cancelamento ou operação por meio de `WebError`.
+- `readFromClipboard(): Promise<Result<string, WebError>>`: Lê texto da área de transferência e informa falhas de contexto seguro, suporte, permissão, cancelamento ou operação por meio de `WebError`.
+- As APIs `copyToClipboard` e `readFromClipboard` exigem contexto seguro e podem exigir ativação transitória; chame-as diretamente em resposta a um gesto do usuário.
+- `share(title: string, text: string, url: string): Promise<Result<void, WebError>>`: Abre o menu nativo de compartilhamento do dispositivo móvel ou desktop; cancelamento, falta de suporte e falhas recuperáveis são retornados como `Err(WebError)`.
 - `canShare(data?: unknown): boolean`: Verifica se o dispositivo suporta compartilhamento dos dados especificados (`navigator.canShare`).
 
 ### 10.3. Notificações e Badges do Sistema
 
 Envio de avisos na central de notificações do sistema operacional e contadores no ícone da aplicação (PWA):
 
-- `requestNotificationPermission(): Promise<string>`: Solicita autorização ao usuário para emissão de notificações (`"granted" | "denied" | "default"`).
+- `requestNotificationPermission(): Promise<Result<string, WebError>>`: Solicita autorização ao usuário para emissão de notificações; um estado resolvido (`"granted" | "denied" | "default"`) vem em `Ok`, e falhas do navegador vêm em `Err`.
 - `showNotification(title: string, options?: { body?: string, icon?: string, badge?: string, tag?: string }): void`: Dispara uma notificação nativa através de `Notification`.
-- `setAppBadge(count?: i32): Promise<void>`: Atualiza o indicador numérico no ícone do aplicativo na barra de tarefas ou tela inicial (`navigator.setAppBadge`).
-- `clearAppBadge(): Promise<void>`: Remove o indicador numérico do ícone (`navigator.clearAppBadge`).
+- `setAppBadge(count: i32): Promise<Result<void, WebError>>`: Atualiza o indicador numérico no ícone do aplicativo na barra de tarefas ou tela inicial (`navigator.setAppBadge`) e retorna falhas recuperáveis como `Err(WebError)`.
+- `clearAppBadge(): Promise<Result<void, WebError>>`: Remove o indicador numérico do ícone (`navigator.clearAppBadge`).
 
 ### 10.4. Dispositivo, Sensores e Hardware
 
 Acesso a capacidades físicas do hardware do cliente:
 
-- `getCurrentPosition(): Promise<GeoPosition>`: Obtém as coordenadas geográficas atuais via `navigator.geolocation` (`latitude`, `longitude`, `accuracy`).
+- `getCurrentPosition(): Promise<Result<GeoPosition, WebError>>`: Obtém as coordenadas geográficas atuais via `navigator.geolocation` (`latitude`, `longitude`, `accuracy`).
 - `watchPosition(callback: (pos: GeoPosition) => void): i32`: Monitora continuamente a localização geográfica do dispositivo e retorna um identificador de monitoramento.
 - `clearWatch(id: i32): void`: Cancela o monitoramento de geolocalização ativo.
-- `getBattery(): Promise<BatteryInfo>`: Consulta o status da bateria do dispositivo (`level`, `charging`, `chargingTime`).
+- `getBattery(): Promise<Result<BatteryInfo, WebError>>`: Consulta o status da bateria do dispositivo (`level`, `charging`, `chargingTime`).
 - `getScreenInfo(): ScreenInfo`: Consulta dimensões físicas e profundidade de cor da tela do monitor (`width`, `height`, `availWidth`, `availHeight`, `colorDepth`).
 - `getNetworkInfo(): NetworkInfo`: Consulta telemetria e velocidade da conexão de rede do cliente (`effectiveType`, `downlink`, `rtt`, `saveData`).
 - `getUserAgent(): string`: Obtém a string de identificação do navegador do usuário.
@@ -713,13 +720,13 @@ Acesso a capacidades físicas do hardware do cliente:
 - `isDocumentFocused(): boolean`: Indica se o documento possui o foco ativo da janela (`document.hasFocus()`).
 - `isOnline(): () => boolean`: Sinal reativo indicando o estado de conectividade de rede (`navigator.onLine`).
 - `vibrate(pattern: i32 | i32[]): boolean`: Aciona o motor de vibração de dispositivos compatíveis via `navigator.vibrate`.
-- `requestWakeLock(): Promise<boolean>`: Impede que a tela do dispositivo apague ou entre em repouso durante operações críticas (`navigator.wakeLock`).
-- `releaseWakeLock(): Promise<void>`: Libera a trava de tela ativa do dispositivo.
-- `requestFullscreen(): Promise<void>`: Coloca a janela ou contêiner em modo de tela cheia.
-- `exitFullscreen(): Promise<void>`: Sai do modo de tela cheia.
+- `requestWakeLock(): Promise<Result<boolean, WebError>>`: Impede que a tela do dispositivo apague ou entre em repouso durante operações críticas (`navigator.wakeLock`).
+- `releaseWakeLock(): Promise<Result<void, WebError>>`: Libera a trava de tela ativa do dispositivo.
+- `requestFullscreen(): Promise<Result<void, WebError>>`: Coloca a janela ou contêiner em modo de tela cheia.
+- `exitFullscreen(): Promise<Result<void, WebError>>`: Sai do modo de tela cheia.
 - `isFullscreen(): () => boolean`: Sinal reativo indicando se a página está atualmente em modo de tela cheia.
 - `cryptoRandomUUID(): string`: Gera identificadores UUID v4 criptograficamente seguros no navegador (`crypto.randomUUID()`).
-- `queryPermission(name: string): Promise<string>`: Consulta permissões de recursos do sistema (`"granted" | "denied" | "prompt"` via `navigator.permissions.query`).
+- `queryPermission(name: string): Promise<Result<string, WebError>>`: Consulta permissões de recursos do sistema; o estado (`"granted" | "denied" | "prompt"`) vem em `Ok`, enquanto API ausente, contexto inseguro ou consulta inválida vêm em `Err`.
 - `deviceOrientation(callback: (alpha: f64, beta: f64, gamma: f64) => void): () => void`: Monitora giroscópio e orientação física do dispositivo.
 - `deviceMotion(callback: (accelX: f64, accelY: f64, accelZ: f64) => void): () => void`: Monitora acelerômetro e vetores de movimento tridimensionais.
 - `onVisibilityChange(callback: (visible: boolean) => void): () => void`: Monitora alterações no estado de visibilidade da aba com descarte automático.
@@ -727,7 +734,7 @@ Acesso a capacidades físicas do hardware do cliente:
 - `getHardwareConcurrency(): i32`: Consulta o número de núcleos lógicos disponíveis na CPU (`navigator.hardwareConcurrency`).
 - `getDeviceMemory(): f64`: Consulta a quantidade aproximada de memória RAM física do dispositivo em gigabytes (`navigator.deviceMemory`).
 - `getScreenOrientation(): string`: Retorna a orientação da tela (`screen.orientation.type`).
-- `lockScreenOrientation(orientation: string): Promise<boolean>`: Solicita travamento da orientação da tela (`screen.orientation.lock`).
+- `lockScreenOrientation(orientation: string): Promise<Result<boolean, WebError>>`: Solicita o bloqueio da orientação da tela (`screen.orientation.lock`) e informa falhas recuperáveis com `WebError`.
 - `unlockScreenOrientation(): void`: Libera o travamento da orientação da tela (`screen.orientation.unlock`).
 
 ### 10.5. Armazenamento Avançado, Cache e Suporte Offline (PWA)
@@ -740,16 +747,16 @@ Gestão de dados volumosos no cliente e suporte a aplicações operando sem cone
 - `idbGet(key: string): Promise<string>`: Lê um valor armazenado por chave no IndexedDB.
 - `idbDelete(key: string): Promise<boolean>`: Remove uma chave armazenada no IndexedDB.
 - `idbClear(): Promise<boolean>`: Limpa todos os dados armazenados no repositório IndexedDB.
-- `cachePut(cacheName: string, url: string, content: string): Promise<boolean>`: Armazena respostas na Cache Storage API (`caches.open`).
-- `cacheMatch(cacheName: string, url: string): Promise<string>`: Recupera conteúdo textual armazenado na Cache Storage API.
-- `cacheDelete(cacheName: string, url: string): Promise<boolean>`: Remove uma resposta específica do repositório Cache Storage.
-- `getStorageEstimate(): Promise<StorageEstimate>`: Consulta a cota total e o uso atual de armazenamento local (`navigator.storage.estimate()`).
-- `isStoragePersisted(): Promise<boolean>`: Verifica se o armazenamento persistente foi concedido (`navigator.storage.persisted()`).
-- `requestStoragePersistence(): Promise<boolean>`: Solicita permissão de armazenamento persistente para evitar liberação automática de cache (`navigator.storage.persist()`).
+- `cachePut(cacheName: string, url: string, content: string): Promise<Result<boolean, WebError>>`: Armazena respostas na Cache Storage API (`caches.open`).
+- `cacheMatch(cacheName: string, url: string): Promise<Result<string, WebError>>`: Recupera conteúdo textual armazenado na Cache Storage API.
+- `cacheDelete(cacheName: string, url: string): Promise<Result<boolean, WebError>>`: Remove uma resposta específica do repositório Cache Storage.
+- `getStorageEstimate(): Promise<Result<StorageEstimate, WebError>>`: Consulta a cota total e o uso atual de armazenamento local (`navigator.storage.estimate()`) ou retorna erro estruturado.
+- `isStoragePersisted(): Promise<Result<boolean, WebError>>`: Verifica se o armazenamento persistente foi concedido (`navigator.storage.persisted()`) ou retorna erro estruturado.
+- `requestStoragePersistence(): Promise<Result<boolean, WebError>>`: Solicita permissão de armazenamento persistente para evitar liberação automática de cache (`navigator.storage.persist()`); `Ok(false)` significa que o navegador recusou o pedido.
 - `copyToClipboard(text: string): Promise<boolean>`: Grava texto na área de transferência via Async Clipboard API (`navigator.clipboard.writeText`).
 - `readFromClipboard(): Promise<string>`: Lê texto da área de transferência via Async Clipboard API (`navigator.clipboard.readText`).
-- `registerServiceWorker(scriptUrl: string): Promise<boolean>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
-- `unregisterServiceWorker(): Promise<boolean>`: Remove o Service Worker ativo.
+- `registerServiceWorker(scriptUrl: string): Promise<Result<void, WebError>>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
+- `unregisterServiceWorker(): Promise<Result<boolean, WebError>>`: Remove o Service Worker ativo.
 - `downloadFile(filename: string, content: string, mimeType?: string): void`: Dispara download instantâneo de arquivo no navegador gerado no cliente via Blob virtual.
 - `base64Encode(raw: string): string`: Codifica os bytes UTF-8 de uma string em Base64 e retorna string vazia se a API estiver indisponível ou falhar.
 - `base64Decode(encoded: string): string`: Decodifica bytes Base64 como UTF-8 e retorna string vazia para entrada inválida ou APIs ausentes.
@@ -932,7 +939,7 @@ Utilitários essenciais para UIs interativas, componentes flutuantes, paginaçã
 - `setElementScroll(selector: string, x: i32, y: i32, behavior?: string): void`: Executa rolagem programada no contêiner com opção de comportamento suave.
 - `isPictureInPictureSupported(): boolean`: Checa suporte do navegador à exibição de vídeos flutuantes em Picture-in-Picture.
 - `isPictureInPictureActive(): boolean`: Verifica se existe algum elemento de vídeo rodando ativamente em Picture-in-Picture.
-- `copyElementText(selector: string): Promise<boolean>`: Lê o texto do elemento correspondente e copia diretamente para a área de transferência.
+- `copyElementText(selector: string): Promise<Result<boolean, WebError>>`: Lê o texto do elemento correspondente e copia para a área de transferência; falhas de seletor, suporte, segurança, permissão e navegador são retornadas como `WebError`.
 - `stopAllAudio(): void`: Pausa elementos de áudio da página e encerra os osciladores sintetizados e os recursos de áudio iniciados por `tyrus:web`.
 
 ### 10.15. Física Reativa, Animações Suaves, Gestos Avançados e Primitivas de UI
@@ -996,7 +1003,7 @@ Conjunto massivo de primitivas revolucionárias de arquitetura, formulários, an
 - `getDeviceHeading(): f64`: Bússola magnética com leitura de orientação e rumo em graus de 0.0 a 360.0.
 - `calculateGeoDistance(lat1: f64, lon1: f64, lat2: f64, lon2: f64): f64`: Distância geodésica precisa em metros entre dois pares de coordenadas via fórmula de Haversine.
 - `createFileDropZone(selector: string, onFiles: (manifestJson: string) => void): () => void`: Área de soltar arquivos com manifestos detalhados de nomes, tamanhos e tipos MIME.
-- `clipboardWriteBlob(blobData: string, mimeType: string): Promise<boolean>`: Escrita de conteúdo rico (como imagens PNG e dados estruturados) diretamente na área de transferência.
+- `clipboardWriteBlob(blobData: string, mimeType: string): Promise<Result<boolean, WebError>>`: Escrita de conteúdo rico (como imagens PNG e dados estruturados) diretamente na área de transferência; navegadores sem suporte e falhas são retornados como `WebError`.
 - `takePhoto(videoSelector: string): string`: Captura instantânea de snapshot de câmera a partir de elemento de vídeo para PNG data URL.
 - `getAudioInputVolume(meterId: string): f64`: Retorna a última amostra RMS do medidor de microfone ativo com esse identificador, entre 0.0 e 1.0; retorna zero antes da primeira amostra ou após o descarte.
 - `createAudioInputMeter(meterId: string, onVolume: (volume: f64) => void, onError?: (errorName: string) => void): () => void`: Solicita acesso ao microfone, publica amostras RMS e devolve uma função que encerra as faixas, a animação e o AudioContext; informa erros do navegador como `NotSupportedError` e deve ser iniciado por um gesto do usuário em contexto seguro.
@@ -1091,7 +1098,7 @@ Primitivas de nível industrial para observação contínua de renderização, f
 - `getDeviceCpuCores(): i32`: Consulta `navigator.hardwareConcurrency` e retorna `0` quando o navegador não informa esse valor.
 - `createWorkerTaskQueue(workerUrl: string, concurrency?: i32): (taskPayload: string) => Promise<string>`: Fila de despacho paralelo com controle de concorrência e retorno assíncrono sobre Web Workers.
 - `createPageVisibilityTracker(onVisible: () => void, onHidden: () => void): () => void`: Rastreamento inteligente de visibilidade da aba com gatilhos de ativação e suspensão.
-- `createScreenOrientationLock(orientation: string): Promise<bool>`: Travamento programmatico da orientação da tela em modo retrato ou paisagem.
+- `createScreenOrientationLock(orientation: string): Promise<Result<boolean, WebError>>`: Bloqueia a orientação da tela em modo retrato ou paisagem e informa falhas recuperáveis com `WebError`.
 - `unlockScreenOrientationLock(): void`: Liberação da trava de orientação de tela retornando à rotação automática do dispositivo.
 - `createCssClassToggle(selector: string, className: string, when: bool): void`: Ativação ou desativação declarativa de classe CSS baseada em condição booleana.
 - `createHoverCard(targetSelector: string, cardSelector: string, delayMs?: i32): () => void`: Gestão automatizada de hover cards com atraso configurável de abertura e fechamento.
@@ -1110,7 +1117,7 @@ Primitivas de nível industrial para observação contínua de renderização, f
 ## 11. Status de Conclusão e Próximos Passos
 
 1. **APIs e Capacidades Nativas de Navegador**: O módulo oferece uma superfície ampla de APIs nativas tipadas. O inventário de assinaturas e exports e os testes focados do runtime estão implementados; APIs dependentes de permissões e hardware ainda exigem validação em navegadores e dispositivos compatíveis.
-2. **Hydration e Server-Side Rendering (SSR)**:
+2. **Hidratação e renderização no servidor**:
    Renderização antecipada de nós HTML em tempo de compilação ou no backend `tyrus:http` com hidratação de reatividade fina no navegador.
 3. **Suspense e Transições Assíncronas**:
    Coordenação de carregamento assíncrono com fallback de carregamento automático para recursos remotos e módulos WebAssembly pesados.
@@ -1125,7 +1132,7 @@ Data da revisão: 2026-11-17. Esta seção revisa a implementação em `crates/t
 
 `tyrus:web` tem uma superfície ampla e agora inclui owners hierárquicos, reconciliação keyed de listas e descarte de vários recursos do navegador. Permanecem lacunas na preservação de estado de componentes de função aninhados, no contexto assíncrono de owners e nos testes comportamentais das APIs dependentes do DOM.
 
-Considere hidratação SSR e a validação em navegadores de APIs que dependem de permissões, hardware ou políticas do dispositivo como trabalho em andamento. `createRoot` e `Suspense` já têm implementação e contratos documentados; `For` preserva e move slots keyed, reconcilia recursivamente elementos HTML compatíveis e mantém os signals locais do componente keyed, enquanto recria componentes de função aninhados; `Show` e `Switch` descartam o ramo atual e criam o selecionado novamente.
+Considere hidratação e a validação em navegadores de APIs que dependem de permissões, hardware ou políticas do dispositivo como trabalho em andamento. `createRoot` e `Suspense` já têm implementação e contratos documentados; `For` preserva e move slots keyed, reconcilia recursivamente elementos HTML compatíveis e mantém os signals locais do componente keyed, enquanto recria componentes de função aninhados; `Show` e `Switch` descartam o ramo atual e criam o selecionado novamente.
 
 A revisão começou com inspeção estática; achados corrigidos foram reclassificados como resolvidos e acompanhados por testes focados. Os itens pendentes abaixo descrevem limitações que continuam presentes, não tarefas já encerradas em fases posteriores.
 
@@ -1155,11 +1162,11 @@ A solução adiciona uma fronteira de execução para eventos renderizados: ela 
 
 Cada chamada a `windowSize()` e `windowScroll()` instalava um listener próprio, multiplicando callbacks globais conforme componentes e owners se acumulavam. Agora as assinaturas ativas compartilham um listener por evento, cada getter mantém seu próprio signal, o descarte remove somente os subscribers do owner encerrado e o listener global desaparece após o último descarte. A mesma infraestrutura agora é usada por `onOnlineChange`: callbacks compartilham os listeners `online`/`offline`, executam sob o owner e os contextos capturados, e recursos registrados dentro deles são descartados com o owner. `owner_disposal_releases_public_event_and_observer_subscriptions` cobre assinaturas duplicadas, atualizações de getters em dois owners, callback de rede que registra limpeza, descarte parcial e remoção final (`src/main/build/web.rs`).
 
-#### P1: `onCleanup` não mantém o proprietário atual após um `await`
+#### Resolvido: registrar uma limpeza assíncrona exigia contexto de owner implícito
 
-`onMount` executa o trecho síncrono do callback sob o proprietário capturado e registra nesse proprietário a função de limpeza retornada, mesmo se o callback for assíncrono. Porém, `onCleanup` chamado depois de um `await` não consegue recuperar com segurança o proprietário em um runtime JavaScript sem armazenamento de contexto assíncrono; mantenha essa chamada antes do primeiro `await` ou retorne a limpeza pelo callback. `createRoot` retorna o descartador do proprietário e `effect` registra sua própria limpeza no proprietário atual (`src/main/build/web.rs`).
+`onMount` executa o trecho síncrono do callback sob o proprietário capturado e registra nesse proprietário a função de limpeza retornada, mesmo se o callback for assíncrono. `onCleanup` chamado depois de um `await` não recupera com segurança o proprietário em um runtime JavaScript sem armazenamento de contexto assíncrono; o segundo parâmetro do callback de `createRoot` oferece um registrador explicitamente ligado àquela raiz.
 
-Solução: forneça contexto de proprietário assíncrono suportado pelo runtime Tyrus ou uma API que receba explicitamente o proprietário; enquanto isso não existir, callbacks assíncronos devem retornar suas funções de limpeza e chamar `onCleanup` antes do primeiro `await`.
+Solução implementada: o segundo parâmetro do callback de `createRoot` é `registerCleanup`, uma função estável ligada àquela raiz. Ela pode ser chamada após `await` sem contexto global compartilhado; se a raiz já foi descartada, a limpeza registrada roda imediatamente. `onMount` também associa ao owner capturado a função de limpeza que o callback retorna.
 
 Timers e callbacks registrados sincronamente em `onMount` agora pertencem ao proprietário capturado e são descartados quando ele termina. A navegação por rota já descarta o componente anterior, validada por `route_changes_dispose_previous_component_owners`; `DynamicPage.tyr` ainda precisa ser revista para confirmar que seus effects e resources são criados sob o owner correto.
 
@@ -1189,17 +1196,17 @@ A página `ListPage` usa IDs de item e `keyBy="id"` (`../tyrus-web/src/pages/Lis
 
 Resolvido nesta fatia: `resource` agora dá precedência à solicitação mais recente, aborta a requisição anterior em `refetch`, aborta a requisição ativa ao descartar o escopo e permite que `Suspense` acompanhe a carga inicial e chamadas explícitas a `refetch`; a conclusão ou rejeição é registrada sem criar uma rejeição secundária não tratada (`src/main/build/web.rs`, teste `resource_ignores_stale_results_and_results_after_owner_disposal`). O componente que cria o recurso precisa estar dentro do limite para que o contexto de `Suspense` seja capturado.
 
-Resolvido nesta fatia: `resource` expõe `status` reativo com os estados `pending`, `success` e `error`, preserva os últimos dados durante `refetch` e após uma rejeição, e possui teste focado cobrindo todas as transições. Uma Promise cumprida com `Result::Err` continua sendo status `success`; a aplicação deve inspecionar o `Result`. `Suspense` acompanha recursos, Promises retornadas por handlers descendentes, effects e `onMount`, inclusive após a renderização inicial, e descarta o owner do fallback quando o conteúdo reaparece.
+Resolvido nesta fatia: `resource` expõe `status` reativo com os estados `pending`, `success` e `error`, preserva os últimos dados durante `refetch` e após uma rejeição, e possui teste focado cobrindo todas as transições. Uma Promise cumprida com `Result::Err` continua sendo status `success`; a aplicação deve inspecionar o `Result`. `Suspense` acompanha recursos, Promises retornadas por handlers descendentes, effects e `onMount`, inclusive após a renderização inicial, e descarta o owner do fallback quando o conteúdo reaparece. Rejeições de effects chegam ao `ErrorBoundary` capturado, e boundaries aninhados mantêm o estado independente.
 
 Solução: alinhe os tipos declarados de `Resource` aos estados expostos pelo runtime, documente que trabalho assíncrono destacado precisa retornar sua Promise ao handler ou ser encapsulado em `resource()`, e mantenha o owner do conteúdo ativo enquanto o fallback está visível para preservar os recursos. O cancelamento físico usa o valor opaco passado ao fetcher, que pode ser repassado aos helpers HTTP; ambientes sem `AbortController` ainda ignoram resultados obsoletos, mas não conseguem cancelar a operação subjacente.
 
-Testes pendentes: contrato tipado de `Resource`, boundaries aninhados, resolução e rejeição de Promises retornadas por effects, desmontagem durante uma requisição e integração em navegador real. O teste `suspense_tracks_late_promises_and_disposes_fallback_and_content_owners` cobre Promises tardias de event handlers e `onMount`, contagem concorrente e descarte dos owners.
+Testes focados cobrem o contrato de estado do `Resource`, boundaries aninhados, resolução e rejeição de Promises de effects, desmontagem durante uma requisição e descarte dos owners. `suspense_tracks_late_promises_and_disposes_fallback_and_content_owners` cobre Promises tardias de handlers e `onMount`, contagem concorrente e descarte; a integração em navegador real continua pendente.
 
-#### P2: Falhas destacadas e boundaries aninhados ainda exigem cobertura explícita
+#### Resolvido: boundaries aninhados não preservavam a atualização mais recente
 
-O boundary captura falhas síncronas durante renderização, effects e manipuladores de eventos, promises rejeitadas retornadas por manipuladores e promises rejeitadas por fetchers de `resource()` criados na subárvore filha. O fallback substitui o conteúdo e seu callback de reset limpa o erro e reconstrói a subárvore. Valores `Err`, como falhas HTTP retornadas por `tyrus:web`, não são exceções e continuam sendo tratados explicitamente com `onfail` ou `match`. Trabalho assíncrono destacado, que não retorna uma Promise ao manipulador, e callbacks posteriores sem vínculo com o escopo não são observados.
+O boundary captura falhas síncronas durante renderização, effects e manipuladores de eventos, promises rejeitadas retornadas por manipuladores e effects e promises rejeitadas por fetchers de `resource()` criados na subárvore filha. O fallback substitui o conteúdo e seu callback de reset limpa o erro e reconstrói a subárvore. Uma geração por passagem de renderização impede que um slot reentrante sobrescreva o fallback atualizado por um boundary aninhado. Valores `Err`, como falhas HTTP retornadas por `tyrus:web`, não são exceções e continuam sendo tratados explicitamente com `onfail` ou `match`. Trabalho assíncrono destacado, que não retorna uma Promise ao manipulador, e callbacks posteriores sem vínculo com o escopo não são observados.
 
-Pendente: testes de boundaries aninhados e a integração de falhas que não sejam promises retornadas ainda precisam de cobertura. Mantenha explícito que trabalho assíncrono destacado exige tratamento pelo próprio código e que resultados `Err` não acionam o boundary.
+Testes de runtime agora cobrem boundaries de erro aninhados, effects com Promise rejeitada e boundaries de Suspense aninhados; o exemplo e o teste existente também fixam que `Result::Err` é dado, não exceção. A integração das boundaries em navegador real ainda requer validação manual.
 
 #### P1: `unsafeRawHtml` é um ponto de injeção de HTML sem escape
 
@@ -1207,11 +1214,11 @@ Pendente: testes de boundaries aninhados e a integração de falhas que não sej
 
 Solução implementada: renomear a API pública para `unsafeRawHtml`, atualizar o compilador, o exemplo e a documentação nos três locales. `sanitizeHtml` remove elementos executáveis, atributos de evento, marcação SVG e esquemas perigosos, com testes de script, handlers, SVG e URLs. A string sanitizada ainda tem o mesmo tipo estático de uma string comum, por isso a responsabilidade do chamador permanece explícita no nome e no contrato documentado.
 
-#### P1: SSR é apenas um renderizador de strings, não é hidratação
+#### Resolvido: `renderToString` era descrito como SSR sem oferecer hidratação
 
-`renderToString` serializa uma árvore de VNodes, mas o runtime revisado não tem integração com requisições do servidor, marcadores de hidratação ou um caminho de hidratação no cliente (`src/main/build/web.rs:5445-5586`). Portanto, não fornece o fluxo de renderização no servidor e hidratação descrito na seção 3.7 e na seção de próximos passos deste documento.
+`renderToString` serializa uma árvore de VNodes sincronamente. Ele não integra com requisições do servidor, não aguarda recursos, não emite marcadores de hidratação e não adota DOM existente no cliente.
 
-Solução: chame esta API de serialização estática de HTML até existir um renderizador de servidor e um protocolo de hidratação. Se SSR for um objetivo, defina IDs determinísticos, regras de serialização, comportamento de streaming/erros e como o cliente adota o DOM existente sem substituí-lo; teste a paridade entre servidor e cliente.
+Solução implementada: alinhar o nome e a descrição da seção como serialização estática HTML, registrar os limites da assinatura atual e cobrir por teste que `<Suspense>` não aguarda recursos. SSR e hidratação permanecem fora da API atual e exigem uma proposta separada antes de serem anunciados.
 
 #### P2: O roteador e os controles de fluxo não têm escopo de rota nem contrato robusto de correspondência
 
@@ -1449,24 +1456,38 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 
 ### Fase 6: Prioridade imediata: corrigir o CSS escopado e modularizar a implementação
 
-O CSS escopado e a primeira etapa de modularização foram concluídos. O catálogo do `tyrus:web` agora está dividido em módulos de tipos, interfaces, targets e grupos de exports; o emissor separa CSS, runtime JavaScript e testes por subsistema. Os arquivos Rust extraídos permanecem abaixo do limite de 3.000 linhas. `cargo check --workspace --all-targets`, os testes focados, o build do exemplo `../tyrus-web` e o harness de navegador foram validados.
+O CSS escopado e a primeira etapa de modularização foram concluídos. O catálogo do `tyrus:web` agora está dividido em módulos de tipos, interfaces, targets e grupos de exports; o emissor separa CSS, runtime JavaScript e testes por subsistema. Os arquivos Rust extraídos permanecem abaixo do limite de 3.000 linhas. A emissão de `match` no target web foi corrigida para os padrões `Ok`/`Err`, com teste executável após `await`; o build do exemplo e o harness de navegador voltaram a passar, incluindo IndexedDB. Ainda falta completar a migração de todas as APIs de navegador para `Result` e a matriz manual em navegadores e dispositivos.
 
 - [x] Corrigir o escopo CSS para gerar identificadores estáveis a partir do caminho normalizado do módulo, evitando colisões entre componentes com o mesmo nome-base, e substituir o parser parcial por um parser CSS adequado ou por uma gramática limitada que rejeite sintaxes não suportadas com diagnóstico; cobrir `:is()`, `:not()`, listas de seletores aninhadas, at-rules, comentários, keyframes e seletores globais com testes, documentar limites nos três locales e validar o resultado no `../tyrus-web`.
 - [x] Dividir `crates/tyrus-core/src/web/web.rs` e `src/main/build/web.rs` em módulos coesos por subsistema, preservando a API pública, os targets de runtime, a ordem e o conteúdo dos artefatos; manter cada arquivo Rust dentro do limite de 3.000 linhas, manter funções dentro do limite de 300 linhas salvo exceções registradas, migrar os testes relevantes junto dos módulos e validar o workspace e o projeto `../tyrus-web`.
+- [x] Emitir `match` com padrões `Ok` e `Err` no target web, preservar bindings e guards e executar os dois ramos depois de `await` em teste do JavaScript gerado e no harness de navegador do exemplo.
+- [ ] Completar a emissão no target web para todas as variantes de `MatchPattern` (tupla, objeto, array, enum, faixa, alternância e bindings compostos), com cobertura de runtime e rejeição explícita de padrões ainda não suportados para nunca gerar um ramo silenciosamente falso.
 
 ### Fase 7: Segurança e consistência do runtime assíncrono
 
-A primeira auditoria do contrato assíncrono corrigiu o alias `Resource<T>` para representar o acessor chamável com seus estados e métodos, e alinhou `resource(fetcher, initial?)` entre a assinatura, o runtime, os testes e a documentação. A fase permanece aberta porque ainda há cobertura pendente para boundaries aninhados e Promises rejeitadas em effects.
+A auditoria do contrato assíncrono alinhou o alias `Resource<T>` com o acessor chamável e seus estados, cobriu requisições obsoletas e descarte, e agora testa boundaries aninhados e Promises rejeitadas em effects. `ErrorBoundary` interno preserva o fallback durante atualizações reentrantes do slot reativo.
 
 - [x] Tornar explícita a fronteira de segurança do HTML cru renomeando a API pública para `unsafeRawHtml`; integrar a assinatura ao compilador, atualizar o exemplo e os três locales, e testar a sanitização de scripts, atributos de evento, SVG e URLs. A API aceita `string` comum por compatibilidade de representação, mas o prefixo `unsafe` e a documentação tornam a fronteira visível, enquanto `sanitizeHtml` permanece a etapa necessária para conteúdo não confiável.
-- [ ] Completar os contratos de `Resource` e `Suspense`: alinhar tipos públicos e estados com o runtime, definir com testes boundaries aninhados, descarte durante requisição e o comportamento de resolução/rejeição de Promises de effects, validar no navegador e documentar a diferença entre Promise rejeitada e `Result::Err` nos três locales.
-- [ ] Dar suporte seguro ao contexto de owner após `await` para `onCleanup`, por mecanismo assíncrono do runtime Tyrus ou por API explícita de owner; garantir associação e descarte determinísticos sem contexto global compartilhado inseguro, com testes de concorrência, erros e descarte, e documentar o contrato nos três locales.
-- [ ] Preservar owners e estado local de componentes de função aninhados em reconciliação keyed, e definir a política de preservação para `Show`, `Switch` e `Dynamic`; evitar acumular effects ou transferir recursos entre owners, cobrir identidade DOM, atualização de props, remoção e descarte com testes de runtime e navegador, e documentar os formatos suportados nos três locales.
+- [x] Completar os contratos de `Resource` e `Suspense`: alinhar tipos públicos e estados com o runtime, definir com testes boundaries aninhados, descarte durante requisição e o comportamento de resolução/rejeição de Promises de effects, validar no navegador e documentar a diferença entre Promise rejeitada e `Result::Err` nos três locales.
+- [x] Dar suporte seguro ao registro de cleanup após `await` por API explícita de owner; o segundo argumento de `createRoot` registra no owner capturado sem contexto global compartilhado e executa imediatamente limpezas tardias após o descarte, com testes de owners concorrentes e descarte, e documentação nos três locales.
+- [x] Fixar por testes de runtime que componentes keyed de `<For>` preservam identidade DOM, estado local, handlers e owners enquanto atualizam props e índice, e que `<Show>`, `<Switch>` e `<Dynamic>` descartam effects e cleanups ao trocar de ramo; documentar nos três locales que os ramos condicionais remontam com estado local novo e itens sem chave usam a posição como identidade.
+- [x] Completar a validação da política de owners no browser real, cobrindo troca e retorno de ramos de `<Show>`, `<Switch>` e `<Dynamic>`, além de reordenação e remoção de itens keyed, identidade DOM, estado local, atualização de props e descarte de listeners, e registrar a execução no harness do projeto de exemplo.
 
 ### Fase 8: Renderização, navegação e capacidades do navegador
 
-- [ ] Definir se `renderToString` será serialização estática ou parte de SSR; se SSR fizer parte do objetivo, implementar integração com requisições do `tyrus:http`, IDs determinísticos, serialização e protocolo de hidratação que adote o DOM existente, com testes de paridade servidor/cliente, streaming e falhas, exemplos e documentação nos três locales; caso contrário, alinhar nome, assinatura e documentação para declarar apenas serialização estática.
-- [ ] Completar e validar o roteador para rotas aninhadas, wildcard, caminhos-base e navegação voltar/avançar; especificar preservação de query, hash e estado do histórico, cobrir combinações e descarte em testes de runtime e Chrome real, e documentar configuração e limites nos três locales.
+- [x] Definir `renderToString` como serialização HTML estática síncrona, sem integração com requisições `tyrus:http`, espera de recursos, marcadores de hidratação ou adoção de DOM; alinhar a documentação nos três locales e fixar por teste que `<Suspense>` não espera recursos pendentes.
+- [x] Implementar captura do restante de segmentos por wildcard terminal, caminhos-base de `Router`, preservar query/hash em `location()` e validar por teste de runtime navegação voltar/avançar, parâmetros wildcard, URLs de links, descarte de owners e listeners; documentar esses contratos nos três locales.
+- [x] Completar o roteador com outlets em múltiplos níveis; cobrir rotas aninhadas, combinações de parâmetros, serialização estática e descarte dos owners em teste de runtime, validar três níveis de outlets, parâmetros herdados e desmontagem no Chrome real do projeto de exemplo, e documentar configuração e limites nos três locales.
+- [x] Migrar `clipboardWriteText`, `clipboardReadText`, `copyToClipboard`, `readFromClipboard`, `requestNotificationPermission` e `queryPermission` para `Promise<Result<..., WebError>>`; distinguir API ausente, contexto inseguro, permissão negada, cancelamento, nome inválido e falha transitória, validar os contratos por testes de runtime e tipo, atualizar o exemplo quando aplicável e documentar ativação do usuário e contexto seguro nos três locales.
+- [x] Migrar `copyElementText` e `clipboardWriteBlob` para `Promise<Result<boolean, WebError>>`; retornar erros estáveis para seletor inválido, elemento ausente, falta de suporte, contexto inseguro, permissão negada, cancelamento e falha transitória, cobrir os principais caminhos de sucesso e erro por testes de runtime e tipo, e documentar os códigos nos três locales.
+- [x] Migrar `getCurrentPosition`, `getBattery`, `requestWakeLock`, `releaseWakeLock`, `registerServiceWorker` e `unregisterServiceWorker` para `Promise<Result<..., WebError>>`; remover sucessos falsos e valores padrão que escondiam falhas, classificar suporte ausente, contexto inseguro, permissão, timeout, cancelamento e falhas transitórias, cobrir sucesso e erro nos testes de runtime e de tipo, e documentar os códigos estáveis nos três locales.
+- [x] Migrar `requestFullscreen` e `exitFullscreen` para `Promise<Result<void, WebError>>`; distinguir API indisponível, contexto inseguro, cancelamento e falha de entrada/saída, e cobrir e documentar os resultados nos três locales.
+- [x] Migrar `share`, `setAppBadge` e `clearAppBadge` para `Promise<Result<void, WebError>>`; retornar falhas de suporte, contexto seguro, permissão, cancelamento e execução com códigos estáveis, e validar sucesso, cancelamento, suporte ausente e falha de escrita nos testes de runtime e na documentação dos três locales.
+- [x] Migrar `cachePut`, `cacheMatch` e `cacheDelete` para `Promise<Result<..., WebError>>`; preservar `""` para cache miss e `false` para delete miss, distinguir API ausente, contexto inseguro e falhas de abertura/leitura/gravação/remoção, e validar no runtime, no type checker, nos três locales e no exemplo.
+- [x] Migrar `idbSet`, `idbGet`, `idbDelete`, `idbClear`, `idbGetAllKeys` e `idbCount` para `Promise<Result<..., WebError>>`; preservar cache miss como `Ok("")`, expor códigos estáveis para suporte ausente, falha ao abrir e falha/aborto de transação, e validar sucesso, erro, assinatura, documentação e o exemplo.
+- [x] Migrar `getUserMedia` e `getDisplayMedia` para `Promise<Result<boolean, WebError>>`; diferenciar suporte ausente, contexto inseguro, permissão negada, cancelamento e falha da solicitação, parar todas as tracks adquiridas, preservar os requisitos de ativação do usuário e testar resultados e liberação das tracks.
+- [x] Migrar `getStorageEstimate`, `isStoragePersisted` e `requestStoragePersistence` para `Promise<Result<..., WebError>>`; distinguir contexto inseguro, suporte ausente e falhas de consulta/solicitação, preservar `Ok(false)` como recusa válida do navegador, testar sucesso e erro, e atualizar a documentação e os tipos.
+- [x] Migrar `lockScreenOrientation` e `createScreenOrientationLock` para `Promise<Result<boolean, WebError>>`; distinguir suporte ausente, contexto inseguro, orientação inválida, restrições do contexto de navegação e falhas transitórias, testar os resultados e documentar requisitos de gesto do usuário/tela cheia.
 - [ ] Padronizar falhas recuperáveis das APIs de navegador com `Result` e erros estruturados, diferenciando API ausente, permissão negada, falta de contexto seguro e erro transitório; documentar ativação do usuário e requisitos por API, expor handles de cancelamento quando necessários e validar a matriz em navegadores e dispositivos compatíveis com testes automatizados e manuais registrados.
 
 ### Fase 9: Diferenciais próprios do tyrus:web
@@ -1475,18 +1496,19 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 
 - [ ] Implementar tarefas assíncronas com escopo reativo e cancelamento estruturado: cada tarefa pertence ao owner que a criou, cancela trabalho descendente quando o owner é descartado, impede resultados obsoletos de atualizar a interface e declara política de concorrência como `latest`, `parallel` ou `queue`; aceitar `Promise<Result<T, E>>`, integrar com `ErrorBoundary` e `Suspense`, e cobrir concorrência, cancelamento, erros e descarte com testes, documentação nos três locales e exemplo executável em `../tyrus-web`.
 - [ ] Criar o componente `<Task>` sobre tarefas assíncronas proprietárias, com ramos tipados para `Pending`, `Success`, `Failure` e `Cancelled`, acesso tipado ao valor e ao erro, preservação opcional do último valor durante refetch, política explícita de concorrência e descarte determinístico; integrar o componente ao runtime, compilador, LSP, docs nos três locales e exemplo, com testes de todos os estados e transições.
-- [ ] Criar o tipo opaco `SafeHtml` e fazer `sanitizeHtml` produzi-lo; restringir `unsafeRawHtml` para receber somente `SafeHtml`, oferecer uma conversão de escape explicitamente insegura para casos revisados pelo dev, validar o mesmo contrato no DOM e no SSR, integrar a saída com Trusted Types quando disponível, e cobrir atribuição, propagação, serialização e rejeição de strings comuns com testes, docs nos três locales e exemplo.
+- [x] Criar o tipo opaco `SafeHtml` e fazer `sanitizeHtml` produzi-lo; restringir `unsafeRawHtml` para receber somente `SafeHtml`, oferecer `escapeHtmlToSafeHtml` para renderizar texto como texto, validar o contrato no DOM e em `renderToString`, integrar a saída com Trusted Types quando disponível, e cobrir atribuição, propagação, rejeição de strings comuns e objetos forjados com testes, docs nos três locales e exemplo.
 - [ ] Implementar análise de acessibilidade de templates no compilador e no LSP para nomes acessíveis ausentes, associações inválidas entre labels e controles, referências `aria-*` sem destino e handlers de interação sem alternativa de teclado; emitir diagnósticos com ranges precisos, help e Quick Fixes determinísticos, cobrir JSX estático e branches condicionais com testes e documentar limites, escapes explícitos e exemplos nos três locales.
-- [ ] Explorar `<Permission>` como boundary reativa para capacidades do navegador, com estados tipados `unsupported`, `prompt`, `granted`, `denied` e `error`, solicitação de permissão somente após gesto do usuário, descarte de recursos ao sair do owner e conteúdo de fallback distinto por estado; verificar APIs e políticas de cada browser, prototipar no `../tyrus-web` e decidir se a abstração reduz código real antes de fixar a API pública.
-- [ ] Explorar `<SyncBoundary>` para operações offline duráveis, com estados `offline`, `queued`, `syncing`, `synced` e `conflict`, persistência local, replay somente de operações com chave de idempotência e apresentação tipada de falhas recuperáveis; prototipar queda e retorno de rede, duplicação, conflito e encerramento abrupto, pesquisar soluções existentes e aprovar o contrato antes de implementar ou anunciar exclusividade.
+- [x] Avaliar `<Permission>` como boundary reativa para capacidades do navegador; decisão: não fixar um componente público neste ciclo, porque a Permissions API consulta estados, mas a solicitação continua específica de cada capacidade e depende de ativação do usuário, enquanto `queryPermission` e os helpers por capacidade já cobrem a camada de runtime; ver [MDN Permissions API](https://developer.mozilla.org/en-US/docs/Web/API/Permissions_API) e [MDN Using the Permissions API](https://developer.mozilla.org/en-US/docs/Web/API/Permissions_API/Using_the_Permissions_API).
+- [x] Avaliar `<SyncBoundary>` para operações offline duráveis; decisão: não incluir uma boundary genérica no núcleo, pois uma outbox precisa de persistência, regras de replay, chave idempotente e política de conflito específicas do servidor, responsabilidades já expostas por ferramentas como [Workbox Background Sync](https://developer.chrome.com/docs/workbox/modules/workbox-background-sync) e [TanStack DB Offline Transactions](https://tanstack.com/db/latest/docs/guides/offline-transactions); qualquer integração futura deve ser um módulo de sync com adaptador explícito, não uma promessa automática de replay seguro.
 
 # Implementação: template web e integração Tailwind
 
 - [x] Manter `web` como target de `tyrus new` e ampliar o template para um starter pequeno com `.env` contendo `TYRUS_ENV=development`, pasta `public/` com o logotipo oficial, página inicial com contador reativo (`+`, `-`, reset), estilos globais e link para a documentação do `tyrus:web`.
-- [x] Refinar a página inicial gerada com apresentação responsiva, identidade visual, card de contador, card de documentação, indicadores acessíveis de ambiente/estado e estados de foco; validar JSX e CSS escopado compilando um projeto web gerado.
+- [x] Refinar a página inicial gerada com apresentação responsiva, logo ampliado, layout mais compacto para caber no viewport comum sem scroll, card de contador e card de documentação reduzido, indicadores acessíveis de ambiente/estado e estados de foco; validar JSX e CSS escopado compilando um projeto web gerado.
 - [x] Adicionar a pergunta interativa em inglês `Configure Tailwind CSS?` para projetos web, com opção explícita não interativa para testes e automação, e registrar `tailwind: true|false` no `tyrus.json` somente para esse target.
 - [x] Baixar o CLI standalone oficial do Tailwind CSS 4.3.5 após `tyrus new --target web` com `tailwind: true` ou automaticamente antes do build de um projeto web configurado manualmente, armazenar no cache do usuário e validar SHA-256, HTTPS, plataforma, tamanho e execução do binário.
 - [x] Em falhas recuperáveis de download, exibir o erro e repetir a tentativa após cinco segundos até concluir ou o usuário interromper com Ctrl+C.
 - [x] Executar o CLI oficial no build para processar classes de arquivos `.tyr` e HTML, emitir CSS de produção minificado e manter os seletores de CSS escopado no mesmo bundle sem substituir o mecanismo `data-tyr`.
+- [x] Manter `../tyrus-web` compilável com `TYRUS_PUBLIC_API_BASE_URL=/`, normalizar seus caminhos de fetch e demonstrar o registro de cleanup depois de `await`; validar o build do exemplo e o smoke test real do navegador.
 - [x] Cobrir opções do gerador, conteúdo/layout do starter, compilação do projeto gerado, validação de `tyrus.json`, invocação Tailwind, retry, checksum e coexistência do CSS escopado com testes focados.
 - [x] Documentar `tyrus new --target web`, o campo `tailwind`, preparação automática e retry nos três locales de `docs/`, atualizar README e manter o exemplo gerado executável.

@@ -643,7 +643,7 @@ pub(super) fn populate_web_builtins_advanced(map: &mut HashMap<String, ExportInf
             "createScreenOrientationLock".to_string(),
             ExportInfo {
                 target: CREATE_SCREEN_ORIENTATION_LOCK_TARGET.to_string(),
-                ty: str_to_promise_bool_type(),
+                ty: orientation_lock_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

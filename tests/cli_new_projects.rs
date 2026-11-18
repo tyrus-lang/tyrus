@@ -209,8 +209,8 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(app.contains("import { DocsCard } from \"#/components/DocsCard\";"));
     assert!(app.contains("import { HomeBrand } from \"#/components/HomeBrand\";"));
     assert!(!project.join("src/counter.tyr").exists());
-    assert!(home_brand.contains("width=\"88\"\n"));
-    assert!(home_brand.contains("height=\"88\"\n"));
+    assert!(home_brand.contains("width=\"120\"\n"));
+    assert!(home_brand.contains("height=\"120\"\n"));
     assert!(home_brand.contains("class=\"hero-title\""));
     assert!(home_brand.contains("class=\"environment-pill\""));
     assert!(home_brand.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
@@ -235,7 +235,7 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(stylesheet.contains(".content-grid"));
     assert!(stylesheet.contains("@media (max-width: 780px)"));
     assert!(stylesheet.contains("@media (max-width: 780px) and (max-height: 720px)"));
-    assert!(stylesheet.contains("grid-template-columns: minmax(0, 0.95fr) minmax(360px, 1.05fr);"));
+    assert!(stylesheet.contains("grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);"));
     assert!(stylesheet.contains("min-height: 100svh;"));
     assert!(!stylesheet.contains(".counter-card"));
     assert!(!stylesheet.contains(".docs-card"));
@@ -251,8 +251,8 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(!counter_styles.contains(".counter-live"));
     assert!(counter_styles.contains("focus-visible"));
     assert!(docs_styles.contains(".docs-card-arrow"));
-    assert!(docs_styles.contains("width: min(100%, 340px);"));
-    assert!(docs_styles.contains("min-height: 68px;"));
+    assert!(docs_styles.contains("width: min(100%, 240px);"));
+    assert!(docs_styles.contains("min-height: 54px;"));
     assert!(counter_component.contains("count++"));
     assert!(counter_component.contains("count--"));
     assert!(counter_component.contains("setCount(0)"));

@@ -57,6 +57,7 @@ function disposeOwner(owner) {
     if (owner.parent) owner.parent.children.delete(owner);
 }
 
+
 function isComponentRender() {
     return Boolean(currentComponentState && currentEffect === currentComponentState.renderComputation);
 }
@@ -69,7 +70,15 @@ export function createRoot(fn) {
     currentOwner = owner;
     currentEffect = null;
     try {
-        return fn(() => disposeOwner(owner));
+        const registerCleanup = (cleanup) => {
+            if (typeof cleanup !== "function") throw new TypeError("createRoot registerCleanup expects a function");
+            if (owner.disposed) {
+                try { cleanup(); } catch (error) { console.error("Cleanup error:", error); }
+                return;
+            }
+            owner.cleanups.push(cleanup);
+        };
+        return fn(() => disposeOwner(owner), registerCleanup);
     } finally {
         currentOwner = prevOwner;
         currentEffect = prevEffect;
@@ -299,6 +308,14 @@ export function effect(fn) {
             const cleanup = fn();
             if (cleanup && typeof cleanup.then === "function") {
                 if (suspense) suspense.add(cleanup);
+                Promise.resolve(cleanup).catch((err) => {
+                    if (computation.disposed) return;
+                    if (errorBoundary) {
+                        errorBoundary(err);
+                    } else {
+                        console.error("Effect error:", err);
+                    }
+                });
             } else if (typeof cleanup === "function") {
                 computation.owner.cleanups.push(cleanup);
             }
@@ -587,16 +604,12 @@ export function removeCookie(name) {
 }
 
 export async function clipboardWriteText(text) {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-        await navigator.clipboard.writeText(String(text));
-    }
+    const result = await copyToClipboard(text);
+    return result.tag === 0 ? __tyrusWebOk() : result;
 }
 
 export async function clipboardReadText() {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-        return await navigator.clipboard.readText();
-    }
-    return "";
+    return readFromClipboard();
 }
 
 export function requestAnimationFrame(fn) {
@@ -678,17 +691,35 @@ export function getCssVariable(name) {
 }
 
 export function requestFullscreen() {
-    if (typeof document !== "undefined" && document.documentElement && typeof document.documentElement.requestFullscreen === "function") {
-        return document.documentElement.requestFullscreen();
+    if (typeof document === "undefined" || !document.documentElement || typeof document.documentElement.requestFullscreen !== "function") {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_FULLSCREEN_UNSUPPORTED", message: "The Fullscreen API is not supported by this browser." }));
     }
-    return Promise.resolve();
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_FULLSCREEN_SECURE_CONTEXT", message: "Fullscreen mode requires a secure browser context." }));
+    }
+    try {
+        return Promise.resolve(document.documentElement.requestFullscreen()).then(
+            () => __tyrusWebOk(undefined),
+            (error) => __tyrusWebErr({ code: __tyrusWebErrorCode(error, "ERR_WEB_FULLSCREEN_REQUEST_FAILED", "ERR_WEB_FULLSCREEN_ABORTED"), message: __tyrusWebErrorMessage(error) })
+        );
+    } catch (error) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_FULLSCREEN_REQUEST_FAILED", message: __tyrusWebErrorMessage(error) }));
+    }
 }
 
 export function exitFullscreen() {
-    if (typeof document !== "undefined" && typeof document.exitFullscreen === "function" && document.fullscreenElement) {
-        return document.exitFullscreen();
+    if (typeof document === "undefined" || typeof document.exitFullscreen !== "function") {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_FULLSCREEN_UNSUPPORTED", message: "The Fullscreen API is not supported by this browser." }));
     }
-    return Promise.resolve();
+    if (!document.fullscreenElement) return Promise.resolve(__tyrusWebOk(undefined));
+    try {
+        return Promise.resolve(document.exitFullscreen()).then(
+            () => __tyrusWebOk(undefined),
+            (error) => __tyrusWebErr({ code: "ERR_WEB_FULLSCREEN_EXIT_FAILED", message: __tyrusWebErrorMessage(error) })
+        );
+    } catch (error) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_FULLSCREEN_EXIT_FAILED", message: __tyrusWebErrorMessage(error) }));
+    }
 }
 
 export function isFullscreen() {
@@ -732,14 +763,29 @@ export function cancelSpeech() {
 }
 
 export function share(title, text, url) {
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-        return navigator.share({
+    if (typeof navigator === "undefined" || typeof navigator.share !== "function") {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_SHARE_UNSUPPORTED", message: "The Web Share API is not supported by this browser." }));
+    }
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_SHARE_SECURE_CONTEXT", message: "Web Share requires a secure browser context." }));
+    }
+    try {
+        return Promise.resolve(navigator.share({
             title: title || undefined,
             text: text || undefined,
             url: url || undefined,
-        });
+        })).then(
+            () => __tyrusWebOk(undefined),
+            (error) => {
+                const errorName = __tyrusWebErrorName(error);
+                const code = errorName === "AbortError" ? "ERR_WEB_SHARE_ABORTED"
+                    : errorName === "NotAllowedError" ? "ERR_WEB_SHARE_PERMISSION_DENIED" : "ERR_WEB_SHARE_FAILED";
+                return __tyrusWebErr({ code, message: __tyrusWebErrorMessage(error) });
+            }
+        );
+    } catch (error) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_SHARE_FAILED", message: __tyrusWebErrorMessage(error) }));
     }
-    return Promise.resolve();
 }
 
 export function canShare() {
@@ -749,11 +795,28 @@ export function canShare() {
     return false;
 }
 
-export function requestNotificationPermission() {
-    if (typeof Notification !== "undefined" && typeof Notification.requestPermission === "function") {
-        return Notification.requestPermission();
+export async function requestNotificationPermission() {
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_SECURE_CONTEXT", message: "Notification permission requires a secure browser context." });
     }
-    return Promise.resolve("denied");
+    if (typeof Notification === "undefined" || typeof Notification.requestPermission !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_UNSUPPORTED", message: "System notifications are not supported by this browser." });
+    }
+    try {
+        return __tyrusWebOk(await Notification.requestPermission());
+    } catch (error) {
+        let name = "";
+        try {
+            name = error && typeof error.name === "string" ? error.name : "";
+        } catch (_) {}
+        if (name === "SecurityError") {
+            return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_SECURE_CONTEXT", message: "Notification permission was blocked by the browser security context or policy." });
+        }
+        if (name === "NotAllowedError") {
+            return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_PERMISSION_DENIED", message: "The browser denied the notification permission request." });
+        }
+        return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_REQUEST_FAILED", message: "The notification permission request failed." });
+    }
 }
 
 export function showNotification(title, body) {
@@ -763,17 +826,37 @@ export function showNotification(title, body) {
 }
 
 export function setAppBadge(count) {
-    if (typeof navigator !== "undefined" && typeof navigator.setAppBadge === "function") {
-        return navigator.setAppBadge(count);
+    if (typeof navigator === "undefined" || typeof navigator.setAppBadge !== "function") {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_BADGE_UNSUPPORTED", message: "The App Badge API is not supported by this browser." }));
     }
-    return Promise.resolve();
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_BADGE_SECURE_CONTEXT", message: "App badges require a secure browser context." }));
+    }
+    try {
+        return Promise.resolve(navigator.setAppBadge(count)).then(
+            () => __tyrusWebOk(undefined),
+            (error) => __tyrusWebErr({ code: "ERR_WEB_BADGE_SET_FAILED", message: __tyrusWebErrorMessage(error) })
+        );
+    } catch (error) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_BADGE_SET_FAILED", message: __tyrusWebErrorMessage(error) }));
+    }
 }
 
 export function clearAppBadge() {
-    if (typeof navigator !== "undefined" && typeof navigator.clearAppBadge === "function") {
-        return navigator.clearAppBadge();
+    if (typeof navigator === "undefined" || typeof navigator.clearAppBadge !== "function") {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_BADGE_UNSUPPORTED", message: "The App Badge API is not supported by this browser." }));
     }
-    return Promise.resolve();
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_BADGE_SECURE_CONTEXT", message: "App badges require a secure browser context." }));
+    }
+    try {
+        return Promise.resolve(navigator.clearAppBadge()).then(
+            () => __tyrusWebOk(undefined),
+            (error) => __tyrusWebErr({ code: "ERR_WEB_BADGE_CLEAR_FAILED", message: __tyrusWebErrorMessage(error) })
+        );
+    } catch (error) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_BADGE_CLEAR_FAILED", message: __tyrusWebErrorMessage(error) }));
+    }
 }
 
 export function windowWidth() {
@@ -805,52 +888,69 @@ export function windowScrollY() {
 }
 
 export function getCurrentPosition() {
-    if (typeof navigator !== "undefined" && navigator.geolocation) {
-        return new Promise((resolve, reject) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_GEOLOCATION_UNSUPPORTED", message: "Geolocation is not supported by this browser." }));
+    }
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_GEOLOCATION_SECURE_CONTEXT", message: "Geolocation requires a secure browser context." }));
+    }
+    return new Promise((resolve) => {
+        try {
             navigator.geolocation.getCurrentPosition(
-                (pos) => resolve({
+                (pos) => resolve(__tyrusWebOk({
                     latitude: pos.coords.latitude,
                     longitude: pos.coords.longitude,
                     accuracy: pos.coords.accuracy,
-                }),
-                (err) => reject(new Error(err.message || "Geolocation error"))
+                })),
+                (err) => {
+                    const code = err && err.code === 1 ? "ERR_WEB_GEOLOCATION_PERMISSION_DENIED"
+                        : err && err.code === 3 ? "ERR_WEB_GEOLOCATION_TIMEOUT" : "ERR_WEB_GEOLOCATION_FAILED";
+                    resolve(__tyrusWebErr({ code, message: __tyrusWebErrorMessage(err && err.message || "Geolocation error") }));
+                }
             );
-        });
-    }
-    return Promise.resolve({ latitude: 0, longitude: 0, accuracy: 0 });
+        } catch (error) {
+            resolve(__tyrusWebErr({ code: "ERR_WEB_GEOLOCATION_FAILED", message: __tyrusWebErrorMessage(error) }));
+        }
+    });
 }
 
 export function getBattery() {
-    if (typeof navigator !== "undefined" && typeof navigator.getBattery === "function") {
-        return Promise.resolve().then(() => navigator.getBattery()).then((b) => ({
+    if (typeof navigator === "undefined" || typeof navigator.getBattery !== "function") {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_BATTERY_UNSUPPORTED", message: "The Battery Status API is not supported by this browser." }));
+    }
+    return Promise.resolve().then(() => navigator.getBattery()).then((b) => __tyrusWebOk({
             level: b.level,
             charging: b.charging,
             chargingTime: b.chargingTime,
-        })).catch(() => ({ level: 1.0, charging: true, chargingTime: 0 }));
-    }
-    return Promise.resolve({ level: 1.0, charging: true, chargingTime: 0 });
+        })).catch((error) => __tyrusWebErr({ code: "ERR_WEB_BATTERY_READ_FAILED", message: __tyrusWebErrorMessage(error) }));
 }
 
 let __tyrus_wake_lock_sentinel = null;
 
 export async function requestWakeLock() {
-    if (typeof navigator !== "undefined" && "wakeLock" in navigator) {
-        try {
-            __tyrus_wake_lock_sentinel = await navigator.wakeLock.request("screen");
-            return true;
-        } catch (e) {
-            return false;
-        }
+    if (typeof navigator === "undefined" || !navigator.wakeLock || typeof navigator.wakeLock.request !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_WAKE_LOCK_UNSUPPORTED", message: "The Screen Wake Lock API is not supported by this browser." });
     }
-    return false;
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_WAKE_LOCK_SECURE_CONTEXT", message: "Screen wake locks require a secure browser context." });
+    }
+    try {
+        __tyrus_wake_lock_sentinel = await navigator.wakeLock.request("screen");
+        return __tyrusWebOk(true);
+    } catch (error) {
+        return __tyrusWebErr({ code: __tyrusWebErrorCode(error, "ERR_WEB_WAKE_LOCK_REQUEST_FAILED", "ERR_WEB_WAKE_LOCK_ABORTED"), message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export async function releaseWakeLock() {
-    if (__tyrus_wake_lock_sentinel) {
-        try {
-            await __tyrus_wake_lock_sentinel.release();
-        } catch (e) {}
+    if (!__tyrus_wake_lock_sentinel) return __tyrusWebOk(undefined);
+    const sentinel = __tyrus_wake_lock_sentinel;
+    try {
+        await sentinel.release();
         __tyrus_wake_lock_sentinel = null;
+        return __tyrusWebOk(undefined);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_WAKE_LOCK_RELEASE_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -894,27 +994,33 @@ export function broadcastSubscribe(channel, handler) {
 }
 
 export async function registerServiceWorker(scriptUrl) {
-    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
-        try {
-            await navigator.serviceWorker.register(scriptUrl);
-            return true;
-        } catch (e) {
-            return false;
-        }
+    if (typeof navigator === "undefined" || !navigator.serviceWorker || typeof navigator.serviceWorker.register !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_SERVICE_WORKER_UNSUPPORTED", message: "Service Workers are not supported by this browser." });
     }
-    return false;
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_SERVICE_WORKER_SECURE_CONTEXT", message: "Service Workers require a secure browser context." });
+    }
+    try {
+        await navigator.serviceWorker.register(scriptUrl);
+        return __tyrusWebOk(undefined);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_SERVICE_WORKER_REGISTER_FAILED", message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export async function unregisterServiceWorker() {
-    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
-        try {
-            const reg = await navigator.serviceWorker.getRegistration();
-            if (reg) {
-                return await reg.unregister();
-            }
-        } catch (e) {}
+    if (typeof navigator === "undefined" || !navigator.serviceWorker || typeof navigator.serviceWorker.getRegistration !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_SERVICE_WORKER_UNSUPPORTED", message: "Service Workers are not supported by this browser." });
     }
-    return false;
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_SERVICE_WORKER_SECURE_CONTEXT", message: "Service Workers require a secure browser context." });
+    }
+    try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        return __tyrusWebOk(reg ? await reg.unregister() : false);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_SERVICE_WORKER_UNREGISTER_FAILED", message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export function announce(message) {
@@ -1152,7 +1258,7 @@ const __TYRUS_IDB_STORE = "keyval";
 function __open_tyrus_idb() {
     return new Promise((resolve, reject) => {
         if (typeof window === "undefined" || !window.indexedDB) {
-            return reject(new Error("IndexedDB not supported"));
+            return reject({ code: "ERR_WEB_INDEXEDDB_UNSUPPORTED", message: "IndexedDB is not supported by this browser." });
         }
         const req = window.indexedDB.open(__TYRUS_IDB_NAME, 1);
         req.onupgradeneeded = () => {
@@ -1173,7 +1279,9 @@ function __watch_tyrus_idb_transaction(db, transaction, fallback, readResult) {
             if (settled) return;
             settled = true;
             try { db.close(); } catch (_) {}
-            resolve(failed ? fallback : readResult());
+            resolve(failed
+                ? __tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_TRANSACTION_FAILED", message: "The IndexedDB transaction failed or was aborted." })
+                : __tyrusWebOk(readResult()));
         };
         transaction.oncomplete = () => finish(false);
         transaction.onerror = () => finish(true);
@@ -1187,8 +1295,8 @@ export async function idbSet(key, value) {
         const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
         tx.objectStore(__TYRUS_IDB_STORE).put(String(value), String(key));
         return __watch_tyrus_idb_transaction(db, tx, false, () => true);
-    } catch (e) {
-        return false;
+    } catch (error) {
+        return __tyrusWebErr(error && error.code ? error : { code: "ERR_WEB_INDEXEDDB_OPEN_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -1200,8 +1308,8 @@ export async function idbGet(key) {
         let value = "";
         req.onsuccess = () => { value = req.result !== undefined ? String(req.result) : ""; };
         return __watch_tyrus_idb_transaction(db, tx, "", () => value);
-    } catch (e) {
-        return "";
+    } catch (error) {
+        return __tyrusWebErr(error && error.code ? error : { code: "ERR_WEB_INDEXEDDB_OPEN_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -1211,8 +1319,8 @@ export async function idbDelete(key) {
         const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
         tx.objectStore(__TYRUS_IDB_STORE).delete(String(key));
         return __watch_tyrus_idb_transaction(db, tx, false, () => true);
-    } catch (e) {
-        return false;
+    } catch (error) {
+        return __tyrusWebErr(error && error.code ? error : { code: "ERR_WEB_INDEXEDDB_OPEN_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -1222,8 +1330,8 @@ export async function idbClear() {
         const tx = db.transaction(__TYRUS_IDB_STORE, "readwrite");
         tx.objectStore(__TYRUS_IDB_STORE).clear();
         return __watch_tyrus_idb_transaction(db, tx, false, () => true);
-    } catch (e) {
-        return false;
+    } catch (error) {
+        return __tyrusWebErr(error && error.code ? error : { code: "ERR_WEB_INDEXEDDB_OPEN_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -1360,71 +1468,85 @@ export function createMutationObserver(selector, callback) {
 }
 
 export async function getUserMedia(video, audio) {
-    if (typeof navigator !== "undefined" && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: Boolean(video),
-                audio: Boolean(audio),
-            });
-            if (stream && typeof stream.getTracks === "function") {
-                for (const track of stream.getTracks()) {
-                    try { track.stop(); } catch (e) {}
-                }
-            }
-            return Boolean(stream);
-        } catch (e) {
-            return false;
-        }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_MEDIA_UNSUPPORTED", message: "Camera and microphone capture are not supported by this browser." });
     }
-    return false;
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_MEDIA_SECURE_CONTEXT", message: "Camera and microphone capture require a secure browser context." });
+    }
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: Boolean(video), audio: Boolean(audio) });
+        if (stream && typeof stream.getTracks === "function") {
+            for (const track of stream.getTracks()) {
+                try { track.stop(); } catch (e) {}
+            }
+        }
+        return __tyrusWebOk(Boolean(stream));
+    } catch (error) {
+        const name = __tyrusWebErrorName(error);
+        const code = name === "AbortError" ? "ERR_WEB_MEDIA_ABORTED"
+            : name === "NotAllowedError" || name === "SecurityError" ? "ERR_WEB_MEDIA_PERMISSION_DENIED"
+                : "ERR_WEB_MEDIA_REQUEST_FAILED";
+        return __tyrusWebErr({ code, message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export async function getDisplayMedia() {
-    if (typeof navigator !== "undefined" && navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
-        try {
-            const stream = await navigator.mediaDevices.getDisplayMedia();
-            if (stream && typeof stream.getTracks === "function") {
-                for (const track of stream.getTracks()) {
-                    try { track.stop(); } catch (e) {}
-                }
-            }
-            return Boolean(stream);
-        } catch (e) {
-            return false;
-        }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_DISPLAY_CAPTURE_UNSUPPORTED", message: "Display capture is not supported by this browser." });
     }
-    return false;
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_DISPLAY_CAPTURE_SECURE_CONTEXT", message: "Display capture requires a secure browser context." });
+    }
+    try {
+        const stream = await navigator.mediaDevices.getDisplayMedia();
+        if (stream && typeof stream.getTracks === "function") {
+            for (const track of stream.getTracks()) {
+                try { track.stop(); } catch (e) {}
+            }
+        }
+        return __tyrusWebOk(Boolean(stream));
+    } catch (error) {
+        const name = __tyrusWebErrorName(error);
+        const code = name === "AbortError" ? "ERR_WEB_DISPLAY_CAPTURE_ABORTED"
+            : name === "NotAllowedError" || name === "SecurityError" ? "ERR_WEB_DISPLAY_CAPTURE_PERMISSION_DENIED"
+                : "ERR_WEB_DISPLAY_CAPTURE_REQUEST_FAILED";
+        return __tyrusWebErr({ code, message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export async function cachePut(cacheName, url, content) {
-    if (typeof caches === "undefined") return false;
+    if (typeof caches === "undefined") return __tyrusWebErr({ code: "ERR_WEB_CACHE_UNSUPPORTED", message: "Cache Storage is not supported by this browser." });
+    if (typeof window !== "undefined" && window.isSecureContext === false) return __tyrusWebErr({ code: "ERR_WEB_CACHE_SECURE_CONTEXT", message: "Cache Storage requires a secure browser context." });
     try {
         const cache = await caches.open(cacheName);
         await cache.put(url, new Response(content, { headers: { "content-type": "text/plain" } }));
-        return true;
-    } catch (e) {
-        return false;
+        return __tyrusWebOk(true);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_CACHE_PUT_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
 export async function cacheMatch(cacheName, url) {
-    if (typeof caches === "undefined") return "";
+    if (typeof caches === "undefined") return __tyrusWebErr({ code: "ERR_WEB_CACHE_UNSUPPORTED", message: "Cache Storage is not supported by this browser." });
+    if (typeof window !== "undefined" && window.isSecureContext === false) return __tyrusWebErr({ code: "ERR_WEB_CACHE_SECURE_CONTEXT", message: "Cache Storage requires a secure browser context." });
     try {
         const cache = await caches.open(cacheName);
         const res = await cache.match(url);
-        return res ? await res.text() : "";
-    } catch (e) {
-        return "";
+        return __tyrusWebOk(res ? await res.text() : "");
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_CACHE_MATCH_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
 export async function cacheDelete(cacheName, url) {
-    if (typeof caches === "undefined") return false;
+    if (typeof caches === "undefined") return __tyrusWebErr({ code: "ERR_WEB_CACHE_UNSUPPORTED", message: "Cache Storage is not supported by this browser." });
+    if (typeof window !== "undefined" && window.isSecureContext === false) return __tyrusWebErr({ code: "ERR_WEB_CACHE_SECURE_CONTEXT", message: "Cache Storage requires a secure browser context." });
     try {
         const cache = await caches.open(cacheName);
-        return await cache.delete(url);
-    } catch (e) {
-        return false;
+        return __tyrusWebOk(await cache.delete(url));
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_CACHE_DELETE_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -1589,15 +1711,28 @@ export function cryptoRandomUUID() {
 }
 
 export async function queryPermission(name) {
-    if (typeof navigator !== "undefined" && navigator.permissions && navigator.permissions.query) {
-        try {
-            const p = await navigator.permissions.query({ name });
-            return p.state;
-        } catch (e) {
-            return "denied";
-        }
+    if (typeof name !== "string" || name.trim() === "") {
+        return __tyrusWebErr({ code: "ERR_WEB_PERMISSION_INVALID_NAME", message: "A non-empty browser permission name is required." });
     }
-    return "denied";
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_PERMISSION_SECURE_CONTEXT", message: "Permission queries require a secure browser context." });
+    }
+    if (typeof navigator === "undefined" || !navigator.permissions || typeof navigator.permissions.query !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_PERMISSION_QUERY_UNSUPPORTED", message: "The Permissions API is not supported by this browser." });
+    }
+    try {
+        const permission = await navigator.permissions.query({ name });
+        return __tyrusWebOk(permission.state);
+    } catch (error) {
+        let name = "";
+        try {
+            name = error && typeof error.name === "string" ? error.name : "";
+        } catch (_) {}
+        if (name === "NotSupportedError" || name === "TypeError") {
+            return __tyrusWebErr({ code: "ERR_WEB_PERMISSION_NAME_UNSUPPORTED", message: "This browser does not support the requested permission name." });
+        }
+        return __tyrusWebErr({ code: "ERR_WEB_PERMISSION_QUERY_FAILED", message: "The browser could not query this permission." });
+    }
 }
 
 export function deviceOrientation(callback) {
@@ -1822,40 +1957,34 @@ export function supportsCss(property, value) {
 }
 
 export async function getStorageEstimate() {
-    if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.estimate === "function") {
-        try {
-            const est = await navigator.storage.estimate();
-            return {
-                quota: Number(est.quota || 0),
-                usage: Number(est.usage || 0),
-            };
-        } catch (e) {
-            return { quota: 0, usage: 0 };
-        }
+    if (typeof window !== "undefined" && window.isSecureContext === false) return __tyrusWebErr({ code: "ERR_WEB_STORAGE_SECURE_CONTEXT", message: "Storage Manager requires a secure browser context." });
+    if (typeof navigator === "undefined" || !navigator.storage || typeof navigator.storage.estimate !== "function") return __tyrusWebErr({ code: "ERR_WEB_STORAGE_ESTIMATE_UNSUPPORTED", message: "Storage quota estimates are not supported by this browser." });
+    try {
+        const est = await navigator.storage.estimate();
+        return __tyrusWebOk({ quota: Number(est.quota || 0), usage: Number(est.usage || 0) });
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_STORAGE_ESTIMATE_FAILED", message: __tyrusWebErrorMessage(error) });
     }
-    return { quota: 0, usage: 0 };
 }
 
 export async function isStoragePersisted() {
-    if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.persisted === "function") {
-        try {
-            return await navigator.storage.persisted();
-        } catch (e) {
-            return false;
-        }
+    if (typeof window !== "undefined" && window.isSecureContext === false) return __tyrusWebErr({ code: "ERR_WEB_STORAGE_SECURE_CONTEXT", message: "Storage Manager requires a secure browser context." });
+    if (typeof navigator === "undefined" || !navigator.storage || typeof navigator.storage.persisted !== "function") return __tyrusWebErr({ code: "ERR_WEB_STORAGE_PERSISTENCE_UNSUPPORTED", message: "Persistent storage status is not supported by this browser." });
+    try {
+        return __tyrusWebOk(Boolean(await navigator.storage.persisted()));
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_STORAGE_PERSISTENCE_STATUS_FAILED", message: __tyrusWebErrorMessage(error) });
     }
-    return false;
 }
 
 export async function requestStoragePersistence() {
-    if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.persist === "function") {
-        try {
-            return await navigator.storage.persist();
-        } catch (e) {
-            return false;
-        }
+    if (typeof window !== "undefined" && window.isSecureContext === false) return __tyrusWebErr({ code: "ERR_WEB_STORAGE_SECURE_CONTEXT", message: "Storage Manager requires a secure browser context." });
+    if (typeof navigator === "undefined" || !navigator.storage || typeof navigator.storage.persist !== "function") return __tyrusWebErr({ code: "ERR_WEB_STORAGE_PERSISTENCE_UNSUPPORTED", message: "Persistent storage requests are not supported by this browser." });
+    try {
+        return __tyrusWebOk(Boolean(await navigator.storage.persist()));
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_STORAGE_PERSISTENCE_REQUEST_FAILED", message: __tyrusWebErrorMessage(error) });
     }
-    return false;
 }
 
 export function getElementRect(selector) {
@@ -1909,16 +2038,21 @@ export function getScreenOrientation() {
     return "landscape-primary";
 }
 
-export async function lockScreenOrientation(orientation) {
-    if (typeof screen !== "undefined" && screen.orientation && typeof screen.orientation.lock === "function") {
-        try {
-            await screen.orientation.lock(orientation);
-            return true;
-        } catch (e) {
-            return false;
-        }
+async function lockScreenOrientationResult(orientation) {
+    if (typeof window !== "undefined" && window.isSecureContext === false) return __tyrusWebErr({ code: "ERR_WEB_ORIENTATION_SECURE_CONTEXT", message: "Screen orientation locking requires a secure browser context." });
+    if (typeof screen === "undefined" || !screen.orientation || typeof screen.orientation.lock !== "function") return __tyrusWebErr({ code: "ERR_WEB_ORIENTATION_UNSUPPORTED", message: "Screen orientation locking is not supported by this browser." });
+    try {
+        await screen.orientation.lock(orientation);
+        return __tyrusWebOk(true);
+    } catch (error) {
+        if (error && error.name === "NotAllowedError") return __tyrusWebErr({ code: "ERR_WEB_ORIENTATION_NOT_ALLOWED", message: "Screen orientation locking requires an eligible browsing context and may require a user gesture or fullscreen mode." });
+        if (error && error.name === "TypeError") return __tyrusWebErr({ code: "ERR_WEB_ORIENTATION_INVALID", message: "The requested screen orientation is invalid." });
+        return __tyrusWebErr({ code: "ERR_WEB_ORIENTATION_LOCK_FAILED", message: __tyrusWebErrorMessage(error) });
     }
-    return false;
+}
+
+export async function lockScreenOrientation(orientation) {
+    return lockScreenOrientationResult(String(orientation));
 }
 
 export function unlockScreenOrientation() {
@@ -1928,26 +2062,52 @@ export function unlockScreenOrientation() {
 }
 
 export async function copyToClipboard(text) {
-    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        try {
-            await navigator.clipboard.writeText(String(text));
-            return true;
-        } catch (e) {
-            return false;
-        }
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_SECURE_CONTEXT", message: "Clipboard access requires a secure browser context." });
     }
-    return false;
+    if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_WRITE_UNSUPPORTED", message: "Clipboard writing is not supported by this browser." });
+    }
+    try {
+        await navigator.clipboard.writeText(String(text));
+        return __tyrusWebOk(true);
+    } catch (error) {
+        return __tyrusWebErr(__tyrusClipboardError("WRITE", error));
+    }
 }
 
 export async function readFromClipboard() {
-    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.readText === "function") {
-        try {
-            return await navigator.clipboard.readText();
-        } catch (e) {
-            return "";
-        }
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_SECURE_CONTEXT", message: "Clipboard access requires a secure browser context." });
     }
-    return "";
+    if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_READ_UNSUPPORTED", message: "Clipboard reading is not supported by this browser." });
+    }
+    try {
+        return __tyrusWebOk(await navigator.clipboard.readText());
+    } catch (error) {
+        return __tyrusWebErr(__tyrusClipboardError("READ", error));
+    }
+}
+
+function __tyrusClipboardError(action, error) {
+    let name = "";
+    try {
+        name = error && typeof error.name === "string" ? error.name : "";
+    } catch (_) {}
+    if (name === "NotAllowedError") {
+        return { code: "ERR_WEB_CLIPBOARD_PERMISSION_DENIED", message: "The browser denied clipboard access. Retry from a user gesture after granting permission." };
+    }
+    if (name === "AbortError") {
+        return { code: "ERR_WEB_CLIPBOARD_ABORTED", message: "The browser cancelled the clipboard operation." };
+    }
+    if (name === "SecurityError") {
+        return { code: "ERR_WEB_CLIPBOARD_SECURE_CONTEXT", message: "Clipboard access was blocked by the browser security context or policy." };
+    }
+    return {
+        code: action === "WRITE" ? "ERR_WEB_CLIPBOARD_WRITE_FAILED" : "ERR_WEB_CLIPBOARD_READ_FAILED",
+        message: action === "WRITE" ? "The clipboard write operation failed." : "The clipboard read operation failed.",
+    };
 }
 
 export function watch(accessor, callback) {
@@ -2215,22 +2375,8 @@ export function buildUrl(base, paramsJson) {
 }
 
 export function matchRoute(pattern, path) {
-    const patParts = String(pattern || "").split("/").filter(Boolean);
-    const pathParts = String(path || "").split("/").filter(Boolean);
-    if (patParts.length !== pathParts.length) return null;
-    const params = {};
-    for (let i = 0; i < patParts.length; i++) {
-        if (patParts[i].startsWith(":")) {
-            try {
-                params[patParts[i].slice(1)] = decodeURIComponent(pathParts[i]);
-            } catch (_) {
-                return null;
-            }
-        } else if (patParts[i] !== pathParts[i]) {
-            return null;
-        }
-    }
-    return JSON.stringify(params);
+    const params = __tyrus_match_path(pattern, path);
+    return params === null ? null : JSON.stringify(params);
 }
 
 export function setElementStyle(selector, property, value) {
@@ -2342,8 +2488,8 @@ export async function idbGetAllKeys() {
         let keys = [];
         request.onsuccess = () => { keys = Array.from(request.result || []).map(String); };
         return __watch_tyrus_idb_transaction(db, tx, [], () => keys);
-    } catch (e) {
-        return [];
+    } catch (error) {
+        return __tyrusWebErr(error && error.code ? error : { code: "ERR_WEB_INDEXEDDB_OPEN_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -2355,8 +2501,8 @@ export async function idbCount() {
         let count = 0;
         request.onsuccess = () => { count = Number(request.result) || 0; };
         return __watch_tyrus_idb_transaction(db, tx, 0, () => count);
-    } catch (e) {
-        return 0;
+    } catch (error) {
+        return __tyrusWebErr(error && error.code ? error : { code: "ERR_WEB_INDEXEDDB_OPEN_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -2765,11 +2911,28 @@ function __tyrus_copy_safe_html_children(source, destination) {
 
 export function sanitizeHtml(html) {
     const source = String(html != null ? html : "");
-    if (typeof DOMParser === "undefined" || typeof document === "undefined") return escapeHtml(source);
-    const parsed = new DOMParser().parseFromString(source, "text/html");
+    if (typeof DOMParser === "undefined" || typeof document === "undefined") {
+        return __tyrus_safe_html_value(escapeHtml(source));
+    }
+    const parsed = new DOMParser().parseFromString(__tyrus_safe_html_value(source), "text/html");
     const output = document.createElement("div");
     __tyrus_copy_safe_html_children(parsed.body, output);
-    return output.innerHTML;
+    return __tyrus_safe_html_value(output.innerHTML);
+}
+
+let __tyrus_safe_html_policy;
+function __tyrus_safe_html_value(value) {
+    if (typeof trustedTypes === "undefined") return value;
+    if (!__tyrus_safe_html_policy) {
+        __tyrus_safe_html_policy = trustedTypes.createPolicy("tyrus-web", {
+            createHTML: (html) => html,
+        });
+    }
+    return __tyrus_safe_html_policy.createHTML(String(value));
+}
+
+export function escapeHtmlToSafeHtml(text) {
+    return __tyrus_safe_html_value(escapeHtml(String(text != null ? text : "")));
 }
 
 export function truncate(text, maxLength, suffix) {
@@ -2893,14 +3056,29 @@ export function isPictureInPictureActive() {
 }
 
 export async function copyElementText(selector) {
-    if (typeof document === "undefined" || !selector) return false;
-    const el = document.querySelector(selector);
-    if (!el || typeof navigator === "undefined" || !navigator.clipboard) return false;
+    if (typeof document === "undefined" || typeof selector !== "string" || !selector.trim()) {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_INVALID_SELECTOR", message: "A non-empty element selector is required to copy text." });
+    }
+    let el;
+    try {
+        el = document.querySelector(selector);
+    } catch (_) {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_INVALID_SELECTOR", message: "The element selector is not valid." });
+    }
+    if (!el) {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_ELEMENT_NOT_FOUND", message: "No element matches the clipboard text selector." });
+    }
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_SECURE_CONTEXT", message: "Clipboard access requires a secure browser context." });
+    }
+    if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_WRITE_UNSUPPORTED", message: "Clipboard writing is not supported by this browser." });
+    }
     try {
         await navigator.clipboard.writeText(el.textContent || "");
-        return true;
-    } catch (e) {
-        return false;
+        return __tyrusWebOk(true);
+    } catch (error) {
+        return __tyrusWebErr(__tyrusClipboardError("WRITE", error));
     }
 }
 
@@ -4410,8 +4588,11 @@ export function createFileDropZone(selector, onFiles) {
 }
 
 export async function clipboardWriteBlob(blobData, mimeType) {
-    if (typeof navigator === "undefined" || !navigator.clipboard || typeof ClipboardItem === "undefined") {
-        return false;
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_SECURE_CONTEXT", message: "Clipboard access requires a secure browser context." });
+    }
+    if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.write !== "function" || typeof ClipboardItem === "undefined") {
+        return __tyrusWebErr({ code: "ERR_WEB_CLIPBOARD_RICH_WRITE_UNSUPPORTED", message: "Rich clipboard writing is not supported by this browser." });
     }
     try {
         const type = String(mimeType || "text/plain");
@@ -4419,9 +4600,9 @@ export async function clipboardWriteBlob(blobData, mimeType) {
         await navigator.clipboard.write([
             new ClipboardItem({ [type]: blob })
         ]);
-        return true;
-    } catch (e) {
-        return false;
+        return __tyrusWebOk(true);
+    } catch (error) {
+        return __tyrusWebErr(__tyrusClipboardError("WRITE", error));
     }
 }
 
@@ -6089,13 +6270,7 @@ export function createPageVisibilityTracker(onVisible, onHidden) {
 }
 
 export async function createScreenOrientationLock(orientation) {
-    if (typeof screen === "undefined" || !screen.orientation || typeof screen.orientation.lock !== "function") return false;
-    try {
-        await screen.orientation.lock(String(orientation || "portrait"));
-        return true;
-    } catch {
-        return false;
-    }
+    return lockScreenOrientationResult(String(orientation || "portrait"));
 }
 
 export function unlockScreenOrientationLock() {
@@ -6559,6 +6734,13 @@ const __tyrusWebErrorMessage = (error) => {
         return "The browser request failed.";
     }
 };
+const __tyrusWebErrorName = (error) => {
+    try {
+        return error && typeof error.name === "string" ? error.name : "";
+    } catch (_) {
+        return "";
+    }
+};
 const __tyrusWebErrorCode = (error, fallback, aborted) => {
     try {
         return error && error.name === "AbortError" ? aborted : fallback;
@@ -6743,8 +6925,7 @@ export function renderToString(vnode) {
         return childrenList.length === 1 ? renderToString(childrenList[0]) : childrenList.map(renderToString).join("");
     }
     if (vnode.tag === Dynamic || vnode.__isDynamic) {
-        const compProp = vnode.props ? vnode.props.component : null;
-        const comp = typeof compProp === "function" && compProp.length === 0 && !compProp.prototype ? compProp() : compProp;
+        const comp = __tyrus_resolve_dynamic_component(vnode.props);
         const restProps = Object.assign({}, vnode.props);
         delete restProps.component;
         const childrenList = vnode.children || [];
@@ -6762,8 +6943,16 @@ export function renderToString(vnode) {
         return "";
     }
     if (typeof vnode.tag === "function") {
-        const nextVNode = vnode.tag(vnode.props, vnode.children);
-        return renderToString(nextVNode);
+        const previousOutlet = __tyrus_current_route_outlet;
+        if (Object.prototype.hasOwnProperty.call(vnode, "__tyrusRouteOutlet")) {
+            __tyrus_current_route_outlet = vnode.__tyrusRouteOutlet;
+        }
+        try {
+            const nextVNode = vnode.tag(vnode.props, vnode.children);
+            return renderToString(nextVNode);
+        } finally {
+            __tyrus_current_route_outlet = previousOutlet;
+        }
     }
 
     const tag = vnode.tag || "div";
@@ -6891,7 +7080,9 @@ export function render(vnode) {
         container.className = "tyrus-reactive-slot";
         container.style.display = "contents";
         __tyrus_dom_unpatchable.add(container);
+        let renderGeneration = 0;
         effect(() => {
+            const generation = ++renderGeneration;
             const previousBoundary = currentErrorBoundary;
             if (typeof vnode.__tyrusErrorBoundary === "function") {
                 currentErrorBoundary = vnode.__tyrusErrorBoundary;
@@ -6900,7 +7091,7 @@ export function render(vnode) {
                 const next = vnode();
                 if (next && next.__isVNode) {
                     const nextDom = render(next);
-                    container.replaceChildren(nextDom);
+                    if (generation === renderGeneration) container.replaceChildren(nextDom);
                 } else if (Array.isArray(next)) {
                     const listContainer = document.createElement("span");
                     listContainer.className = "tyrus-list-slot";
@@ -6908,11 +7099,11 @@ export function render(vnode) {
                     for (const item of next) {
                         listContainer.appendChild(render(item));
                     }
-                    container.replaceChildren(listContainer);
+                    if (generation === renderGeneration) container.replaceChildren(listContainer);
                 } else {
                     const textVal = String(next ?? "");
                     const textNode = document.createTextNode(textVal);
-                    container.replaceChildren(textNode);
+                    if (generation === renderGeneration) container.replaceChildren(textNode);
                 }
             } finally {
                 currentErrorBoundary = previousBoundary;
@@ -7399,12 +7590,21 @@ export function render(vnode) {
         return marker;
     }
     if (vnode.tag === Dynamic || vnode.__isDynamic) {
-        const compProp = vnode.props ? vnode.props.component : null;
+        const componentDescriptor = vnode.props && Object.getOwnPropertyDescriptor(vnode.props, "component");
+        const isReactiveComponent = componentDescriptor && typeof componentDescriptor.get === "function";
+        const compProp = isReactiveComponent ? null : componentDescriptor?.value;
         const restProps = Object.assign({}, vnode.props);
         delete restProps.component;
         const childrenList = vnode.children || [];
         return render(() => {
-            const comp = typeof compProp === "function" && compProp.length === 0 && !compProp.prototype ? compProp() : compProp;
+            const currentComponent = isReactiveComponent
+                ? componentDescriptor.get.call(vnode.props)
+                : compProp;
+            const comp = isReactiveComponent
+                ? currentComponent
+                : typeof compProp === "function" && compProp.length === 0 && !compProp.prototype
+                    ? compProp()
+                    : compProp;
             if (typeof comp === "function") {
                 return comp(restProps, childrenList);
             }
@@ -7423,6 +7623,10 @@ export function render(vnode) {
         const componentOwner = createOwner(currentOwner);
         const prevOwner = currentOwner;
         const prev = currentEffect;
+        const prevRouteOutlet = __tyrus_current_route_outlet;
+        if (Object.prototype.hasOwnProperty.call(vnode, "__tyrusRouteOutlet")) {
+            __tyrus_current_route_outlet = vnode.__tyrusRouteOutlet;
+        }
         currentOwner = componentOwner;
         currentEffect = null;
         try {
@@ -7438,6 +7642,7 @@ export function render(vnode) {
         } finally {
             currentEffect = prev;
             currentOwner = prevOwner;
+            __tyrus_current_route_outlet = prevRouteOutlet;
         }
     }
     const dom = document.createElement(vnode.tag || "div");
@@ -7577,22 +7782,57 @@ export function mount(selector, vnode) {
 }
 
 // --- Tyrus Web Router Primitives ---
+let __tyrus_router_base = "";
+
+function __tyrus_normalize_router_base(base) {
+    if (typeof base !== "string" || base.trim() === "") return "";
+    const normalized = __tyrus_normalize_route_path(base);
+    return normalized === "/" ? "" : normalized;
+}
+
+function __tyrus_strip_router_base(path) {
+    const normalized = __tyrus_normalize_route_path(path);
+    if (!__tyrus_router_base) return normalized;
+    if (normalized === __tyrus_router_base) return "/";
+    if (normalized.startsWith(__tyrus_router_base + "/")) {
+        return normalized.slice(__tyrus_router_base.length) || "/";
+    }
+    return normalized;
+}
+
+function __tyrus_apply_router_base(to) {
+    const value = String(to || "/");
+    let suffixIndex = value.length;
+    const queryIndex = value.indexOf("?");
+    const hashIndex = value.indexOf("#");
+    if (queryIndex >= 0) suffixIndex = Math.min(suffixIndex, queryIndex);
+    if (hashIndex >= 0) suffixIndex = Math.min(suffixIndex, hashIndex);
+    const path = __tyrus_normalize_route_path(value.slice(0, suffixIndex));
+    const suffix = value.slice(suffixIndex);
+    if (!__tyrus_router_base) return path + suffix;
+    if (path === __tyrus_router_base || path.startsWith(__tyrus_router_base + "/")) {
+        return path + suffix;
+    }
+    return __tyrus_router_base + (path === "/" ? "" : path) + suffix || __tyrus_router_base;
+}
+
 function __tyrus_get_current_path() {
     if (typeof window === "undefined") return "/";
     const hash = window.location.hash;
     if (hash && hash.startsWith("#/")) {
-        return __tyrus_normalize_route_path(hash.slice(1));
+        return __tyrus_strip_router_base(hash.slice(1));
     }
     let p = window.location.pathname || "/";
     if (p.endsWith("/index.html")) {
         p = p.slice(0, -"/index.html".length) || "/";
     }
-    return __tyrus_normalize_route_path(p);
+    return __tyrus_strip_router_base(p);
 }
 
 const [__tyrus_router_path, __tyrus_router_set_path] = signal(__tyrus_get_current_path());
 const [__tyrus_router_params, __tyrus_router_set_params] = signal({});
 const [__tyrus_router_outlet, __tyrus_router_set_outlet] = signal(null);
+let __tyrus_current_route_outlet;
 
 const __tyrus_router_owners = new Set();
 let __tyrus_router_ownerless = false;
@@ -7628,21 +7868,24 @@ function __tyrus_ensure_router() {
         __tyrus_router_owners.delete(owner);
         if (__tyrus_router_owners.size === 0 && !__tyrus_router_ownerless) {
             __tyrus_detach_router_listeners();
+            __tyrus_router_base = "";
         }
     });
 }
 
 export function navigate(to) {
     if (typeof window === "undefined") return;
+    const destination = __tyrus_apply_router_base(to);
     const isHashMode = window.location.hash.startsWith("#/") || window.location.protocol === "file:";
     if (isHashMode) {
-        window.location.hash = "#" + to;
+        window.location.hash = "#" + destination;
     } else {
-        if (window.location.pathname !== to) {
-            window.history.pushState({}, "", to);
+        const current = window.location.pathname + window.location.search + window.location.hash;
+        if (current !== destination) {
+            window.history.pushState({}, "", destination);
         }
     }
-    __tyrus_router_set_path(__tyrus_normalize_route_path(to));
+    __tyrus_router_set_path(__tyrus_strip_router_base(destination));
 }
 
 export function params() {
@@ -7661,25 +7904,19 @@ export const useParams = params;
 export const useLocation = location;
 
 function __tyrus_match_path(pattern, pathname) {
-    if (pattern === "*") return {};
     const normPattern = __tyrus_normalize_route_path(pattern);
     const normPath = __tyrus_normalize_route_path(pathname);
     if (normPattern === normPath) return {};
 
     const pSegs = normPattern.split("/").filter(Boolean);
     const aSegs = normPath.split("/").filter(Boolean);
-
-    if (pSegs.length !== aSegs.length) {
-        if (pSegs.length > 0 && pSegs[pSegs.length - 1] === "*") {
-            if (aSegs.length >= pSegs.length - 1) {
-                return {};
-            }
-        }
-        return null;
-    }
+    const wildcardIndex = pSegs.indexOf("*");
+    if (wildcardIndex >= 0 && wildcardIndex !== pSegs.length - 1) return null;
+    const fixedLength = wildcardIndex >= 0 ? wildcardIndex : pSegs.length;
+    if (wildcardIndex >= 0 ? aSegs.length < fixedLength : aSegs.length !== fixedLength) return null;
 
     const params = {};
-    for (let i = 0; i < pSegs.length; i++) {
+    for (let i = 0; i < fixedLength; i++) {
         const p = pSegs[i];
         const a = aSegs[i];
         if (p.startsWith(":")) {
@@ -7691,6 +7928,13 @@ function __tyrus_match_path(pattern, pathname) {
         } else if (p === "*") {
             return params;
         } else if (p !== a) {
+            return null;
+        }
+    }
+    if (wildcardIndex >= 0) {
+        try {
+            params["*"] = aSegs.slice(wildcardIndex).map(decodeURIComponent).join("/");
+        } catch (_) {
             return null;
         }
     }
@@ -7710,6 +7954,13 @@ function __tyrus_normalize_route_path(path) {
 }
 
 export function Router(props, children) {
+    if (props && typeof props.base === "string") {
+        __tyrus_router_base = __tyrus_normalize_router_base(props.base);
+        __tyrus_router_set_path(__tyrus_get_current_path());
+    } else if (__tyrus_router_owners.size === 0 && !__tyrus_router_ownerless) {
+        __tyrus_router_base = "";
+        __tyrus_router_set_path(__tyrus_get_current_path());
+    }
     __tyrus_ensure_router();
     return h("div", { class: "tyrus-router" }, ...(children || []));
 }
@@ -7756,55 +8007,65 @@ export function Routes(props, children) {
 
     return () => {
         const current = __tyrus_router_path();
-        let matchedRoute = null;
-        let matchedParams = {};
-        let matchedChild = null;
-        let wildcardRoute = null;
-
-        for (const r of routes) {
-            if (r.path === "*") {
-                wildcardRoute = r;
-                continue;
-            }
-            if (r.childRoutes && r.childRoutes.length > 0) {
-                for (const cr of r.childRoutes) {
-                    const cparams = __tyrus_match_path(cr.path, current);
-                    if (cparams !== null) {
-                        matchedRoute = r;
-                        matchedParams = cparams;
-                        matchedChild = typeof cr.component === "function" ? h(cr.component, { params: cparams }) : (cr.component || null);
-                        break;
-                    }
-                }
-                if (matchedRoute) break;
-            }
-            const params = __tyrus_match_path(r.path, current);
-            if (params !== null) {
-                matchedRoute = r;
-                matchedParams = params;
-                break;
-            }
-        }
-
-        const active = matchedRoute || wildcardRoute;
-        if (!active) {
+        const chain = __tyrus_find_route_chain(routes, current);
+        if (!chain) {
             __tyrus_router_set_outlet(null);
+            __tyrus_router_set_params({});
             return h("div", { class: "tyrus-route-404" }, "Page Not Found");
         }
 
-        __tyrus_router_set_params(matchedParams);
-        __tyrus_router_set_outlet(matchedChild);
-
-        if (typeof active.component === "function") {
-            return h(active.component, { params: matchedParams });
-        } else if (active.component && active.component.__isVNode) {
-            return active.component;
-        }
-        if (active.rawChildren && active.rawChildren.length > 0) {
-            return h("div", { class: "tyrus-route-outlet" }, ...active.rawChildren);
-        }
-        return h("div", null);
+        const mergedParams = Object.assign({}, ...chain.map(entry => entry.params));
+        __tyrus_router_set_params(mergedParams);
+        const outlet = __tyrus_build_route_vnode(chain, 0, {});
+        __tyrus_router_set_outlet(outlet);
+        return outlet;
     };
+}
+
+function __tyrus_find_route_chain(routes, pathname) {
+    for (const route of routes || []) {
+        const children = route.childRoutes || [];
+        const childChain = children.length > 0 ? __tyrus_find_route_chain(children, pathname) : null;
+        if (childChain) {
+            const prefixParams = __tyrus_match_path(route.path + "/*", pathname);
+            const routeParams = prefixParams === null ? {} : prefixParams;
+            delete routeParams["*"];
+            return [{ route, params: routeParams }, ...childChain];
+        }
+        const params = __tyrus_match_path(route.path, pathname);
+        if (params !== null) return [{ route, params }];
+    }
+    return null;
+}
+
+function __tyrus_build_route_vnode(chain, index, inheritedParams) {
+    if (index >= chain.length) return null;
+    const entry = chain[index];
+    const route = entry.route;
+    const params = Object.assign({}, inheritedParams, entry.params);
+    const nested = __tyrus_build_route_vnode(chain, index + 1, params);
+    if (typeof route.component === "function") {
+        return {
+            tag: route.component,
+            props: { params },
+            children: [],
+            __isVNode: true,
+            __tyrusRouteOutlet: nested,
+        };
+    }
+    if (route.component && route.component.__isVNode) {
+        return { ...route.component, __tyrusRouteOutlet: nested };
+    }
+    if (route.rawChildren && route.rawChildren.length > 0) {
+        return {
+            tag: "div",
+            props: { class: "tyrus-route-outlet" },
+            children: route.rawChildren,
+            __isVNode: true,
+            __tyrusRouteOutlet: nested,
+        };
+    }
+    return nested || h("div", null);
 }
 
 function __tyrus_link_destination(to) {
@@ -7827,14 +8088,16 @@ function __tyrus_link_href(to) {
     const destination = __tyrus_link_destination(to);
     if (!destination) return String(to || "#");
     const isHashMode = window.location.hash.startsWith("#/") || window.location.protocol === "file:";
-    return isHashMode ? `#${destination}` : String(to);
+    const basedDestination = __tyrus_apply_router_base(destination);
+    if (isHashMode) return `#${basedDestination}`;
+    return __tyrus_router_base ? basedDestination : String(to);
 }
 
 const __tyrus_route_prefetchers = [];
 function __tyrus_prefetch_route(to) {
     const destination = __tyrus_link_destination(to);
     if (!destination) return;
-    const path = __tyrus_normalize_route_path(destination);
+    const path = __tyrus_strip_router_base(destination);
     for (const route of __tyrus_route_prefetchers) {
         if (__tyrus_match_path(route.path, path) !== null) route.prefetch();
     }
@@ -7925,7 +8188,9 @@ export function NavLink(props, children) {
 
 export function Outlet(props, children) {
     return () => {
-        const nested = __tyrus_router_outlet();
+        const nested = __tyrus_current_route_outlet === undefined
+            ? __tyrus_router_outlet()
+            : __tyrus_current_route_outlet;
         if (nested) {
             return nested;
         }
@@ -7942,6 +8207,15 @@ export function Portal(props, children) {
         __isVNode: true,
         __isPortal: true,
     };
+}
+
+function __tyrus_resolve_dynamic_component(props) {
+    const descriptor = props && Object.getOwnPropertyDescriptor(props, "component");
+    if (descriptor && typeof descriptor.get === "function") return descriptor.get.call(props);
+    const component = descriptor ? descriptor.value : null;
+    return typeof component === "function" && component.length === 0 && !component.prototype
+        ? component()
+        : component;
 }
 
 export function Dynamic(props, children) {
@@ -8000,6 +8274,7 @@ export const __tyrus_web_on_cleanup = onCleanup;
 export const __tyrus_web_computed = computed;
 export const __tyrus_web_unsafe_raw_html = rawHtml;
 export const __tyrus_web_sanitize_html = sanitizeHtml;
+export const __tyrus_web_escape_html_to_safe_html = escapeHtmlToSafeHtml;
 export const __tyrus_web_navigate = navigate;
 export const __tyrus_web_params = params;
 export const __tyrus_web_location = location;

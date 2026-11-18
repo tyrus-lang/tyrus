@@ -170,8 +170,8 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `getCookie` | `(name: string) => string?` | Reads percent-encoded cookie names and values from `document.cookie`; malformed value escapes return absence. |
 | `setCookie` | `(name: string, value: string) => void` | Writes a cookie to `document.cookie`. |
 | `removeCookie` | `(name: string) => void` | Deletes a cookie by setting its expiration in the past. |
-| `clipboardWriteText` | `(text: string) => Promise<void>` | Writes text asynchronously to the system clipboard. |
-| `clipboardReadText` | `() => Promise<string>` | Reads text asynchronously from the system clipboard. |
+| `clipboardWriteText` | `(text: string) => Promise<Result<void, WebError>>` | Writes text asynchronously to the system clipboard and returns structured browser errors. |
+| `clipboardReadText` | `() => Promise<Result<string, WebError>>` | Reads text asynchronously from the system clipboard and returns structured browser errors. |
 | `requestAnimationFrame` | `(fn: () => void) => i32` | Enqueues a callback before the next browser repaint. |
 | `cancelAnimationFrame` | `(id: i32) => void` | Cancels an animation frame request previously scheduled. |
 | `performanceNow` | `() => f64` | Returns a high-resolution timestamp in milliseconds. |
@@ -183,31 +183,31 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `prefersReducedMotion` | `() => boolean` | Returns true if the user requested reduced motion effects. |
 | `setCssVariable` | `(name: string, value: string) => void` | Sets a custom CSS property on the document root element. |
 | `getCssVariable` | `(name: string) => string` | Reads the computed value of a custom CSS property. |
-| `requestFullscreen` | `() => Promise<void>` | Requests that the document be displayed in fullscreen mode. |
-| `exitFullscreen` | `() => Promise<void>` | Exits fullscreen mode if active. |
+| `requestFullscreen` | `() => Promise<Result<void, WebError>>` | Requests fullscreen mode and reports unsupported API, insecure context, cancellation, or browser failures. |
+| `exitFullscreen` | `() => Promise<Result<void, WebError>>` | Exits fullscreen mode and reports unsupported API or browser failures. |
 | `isFullscreen` | `() => boolean` | Returns true if the document is currently in fullscreen mode. |
 | `requestIdleCallback` | `(fn: () => void) => i32` | Queues a low-priority task to run during browser idle periods. |
 | `cancelIdleCallback` | `(id: i32) => void` | Cancels an idle callback previously scheduled. |
 | `speak` | `(text: string) => void` | Synthesizes speech from text using the Web Speech Synthesis API. |
 | `cancelSpeech` | `() => void` | Cancels any active speech synthesis utterances in progress. |
-| `share` | `(title: string, text: string, url: string) => Promise<void>` | Invokes the native device share modal dialog. |
+| `share` | `(title: string, text: string, url: string) => Promise<Result<void, WebError>>` | Invokes native sharing and returns structured unsupported, insecure-context, cancellation, permission, or browser errors. |
 | `canShare` | `() => boolean` | Returns true if the device supports native content sharing. |
-| `requestNotificationPermission` | `() => Promise<string>` | Requests permission from the user to display system notifications. |
+| `requestNotificationPermission` | `() => Promise<Result<string, WebError>>` | Requests permission from the user to display system notifications and reports browser failures with stable error codes. |
 | `showNotification` | `(title: string, body: string) => void` | Displays a native operating system notification. |
-| `setAppBadge` | `(count: i32) => Promise<void>` | Sets the numeric notification badge on the app icon. |
-| `clearAppBadge` | `() => Promise<void>` | Clears the notification badge from the app icon. |
+| `setAppBadge` | `(count: i32) => Promise<Result<void, WebError>>` | Sets the app icon badge or returns structured support, security, and browser errors. |
+| `clearAppBadge` | `() => Promise<Result<void, WebError>>` | Clears the app icon badge or returns structured support, security, and browser errors. |
 | `windowWidth` | `() => i32` | Returns the inner width of the browser window in pixels. |
 | `windowHeight` | `() => i32` | Returns the inner height of the browser window in pixels. |
 | `windowScrollX` | `() => i32` | Returns the current horizontal scroll coordinate of the window. |
 | `windowScrollY` | `() => i32` | Returns the current vertical scroll coordinate of the window. |
-| `getCurrentPosition` | `() => Promise<GeoPosition>` | Retrieves the current geographic position of the device. |
-| `getBattery` | `() => Promise<BatteryInfo>` | Returns information about the device battery status. |
-| `requestWakeLock` | `() => Promise<boolean>` | Requests a screen wake lock preventing display sleep. |
-| `releaseWakeLock` | `() => Promise<void>` | Releases an active screen wake lock. |
+| `getCurrentPosition` | `() => Promise<Result<GeoPosition, WebError>>` | Retrieves the current geographic position or returns a structured browser error. |
+| `getBattery` | `() => Promise<Result<BatteryInfo, WebError>>` | Returns device battery status or a structured unsupported/read error. |
+| `requestWakeLock` | `() => Promise<Result<boolean, WebError>>` | Requests a screen wake lock and reports unsupported, insecure-context, denied, or aborted requests. |
+| `releaseWakeLock` | `() => Promise<Result<void, WebError>>` | Releases an active screen wake lock and reports release failures. |
 | `broadcastPost` | `(channel: string, message: string) => void` | Broadcasts a message to all tabs on a BroadcastChannel. |
 | `broadcastSubscribe` | `(channel: string, handler: (message: string) => void) => () => void` | Subscribes to broadcast channel messages with auto-cleanup. |
-| `registerServiceWorker` | `(scriptUrl: string) => Promise<boolean>` | Registers a Service Worker script; offline request handling depends on the worker implementation. |
-| `unregisterServiceWorker` | `() => Promise<boolean>` | Unregisters the active Service Worker registration. |
+| `registerServiceWorker` | `(scriptUrl: string) => Promise<Result<void, WebError>>` | Registers a Service Worker script or returns a structured browser error; offline request handling depends on the worker implementation. |
+| `unregisterServiceWorker` | `() => Promise<Result<boolean, WebError>>` | Unregisters the active Service Worker registration and reports lookup or unregister failures. |
 | `announce` | `(message: string) => void` | Injects an accessible message into an ARIA live region. |
 | `createIntersectionObserver` | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observes element visibility within the viewport. |
 | `createResizeObserver` | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observes element bounding box dimensional changes. |
@@ -227,21 +227,21 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `printPage` | `() => void` | Opens the browser native print dialog. |
 | `beep` | `(freq?: f64, durationMs?: f64) => void` | Synthesizes an audio tone using the Web Audio API. |
 | `onShortcut` | `(keyCombo: string, handler: () => void) => () => void` | Registers a keyboard shortcut with automatic cleanup. |
-| `idbSet` | `(key: string, value: string) => Promise<boolean>` | Stores a string key-value pair in the shared `tyrus_storage_db/keyval` store and returns `false` on failure or when IndexedDB is unavailable. |
-| `idbGet` | `(key: string) => Promise<string>` | Retrieves a value from the shared `tyrus_storage_db/keyval` store; missing keys and failures return an empty string. |
-| `idbDelete` | `(key: string) => Promise<boolean>` | Deletes an entry from the shared `tyrus_storage_db/keyval` store and returns `false` on failure or when IndexedDB is unavailable. |
-| `idbClear` | `() => Promise<boolean>` | Clears the shared `tyrus_storage_db/keyval` store and returns `false` on failure or when IndexedDB is unavailable. |
+| `idbSet` | `(key: string, value: string) => Promise<Result<boolean, WebError>>` | Stores a string key-value pair in the shared `tyrus_storage_db/keyval` store and returns structured errors on failure. |
+| `idbGet` | `(key: string) => Promise<Result<string, WebError>>` | Retrieves a value from the shared `tyrus_storage_db/keyval` store; a missing key resolves to an empty string. |
+| `idbDelete` | `(key: string) => Promise<Result<boolean, WebError>>` | Deletes an entry from the shared `tyrus_storage_db/keyval` store and returns structured errors on failure. |
+| `idbClear` | `() => Promise<Result<boolean, WebError>>` | Clears the shared `tyrus_storage_db/keyval` store and returns structured errors on failure. |
 | `watchPosition` | `(callback: (pos: GeoPosition) => void) => i32` | Continuously monitors the device geographic position. |
 | `clearWatch` | `(watchId: i32) => void` | Cancels a geographic location watch action. |
 | `createWebSocket` | `(url: string, onMessage: (msg: string) => void) => (data: string) => void` | Opens a WebSocket connection and returns a message sender function. |
 | `createEventSource` | `(url: string, onMessage: (msg: string) => void) => () => void` | Establishes a Server-Sent Events (SSE) connection and returns a close callback. |
 | `createWorker` | `(scriptUrl: string, onMessage: (msg: string) => void) => (data: string) => void` | Spawns a dedicated Web Worker thread and returns a postMessage sender. |
 | `createMutationObserver` | `(selector: string, callback: () => void) => () => void` | Observes DOM tree mutations on elements matching selector and returns cleanup callback. |
-| `getUserMedia` | `(video: boolean, audio: boolean) => Promise<boolean>` | Requests camera/microphone permission, stops every acquired track, and returns whether a stream was acquired. |
-| `getDisplayMedia` | `() => Promise<boolean>` | Prompts the user to select a display surface, stops every acquired track, and returns whether a stream was acquired. |
-| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<boolean>` | Stores a text response in Cache Storage; returns `false` when the API is unavailable or the operation fails. |
-| `cacheMatch` | `(cacheName: string, url: string) => Promise<string>` | Retrieves cached response text, returning an empty string when no entry is found or the API is unavailable. |
-| `cacheDelete` | `(cacheName: string, url: string) => Promise<boolean>` | Deletes an entry from Cache Storage and returns `false` when it is absent, unavailable, or the operation fails. |
+| `getUserMedia` | `(video: boolean, audio: boolean) => Promise<Result<boolean, WebError>>` | Requests camera/microphone permission, stops every acquired track, and returns structured support, security, permission, cancellation, and request errors. |
+| `getDisplayMedia` | `() => Promise<Result<boolean, WebError>>` | Prompts the user to select a display surface, stops every acquired track, and returns structured support, security, permission, cancellation, and request errors. |
+| `cachePut` | `(cacheName: string, url: string, content: string) => Promise<Result<boolean, WebError>>` | Stores text in Cache Storage and returns structured support, security, and write errors. |
+| `cacheMatch` | `(cacheName: string, url: string) => Promise<Result<string, WebError>>` | Reads text from Cache Storage; a missing entry resolves to an empty string and browser failures are structured. |
+| `cacheDelete` | `(cacheName: string, url: string) => Promise<Result<boolean, WebError>>` | Deletes a Cache Storage entry; a missing entry resolves to `false` and browser failures are structured. |
 | `createContext` | `<T>(defaultValue: T) => [() => T, (value: T) => void]` | Creates a reactive value getter and setter backed by a signal. It does not provide tree-scoped providers or consumers. |
 | `createStore` | `<T>(initialValue: T) => [T, (value: T) => void]` | Creates a reactive proxy for an object or array. Nested reads are tracked, and nested mutations notify active computations; the setter applies a shallow update. |
 | `windowSize` | `() => [() => i32, () => i32]` | Returns reactive getters for window innerWidth and innerHeight. |
@@ -249,7 +249,7 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `inViewport` | `(selector: string) => () => boolean` | Returns a reactive signal indicating whether element is visible in viewport. |
 | `scrollIntoView` | `(selector: string, smooth?: boolean) => void` | Scrolls the matched element into view. |
 | `cryptoRandomUUID` | `() => string` | Generates a cryptographically secure v4 UUID string. |
-| `queryPermission` | `(name: string) => Promise<string>` | Queries status of a browser permission (granted, denied, prompt). |
+| `queryPermission` | `(name: string) => Promise<Result<string, WebError>>` | Queries a browser permission and distinguishes a permission state from unsupported APIs and query failures. |
 | `deviceOrientation` | `(callback: (alpha: f64, beta: f64, gamma: f64) => void) => () => void` | Listens to device orientation changes with automatic disposal. |
 | `deviceMotion` | `(callback: (accelX: f64, accelY: f64, accelZ: f64) => void) => () => void` | Listens to device motion telemetry with automatic disposal. |
 | `getSearchParam` | `(name: string) => string?` | Reads a URL query parameter from current location. |
@@ -279,19 +279,21 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `getHardwareConcurrency` | `() => i32` | Returns the number of logical processor cores available to the browser. |
 | `getDeviceMemory` | `() => f64` | Returns approximate device RAM capacity in gigabytes. |
 | `supportsCss` | `(property: string, value: string) => boolean` | Checks whether the browser supports a specific CSS property and value pair. |
-| `getStorageEstimate` | `() => Promise<StorageEstimate>` | Retrieves client quota and usage metrics via StorageManager, returning zero values when unavailable or denied. |
-| `isStoragePersisted` | `() => Promise<boolean>` | Checks whether persistent storage permission has been granted. |
-| `requestStoragePersistence` | `() => Promise<boolean>` | Requests persistent storage permission to prevent automatic browser eviction. |
+| `getStorageEstimate` | `() => Promise<Result<StorageEstimate, WebError>>` | Retrieves quota and usage via StorageManager and reports unsupported browsers, insecure contexts, and operation failures as `WebError`. |
+| `isStoragePersisted` | `() => Promise<Result<boolean, WebError>>` | Checks whether persistent storage permission has been granted. |
+| `requestStoragePersistence` | `() => Promise<Result<boolean, WebError>>` | Requests persistent storage permission to prevent automatic browser eviction. |
 | `getElementRect` | `(selector: string) => DomRect` | Computes element layout geometry coordinates and dimensions via getBoundingClientRect. |
 | `animateElement` | `(selector: string, keyframesJson: string, optionsJson?: string) => () => void` | Runs hardware-accelerated element animations with cancellation handle. |
 | `getSpeechVoices` | `() => string[]` | Enumerates voice synthesis profiles supported by the browser engine. |
 | `getScreenOrientation` | `() => string` | Returns current screen orientation type string (for example landscape-primary). |
-| `lockScreenOrientation` | `(orientation: string) => Promise<boolean>` | Requests device display lock to a specific orientation. |
+| `lockScreenOrientation` | `(orientation: string) => Promise<Result<boolean, WebError>>` | Locks the display orientation or returns a structured error for unsupported browsers, insecure contexts, invalid orientation values, or ineligible browsing contexts. |
 | `unlockScreenOrientation` | `() => void` | Releases display orientation locks. |
-| `copyToClipboard` | `(text: string) => Promise<boolean>` | Writes string data to the system clipboard via Async Clipboard API. |
-| `readFromClipboard` | `() => Promise<string>` | Reads plain text from the system clipboard via Async Clipboard API. |
+| `copyToClipboard` | `(text: string) => Promise<Result<boolean, WebError>>` | Writes string data to the system clipboard via Async Clipboard API and returns a structured success or failure. |
+| `readFromClipboard` | `() => Promise<Result<string, WebError>>` | Reads plain text from the system clipboard via Async Clipboard API and returns a structured success or failure. |
 | `watch` | `<T>(accessor: () => T, callback: (current: T, prev: T) => void) => () => void` | Observes a reactive computation and fires a callback with previous and current values. |
 | `createPrevious` | `<T>(accessor: () => T) => () => T?` | Creates a reactive accessor returning the previous value of a signal or computation. |
+
+Storage Manager operations and screen orientation locks distinguish unsupported APIs, insecure contexts, and browser operation failures with stable `WebError.code` values: `ERR_WEB_STORAGE_SECURE_CONTEXT`, `ERR_WEB_STORAGE_ESTIMATE_UNSUPPORTED`, `ERR_WEB_STORAGE_ESTIMATE_FAILED`, `ERR_WEB_STORAGE_PERSISTENCE_UNSUPPORTED`, `ERR_WEB_STORAGE_PERSISTENCE_STATUS_FAILED`, `ERR_WEB_STORAGE_PERSISTENCE_REQUEST_FAILED`, `ERR_WEB_ORIENTATION_SECURE_CONTEXT`, `ERR_WEB_ORIENTATION_UNSUPPORTED`, `ERR_WEB_ORIENTATION_NOT_ALLOWED`, `ERR_WEB_ORIENTATION_INVALID`, and `ERR_WEB_ORIENTATION_LOCK_FAILED`. `requestStoragePersistence()` returns `Ok(false)` when the browser declines persistence; orientation locking should be called from an eligible browsing context and may require a user gesture or fullscreen mode. `createScreenOrientationLock` follows the same result contract as `lockScreenOrientation`.
 | `addClass` | `(selector: string, className: string) => void` | Adds a CSS class name to the element matching the selector. |
 | `removeClass` | `(selector: string, className: string) => void` | Removes a CSS class name from the element matching the selector. |
 | `toggleClass` | `(selector: string, className: string) => boolean` | Toggles a CSS class on the element matching selector and returns presence. |
@@ -325,8 +327,8 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `formatRelativeTime` | `(value: f64, unit: string, locale?: string) => string` | Formats relative time difference using Intl.RelativeTimeFormat. |
 | `getDevicePixelRatio` | `() => f64` | Returns display device pixel ratio resolution multiplier. |
 | `isTouchDevice` | `() => boolean` | Detects whether the device hardware supports touchscreen interactions. |
-| `idbGetAllKeys` | `() => Promise<string[]>` | Retrieves all keys from the shared `tyrus_storage_db/keyval` store; failures return an empty array. |
-| `idbCount` | `() => Promise<i32>` | Counts records in the shared `tyrus_storage_db/keyval` store; failures return zero. |
+| `idbGetAllKeys` | `() => Promise<Result<string[], WebError>>` | Retrieves all keys from the shared `tyrus_storage_db/keyval` store or returns a structured error. |
+| `idbCount` | `() => Promise<Result<i32, WebError>>` | Counts records in the shared `tyrus_storage_db/keyval` store or returns a structured error. |
 | `compressString` | `(data: string, format?: string) => Promise<string>` | Compresses text using CompressionStream and returns base64; unsupported formats or failures return an empty string. |
 | `decompressString` | `(base64Data: string, format?: string) => Promise<string>` | Decompresses base64 text using DecompressionStream; invalid data, unsupported formats, or failures return an empty string. |
 | `requestPointerLock` | `(selector: string) => Promise<boolean>` | Requests pointer capture lock for mouse interaction in gaming/canvas. |
@@ -372,7 +374,7 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `setElementScroll` | `(selector: string, x: i32, y: i32, behavior?: string) => void` | Scrolls a specific container element to specified coordinates. |
 | `isPictureInPictureSupported` | `() => boolean` | Checks whether Picture-in-Picture video mode is enabled by the browser. |
 | `isPictureInPictureActive` | `() => boolean` | Checks whether any video element is currently playing in Picture-in-Picture. |
-| `copyElementText` | `(selector: string) => Promise<boolean>` | Reads element text content and writes it directly to system clipboard. |
+| `copyElementText` | `(selector: string) => Promise<Result<boolean, WebError>>` | Reads element text content and writes it directly to system clipboard; selector, support, security, permission, and browser failures are returned as `WebError`. |
 | `stopAllAudio` | `() => void` | Pauses page audio elements and stops synthesized oscillators and audio resources started by `tyrus:web`. |
 | `createSpring` | `(initial: f64, stiffness?: f64, damping?: f64) => [f64, (target: f64) => void]` | Creates a reactive physics spring tracking numerical target value. |
 | `createTween` | `(initial: f64, durationMs?: f64, easing?: string) => [f64, (target: f64) => void]` | Creates an eased numeric interpolation signal with configurable easing. |
@@ -421,7 +423,7 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `getDeviceHeading` | `() => f64` | Returns the latest magnetic compass heading in degrees from 0.0 to 360.0. When called under an active owner, it shares one orientation listener and releases it when the last owner is disposed; outside an owner it returns the current snapshot without subscribing. |
 | `calculateGeoDistance` | `(lat1: f64, lon1: f64, lat2: f64, lon2: f64) => f64` | Calculates geodesic distance between two coordinates in meters using the Haversine formula. |
 | `createFileDropZone` | `(selector: string, onFiles: (manifestJson: string) => void) => () => void` | Drag-and-drop file upload target extracting file names, sizes, and MIME types. |
-| `clipboardWriteBlob` | `(blobData: string, mimeType: string) => Promise<boolean>` | Writes rich media or image blobs directly to the system clipboard via Async Clipboard API. |
+| `clipboardWriteBlob` | `(blobData: string, mimeType: string) => Promise<Result<boolean, WebError>>` | Writes rich media or image blobs directly to the system clipboard via Async Clipboard API; unsupported browsers and write failures are returned as `WebError`. |
 | `takePhoto` | `(videoSelector: string) => string` | Captures an instantaneous snapshot from a webcam video element into a PNG data URL. |
 | `getAudioInputVolume` | `(meterId: string) => f64` | Returns the latest RMS sample for the matching active audio input meter, between 0.0 and 1.0; returns zero before a sample or when no matching meter exists. |
 | `createAudioInputMeter` | `(meterId: string, onVolume: (volume: f64) => void, onError?: (errorName: string) => void) => () => void` | Requests microphone access, reports normalized RMS volume samples, and returns a disposer that stops the tracks, animation loop, and AudioContext; reports browser error names including `NotSupportedError`, and should be called from a user gesture in a secure context. |
@@ -501,7 +503,7 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `getDeviceCpuCores` | `() => i32` | Returns the logical processor count from `navigator.hardwareConcurrency`, or `0` when the value is unavailable. |
 | `createWorkerTaskQueue` | `(workerUrl: string, concurrency?: i32) => (taskPayload: string) => Promise<string>` | Dispatches parallel tasks to pool of Web Workers returning resolved promise results. |
 | `createPageVisibilityTracker` | `(onVisible: () => void, onHidden: () => void) => () => void` | Tracks page visibility changes firing callbacks when tab becomes visible or hidden. |
-| `createScreenOrientationLock` | `(orientation: string) => Promise<boolean>` | Locks screen display orientation to portrait or landscape on supported mobile devices. |
+| `createScreenOrientationLock` | `(orientation: string) => Promise<Result<boolean, WebError>>` | Locks screen display orientation to portrait or landscape or returns a structured browser error. |
 | `unlockScreenOrientationLock` | `() => void` | Unlocks screen display orientation returning control to system auto-rotation. |
 | `createCssClassToggle` | `(selector: string, className: string, when: boolean) => void` | Conditionally toggles CSS class name on matching DOM element based on boolean condition. |
 | `createHoverCard` | `(targetSelector: string, cardSelector: string, delayMs?: i32) => () => void` | Controls popover card visibility on hover with configurable entry and exit delay. |
@@ -537,6 +539,16 @@ setTheme("dark");
 settings.user.name = "Grace";
 ```
 
+## Component Owner Lifetimes
+
+Each rendered function component belongs to the owner of the DOM branch that created it. Replacing or removing a `<Show>`, `<Switch>`, or `<Dynamic>` branch disposes that branch's effects and cleanup callbacks; selecting it again creates a fresh owner and local signal state. A keyed `<For>` keeps the component owner and local signal state for an item with the same key while updating its props and index; removing the key disposes the owner. Unkeyed list positions are treated as item identity and can therefore reuse state by position.
+
+## Structured Browser Operation Results
+
+`getCurrentPosition`, `getBattery`, `requestWakeLock`, `releaseWakeLock`, `registerServiceWorker`, and `unregisterServiceWorker` resolve to `Ok(value)` on success and `Err(WebError)` on failure; recoverable failures do not reject these Promises. `WebError.code` is stable for program logic: geolocation uses `ERR_WEB_GEOLOCATION_UNSUPPORTED`, `ERR_WEB_GEOLOCATION_SECURE_CONTEXT`, `ERR_WEB_GEOLOCATION_PERMISSION_DENIED`, `ERR_WEB_GEOLOCATION_TIMEOUT`, and `ERR_WEB_GEOLOCATION_FAILED`; battery uses `ERR_WEB_BATTERY_UNSUPPORTED` and `ERR_WEB_BATTERY_READ_FAILED`; wake locks use `ERR_WEB_WAKE_LOCK_UNSUPPORTED`, `ERR_WEB_WAKE_LOCK_SECURE_CONTEXT`, `ERR_WEB_WAKE_LOCK_REQUEST_FAILED`, `ERR_WEB_WAKE_LOCK_ABORTED`, and `ERR_WEB_WAKE_LOCK_RELEASE_FAILED`; Service Workers use `ERR_WEB_SERVICE_WORKER_UNSUPPORTED`, `ERR_WEB_SERVICE_WORKER_SECURE_CONTEXT`, `ERR_WEB_SERVICE_WORKER_REGISTER_FAILED`, and `ERR_WEB_SERVICE_WORKER_UNREGISTER_FAILED`. `getBatteryStatus` remains a legacy JSON helper and does not use this `Result` contract. Fullscreen uses `ERR_WEB_FULLSCREEN_UNSUPPORTED`, `ERR_WEB_FULLSCREEN_SECURE_CONTEXT`, `ERR_WEB_FULLSCREEN_ABORTED`, `ERR_WEB_FULLSCREEN_REQUEST_FAILED`, and `ERR_WEB_FULLSCREEN_EXIT_FAILED`. Sharing uses `ERR_WEB_SHARE_UNSUPPORTED`, `ERR_WEB_SHARE_SECURE_CONTEXT`, `ERR_WEB_SHARE_ABORTED`, `ERR_WEB_SHARE_PERMISSION_DENIED`, and `ERR_WEB_SHARE_FAILED`; app badges use `ERR_WEB_BADGE_UNSUPPORTED`, `ERR_WEB_BADGE_SECURE_CONTEXT`, `ERR_WEB_BADGE_SET_FAILED`, and `ERR_WEB_BADGE_CLEAR_FAILED`. Cache Storage uses `ERR_WEB_CACHE_UNSUPPORTED`, `ERR_WEB_CACHE_SECURE_CONTEXT`, `ERR_WEB_CACHE_PUT_FAILED`, `ERR_WEB_CACHE_MATCH_FAILED`, and `ERR_WEB_CACHE_DELETE_FAILED`. IndexedDB helpers use `ERR_WEB_INDEXEDDB_UNSUPPORTED`, `ERR_WEB_INDEXEDDB_OPEN_FAILED`, and `ERR_WEB_INDEXEDDB_TRANSACTION_FAILED`; cache misses still resolve successfully with an empty string, and transaction/open failures never masquerade as empty data or a successful write.
+
+IndexedDB helpers use `ERR_WEB_INDEXEDDB_UNSUPPORTED`, `ERR_WEB_INDEXEDDB_OPEN_FAILED`, and `ERR_WEB_INDEXEDDB_TRANSACTION_FAILED`; a cache miss still resolves successfully with an empty string, and open/transaction failures never masquerade as empty data or a successful write. Camera and microphone capture uses `ERR_WEB_MEDIA_UNSUPPORTED`, `ERR_WEB_MEDIA_SECURE_CONTEXT`, `ERR_WEB_MEDIA_PERMISSION_DENIED`, `ERR_WEB_MEDIA_ABORTED`, and `ERR_WEB_MEDIA_REQUEST_FAILED`; display capture uses the corresponding `ERR_WEB_DISPLAY_CAPTURE_*` codes. Both capture APIs require a secure context and user activation; display capture additionally requires a fresh user choice for each request.
+
 ## Browser API Requirements
 
 Browser capabilities have different security and permission gates. Trigger APIs that require transient activation directly from a user event, and handle denial or missing support in the application.
@@ -550,5 +562,21 @@ Browser capabilities have different security and permission gates. Trigger APIs 
 | [Notifications](https://developer.mozilla.org/en-US/docs/Web/API/Notifications_API) | Secure context and user permission; request permission from a user gesture. |
 | [Web Share](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API) | Secure context, transient user activation, and permission under the `web-share` Permissions Policy; support varies by browser and device. |
 | [Fullscreen](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestFullscreen) | Secure context, transient user activation, and permission under the `fullscreen` Permissions Policy. |
+
+`clipboardWriteText`, `clipboardReadText`, `copyToClipboard`, `readFromClipboard`, `copyElementText` and `clipboardWriteBlob` return `Ok(value)` on success and `Err(WebError)` on failure. Error codes distinguish an insecure context (`ERR_WEB_CLIPBOARD_SECURE_CONTEXT`), unsupported read or write (`ERR_WEB_CLIPBOARD_READ_UNSUPPORTED`, `ERR_WEB_CLIPBOARD_WRITE_UNSUPPORTED`, `ERR_WEB_CLIPBOARD_RICH_WRITE_UNSUPPORTED`), invalid or missing selector (`ERR_WEB_CLIPBOARD_INVALID_SELECTOR`, `ERR_WEB_CLIPBOARD_ELEMENT_NOT_FOUND`), denied permission (`ERR_WEB_CLIPBOARD_PERMISSION_DENIED`), cancellation (`ERR_WEB_CLIPBOARD_ABORTED`) and other read or write failures. Call clipboard operations directly from a user gesture such as a click because browsers may require transient activation. The APIs require a secure context, normally HTTPS or localhost.
+
+`requestNotificationPermission` and `queryPermission` use the same `Promise<Result<string, WebError>>` contract. A resolved permission state such as `"denied"` is an `Ok` value; `Err` represents an unavailable API, insecure context, invalid permission name, rejected request, or failed query. Request notification permission from a user gesture. The codes are `ERR_WEB_NOTIFICATION_UNSUPPORTED`, `ERR_WEB_NOTIFICATION_SECURE_CONTEXT`, `ERR_WEB_NOTIFICATION_PERMISSION_DENIED`, `ERR_WEB_NOTIFICATION_REQUEST_FAILED`, `ERR_WEB_PERMISSION_QUERY_UNSUPPORTED`, `ERR_WEB_PERMISSION_SECURE_CONTEXT`, `ERR_WEB_PERMISSION_INVALID_NAME`, `ERR_WEB_PERMISSION_NAME_UNSUPPORTED`, and `ERR_WEB_PERMISSION_QUERY_FAILED`.
+
+```tyrus
+import { copyToClipboard, WebError } from "tyrus:web";
+
+const copyText = async (): Promise<void> => {
+    const result = await copyToClipboard("Copied from Tyrus");
+    match (result) {
+        Ok(_) => print("Clipboard updated");
+        Err(error) => printError(error.code);
+    }
+};
+```
 
 The browser integration harness was run with Google Chrome 157.0.8103.78 and validates signal-driven DOM updates, route chunks, prefetch, retry, and the development inspector. It does not grant or exercise device permissions, clipboard access, notifications, sharing, or fullscreen; those capabilities and other browser versions are not covered by that result. Check the linked platform documentation and test the target browser and device before relying on them.

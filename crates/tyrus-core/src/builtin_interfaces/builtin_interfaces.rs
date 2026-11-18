@@ -33,6 +33,7 @@ use crate::collections::HashMap;
 use crate::span::Span;
 
 pub const WEB_BATTERY_INFO_TYPE: &str = "__TyrusWebBatteryInfo";
+pub const WEB_SAFE_HTML_TYPE: &str = "__TyrusWebSafeHtml";
 
 fn field(name: &str, ty: Type) -> Field {
     Field {

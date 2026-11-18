@@ -73,6 +73,73 @@ console.log(JSON.stringify({{
 }
 
 #[test]
+fn create_root_registers_cleanups_after_await_without_crossing_owners() {
+    let mut child = match Command::new("node")
+        .args(["--input-type=module"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("failed to start Node.js: {error}"),
+    };
+    let script = format!(
+        r#"{WEB_RUNTIME_PREAMBLE}
+const deferred = () => {{ let resolve; const promise = new Promise(done => resolve = done); return {{ promise, resolve }}; }};
+const firstWork = deferred();
+const secondWork = deferred();
+const cleanups = [];
+let disposeFirst;
+let disposeSecond;
+const firstTask = createRoot((dispose, registerCleanup) => {{
+  disposeFirst = dispose;
+  return (async () => {{ await firstWork.promise; registerCleanup(() => cleanups.push("first")); }})();
+}});
+const secondTask = createRoot((dispose, registerCleanup) => {{
+  disposeSecond = dispose;
+  return (async () => {{ await secondWork.promise; registerCleanup(() => cleanups.push("second")); }})();
+}});
+disposeFirst();
+firstWork.resolve();
+await firstTask;
+const disposedOwnerCleanupRanImmediately = cleanups.join(",") === "first";
+secondWork.resolve();
+await secondTask;
+disposeSecond();
+const independentOwnerCleanupRanOnDisposal = cleanups.join(",") === "first,second";
+let cleanupAfterFailureRan = false;
+const disposeWithFailure = createRoot((dispose, registerCleanup) => {{
+  registerCleanup(() => {{ throw new Error("cleanup failure"); }});
+  registerCleanup(() => cleanupAfterFailureRan = true);
+  return dispose;
+}});
+disposeWithFailure();
+const legacyDispose = createRoot(dispose => dispose);
+legacyDispose();
+console.log(JSON.stringify({{ disposedOwnerCleanupRanImmediately, independentOwnerCleanupRanOnDisposal, cleanupFailureDoesNotSkipEarlierCleanup: cleanupAfterFailureRan, legacyCallbackStillWorks: typeof legacyDispose === "function" }}));
+"#
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin should be available")
+        .write_all(script.as_bytes())
+        .expect("runtime test script should be written");
+    let output = child.wait_with_output().expect("Node.js should finish");
+    assert!(
+        output.status.success(),
+        "runtime test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"disposedOwnerCleanupRanImmediately":true,"independentOwnerCleanupRanOnDisposal":true,"cleanupFailureDoesNotSkipEarlierCleanup":true,"legacyCallbackStillWorks":true}"#
+    );
+}
+
+#[test]
 fn resource_ignores_stale_results_and_results_after_owner_disposal() {
     let mut child = match Command::new("node")
         .args(["--input-type=module"])
@@ -399,7 +466,122 @@ console.log(JSON.stringify({{ initialContentVisible, fallbackVisibleAfterEventPr
 }
 
 #[test]
-fn error_boundary_captures_sync_and_returned_async_event_failures() {
+fn nested_suspense_boundaries_track_and_restore_their_own_content() {
+    let mut child = match Command::new("node")
+        .args(["--input-type=module"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("failed to start Node.js: {error}"),
+    };
+    let script = format!(
+        r##"
+class Node {{
+  constructor(name, text = "", type = 1) {{ this.nodeName = name; this.nodeValue = text; this.nodeType = type; this.childNodes = []; this.parentNode = null; this.listeners = {{}}; this.style = {{}}; this.classList = {{ toggle() {{}} }}; }}
+  appendChild(node) {{ if (node.nodeType === 11) {{ for (const child of [...node.childNodes]) this.appendChild(child); node.childNodes = []; return node; }} if (node.parentNode) node.parentNode.removeChild(node); this.childNodes.push(node); node.parentNode = this; return node; }}
+  replaceChildren(...nodes) {{ for (const child of this.childNodes) child.parentNode = null; this.childNodes = []; for (const node of nodes) this.appendChild(node); }}
+  replaceChild(next, old) {{ const index = this.childNodes.indexOf(old); if (index >= 0) {{ this.childNodes[index] = next; old.parentNode = null; next.parentNode = this; }} return old; }}
+  removeChild(node) {{ const index = this.childNodes.indexOf(node); if (index >= 0) this.childNodes.splice(index, 1); node.parentNode = null; return node; }}
+  setAttribute() {{}} removeAttribute() {{}}
+  get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.childNodes.map(child => child.textContent).join(""); }}
+}}
+const container = new Node("root");
+const document = {{ querySelector() {{ return container; }}, createElement(name) {{ return new Node(name); }}, createTextNode(text) {{ return new Node("#text", String(text), 3); }}, createDocumentFragment() {{ return new Node("#fragment", "", 11); }} }};
+{WEB_RUNTIME_PREAMBLE}
+const deferred = () => {{ let resolve; const promise = new Promise(done => resolve = done); return {{ promise, resolve }}; }};
+const outerWork = deferred();
+const innerWork = deferred();
+const OuterPending = () => h("p", {{}}, "outer pending");
+const InnerPending = () => h("i", {{}}, "inner pending");
+const InnerContent = () => {{ resource(() => innerWork.promise); return h("b", {{}}, "inner ready"); }};
+const OuterContent = () => {{
+  resource(() => outerWork.promise);
+  return h("main", {{}}, [
+    h("span", {{}}, "shell"),
+    Suspense({{ fallback: InnerPending }}, [h(InnerContent, {{}})])
+  ]);
+}};
+const unmount = mount(container, Suspense({{ fallback: OuterPending }}, [h(OuterContent, {{}})]));
+const outerFallbackInitiallyVisible = container.textContent === "outer pending";
+outerWork.resolve("outer");
+await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+const innerFallbackVisibleAfterOuterSettles = container.textContent === "shellinner pending";
+innerWork.resolve("inner");
+await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+const nestedContentRestored = container.textContent === "shellinner ready";
+unmount();
+console.log(JSON.stringify({{ outerFallbackInitiallyVisible, innerFallbackVisibleAfterOuterSettles, nestedContentRestored }}));
+"##
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin should be available")
+        .write_all(script.as_bytes())
+        .expect("runtime test script should be written");
+    let output = child.wait_with_output().expect("Node.js should finish");
+    assert!(
+        output.status.success(),
+        "runtime test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"outerFallbackInitiallyVisible":true,"innerFallbackVisibleAfterOuterSettles":true,"nestedContentRestored":true}"#
+    );
+}
+
+#[test]
+fn render_to_string_serializes_suspense_without_waiting_for_resources() {
+    let mut child = match Command::new("node")
+        .args(["--input-type=module"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("failed to start Node.js: {error}"),
+    };
+    let script = format!(
+        r#"{WEB_RUNTIME_PREAMBLE}
+let resolveWork;
+const work = new Promise(resolve => resolveWork = resolve);
+const Content = () => {{
+  const [value] = resource(() => work);
+  return h("p", {{}}, value() ?? "pending");
+}};
+const html = renderToString(Suspense({{ fallback: h("p", {{}}, "waiting") }}, [h(Content, {{}})]));
+resolveWork("ready");
+await Promise.resolve(); await Promise.resolve();
+console.log(JSON.stringify({{ html, remainsStatic: html === "<p>pending</p>" }}));
+"#
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin should be available")
+        .write_all(script.as_bytes())
+        .expect("runtime test script should be written");
+    let output = child.wait_with_output().expect("Node.js should finish");
+    assert!(
+        output.status.success(),
+        "runtime test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"html":"<p>pending</p>","remainsStatic":true}"#
+    );
+}
+
+#[test]
+fn error_boundary_captures_sync_async_and_nested_failures() {
     let mut child = match Command::new("node")
         .args(["--input-type=module"])
         .stdin(Stdio::piped())
@@ -447,7 +629,18 @@ const ResourceChild = () => {{ resource(() => Promise.reject(new Error("resource
 mount(container, ErrorBoundary({{ fallback: (error) => ({{ tag: "p", props: {{}}, children: [error.message], __isVNode: true }}) }}, [{{ tag: ResourceChild, props: {{}}, children: [], __isVNode: true }}]));
 await Promise.resolve();
 await Promise.resolve();
-console.log(JSON.stringify({{ syncCaptured, resetRestoredChildren, asyncCaptured, resourceCaptured: container.textContent === "resource failure" }}));
+const resourceCaptured = container.textContent === "resource failure";
+const EffectChild = () => {{ effect(() => Promise.reject(new Error("effect failure"))); return h("p", {{}}, "pending effect"); }};
+mount(container, ErrorBoundary({{ fallback: (error) => h("p", {{}}, error.message) }}, [Suspense({{ fallback: h("p", {{}}, "waiting") }}, [h(EffectChild, {{}})])]));
+await Promise.resolve();
+await Promise.resolve();
+await Promise.resolve();
+const rejectedEffectCaptured = container.textContent === "effect failure";
+const InnerFailure = () => {{ throw new Error("inner failure"); }};
+mount(container, ErrorBoundary({{ fallback: () => h("p", {{}}, "outer fallback") }}, [ErrorBoundary({{ fallback: (error) => h("p", {{}}, error.message) }}, [h(InnerFailure, {{}})])]));
+const nestedBoundaryText = container.textContent;
+const nestedBoundaryIsolated = nestedBoundaryText === "inner failure";
+console.log(JSON.stringify({{ syncCaptured, resetRestoredChildren, asyncCaptured, resourceCaptured, rejectedEffectCaptured, nestedBoundaryIsolated, nestedBoundaryText }}));
 "##
     );
     child
@@ -464,7 +657,7 @@ console.log(JSON.stringify({{ syncCaptured, resetRestoredChildren, asyncCaptured
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r#"{"syncCaptured":true,"resetRestoredChildren":true,"asyncCaptured":true,"resourceCaptured":true}"#
+        r#"{"syncCaptured":true,"resetRestoredChildren":true,"asyncCaptured":true,"resourceCaptured":true,"rejectedEffectCaptured":true,"nestedBoundaryIsolated":true,"nestedBoundaryText":"inner failure"}"#
     );
 }
 
@@ -1296,11 +1489,45 @@ setFirstSelected(false);
 const secondText = container.children[0].textContent;
 const firstDisposedOnSwitch = firstCleanupCount;
 unmount();
+const [dynamicSelection, setDynamicSelection] = signal(true);
+let dynamicFirstCleanupCount = 0;
+let dynamicSecondCleanupCount = 0;
+const DynamicFirst = () => {{ onCleanup(() => dynamicFirstCleanupCount++); return "dynamic-first"; }};
+const DynamicSecond = () => {{ onCleanup(() => dynamicSecondCleanupCount++); return "dynamic-second"; }};
+const dynamicUnmount = mount("#switch", Dynamic({{ component: () => dynamicSelection() ? DynamicFirst : DynamicSecond }}));
+const dynamicFirstText = container.children[0].textContent;
+setDynamicSelection(false);
+const dynamicSecondText = container.children[0].textContent;
+const dynamicFirstDisposedOnSwitch = dynamicFirstCleanupCount;
+dynamicUnmount();
+const [dynamicAccessorSelection, setDynamicAccessorSelection] = signal(true);
+let accessorFirstCleanupCount = 0;
+let accessorSecondCleanupCount = 0;
+const AccessorFirst = () => {{ onCleanup(() => accessorFirstCleanupCount++); return "accessor-first"; }};
+const AccessorSecond = () => {{ onCleanup(() => accessorSecondCleanupCount++); return "accessor-second"; }};
+const accessorProps = {{}};
+Object.defineProperty(accessorProps, "component", {{ get() {{ return dynamicAccessorSelection() ? AccessorFirst : AccessorSecond; }} }});
+const accessorUnmount = mount("#switch", Dynamic(accessorProps));
+const accessorFirstText = container.children[0].textContent;
+setDynamicAccessorSelection(false);
+const accessorSecondText = container.children[0].textContent;
+const accessorFirstDisposedOnSwitch = accessorFirstCleanupCount;
+const accessorServerHtml = renderToString(Dynamic(accessorProps));
+accessorUnmount();
 console.log(JSON.stringify({{
   firstText,
   secondText,
   firstDisposedOnSwitch,
-  secondDisposedOnUnmount: secondCleanupCount
+  secondDisposedOnUnmount: secondCleanupCount,
+  dynamicFirstText,
+  dynamicSecondText,
+  dynamicFirstDisposedOnSwitch,
+  dynamicSecondDisposedOnUnmount: dynamicSecondCleanupCount,
+  accessorFirstText,
+  accessorSecondText,
+  accessorFirstDisposedOnSwitch,
+  accessorSecondDisposedOnUnmount: accessorSecondCleanupCount,
+  accessorServerHtml
 }}));
 "##
     );
@@ -1318,7 +1545,7 @@ console.log(JSON.stringify({{
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r#"{"firstText":"first","secondText":"second","firstDisposedOnSwitch":1,"secondDisposedOnUnmount":1}"#
+        r#"{"firstText":"first","secondText":"second","firstDisposedOnSwitch":1,"secondDisposedOnUnmount":1,"dynamicFirstText":"dynamic-first","dynamicSecondText":"dynamic-second","dynamicFirstDisposedOnSwitch":1,"dynamicSecondDisposedOnUnmount":1,"accessorFirstText":"accessor-first","accessorSecondText":"accessor-second","accessorFirstDisposedOnSwitch":1,"accessorSecondDisposedOnUnmount":1,"accessorServerHtml":"accessor-second"}"#
     );
 }
 
@@ -2104,11 +2331,27 @@ fn route_changes_dispose_previous_component_owners() {
 const app = makeNode(1, "main");
 const secondApp = makeNode(1, "main");
 const window = {{
-  location: {{ hash: "", pathname: "/first", protocol: "http:", search: "" }},
-  history: {{ pushState(_state, _title, path) {{ window.location.pathname = path; }} }},
+  location: {{ hash: "", pathname: "/app/first", protocol: "http:", origin: "http://localhost", search: "", href: "http://localhost/app/first" }},
   listeners: new Map(),
   addEventListener(name, callback) {{ this.listeners.set(name, callback); }},
-  removeEventListener(name, callback) {{ if (this.listeners.get(name) === callback) this.listeners.delete(name); }}
+  removeEventListener(name, callback) {{ if (this.listeners.get(name) === callback) this.listeners.delete(name); }},
+  dispatchEvent(event) {{ const callback = this.listeners.get(event.type); if (callback) callback(event); }}
+}};
+const historyEntries = ["/app/first"];
+let historyIndex = 0;
+const applyHistoryPath = (path) => {{
+  const url = new URL(path, "http://localhost");
+  Object.assign(window.location, {{ pathname: url.pathname, search: url.search, hash: url.hash, href: url.toString() }});
+}};
+window.history = {{
+  pushState(_state, _title, path) {{
+    historyEntries.splice(historyIndex + 1);
+    historyEntries.push(path);
+    historyIndex++;
+    applyHistoryPath(path);
+  }},
+  back() {{ if (historyIndex > 0) {{ historyIndex--; applyHistoryPath(historyEntries[historyIndex]); window.dispatchEvent({{ type: "popstate" }}); }} }},
+  forward() {{ if (historyIndex + 1 < historyEntries.length) {{ historyIndex++; applyHistoryPath(historyEntries[historyIndex]); window.dispatchEvent({{ type: "popstate" }}); }} }}
 }};
 const document = {{
   querySelector(selector) {{ return selector === "#app" ? app : (selector === "#second" ? secondApp : null); }},
@@ -2118,17 +2361,43 @@ const document = {{
 {WEB_RUNTIME_PREAMBLE}
 let firstCleanupCount = 0;
 let secondCleanupCount = 0;
+let orgLayoutCleanupCount = 0;
+let projectLayoutCleanupCount = 0;
 const FirstRoute = () => {{ onCleanup(() => firstCleanupCount++); return h("span", {{}}, "first"); }};
 const SecondRoute = () => {{ onCleanup(() => secondCleanupCount++); return h("span", {{}}, "second"); }};
+const FilesRoute = (props) => h("span", {{}}, "files:" + props.params["*"]);
+const OrgLayout = (props) => {{ onCleanup(() => orgLayoutCleanupCount++); return h("section", {{}}, "org:" + props.params.orgId, h(Outlet, {{}}, [])); }};
+const ProjectLayout = (props) => {{ onCleanup(() => projectLayoutCleanupCount++); return h("article", {{}}, "project:" + props.params.projectId, h(Outlet, {{}}, [])); }};
+const TaskRoute = (props) => h("span", {{}}, "task:" + props.params.taskId + ":" + props.params.orgId + ":" + props.params.projectId);
 const routeTree = Routes({{}}, [
   Route({{ path: "/first", component: FirstRoute }}, []),
-  Route({{ path: "/second", component: SecondRoute }}, [])
+  Route({{ path: "/second", component: SecondRoute }}, []),
+  Route({{ path: "/orgs/:orgId", component: OrgLayout }}, [
+    Route({{ path: "projects/:projectId", component: ProjectLayout }}, [
+      Route({{ path: "tasks/:taskId", component: TaskRoute }}, [])
+    ])
+  ]),
+  Route({{ path: "/files/*", component: FilesRoute }}, [])
 ]);
-const unmount = mount("#app", h(Router, {{}}, routeTree));
+const unmount = mount("#app", h(Router, {{ base: "/app/" }}, routeTree));
 const initialRoute = app.textContent;
-navigate("/second");
+const baseHref = __tyrus_link_href("/second?tab=two#panel");
+const baseHrefIsPrefixed = baseHref === "/app/second?tab=two#panel";
+navigate("/second?tab=two#panel");
 const updatedRoute = app.textContent;
 const cleanupAfterNavigation = firstCleanupCount;
+const queryAndHashPreserved = location().search() === "?tab=two" && location().hash() === "#panel";
+window.history.back();
+const backNavigationRestoredRoute = app.textContent === "first";
+window.history.forward();
+const forwardNavigationRestoredRoute = app.textContent === "second";
+navigate("/files/docs/chapter?tab=two#section");
+const wildcardRouteCapturedRemainder = app.textContent === "files:docs/chapter";
+const wildcardHelperCapturedRemainder = JSON.parse(matchRoute("/files/*", "/files/docs/chapter?tab=two#section"))["*"] === "docs/chapter";
+navigate("/orgs/acme/projects/42/tasks/7");
+const threeLevelOutletsRenderMergedParams = app.textContent === "org:acmeproject:42task:7:acme:42";
+const nestedRouteStaticHtml = renderToString(routeTree);
+const nestedRouteStaticRenderingMatches = nestedRouteStaticHtml === "<section>org:acme<article>project:42<span>task:7:acme:42</span></article></section>";
 const normalizedQueryAndHash = __tyrus_normalize_route_path("/second///?tab=one#details") === "/second";
 const malformedParameterIsNoMatch = __tyrus_match_path("/item/:id", "/item/%E0%A4%A") === null;
 const listenersBeforeUnmount = Number(window.listeners.has("popstate")) + Number(window.listeners.has("hashchange"));
@@ -2137,16 +2406,27 @@ unmount();
 const listenersAfterFirstUnmount = Number(window.listeners.has("popstate")) + Number(window.listeners.has("hashchange"));
 secondUnmount();
 const listenersAfterLastUnmount = Number(window.listeners.has("popstate")) + Number(window.listeners.has("hashchange"));
+const nestedLayoutsDisposed = orgLayoutCleanupCount === 1 && projectLayoutCleanupCount === 1;
 console.log(JSON.stringify({{
   initialRoute,
+  baseHref,
+  baseHrefIsPrefixed,
   updatedRoute,
   cleanupAfterNavigation,
-  secondCleanupAfterUnmount: secondCleanupCount,
+  secondCleanupAcrossHistory: secondCleanupCount,
+  queryAndHashPreserved,
+  backNavigationRestoredRoute,
+  forwardNavigationRestoredRoute,
+  wildcardRouteCapturedRemainder,
+  wildcardHelperCapturedRemainder,
+  threeLevelOutletsRenderMergedParams,
+  nestedRouteStaticRenderingMatches,
   normalizedQueryAndHash,
   malformedParameterIsNoMatch,
   listenersBeforeUnmount,
   listenersAfterFirstUnmount,
   listenersAfterLastUnmount,
+  nestedLayoutsDisposed,
   appCleared: app.children.length === 0
 }}));
 "##
@@ -2165,6 +2445,6 @@ console.log(JSON.stringify({{
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r#"{"initialRoute":"first","updatedRoute":"second","cleanupAfterNavigation":1,"secondCleanupAfterUnmount":1,"normalizedQueryAndHash":true,"malformedParameterIsNoMatch":true,"listenersBeforeUnmount":2,"listenersAfterFirstUnmount":2,"listenersAfterLastUnmount":0,"appCleared":true}"#
+        r#"{"initialRoute":"first","baseHref":"/app/second?tab=two#panel","baseHrefIsPrefixed":true,"updatedRoute":"second","cleanupAfterNavigation":1,"secondCleanupAcrossHistory":2,"queryAndHashPreserved":true,"backNavigationRestoredRoute":true,"forwardNavigationRestoredRoute":true,"wildcardRouteCapturedRemainder":true,"wildcardHelperCapturedRemainder":true,"threeLevelOutletsRenderMergedParams":true,"nestedRouteStaticRenderingMatches":true,"normalizedQueryAndHash":true,"malformedParameterIsNoMatch":true,"listenersBeforeUnmount":2,"listenersAfterFirstUnmount":2,"listenersAfterLastUnmount":0,"nestedLayoutsDisposed":true,"appCleared":true}"#
     );
 }

@@ -2,6 +2,25 @@ use tyrus_core::parser::Parser;
 use tyrus_core::type_checker::{CheckSeverity, TypeChecker};
 
 #[test]
+fn sanitized_and_escaped_html_values_flow_to_raw_html_safely() {
+    let analysis = tyrus_core::analysis::analyze_standalone_source(
+        r#"
+            import { SafeHtml, escapeHtmlToSafeHtml, sanitizeHtml, unsafeRawHtml } from "tyrus:web";
+            const sanitized: SafeHtml = sanitizeHtml("<strong>safe</strong>");
+            const escaped: SafeHtml = escapeHtmlToSafeHtml("<script>alert(1)</script>");
+            const sanitizedNode = unsafeRawHtml(sanitized);
+            const escapedNode = unsafeRawHtml(escaped);
+        "#,
+    );
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
 fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
     assert_well_typed(
         r#"

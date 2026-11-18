@@ -31,6 +31,7 @@ Como nos outros módulos nativos do Tyrus, uma interface exportada deve ser impo
 | [`MatchProps`](./types/matchprops.md) | Condição de um ramo `<Match>`. |
 | [`ErrorBoundaryProps`](./types/errorboundaryprops.md) | Interface alternativa ou callback de recuperação de `<ErrorBoundary>`. |
 | [`WebError`](./types/weberror.md) | Código estável e mensagem legível de falhas do runtime web. |
+| [`SafeHtml`](./types/safehtml.md) | Valor opaco produzido por `sanitizeHtml` ou `escapeHtmlToSafeHtml` para a fronteira de `unsafeRawHtml`. |
 | [`SuspenseProps`](./types/suspenseprops.md) | Conteúdo alternativo para recursos assíncronos pendentes. |
 | [`Resource`](./types/resource.md) | Dados reativos assíncronos com estado de carregamento e erro. |
 | [`PortalProps`](./types/portalprops.md) | Elemento ou seletor de destino para `<Portal>`. |

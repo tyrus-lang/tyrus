@@ -77,18 +77,22 @@ effect((): void => {
 
 ## createRoot
 
-Crea una raiz de computo reactivo aislada que no es rastreada por ningun efecto padre y proporciona una funcion de descarte manual:
+Crea una raíz de computación reactiva aislada que no sigue ningún efecto padre. El callback recibe un descartador y un registrador de limpieza asociado a la raíz. El registrador sigue siendo seguro después de `await` y ejecuta la limpieza inmediatamente si la raíz ya se descartó:
 
 ```tyrus
 import { createRoot, effect, signal } from "tyrus:web";
 
-const dispose = createRoot((disposeRoot: () => void): (() => void) => {
+type CleanupRegistrar = (cleanup: () => void) => void;
+
+const initializeRoot = (disposeRoot: () => void, registerCleanup: CleanupRegistrar): (() => void) => {
     let [count, setCount] = signal<i32>(0);
     effect((): void => {
         print("Root count: " + String(count()));
     });
+    registerCleanup((): void => print("Root resource released"));
     return disposeRoot;
-});
+};
+const dispose = createRoot(initializeRoot);
 
 // Dispose all reactive computations inside the root:
 dispose();

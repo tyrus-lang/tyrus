@@ -9,7 +9,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 
 ## Importaciones
 
-<SignatureBlock label="Importaciones">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, WebError, batch, clearInterval, clearStorage, clearTimeout, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, onOnlineChange, params, patchJson, postJson, putJson, deleteJson, unsafeRawHtml, removeStorageItem, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack, windowScroll, windowSize } from "tyrus:web";</SignatureBlock>
+<SignatureBlock label="Importaciones">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, SafeHtml, WebError, batch, clearInterval, clearStorage, clearTimeout, copyElementText, clipboardWriteBlob, copyToClipboard, escapeHtmlToSafeHtml, computed, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, onOnlineChange, params, patchJson, queryPermission, postJson, putJson, deleteJson, unsafeRawHtml, removeStorageItem, readFromClipboard, requestNotificationPermission, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, transition, untrack, windowScroll, windowSize } from "tyrus:web";</SignatureBlock>
 
 ## Elementos Exportados
 
@@ -21,7 +21,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Ejecuta un efecto secundario que reacciona a cambios en señales. |
 | [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suprime notificaciones intermedias y aplica actualizaciones de señales en lote. |
 | [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Ejecuta una función leyendo señales sin registrar dependencias en el ámbito reactivo que la invoca. |
-| [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void) => T) => T` | Crea una raiz de computo aislada con callback de descarte manual. |
+| [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void, registerCleanup: (cleanup: () => void) => void) => T) => T` | Crea una raíz de computación aislada con descarte y registro de limpiezas asociadas al owner. |
 | [`Show`](./types/showprops.md) | `(props: ShowProps) => VNode` | Renderizado condicional declarativo sin desmontar todo el árbol. |
 | [`For`](./for.md) | `(props: ForProps) => VNode` | Renderizado de listas con reconciliación opcional por `keyBy`, ámbitos por elemento y fallback. |
 | [`VirtualFor`](./virtual-for.md) | `(props: VirtualForProps) => VNode` | Renderiza una ventana de colección keyed con altura fija, margen adicional y contenedor accesible. |
@@ -32,7 +32,7 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>, initial?: T) => [Resource<T>, () => void]` | Crea un recurso de datos reactivo asíncrono con estados pendiente, éxito y error, conserva el último valor durante la actualización y cancela solicitudes obsoletas o descartadas cuando es posible. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Sigue tareas simultáneas con una señal local de espera. |
 | [`startTransition`](./transitions.md) | `(fn: () => unknown) => Promise<void>` | Sigue tareas simultáneas globalmente sin programar el renderizado. |
-| [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Renderiza un árbol de componentes virtual DOM a una cadena HTML estática. |
+| [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Serializa sincrónicamente un árbol virtual DOM a HTML estático; no ofrece gestión de solicitudes del servidor ni hidratación. |
 | [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Monta nodos de virtual DOM en un contenedor DOM de destino o en el document.body. |
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza un componente o etiqueta decidida dinamicamente en tiempo de ejecucion. |
 | [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Programa una devolución de llamada de ciclo de vida tras el montaje en el DOM. |
@@ -40,7 +40,9 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [Formularios](./forms.md) | `createForm` y `createFieldValidator` | Valores reactivos, validación, campos repetidos del formulario y estado de envío. |
 | [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra un manejador de descarte para la limpieza del ámbito reactivo. |
 | [`mount`](./mount.md) | `(selector: string, root: VNode) => () => void` | Monta un árbol de virtual DOM y devuelve una función idempotente para desmontarlo. |
-| [`unsafeRawHtml`](./raw-html.md) | `(html: string) => VNode` | Produce un nodo de virtual DOM con marcado HTML sin escapar. |
+| [`unsafeRawHtml`](./raw-html.md) | `(html: SafeHtml) => VNode` | Produce un nodo de virtual DOM con HTML sin escapar a partir de un valor seguro opaco. |
+| [`sanitizeHtml`](./raw-html.md) | `(html: string) => SafeHtml` | Sanitiza el marcado HTML y devuelve el tipo opaco `SafeHtml`. |
+| [`escapeHtmlToSafeHtml`](./raw-html.md) | `(text: string) => SafeHtml` | Escapa el texto y lo devuelve como `SafeHtml` opaco para el límite de HTML sin escapar. |
 | [`Router`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Contenedor de enrutamiento que rastrea la navegación del navegador. |
 | [`Routes`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Conmutador reactivo que actualiza quirúrgicamente la vista activa. |
 | [`Route`](./route.md) | `(props: RouteProps) => VNode` | Declara un patrón de ruta URL y su componente asociado. |
@@ -67,8 +69,12 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`getCookie`](./lifecycle.md) | `(name: string) => string?` | Lee el valor de una cookie desde document.cookie. |
 | [`setCookie`](./lifecycle.md) | `(name: string, value: string) => void` | Escribe una cookie en document.cookie. |
 | [`removeCookie`](./lifecycle.md) | `(name: string) => void` | Elimina una cookie de document.cookie. |
-| [`clipboardWriteText`](./lifecycle.md) | `(text: string) => Promise<void>` | Escribe texto de forma asíncrona en el portapapeles. |
-| [`clipboardReadText`](./lifecycle.md) | `() => Promise<string>` | Lee texto de forma asíncrona desde el portapapeles. |
+| [`clipboardWriteText`](./lifecycle.md) | `(text: string) => Promise<Result<void, WebError>>` | Escribe texto en el portapapeles y devuelve errores estructurados del navegador. |
+| [`clipboardReadText`](./lifecycle.md) | `() => Promise<Result<string, WebError>>` | Lee texto del portapapeles y devuelve errores estructurados del navegador. |
+| [`copyToClipboard`](./lifecycle.md) | `(text: string) => Promise<Result<boolean, WebError>>` | Escribe texto en el portapapeles y devuelve errores estructurados si el navegador no lo admite, el contexto no es seguro, se deniega el permiso, se cancela o falla la operación. |
+| [`readFromClipboard`](./lifecycle.md) | `() => Promise<Result<string, WebError>>` | Lee texto del portapapeles y devuelve errores estructurados si el navegador no lo admite, el contexto no es seguro, se deniega el permiso, se cancela o falla la operación. |
+| [`copyElementText`](./lifecycle.md) | `(selector: string) => Promise<Result<boolean, WebError>>` | Copia el texto de un elemento y devuelve errores estructurados de selector, seguridad, permisos y navegador. |
+| [`clipboardWriteBlob`](./lifecycle.md) | `(blobData: string, mimeType: string) => Promise<Result<boolean, WebError>>` | Escribe contenido enriquecido en el portapapeles y devuelve errores estructurados de compatibilidad, seguridad, permisos y navegador. |
 | [`requestAnimationFrame`](./lifecycle.md) | `(fn: () => void) => i32` | Programa una función de retorno antes del siguiente repintado. |
 | [`cancelAnimationFrame`](./lifecycle.md) | `(id: i32) => void` | Cancela una solicitud de fotograma de animación. |
 | [`performanceNow`](./lifecycle.md) | `() => f64` | Devuelve una marca de tiempo de alta resolución en milisegundos. |
@@ -80,33 +86,34 @@ description: Primitivas para aplicaciones web reactivas, montaje en el DOM y enr
 | [`prefersReducedMotion`](./lifecycle.md) | `() => boolean` | Comprueba si se solicita reducción de movimiento. |
 | [`setCssVariable`](./lifecycle.md) | `(name: string, value: string) => void` | Establece variable CSS en la raíz del documento. |
 | [`getCssVariable`](./lifecycle.md) | `(name: string) => string` | Lee el valor computado de una variable CSS. |
-| [`requestFullscreen`](./lifecycle.md) | `() => Promise<void>` | Solicita modo de pantalla completa. |
-| [`exitFullscreen`](./lifecycle.md) | `() => Promise<void>` | Sale del modo de pantalla completa. |
+| [`requestFullscreen`](./lifecycle.md) | `() => Promise<Result<void, WebError>>` | Solicita el modo de pantalla completa e informa de API no compatible, contexto inseguro, cancelación o fallos del navegador. |
+| [`exitFullscreen`](./lifecycle.md) | `() => Promise<Result<void, WebError>>` | Sale del modo de pantalla completa e informa de API no compatible o fallos del navegador. |
 | [`isFullscreen`](./lifecycle.md) | `() => boolean` | Devuelve true si está en pantalla completa. |
 | [`requestIdleCallback`](./lifecycle.md) | `(fn: () => void) => i32` | Programa tarea durante inactividad de la UI. |
 | [`cancelIdleCallback`](./lifecycle.md) | `(id: i32) => void` | Cancela tarea inactiva programada. |
 | [`speak`](./lifecycle.md) | `(text: string) => void` | Sintetiza voz a partir de texto. |
 | [`cancelSpeech`](./lifecycle.md) | `() => void` | Cancela reproducción de voz activa. |
-| [`share`](./lifecycle.md) | `(title: string, text: string, url: string) => Promise<void>` | Abre el diálogo nativo para compartir. |
+| [`share`](./lifecycle.md) | `(title: string, text: string, url: string) => Promise<Result<void, WebError>>` | Abre el uso compartido nativo y devuelve errores estructurados de compatibilidad, contexto inseguro, cancelación, permiso o navegador. |
 | [`canShare`](./lifecycle.md) | `() => boolean` | Comprueba compatibilidad con compartir nativo. |
-| [`requestNotificationPermission`](./lifecycle.md) | `() => Promise<string>` | Solicita permiso para notificaciones del sistema. |
+| [`requestNotificationPermission`](./lifecycle.md) | `() => Promise<Result<string, WebError>>` | Solicita permiso para notificaciones del sistema e informa de fallos del navegador con códigos estables. |
+| [`queryPermission`](./lifecycle.md) | `(name: string) => Promise<Result<string, WebError>>` | Consulta el estado de un permiso del navegador e informa de API incompatibles o fallos de consulta con códigos estables. |
 | [`showNotification`](./lifecycle.md) | `(title: string, body: string) => void` | Muestra una notificación en el sistema operativo. |
-| [`setAppBadge`](./lifecycle.md) | `(count: i32) => Promise<void>` | Establece contador numérico en el icono de la app. |
-| [`clearAppBadge`](./lifecycle.md) | `() => Promise<void>` | Borra el contador del icono de la aplicación. |
+| [`setAppBadge`](./lifecycle.md) | `(count: i32) => Promise<Result<void, WebError>>` | Establece el indicador del icono de la aplicación o devuelve errores estructurados de compatibilidad, seguridad y navegador. |
+| [`clearAppBadge`](./lifecycle.md) | `() => Promise<Result<void, WebError>>` | Borra el indicador del icono de la aplicación o devuelve errores estructurados de compatibilidad, seguridad y navegador. |
 | [`windowWidth`](./lifecycle.md) | `() => i32` | Devuelve el ancho interno de la ventana en píxeles. |
 | [`windowHeight`](./lifecycle.md) | `() => i32` | Devuelve la altura interna de la ventana en píxeles. |
 | [`windowSize`](./lifecycle.md#dimensiones-reactivas-de-la-ventana) | `() => [() => i32, () => i32]` | Devuelve el ancho y alto reactivos de la ventana, compartiendo un listener de redimensionamiento entre owners activos. |
 | [`windowScrollX`](./lifecycle.md) | `() => i32` | Devuelve la coordenada horizontal de desplazamiento. |
 | [`windowScrollY`](./lifecycle.md) | `() => i32` | Devuelve la coordenada vertical actual de desplazamiento. |
 | [`windowScroll`](./lifecycle.md#dimensiones-reactivas-de-la-ventana) | `() => [() => i32, () => i32]` | Devuelve coordenadas reactivas de desplazamiento horizontal y vertical, compartiendo un listener entre owners activos. |
-| [`getCurrentPosition`](./lifecycle.md) | `() => Promise<GeoPosition>` | Obtiene coordenadas geográficas actuales. |
-| [`getBattery`](./lifecycle.md) | `() => Promise<BatteryInfo>` | Devuelve telemetría de batería del dispositivo. |
-| [`requestWakeLock`](./lifecycle.md) | `() => Promise<boolean>` | Impide que la pantalla del dispositivo se apague. |
-| [`releaseWakeLock`](./lifecycle.md) | `() => Promise<void>` | Libera el bloqueo de pantalla del dispositivo. |
+| [`getCurrentPosition`](./lifecycle.md) | `() => Promise<Result<GeoPosition, WebError>>` | Obtiene la posición geográfica actual o devuelve un error estructurado del navegador. |
+| [`getBattery`](./lifecycle.md) | `() => Promise<Result<BatteryInfo, WebError>>` | Devuelve el estado de la batería o un error estructurado de compatibilidad/lectura. |
+| [`requestWakeLock`](./lifecycle.md) | `() => Promise<Result<boolean, WebError>>` | Solicita un bloqueo de pantalla e informa de fallos de compatibilidad, contexto inseguro, permiso o cancelación. |
+| [`releaseWakeLock`](./lifecycle.md) | `() => Promise<Result<void, WebError>>` | Libera un bloqueo de pantalla activo e informa de errores de liberación. |
 | [`broadcastPost`](./lifecycle.md) | `(channel: string, message: string) => void` | Transmite mensaje entre pestañas del navegador. |
 | [`broadcastSubscribe`](./lifecycle.md) | `(channel: string, handler: (message: string) => void) => () => void` | Se suscribe a mensajes de broadcast entre pestañas. |
-| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<boolean>` | Registra un script Service Worker; el manejo offline de solicitudes depende de la implementación del worker. |
-| [`unregisterServiceWorker`](./lifecycle.md) | `() => Promise<boolean>` | Elimina el Service Worker activo. |
+| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<Result<void, WebError>>` | Registra un Service Worker o devuelve un error estructurado del navegador; el funcionamiento sin conexión depende de la implementación del worker. |
+| [`unregisterServiceWorker`](./lifecycle.md) | `() => Promise<Result<boolean, WebError>>` | Elimina el registro del Service Worker e informa de fallos de consulta o eliminación. |
 | [`announce`](./lifecycle.md) | `(message: string) => void` | Inyecta mensaje en región viva ARIA. |
 | [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa intersección de elemento en el viewport. |
 | [`createResizeObserver`](./lifecycle.md) | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observa cambios de tamaño de elemento. |

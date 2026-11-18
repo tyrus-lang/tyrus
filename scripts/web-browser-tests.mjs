@@ -217,7 +217,13 @@ try {
     await client.send("DOM.enable");
     const origin = `http://127.0.0.1:${server.address().port}`;
     await client.send("Page.navigate", { url: `${origin}/` });
-    await waitFor(async () => (await client.evaluate("document.body.innerText.includes('Signal: Mutable State')")), "initial route chunk");
+    try {
+        await waitFor(async () => (await client.evaluate("document.body.innerText.includes('Signal: Mutable State')")), "initial route chunk");
+    } catch (error) {
+        const startupState = await client.evaluate("JSON.stringify({ path: location.pathname, text: document.body.innerText })");
+        const exceptions = events.filter(event => event.method === "Runtime.exceptionThrown" || event.method === "Page.exceptionThrown");
+        throw new Error(`${error.message} Browser startup state: ${startupState}. Exceptions: ${JSON.stringify(exceptions)}`);
+    }
 
     await client.evaluate("window.__tyrusOldCounterButton = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'count++'); window.__tyrusOldCounterCard = window.__tyrusOldCounterButton.closest('.counter-card');");
     await client.evaluate("[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'count++').click()");
@@ -283,6 +289,12 @@ try {
     await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/').click()");
     await waitFor(async () => (await client.evaluate("location.pathname === '/' && document.body.innerText.includes('Current value: 0')")), "route remount with fresh local state");
 
+    await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/nested/tyrus/projects/web/tasks/routing').click()");
+    await waitFor(async () => (await client.evaluate("location.pathname === '/nested/tyrus/projects/web/tasks/routing' && document.body.innerText.includes('Task: routing in web / tyrus')")), "three-level nested route rendering and merged route parameters");
+    assert((await client.evaluate("document.body.innerText.includes('Organization: tyrus') && document.body.innerText.includes('Project: web')")), "nested layouts should render the complete matched route chain");
+    await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/').click()");
+    await waitFor(async () => (await client.evaluate("location.pathname === '/' && document.body.innerText.includes('Current value: 0') && !document.body.innerText.includes('Organization: tyrus')")), "nested route owner disposal on navigation");
+
     let computedAttempts = 0;
     const handledRequests = new Set();
     client.on("Fetch.requestPaused", params => {
@@ -328,6 +340,110 @@ try {
     assert.equal(keyedRowsAfterReorder[0].text, "Compile WebAssembly", "the route should reverse the keyed row order");
     assert.equal(retainedCheckedRow?.index, "2", "the keyed row should receive its updated index after reordering");
     assert.equal(retainedCheckedRow?.checked, true, "a keyed component should keep its local signal and handler state after reordering");
+    await client.evaluate(`(() => {
+        window.__tyrusRemovedKeyedRow = [...document.querySelectorAll('.todo-item')].find(item => item.innerText.includes('Learn Tyrus signals'));
+        [...document.querySelectorAll('button')].find(item => item.innerText.trim() === 'Clear All')?.click();
+    })()`);
+    await waitFor(async () => (await client.evaluate("document.querySelectorAll('.todo-item').length === 0")), "keyed item removal");
+    const removedKeyedRowState = await client.evaluate(`(() => {
+        window.__tyrusRemovedKeyedRow?.querySelector('input[type="checkbox"]')?.click();
+        return { detached: window.__tyrusRemovedKeyedRow?.isConnected === false, rowCount: document.querySelectorAll('.todo-item').length };
+    })()`);
+    assert.equal(removedKeyedRowState.detached, true, "removed keyed rows should detach from the DOM");
+    assert.equal(removedKeyedRowState.rowCount, 0, "events from removed keyed rows should not restore them");
+
+    await client.evaluate(`(() => {
+        const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+        window.__tyrusInnerHtmlDescriptor = descriptor;
+        Object.defineProperty(Element.prototype, 'innerHTML', {
+            configurable: descriptor.configurable,
+            enumerable: descriptor.enumerable,
+            get: descriptor.get,
+            set(value) {
+                if (trustedTypes?.isHTML) window.__tyrusSafeHtmlWasTrusted = window.__tyrusSafeHtmlWasTrusted === true || trustedTypes.isHTML(value);
+                return descriptor.set.call(this, value);
+            }
+        });
+    })()`);
+    await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/safe-html').click()");
+    await waitFor(async () => (await client.evaluate("location.pathname === '/safe-html' && document.querySelector('.safe-html-sanitized strong')?.textContent === 'Allowed formatting'")), "SafeHtml route and sanitized markup render");
+    const safeHtmlBrowserCheck = await client.evaluate(`(() => {
+        const sanitized = document.querySelector('.safe-html-sanitized');
+        const escaped = document.querySelector('.safe-html-escaped');
+        const result = {
+            hasTrustedTypes: typeof trustedTypes !== 'undefined',
+            rawHtmlSinkReceivedTrustedValue: window.__tyrusSafeHtmlWasTrusted === true,
+            sanitizedMarkup: sanitized.innerHTML,
+            executableImageHandlerRemoved: sanitized.querySelector('img')?.hasAttribute('onerror') !== true,
+            unsafeLinkRemoved: sanitized.querySelector('a[href^="javascript:"]') === null,
+            escapedMarkupIsText: escaped.textContent === '<strong>Rendered as text</strong>'
+        };
+        Object.defineProperty(Element.prototype, 'innerHTML', window.__tyrusInnerHtmlDescriptor);
+        return result;
+    })()`);
+    assert(safeHtmlBrowserCheck.hasTrustedTypes, "Chrome should expose Trusted Types for the SafeHtml check");
+    assert(safeHtmlBrowserCheck.rawHtmlSinkReceivedTrustedValue, "unsafeRawHtml should pass TrustedHTML to the DOM sink");
+    assert(safeHtmlBrowserCheck.executableImageHandlerRemoved, "the sanitizer should remove the executable image handler");
+    assert(safeHtmlBrowserCheck.unsafeLinkRemoved, "the sanitizer should remove the unsafe URL");
+    assert(safeHtmlBrowserCheck.escapedMarkupIsText, "the text constructor should preserve markup as text");
+
+    assert(await client.evaluate("[...document.querySelectorAll('a')].some(item => item.getAttribute('href') === '/lifecycle')"), "the navigation should expose the lifecycle route");
+    await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/lifecycle').click()");
+    await waitFor(async () => (await client.evaluate("location.pathname === '/lifecycle' && document.querySelector('.lifecycle-card') !== null")), "Show owner lifecycle route render");
+    assert(await client.evaluate("document.body.innerText.includes('Component owner disposal')"), "the lifecycle route should render its Show owner demo");
+    await client.evaluate(`(() => {
+        const ownerCard = [...document.querySelectorAll('.lifecycle-info-box')].find(item => item.innerText.includes('Component owner disposal'));
+        window.__tyrusFirstShowChild = ownerCard?.querySelector('span.stat-val-text');
+        [...ownerCard.querySelectorAll('button')].find(item => item.innerText.includes('Toggle scoped child'))?.click();
+    })()`);
+    await waitFor(async () => (await client.evaluate("[...document.querySelectorAll('.lifecycle-info-box')].some(item => item.innerText.includes('Cleanup calls: 1'))")), "Show child cleanup after hiding its branch");
+    const showOwnerRemount = await client.evaluate(`(() => {
+        const ownerCard = [...document.querySelectorAll('.lifecycle-info-box')].find(item => item.innerText.includes('Component owner disposal'));
+        const oldChildConnected = window.__tyrusFirstShowChild?.isConnected === true;
+        [...ownerCard.querySelectorAll('button')].find(item => item.innerText.includes('Toggle scoped child'))?.click();
+        return { oldChildConnected };
+    })()`);
+    await waitFor(async () => (await client.evaluate("[...document.querySelectorAll('.lifecycle-info-box')].some(item => item.innerText.includes('This component owns its cleanup callback.'))")), "Show child remount");
+    const showOwnerReturn = await client.evaluate(`(() => {
+        const ownerCard = [...document.querySelectorAll('.lifecycle-info-box')].find(item => item.innerText.includes('Component owner disposal'));
+        const remountedChild = ownerCard?.querySelector('span.stat-val-text');
+        const freshBranch = remountedChild !== window.__tyrusFirstShowChild;
+        [...ownerCard.querySelectorAll('button')].find(item => item.innerText.includes('Toggle scoped child'))?.click();
+        return { freshBranch };
+    })()`);
+    assert(showOwnerRemount.oldChildConnected === false, "Show should detach the old branch before remounting it");
+    await waitFor(async () => (await client.evaluate("[...document.querySelectorAll('.lifecycle-info-box')].some(item => item.innerText.includes('Cleanup calls: 2'))")), "Show owner cleanup after returning and hiding again");
+    assert(showOwnerReturn.freshBranch, "Show should create a fresh child branch after returning");
+
+    await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/dynamic').click()");
+    try {
+        await waitFor(async () => (await client.evaluate("location.pathname === '/dynamic' && document.querySelector('.widget-summary') !== null")), "Dynamic component initial branch");
+    } catch (error) {
+        const dynamicRequests = requestUrls(events, /DynamicPage-.*\.js$/);
+        const dynamicPath = dynamicRequests.at(-1) ? new URL(dynamicRequests.at(-1)).pathname : "";
+        const importResult = dynamicPath ? await client.send("Runtime.evaluate", { expression: `import(${JSON.stringify(dynamicPath)}).then(module => JSON.stringify(Object.keys(module))).catch(error => error.stack || String(error))`, returnByValue: true, awaitPromise: true }) : null;
+        const dynamicText = await client.evaluate("JSON.stringify({ text: document.body.innerText, html: document.querySelector('.dynamic-container')?.innerHTML })");
+        throw new Error(`${error.message} Dynamic route state: ${dynamicText}. Import result: ${importResult?.result?.value}.`);
+    }
+    await client.evaluate(`(() => {
+        window.__tyrusFirstSummaryWidget = document.querySelector('.widget-summary');
+        [...document.querySelectorAll('button')].find(item => item.innerText.trim() === 'Metrics')?.click();
+    })()`);
+    await waitFor(async () => (await client.evaluate("document.querySelector('.widget-metrics') !== null")), "Dynamic component branch switch");
+    const dynamicBranchDetached = await client.evaluate("window.__tyrusFirstSummaryWidget?.isConnected === false && document.querySelector('.widget-summary') === null");
+    await client.evaluate("[...document.querySelectorAll('button')].find(item => item.innerText.trim() === 'Summary')?.click()");
+    await waitFor(async () => (await client.evaluate("document.querySelector('.widget-summary') !== null")), "Dynamic component branch return");
+    assert.equal(dynamicBranchDetached, true, "Dynamic should remove the prior widget when switching branches");
+    assert.equal(await client.evaluate("window.__tyrusFirstSummaryWidget !== document.querySelector('.widget-summary')"), true, "Dynamic should create a fresh widget after returning");
+
+    await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/fetch').click()");
+    await waitFor(async () => (await client.evaluate("location.pathname === '/fetch' && document.querySelectorAll('.post-card').length > 0")), "Switch and Match initial branch");
+    await client.evaluate("[...document.querySelectorAll('.filter-tabs button')].find(item => item.innerText.trim() === 'Guides')?.click()");
+    await waitFor(async () => (await client.evaluate("document.querySelector('.filter-notice')?.textContent.includes('guide') === true")), "Switch and Match guide branch");
+    const switchBranchValid = await client.evaluate("[...document.querySelectorAll('.post-tag')].every(tag => tag.textContent.trim() === 'guide')");
+    await client.evaluate("[...document.querySelectorAll('.filter-tabs button')].find(item => item.innerText.trim() === 'Community Posts')?.click()");
+    await waitFor(async () => (await client.evaluate("![...document.querySelectorAll('.post-tag')].some(tag => tag.textContent.trim() === 'guide')")), "Switch and Match community branch");
+    assert.equal(switchBranchValid, true, "Switch should render only the selected Match branch");
 
     await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/device').click()");
     await waitFor(async () => (await client.evaluate("location.pathname === '/device' && document.body.innerText.includes('IndexedDB Client Persistence')")), "IndexedDB example route render");
@@ -346,7 +462,7 @@ try {
     assert(!events.some(event => event.method === "Runtime.exceptionThrown" || event.method === "Page.exceptionThrown"), "the browser should not report uncaught exceptions");
 
     const sourceMapSummary = hasDevtoolsRuntime ? "source maps for app and route chunks" : "non-instrumented app path";
-    console.log(`Browser checks passed: signal-driven DOM updates, route owner disposal and remount, keyed list state and index updates, IndexedDB store/read/list/count/delete/clear, nested reactive store mutation in the real DOM, ${sourceMapSummary}, initial chunk isolation, prefetch reuse, recoverable failure, retry, and the separate inspector window.`);
+    console.log(`Browser checks passed: signal-driven DOM updates, route owner disposal and remount, three-level nested outlets and merged route parameters, Show/Switch/Dynamic owner branch round-trips, keyed list identity, index updates and removal, typed SafeHtml and Trusted Types DOM insertion, IndexedDB store/read/list/count/delete/clear, nested reactive store mutation in the real DOM, ${sourceMapSummary}, initial chunk isolation, prefetch reuse, recoverable failure, retry, and the separate inspector window.`);
 } finally {
     client?.close();
     server?.close();

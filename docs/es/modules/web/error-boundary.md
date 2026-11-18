@@ -5,7 +5,7 @@ description: Capture errores de runtime en subárboles de componentes y muestre 
 
 # ErrorBoundary
 
-`<ErrorBoundary>` captura errores síncronos durante el renderizado de componentes hijos, en efectos reactivos y en controladores de eventos, además de Promises rechazadas devueltas directamente por controladores de eventos y por fetchers de `resource()` creados en su subárbol hijo. Muestra la interfaz alternativa para estos fallos. Los errores representados por valores `Err`, incluidos los fallos de los helpers HTTP, siguen siendo datos explícitos de la aplicación y no activan el boundary.
+`<ErrorBoundary>` captura errores síncronos durante el renderizado de componentes hijos, en efectos reactivos y en controladores de eventos, además de Promises rechazadas devueltas directamente por controladores de eventos y effects y por fetchers de `resource()` creados en su subárbol hijo. Los boundaries anidados aíslan los errores de sus propios subárboles. Muestra la interfaz alternativa para estos fallos. Los errores representados por valores `Err`, incluidos los fallos de los helpers HTTP, siguen siendo datos explícitos de la aplicación y no activan el boundary.
 
 <SignatureBlock label="Firma">&lt;ErrorBoundary fallback={fallbackNode | ((err: WebError, reset: () =&gt; void) =&gt; VNode)}&gt;{children}&lt;/ErrorBoundary&gt;</SignatureBlock>
 
@@ -36,7 +36,7 @@ export const SafeSection = () => {
 
 ## Recuperación de Errores
 
-El boundary captura una Promise rechazada que devuelve un controlador de eventos, pero no puede observar trabajo separado, como una Promise que el controlador inicia y no devuelve, una llamada posterior de temporizador o callbacks del navegador no relacionados. Maneja esos fallos explícitamente o comunícalos mediante una Promise devuelta. Cuando captura un fallo, `fallback` sustituye el subárbol hijo. Al llamar a `reset`, se borra el error y se vuelven a renderizar los hijos, recreando el subárbol con errores. Los valores `Err` no se lanzan y deben manejarse con `onfail` o `match`.
+El boundary captura una Promise rechazada que devuelve un controlador de eventos o effect, pero no puede observar trabajo separado, como una Promise que el controlador inicia y no devuelve, una llamada posterior de temporizador o callbacks del navegador no relacionados. Maneja esos fallos explícitamente o comunícalos mediante una Promise devuelta. Cuando captura un fallo, `fallback` sustituye el subárbol hijo. Al llamar a `reset`, se borra el error y se vuelven a renderizar los hijos, recreando el subárbol con errores. Los valores `Err` no se lanzan y deben manejarse con `onfail` o `match`.
 
 ## Referencia de Interfaz
 

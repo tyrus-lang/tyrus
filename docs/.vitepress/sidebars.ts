@@ -1162,6 +1162,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'mount', link: withLocale('/modules/web/mount') },
             { text: 'rawHtml', link: withLocale('/modules/web/raw-html') },
             { text: 'VNode', link: withLocale('/modules/web/vnode') },
+                { text: 'SafeHtml', link: withLocale('/modules/web/types/safehtml') },
             { text: t.scopedCss, link: withLocale('/modules/web/scoped-css') },
             { text: 'Router / Routes', link: withLocale('/modules/web/router') },
             { text: 'Route', link: withLocale('/modules/web/route') },

@@ -42,10 +42,12 @@ pub fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> Stri
 }
 
 fn native_interface_identity(source: &str, name: &str) -> String {
-    if source == "tyrus:web" && name == "BatteryInfo" {
-        crate::builtin_interfaces::WEB_BATTERY_INFO_TYPE.to_string()
-    } else {
-        name.to_string()
+    match (source, name) {
+        ("tyrus:web", "BatteryInfo") => {
+            crate::builtin_interfaces::WEB_BATTERY_INFO_TYPE.to_string()
+        }
+        ("tyrus:web", "SafeHtml") => crate::builtin_interfaces::WEB_SAFE_HTML_TYPE.to_string(),
+        _ => name.to_string(),
     }
 }
 
