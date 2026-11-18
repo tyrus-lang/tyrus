@@ -456,8 +456,7 @@ const DEV_INSPECTOR_SCRIPT: &str = r#"(() => {
 const DEV_RELOAD_SCRIPT: &str = r#"(() => {
   if (window.__tyrusCssReloadInstalled) return;
   window.__tyrusCssReloadInstalled = true;
-  const stylesheet = [...document.querySelectorAll('link[rel~="stylesheet"]')].find(link => new URL(link.href).pathname.endsWith("/app.css"));
-  if (!stylesheet) return;
+  const findStylesheet = () => [...document.querySelectorAll('link[rel~="stylesheet"]')].find(link => new URL(link.href).pathname.endsWith("/app.css"));
   let currentRevision = null;
   let polling = false;
   const readRevision = async () => {
@@ -475,9 +474,15 @@ const DEV_RELOAD_SCRIPT: &str = r#"(() => {
       if (revision === currentRevision) return;
       await new Promise(resolve => window.setTimeout(resolve, 200));
       if (await readRevision() !== revision) return;
-      const nextUrl = new URL(stylesheet.href);
+      const currentStylesheet = findStylesheet();
+      if (!currentStylesheet) {
+        currentRevision = revision;
+        window.location.reload();
+        return;
+      }
+      const nextUrl = new URL(currentStylesheet.href);
       nextUrl.searchParams.set("__tyrus_dev", revision);
-      stylesheet.href = nextUrl.href;
+      currentStylesheet.href = nextUrl.href;
       currentRevision = revision;
     } catch {}
     finally { polling = false; }
@@ -555,23 +560,28 @@ mod tests {
     #[test]
     fn development_css_reload_script_is_valid_and_replaces_the_stylesheet_url() {
         assert!(DEV_RELOAD_SCRIPT.contains("/__tyrus/dev/revision"));
-        assert!(DEV_RELOAD_SCRIPT.contains("stylesheet.href = nextUrl.href"));
+        assert!(DEV_RELOAD_SCRIPT.contains("currentStylesheet.href = nextUrl.href"));
         let harness = [
-            r#"const link = { href: "http://localhost:7140/target/web/app.css" };
+            r#"const initialLink = { href: "http://localhost:7140/target/web/app.css" };
+const link = { href: "http://localhost:7140/target/web/app.css" };
 let revision = "first";
 let poll;
+let stylesheets = [];
 global.window = {
   __tyrusCssReloadInstalled: false,
   setTimeout(callback) { callback(); return 1; },
   setInterval(callback) { poll = callback; return 1; }
 };
-global.document = { querySelectorAll() { return [link]; } };
+global.document = { querySelectorAll() { return stylesheets; } };
 global.fetch = async () => ({ ok: true, text: async () => revision });
 "#,
             DEV_RELOAD_SCRIPT,
             r#"
 (async () => {
   await new Promise(resolve => setImmediate(resolve));
+  stylesheets = [initialLink];
+  await poll();
+  stylesheets = [link];
   revision = "second";
   await poll();
   await new Promise(resolve => setImmediate(resolve));
@@ -595,6 +605,49 @@ global.fetch = async () => ({ ok: true, text: async () => revision });
         assert!(
             output.status.success(),
             "reload script did not refresh the stylesheet: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn development_css_reload_script_reloads_when_the_stylesheet_link_is_missing() {
+        let harness = [
+            r#"let revision = "first";
+let poll;
+let reloads = 0;
+global.window = {
+  __tyrusCssReloadInstalled: false,
+  location: { reload() { reloads += 1; } },
+  setTimeout(callback) { callback(); return 1; },
+  setInterval(callback) { poll = callback; return 1; }
+};
+global.document = { querySelectorAll() { return []; } };
+global.fetch = async () => ({ ok: true, text: async () => revision });
+"#,
+            DEV_RELOAD_SCRIPT,
+            r#"
+(async () => {
+  await new Promise(resolve => setImmediate(resolve));
+  revision = "second";
+  await poll();
+  if (reloads !== 1) throw new Error(`expected one fallback reload, got ${reloads}`);
+})();
+"#,
+        ]
+        .concat();
+        let child = match Command::new("node")
+            .args(["-e", &harness])
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "reload fallback did not refresh the page: {}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
