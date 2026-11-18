@@ -1516,3 +1516,15 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 - [x] Manter `../tyrus-web` compilável com `TYRUS_PUBLIC_API_BASE_URL=/`, normalizar seus caminhos de fetch e demonstrar o registro de cleanup depois de `await`; validar o build do exemplo e o smoke test real do navegador.
 - [x] Cobrir opções do gerador, conteúdo/layout do starter, compilação do projeto gerado, validação de `tyrus.json`, invocação Tailwind, retry, checksum e coexistência do CSS escopado com testes focados.
 - [x] Documentar `tyrus new --target web`, o campo `tailwind`, preparação automática e retry nos três locales de `docs/`, atualizar README e manter o exemplo gerado executável.
+
+### Fase 10: Ícones Lucide no tyrus:web
+
+- [x] Adicionar ao scaffold web componentes SVG locais `Minus` e `Plus`, importados por alias e renderizados dentro dos botões acessíveis do contador, para validar ícones SVG no JSX do Tyrus.
+- [x] Incluir no projeto gerado os avisos ISC e MIT correspondentes aos ícones `minus` e `plus` derivados do Feather, mantendo as atribuições necessárias junto ao scaffold.
+- [x] Criar a página de documentação sobre Lucide nos três locales, com link para o catálogo oficial, licença upstream, exemplos SVG e conversão de nomes kebab-case para PascalCase.
+- [ ] Definir o contrato público do módulo `tyrus:icons/lucide`, incluindo nomes PascalCase, atributos SVG aceitos, tamanhos, cores herdadas por `currentColor` e suporte a `class` e propriedades ARIA.
+- [ ] Obter e fixar uma versão oficial do pacote `lucide-static`, obter o inventário confiável de slugs e mapear identificadores Tyrus como `SquareArrowLeftEnter` para o arquivo `square-arrow-left-enter.svg`.
+- [ ] Baixar sob demanda somente os SVGs importados, com cache local por versão, HTTPS, verificação SHA-256 obtida de fonte confiável, limite de tamanho e tentativas recuperáveis; não fazer requests em tempo de execução no browser.
+- [ ] Transformar SVGs selecionados em componentes Tyrus seguros durante o build, preservar atributos válidos, rejeitar conteúdo ativo ou atributos inseguros, e garantir que somente os ícones usados entrem no bundle e nos chunks lazy correspondentes.
+- [ ] Preservar avisos e licenças do Lucide nas dependências distribuídas e nos projetos gerados, cobrindo cache, build offline, falhas de rede, slug inexistente, aliases, deduplicação, sanitização SVG, produção minificada e atualizações do watch com testes.
+- [ ] Documentar instalação, cache, licenças, catálogo, mapeamento automático de nomes, importação por árvore e limites de customização nos três locales, atualizar o README se a API pública for adicionada e demonstrar a API no scaffold web.

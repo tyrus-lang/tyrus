@@ -199,7 +199,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
     treap: 'Treap',
-    scopedCss: 'Scoped CSS'
+    scopedCss: 'Scoped CSS',
+    webIcons: 'Lucide Icons'
   },
   pt: {
     docs: 'Docs',
@@ -397,7 +398,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
     treap: 'Treap',
-    scopedCss: 'CSS com Escopo'
+    scopedCss: 'CSS com Escopo',
+    webIcons: 'Ícones Lucide'
   },
   es: {
     docs: 'Docs',
@@ -595,7 +597,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
     treap: 'Treap',
-    scopedCss: 'CSS con Ámbito'
+    scopedCss: 'CSS con Ámbito',
+    webIcons: 'Iconos Lucide'
   }
 }
 
@@ -1161,6 +1164,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'VirtualFor', link: withLocale('/modules/web/virtual-for') },
             { text: 'mount', link: withLocale('/modules/web/mount') },
             { text: 'rawHtml', link: withLocale('/modules/web/raw-html') },
+            { text: t.webIcons, link: withLocale('/modules/web/icons') },
             { text: 'VNode', link: withLocale('/modules/web/vnode') },
                 { text: 'SafeHtml', link: withLocale('/modules/web/types/safehtml') },
             { text: t.scopedCss, link: withLocale('/modules/web/scoped-css') },

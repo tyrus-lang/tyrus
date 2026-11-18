@@ -788,6 +788,8 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
             .unwrap();
             let counter_source = concat!(
                 "import { signal } from \"tyrus:web\";\n",
+                "import { Minus } from \"#/components/icons/Minus\";\n",
+                "import { Plus } from \"#/components/icons/Plus\";\n",
                 "\n",
                 "export const CounterCard = () => {\n",
                 "    let [count, setCount] = signal<i32>(0);\n",
@@ -824,7 +826,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                 "                        return count--;\n",
                 "                    }}\n",
                 "                >\n",
-                "                    -\n",
+                "                    <Minus />\n",
                 "                </button>\n",
                 "                <button\n",
                 "                    type=\"button\"\n",
@@ -843,7 +845,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                 "                        return count++;\n",
                 "                    }}\n",
                 "                >\n",
-                "                    +\n",
+                "                    <Plus />\n",
                 "                </button>\n",
                 "            </div>\n",
                 "        </section>\n",
@@ -867,6 +869,65 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                 },
             );
             fs::write(root.join("src/components/CounterCard.tyr"), counter_source).unwrap();
+            fs::create_dir_all(root.join("src/components/icons")).unwrap();
+            fs::create_dir_all(root.join("licenses")).unwrap();
+            fs::write(
+                root.join("licenses/lucide-LICENSE.txt"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/src/main/project/assets/lucide-LICENSE.txt"
+                )),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/components/icons/Minus.tyr"),
+                concat!(
+                    "export const Minus = () => {\n",
+                    "    return (\n",
+                    "        <svg\n",
+                    "            class=\"counter-icon\"\n",
+                    "            width=\"18\"\n",
+                    "            height=\"18\"\n",
+                    "            viewBox=\"0 0 24 24\"\n",
+                    "            fill=\"none\"\n",
+                    "            stroke=\"currentColor\"\n",
+                    "            stroke-width=\"2\"\n",
+                    "            stroke-linecap=\"round\"\n",
+                    "            stroke-linejoin=\"round\"\n",
+                    "            aria-hidden=\"true\"\n",
+                    "        >\n",
+                    "            <path d=\"M5 12h14\" />\n",
+                    "        </svg>\n",
+                    "    );\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/components/icons/Plus.tyr"),
+                concat!(
+                    "export const Plus = () => {\n",
+                    "    return (\n",
+                    "        <svg\n",
+                    "            class=\"counter-icon\"\n",
+                    "            width=\"18\"\n",
+                    "            height=\"18\"\n",
+                    "            viewBox=\"0 0 24 24\"\n",
+                    "            fill=\"none\"\n",
+                    "            stroke=\"currentColor\"\n",
+                    "            stroke-width=\"2\"\n",
+                    "            stroke-linecap=\"round\"\n",
+                    "            stroke-linejoin=\"round\"\n",
+                    "            aria-hidden=\"true\"\n",
+                    "        >\n",
+                    "            <path d=\"M12 5v14\" />\n",
+                    "            <path d=\"M5 12h14\" />\n",
+                    "        </svg>\n",
+                    "    );\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
             fs::write(
                 root.join("src/components/HomeBrand.tyr"),
                 concat!(
@@ -1441,6 +1502,10 @@ const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
 .counter-actions button:last-child {
     min-width: 58px;
     font-size: 24px;
+}
+
+.counter-icon {
+    display: block;
 }
 
 .counter-actions button:hover {
