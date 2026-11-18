@@ -1399,6 +1399,16 @@ mod utility_type_fmt_tests {
     }
 
     #[test]
+    fn keeps_jsx_attributes_inline_when_the_opening_tag_fits_line_width() {
+        let source = "const Button = () => <button type=\"button\" aria-label=\"Add\">+</button>;";
+        let out = fmt(source);
+        assert!(
+            out.contains("<button type=\"button\" aria-label=\"Add\">+</button>"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn preserves_compact_match_arms() {
         let out = fmt(
             "function classify(score: i32): string { match (score) { 1 => \"one\"; _ => \"other\"; } }",

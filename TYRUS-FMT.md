@@ -188,14 +188,14 @@ Controls whether import declarations are sorted alphabetically and grouped by so
 
 ## `jsx_attributes_per_line`
 
-Controls whether JSX opening tag attributes are formatted one per line.
+Controls whether JSX opening tag attributes are formatted one per line when the opening tag exceeds `line_width`.
 
 | Default | Values          |
 |---------|-----------------|
 | `true`  | `true`, `false` |
 
-- `true`, place every attribute on its own line and format JSX children as a block.
-- `false`, preserve inline attributes when the opening tag fits on one line.
+- `true`, keep attributes inline while the opening tag fits within `line_width`; otherwise, place each attribute on its own line and format JSX children as a block.
+- `false`, keep attributes inline regardless of the opening tag width.
 
 ---
 

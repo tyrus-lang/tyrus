@@ -394,8 +394,16 @@ impl Printer {
     pub(super) fn print_jsx_element(&mut self, elem: &JsxElement) {
         self.push("<");
         self.push(&elem.tag);
-        let multiline_attributes =
-            self.config.jsx_attributes_per_line && !elem.attributes.is_empty();
+        let inline_attributes_len = elem
+            .attributes
+            .iter()
+            .map(jsx_attribute_inline_len)
+            .sum::<usize>()
+            + elem.attributes.len()
+            + if elem.children.is_empty() { 3 } else { 1 };
+        let multiline_attributes = self.config.jsx_attributes_per_line
+            && !elem.attributes.is_empty()
+            && self.will_exceed_width(inline_attributes_len);
         if multiline_attributes {
             self.indent += 1;
             for attr in &elem.attributes {
@@ -788,4 +796,13 @@ impl Printer {
             }
         )
     }
+}
+
+fn jsx_attribute_inline_len(attr: &JsxAttribute) -> usize {
+    attr.name.len()
+        + match &attr.value {
+            Some(JsxAttributeValue::Str(value)) => 3 + value.len(),
+            Some(JsxAttributeValue::Expr(expr)) => 3 + expr_inline_len(expr),
+            None => 0,
+        }
 }
