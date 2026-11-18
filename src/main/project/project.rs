@@ -763,8 +763,19 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                     "            class=\"app-root\"\n",
                     "        >\n",
                     "            <HomeBrand />\n",
-                    "            <CounterCard />\n",
-                    "            <DocsCard />\n",
+                    "            <section\n",
+                    "                class=\"content-grid\"\n",
+                    "                aria-label=\"Starter examples\"\n",
+                    "            >\n",
+                    "                <CounterCard />\n",
+                    "                <DocsCard />\n",
+                    "            </section>\n",
+                    "            <footer\n",
+                    "                class=\"app-footer\"\n",
+                    "            >\n",
+                    "                <span>Fine-grained updates, powered by signals.</span>\n",
+                    "                <span>Made with tyrus:web</span>\n",
+                    "            </footer>\n",
                     "        </main>\n",
                     "    );\n",
                     "};\n",
@@ -784,19 +795,25 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                 "    return (\n",
                 "        <section\n",
                 "            class=\"counter-card\"\n",
-                "            aria-label=\"Counter\"\n",
+                "            aria-labelledby=\"counter-title\"\n",
                 "        >\n",
-                "            <p\n",
-                "                class=\"counter-label\"\n",
+                "            <div\n",
+                "                class=\"counter-heading\"\n",
                 "            >\n",
-                "                Count\n",
-                "            </p>\n",
+                "                <div>\n",
+                "                    <p class=\"counter-label\">Interactive demo</p>\n",
+                "                    <h2 id=\"counter-title\">Signal counter</h2>\n",
+                "                </div>\n",
+                "                <span class=\"counter-live\">Live</span>\n",
+                "            </div>\n",
                 "            <output\n",
                 "                class=\"counter-value\"\n",
                 "                aria-live=\"polite\"\n",
+                "                aria-label=\"Current count\"\n",
                 "            >\n",
                 "                {count}\n",
                 "            </output>\n",
+                "            <p class=\"counter-hint\">Click a control to update this value.</p>\n",
                 "            <div\n",
                 "                class=\"counter-actions\"\n",
                 "            >\n",
@@ -857,21 +874,34 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                     "export const HomeBrand = () => {\n",
                     "    return (\n",
                     "        <header\n",
-                    "            class=\"app-header\"\n",
+                    "            class=\"hero-header\"\n",
                     "        >\n",
-                    "            <img\n",
-                    "                src=\"./public/tyrus-logo.png\"\n",
-                    "                alt=\"Tyrus logo\"\n",
-                    "                width=\"96\"\n",
-                    "                height=\"96\"\n",
-                    "            />\n",
-                    "            <div>\n",
-                    "                <p\n",
-                    "                    class=\"eyebrow\"\n",
-                    "                >\n",
-                    "                    TYRUS:WEB | {process.env.TYRUS_PUBLIC_TYRUS_ENV}\n",
-                    "                </p>\n",
-                    "                <h1>Reactive web, natively.</h1>\n",
+                    "            <div class=\"brand-row\">\n",
+                    "                <img\n",
+                    "                    src=\"./public/tyrus-logo.png\"\n",
+                    "                    alt=\"Tyrus logo\"\n",
+                    "                    width=\"64\"\n",
+                    "                    height=\"64\"\n",
+                    "                />\n",
+                    "                <span class=\"brand-name\">Tyrus</span>\n",
+                    "                <span class=\"brand-divider\">/</span>\n",
+                    "                <span class=\"brand-module\">web</span>\n",
+                    "                <span class=\"environment-pill\">\n",
+                    "                    <span class=\"environment-dot\"></span>\n",
+                    "                    {process.env.TYRUS_PUBLIC_TYRUS_ENV}\n",
+                    "                </span>\n",
+                    "            </div>\n",
+                    "            <div class=\"hero-copy\">\n",
+                    "                <p class=\"eyebrow\">A native reactive UI toolkit</p>\n",
+                    "                <h1 class=\"hero-title\">Build interfaces that\n",
+                    "                    <span>feel instant.</span>\n",
+                    "                </h1>\n",
+                    "                <p class=\"hero-description\">Fine-grained signals meet familiar component syntax, compiled into a fast native web bundle.</p>\n",
+                    "                <div class=\"hero-tags\">\n",
+                    "                    <span>Signals</span>\n",
+                    "                    <span>Components</span>\n",
+                    "                    <span>Native build</span>\n",
+                    "                </div>\n",
                     "            </div>\n",
                     "        </header>\n",
                     "    );\n",
@@ -902,6 +932,12 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                     "            >\n",
                     "                <strong>tyrus:web documentation</strong>\n",
                     "                <span>Signals, components, and routing</span>\n",
+                    "            </span>\n",
+                    "            <span\n",
+                    "                class=\"docs-card-arrow\"\n",
+                    "                aria-hidden=\"true\"\n",
+                    "            >\n",
+                    "                OPEN\n",
                     "            </span>\n",
                     "        </a>\n",
                     "    );\n",
@@ -969,13 +1005,14 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
 }
 
 const WEB_STARTER_GLOBAL_CSS: &str = r#":root {
-    --bg-color: #0f172a;
-    --card-bg: rgba(30, 41, 59, 0.7);
-    --border-color: rgba(255, 255, 255, 0.08);
-    --text-primary: #f8fafc;
-    --text-secondary: #94a3b8;
-    --primary: #0284c7;
-    --primary-hover: #0369a1;
+    color-scheme: dark;
+    --bg-color: #080f1d;
+    --card-bg: rgba(16, 29, 49, 0.82);
+    --border-color: rgba(148, 163, 184, 0.16);
+    --text-primary: #f1f5f9;
+    --text-secondary: #9aabc2;
+    --primary: #38bdf8;
+    --primary-hover: #7dd3fc;
 }
 
 * {
@@ -987,10 +1024,10 @@ const WEB_STARTER_GLOBAL_CSS: &str = r#":root {
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     background-color: var(--bg-color);
+    background-image: radial-gradient(ellipse at 18% 12%, rgba(14, 116, 144, 0.2), transparent 36%), radial-gradient(ellipse at 82% 28%, rgba(79, 70, 229, 0.16), transparent 34%);
     color: var(--text-primary);
     min-height: 100vh;
-    display: flex;
-    flex-direction: column;
+    line-height: 1.5;
 }
 
 #app {
@@ -999,181 +1036,384 @@ body {
 }
 
 .app-root {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 20px;
-    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 34px;
+    width: min(1080px, 100%);
     min-height: 100vh;
     margin: 0 auto;
-    padding: 48px 20px;
+    padding: 56px 32px 28px;
+}
+
+.content-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+    align-items: stretch;
+    gap: 16px;
+}
+
+.app-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: #71839b;
+    font-size: 11px;
 }
 
 button,
 a {
     font: inherit;
 }
+
+button {
+    color: inherit;
+}
+
+@media (max-width: 640px) {
+    .app-root {
+        gap: 26px;
+        padding: 32px 20px 22px;
+    }
+
+    .content-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .app-footer {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
 "#;
 
-const WEB_STARTER_HOME_BRAND_CSS: &str = r#".app-header {
+const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
+    gap: 30px;
+}
+
+.brand-row {
+    display: flex;
+    min-height: 54px;
     align-items: center;
-    gap: 16px;
-    margin-bottom: 8px;
-    text-align: center;
+    gap: 10px;
 }
 
-.app-header img {
-    width: 96px;
-    height: 96px;
+.brand-row img {
+    width: 48px;
+    height: 48px;
+    margin-right: 4px;
     object-fit: contain;
-    filter: drop-shadow(0 12px 30px rgba(2, 132, 199, 0.2));
+    filter: drop-shadow(0 8px 22px rgba(56, 189, 248, 0.24));
 }
 
-.eyebrow {
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
+.brand-name {
+    font-size: 18px;
+    font-weight: 750;
+    letter-spacing: -0.04em;
+}
+
+.brand-divider {
+    color: #51647e;
+}
+
+.brand-module {
+    color: #7dd3fc;
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.environment-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 12px;
+    padding: 6px 10px;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 999px;
+    color: #bdcbe0;
+    background: rgba(15, 23, 42, 0.62);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
 }
 
-h1 {
-    margin-top: 8px;
-    font-size: clamp(28px, 7vw, 40px);
-    letter-spacing: -0.04em;
+.environment-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #34d399;
+    box-shadow: 0 0 12px rgba(52, 211, 153, 0.6);
+}
+
+.hero-copy {
+    max-width: 720px;
+}
+
+.eyebrow {
+    margin-bottom: 12px;
+    color: #7dd3fc;
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+}
+
+.hero-title {
+    max-width: 700px;
+    font-size: clamp(42px, 7vw, 72px);
+    font-weight: 750;
+    letter-spacing: -0.065em;
+    line-height: 0.98;
+}
+
+.hero-title span {
+    display: block;
+    color: #7dd3fc;
+}
+
+.hero-description {
+    max-width: 560px;
+    margin-top: 18px;
+    color: var(--text-secondary);
+    font-size: clamp(15px, 2vw, 18px);
+}
+
+.hero-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 22px;
+}
+
+.hero-tags span {
+    padding: 6px 10px;
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 999px;
+    color: #bfcee2;
+    background: rgba(15, 23, 42, 0.52);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+@media (max-width: 480px) {
+    .brand-row {
+        flex-wrap: wrap;
+    }
+
+    .environment-pill {
+        margin-left: 0;
+    }
+
+    .hero-title {
+        font-size: clamp(40px, 13vw, 58px);
+    }
 }
 "#;
 
 const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
     display: flex;
-    width: min(560px, 100%);
-    min-height: 76px;
+    width: 100%;
+    min-height: 100%;
     align-items: center;
-    gap: 16px;
-    padding: 16px 20px;
+    gap: 14px;
+    padding: 22px;
     border: 1px solid var(--border-color);
-    border-radius: 18px;
+    border-radius: 20px;
     color: inherit;
-    background: var(--card-bg);
+    background: linear-gradient(145deg, rgba(18, 34, 56, 0.9), rgba(12, 23, 40, 0.82));
     text-decoration: none;
-    transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+    transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
 
 .docs-card:hover {
-    transform: translateY(-1px);
-    border-color: var(--primary);
-    background: rgba(30, 41, 59, 0.9);
+    transform: translateY(-3px);
+    border-color: rgba(56, 189, 248, 0.45);
+    box-shadow: 0 18px 46px rgba(2, 8, 23, 0.28);
+}
+
+.docs-card:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 4px;
 }
 
 .docs-card-icon {
     display: grid;
-    width: 40px;
-    height: 40px;
+    width: 48px;
+    height: 48px;
     flex: 0 0 auto;
     place-items: center;
-    border-radius: 12px;
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    border-radius: 15px;
     color: #7dd3fc;
-    background: rgba(2, 132, 199, 0.18);
-    font-size: 20px;
+    background: rgba(2, 132, 199, 0.14);
+    font-size: 15px;
+    font-weight: 750;
+    letter-spacing: -0.04em;
 }
 
 .docs-card-copy {
     display: grid;
-    gap: 4px;
+    gap: 6px;
+    flex: 1;
     text-align: left;
 }
 
 .docs-card-copy strong {
-    font-size: 14px;
+    font-size: 15px;
 }
 
 .docs-card-copy span {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: 13px;
+}
+
+.docs-card-arrow {
+    color: #7dd3fc;
+    font-size: 22px;
+    transition: transform 160ms ease;
+}
+
+.docs-card:hover .docs-card-arrow {
+    transform: translateX(3px);
 }
 "#;
 
 const WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS: &str = r#"
-.counter-actions button {
-    color: inherit;
-    background: rgba(148, 163, 184, 0.16);
+.counter-actions button:first-child {
+    color: #fecdd3;
+    background: rgba(225, 29, 72, 0.2);
 }
 
-.counter-actions button:hover {
-    background: rgba(148, 163, 184, 0.28);
+.counter-actions button:first-child:hover {
+    background: rgba(225, 29, 72, 0.34);
+}
+
+.counter-actions button:last-child {
+    color: #a7f3d0;
+    background: rgba(5, 150, 105, 0.2);
+}
+
+.counter-actions button:last-child:hover {
+    background: rgba(5, 150, 105, 0.34);
 }
 "#;
 
 const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
-    width: min(560px, 100%);
-    padding: 30px;
-    border: 1px solid var(--border-color);
-    border-radius: 24px;
-    background: var(--card-bg);
-    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.3);
-    text-align: center;
-    backdrop-filter: blur(14px);
+    width: 100%;
+    min-height: 100%;
+    padding: 26px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 22px;
+    background: linear-gradient(155deg, rgba(21, 38, 62, 0.94), rgba(11, 22, 39, 0.9));
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.28), inset 0 1px rgba(255, 255, 255, 0.04);
+    backdrop-filter: blur(18px);
+}
+
+.counter-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
 }
 
 .counter-label {
-    margin-bottom: 10px;
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
+    margin-bottom: 5px;
+    color: #7dd3fc;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.15em;
     text-transform: uppercase;
+}
+
+.counter-heading h2 {
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+}
+
+.counter-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 9px;
+    border: 1px solid rgba(52, 211, 153, 0.18);
+    border-radius: 999px;
+    color: #a7f3d0;
+    background: rgba(5, 150, 105, 0.12);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.counter-live::before {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #34d399;
+    content: "";
 }
 
 .counter-value {
     display: block;
-    margin-bottom: 24px;
-    font-size: clamp(64px, 14vw, 88px);
+    margin: 28px 0 2px;
+    color: #f8fafc;
+    font-size: clamp(72px, 12vw, 104px);
     font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    letter-spacing: -0.06em;
-    line-height: 1.1;
+    font-weight: 750;
+    letter-spacing: -0.075em;
+    line-height: 1;
+}
+
+.counter-hint {
+    margin-bottom: 24px;
+    color: var(--text-secondary);
+    font-size: 12px;
 }
 
 .counter-actions {
-    display: flex;
-    justify-content: center;
-    gap: 12px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 10px;
 }
 
 .counter-actions button {
-    min-height: 48px;
-    padding: 0 20px;
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
+    min-height: 50px;
+    padding: 0 18px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 14px;
     cursor: pointer;
+    font-weight: 650;
     transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
 }
 
 .counter-actions button:first-child,
 .counter-actions button:last-child {
-    min-width: 56px;
-    font-size: 22px;
+    min-width: 58px;
+    font-size: 24px;
 }
 
 .counter-actions button:hover {
     transform: translateY(-1px);
-    border-color: var(--primary);
+    border-color: rgba(125, 211, 252, 0.44);
 }
 
-@media (max-width: 420px) {
+.counter-actions button:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
     .counter-card {
-        padding: 24px 16px;
+        padding: 22px 18px;
     }
 
     .counter-actions {
         gap: 8px;
-    }
-
-    .counter-actions button {
-        padding: 0 14px;
     }
 }
 "#;

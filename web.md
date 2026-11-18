@@ -1294,7 +1294,7 @@ A implementação já alinha atribuições de signals, dependências dinâmicas 
 
 Este plano organiza as correções necessárias e as funcionalidades que podem diferenciar o `tyrus:web`. Todos os itens começam desmarcados; marque cada item somente depois que a implementação estiver concluída e a verificação indicada passar. As fases posteriores dependem dos contratos e da infraestrutura estabelecidos nas fases anteriores.
 
-Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta continuação, o exemplo de `Suspense` foi corrigido para criar o `resource` dentro do limite, o comportamento de solicitações mais recentes, descarte lógico e `refetch` acompanhado continua coberto, e `BatteryInfo` de `tyrus:web` ganhou identidade interna distinta da estrutura ABI homônima de `tyrus:os`, com testes dos aliases e dos dois layouts.
+Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta continuação, o exemplo de `Suspense` foi corrigido para criar o `resource` dentro do limite, o comportamento de solicitações mais recentes, descarte lógico e `refetch` acompanhado continua coberto, `BatteryInfo` de `tyrus:web` ganhou identidade interna distinta da estrutura ABI homônima de `tyrus:os`, com testes dos aliases e dos dois layouts, e o starter de `tyrus new --target web` recebeu uma apresentação responsiva validada pelo build de um projeto gerado.
 
 ### Fase 0: Definir contratos e criar a base de validação
 
@@ -1483,6 +1483,7 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 # Implementação: template web e integração Tailwind
 
 - [x] Manter `web` como target de `tyrus new` e ampliar o template para um starter pequeno com `.env` contendo `TYRUS_ENV=development`, pasta `public/` com o logotipo oficial, página inicial com contador reativo (`+`, `-`, reset), estilos globais e link para a documentação do `tyrus:web`.
+- [x] Refinar a página inicial gerada com apresentação responsiva, identidade visual, card de contador, card de documentação, indicadores acessíveis de ambiente/estado e estados de foco; validar JSX e CSS escopado compilando um projeto web gerado.
 - [x] Adicionar a pergunta interativa em inglês `Configure Tailwind CSS?` para projetos web, com opção explícita não interativa para testes e automação, e registrar `tailwind: true|false` no `tyrus.json` somente para esse target.
 - [x] Baixar o CLI standalone oficial do Tailwind CSS 4.3.5 após `tyrus new --target web` com `tailwind: true` ou automaticamente antes do build de um projeto web configurado manualmente, armazenar no cache do usuário e validar SHA-256, HTTPS, plataforma, tamanho e execução do binário.
 - [x] Em falhas recuperáveis de download, exibir o erro e repetir a tentativa após cinco segundos até concluir ou o usuário interromper com Ctrl+C.

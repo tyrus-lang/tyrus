@@ -209,8 +209,10 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(app.contains("import { DocsCard } from \"#/components/DocsCard\";"));
     assert!(app.contains("import { HomeBrand } from \"#/components/HomeBrand\";"));
     assert!(!project.join("src/counter.tyr").exists());
-    assert!(home_brand.contains("width=\"96\"\n"));
-    assert!(home_brand.contains("height=\"96\"\n"));
+    assert!(home_brand.contains("width=\"64\"\n"));
+    assert!(home_brand.contains("height=\"64\"\n"));
+    assert!(home_brand.contains("class=\"hero-title\""));
+    assert!(home_brand.contains("class=\"environment-pill\""));
     assert!(home_brand.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
     assert!(docs_card.contains("https://tyruslang.org/modules/web/"));
     assert!(!project.join("src/pages").exists());
@@ -226,9 +228,12 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(dev_css.contains(".counter-card"));
     let stylesheet = fs::read_to_string(project.join("style.css")).unwrap();
     assert!(stylesheet.contains(":root {\n"));
-    assert!(stylesheet.contains("--card-bg: rgba(30, 41, 59, 0.7);"));
+    assert!(stylesheet.contains("--card-bg: rgba(16, 29, 49, 0.82);"));
     assert!(stylesheet.contains("#app {\n"));
     assert!(stylesheet.contains(".app-root {\n"));
+    assert!(stylesheet.contains("radial-gradient"));
+    assert!(stylesheet.contains(".content-grid"));
+    assert!(stylesheet.contains("@media (max-width: 640px)"));
     assert!(!stylesheet.contains(".counter-card"));
     assert!(!stylesheet.contains(".docs-card"));
     assert!(!project.join("src/main.css").exists());
@@ -237,9 +242,19 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(project.join("src/components/CounterCard.css").is_file());
     assert!(project.join("src/components/HomeBrand.css").is_file());
     assert!(project.join("src/components/DocsCard.css").is_file());
+    let counter_styles =
+        fs::read_to_string(project.join("src/components/CounterCard.css")).unwrap();
+    let docs_styles = fs::read_to_string(project.join("src/components/DocsCard.css")).unwrap();
+    assert!(counter_styles.contains(".counter-live"));
+    assert!(counter_styles.contains("focus-visible"));
+    assert!(docs_styles.contains(".docs-card-arrow"));
     assert!(counter_component.contains("count++"));
     assert!(counter_component.contains("count--"));
     assert!(counter_component.contains("setCount(0)"));
+    assert!(counter_component.contains("Signal counter"));
+    assert!(counter_component.contains("aria-label=\"Current count\""));
+    assert!(app.contains("class=\"content-grid\""));
+    assert!(app.contains("class=\"app-footer\""));
     assert!(!app.contains("VNode"));
     assert!(!counter_component.contains("VNode"));
 }
