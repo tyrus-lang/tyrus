@@ -1868,7 +1868,7 @@ fn canvas_recorder_stops_captured_tracks_and_returns_recorded_blob_url() {
 const track = {{ stop() {{ trackStops++; }} }};
 const stream = {{ getTracks() {{ return [track]; }} }};
 const canvas = {{ captureStream(fps) {{ this.fps = fps; return stream; }} }};
-globalThis.MediaRecorder = class {{ static isTypeSupported(type) {{ return type === "video/webm"; }} constructor(value, options) {{ this.stream = value; this.options = options; this.state = "inactive"; }} start() {{ this.state = "recording"; this.ondataavailable({{ data: new Blob(["recorded"], {{ type: this.options.mimeType }}) }}); }} stop() {{ this.state = "inactive"; if (typeof this.onstop === "function") this.onstop(); }} }};
+globalThis.MediaRecorder = class {{ static isTypeSupported(type) {{ return type === "video/webm"; }} constructor(value, options) {{ this.stream = value; this.options = options; this.state = "inactive"; }} start() {{ this.state = "recording"; this.ondataavailable({{ data: new Blob(["recorded"], {{ type: this.options.mimeType }}) }}); }} stop() {{ this.state = "inactive"; queueMicrotask(() => {{ if (typeof this.onstop === "function") this.onstop(); }}); }} }};
 const anchor = {{ click() {{}} }};
 const document = {{ querySelector(selector) {{ return selector === "#canvas" ? canvas : null; }} }};
 const URL = {{ createObjectURL(blob) {{ return `blob:recording:${{blob.size}}:${{blob.type}}`; }} }};
@@ -1878,7 +1878,10 @@ const control = createCanvasRecorder("#canvas", "video/webm");
 const startResult = await control("start");
 const duplicateStart = await control("start");
 const invalidAction = await control("pause");
-const stopResult = await control("stop");
+const firstStop = control("stop");
+const concurrentStop = control("stop");
+const restartWhileStopping = await control("start");
+const [stopResult, concurrentStopResult] = await Promise.all([firstStop, concurrentStop]);
 const secondStop = await control("stop");
 const missingControl = createCanvasRecorder("#missing", "video/webm");
 const missingResult = await missingControl("start");
@@ -1889,7 +1892,7 @@ const scopedControl = createRoot((dispose, registerCleanup) => {{ disposeRecorde
 const scopedStart = await scopedControl("start");
 disposeRecorderOwner();
 const disposedResult = await scopedControl("stop");
-console.log(JSON.stringify({{ startResult, duplicateStart, invalidAction, stopResult, secondStop, missingResult, unsupportedMimeResult, scopedStart, disposedResult, trackStops, fps: canvas.fps }}));
+console.log(JSON.stringify({{ startResult, duplicateStart, invalidAction, stopResult, concurrentStopResult, restartWhileStopping, secondStop, missingResult, unsupportedMimeResult, scopedStart, disposedResult, trackStops, fps: canvas.fps }}));
 "##
     );
     child
@@ -1918,6 +1921,15 @@ console.log(JSON.stringify({{ startResult, duplicateStart, invalidAction, stopRe
     );
     assert_eq!(actual["stopResult"]["tag"], 0);
     assert_eq!(actual["stopResult"]["value"], "blob:recording:8:video/webm");
+    assert_eq!(actual["concurrentStopResult"]["tag"], 0);
+    assert_eq!(
+        actual["concurrentStopResult"]["value"],
+        "blob:recording:8:video/webm"
+    );
+    assert_eq!(
+        actual["restartWhileStopping"]["error"]["code"],
+        "ERR_WEB_CANVAS_RECORDER_ALREADY_ACTIVE"
+    );
     assert_eq!(actual["secondStop"]["value"], "");
     assert_eq!(
         actual["missingResult"]["error"]["code"],

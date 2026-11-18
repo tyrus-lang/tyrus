@@ -1345,6 +1345,14 @@ const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
 "#;
 
 const WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS: &str = r#"
+.counter-actions button {
+    border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.counter-actions button:hover {
+    border-color: rgba(125, 211, 252, 0.44);
+}
+
 .counter-actions button:first-child {
     color: #fecdd3;
     background: rgba(225, 29, 72, 0.2);
@@ -1423,11 +1431,10 @@ const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
 .counter-actions button {
     min-height: 44px;
     padding: 0 14px;
-    border: 1px solid rgba(148, 163, 184, 0.18);
     border-radius: 14px;
     cursor: pointer;
     font-weight: 650;
-    transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+    transition: background 140ms ease, transform 140ms ease;
 }
 
 .counter-actions button:first-child,
@@ -1438,7 +1445,6 @@ const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
 
 .counter-actions button:hover {
     transform: translateY(-1px);
-    border-color: rgba(125, 211, 252, 0.44);
 }
 
 .counter-actions button:focus-visible {
@@ -1488,7 +1494,24 @@ pub(super) fn api_lint_config_json() -> String {
 
 #[cfg(test)]
 mod web_target_tests {
-    use super::{NewDatabase, Target, new_project_config, resolve_new_tailwind};
+    use super::{
+        NewDatabase, Target, WEB_STARTER_COUNTER_CSS, WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS,
+        new_project_config, resolve_new_tailwind,
+    };
+
+    #[test]
+    fn tailwind_starter_styles_do_not_override_border_utilities() {
+        let shared_button_rule = WEB_STARTER_COUNTER_CSS
+            .split(".counter-actions button {")
+            .nth(1)
+            .expect("starter should define shared button styles")
+            .split('}')
+            .next()
+            .expect("shared button rule should close");
+        assert!(!shared_button_rule.contains("border:"));
+        assert!(!WEB_STARTER_COUNTER_CSS.contains("border-color:"));
+        assert!(WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS.contains("border: 1px solid"));
+    }
 
     #[test]
     fn web_template_serializes_the_tailwind_setting() {

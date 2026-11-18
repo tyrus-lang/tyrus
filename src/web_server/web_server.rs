@@ -1,4 +1,5 @@
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -178,6 +179,29 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     }
 
     let sanitized = decoded_path.trim_start_matches('/');
+    if sanitized == "__tyrus/dev/revision" {
+        if DEV_INSPECTOR_ENABLED.load(Ordering::Relaxed) {
+            let revision = dev_asset_revision(root).unwrap_or_else(|| "pending".to_string());
+            send_response(
+                &mut stream,
+                200,
+                "OK",
+                "text/plain; charset=utf-8",
+                revision.as_bytes(),
+                !is_head,
+            );
+        } else {
+            send_response(
+                &mut stream,
+                404,
+                "Not Found",
+                "text/plain; charset=utf-8",
+                b"Not Found",
+                !is_head,
+            );
+        }
+        return;
+    }
     if let Some((status_code, status_text, content_type, body)) =
         dev_inspector_response(sanitized, DEV_INSPECTOR_ENABLED.load(Ordering::Relaxed))
     {
@@ -291,6 +315,14 @@ fn resolve_dev_artifact(root: &Path, relative_path: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+fn dev_asset_revision(root: &Path) -> Option<String> {
+    let path = resolve_dev_artifact(root, "app.css")?;
+    let content = fs::read(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    content.hash(&mut hasher);
+    Some(format!("{:016x}", hasher.finish()))
+}
+
 fn send_file_response(stream: &mut TcpStream, mime: &str, mut content: Vec<u8>, send_body: bool) {
     if DEV_INSPECTOR_ENABLED.load(Ordering::Relaxed) && mime.starts_with("text/html") {
         content = inject_inspector_script(content);
@@ -302,7 +334,7 @@ fn inject_inspector_script(content: Vec<u8>) -> Vec<u8> {
     let Ok(html) = String::from_utf8(content.clone()) else {
         return content;
     };
-    let script = "<script src=\"/__tyrus/devtools.js\"></script>";
+    let script = "<script src=\"/__tyrus/dev-reload.js\"></script><script src=\"/__tyrus/devtools.js\"></script>";
     let injected = if let Some(index) = html.to_ascii_lowercase().rfind("</body>") {
         format!("{}{}{}", &html[..index], script, &html[index..])
     } else {
@@ -320,6 +352,10 @@ fn dev_inspector_response(
         "__tyrus/devtools.js" => (
             "application/javascript; charset=utf-8",
             DEV_INSPECTOR_SCRIPT.as_bytes(),
+        ),
+        "__tyrus/dev-reload.js" => (
+            "application/javascript; charset=utf-8",
+            DEV_RELOAD_SCRIPT.as_bytes(),
         ),
         _ => return None,
     };
@@ -417,13 +453,47 @@ const DEV_INSPECTOR_SCRIPT: &str = r#"(() => {
   }
 })();"#;
 
+const DEV_RELOAD_SCRIPT: &str = r#"(() => {
+  if (window.__tyrusCssReloadInstalled) return;
+  window.__tyrusCssReloadInstalled = true;
+  const stylesheet = [...document.querySelectorAll('link[rel~="stylesheet"]')].find(link => new URL(link.href).pathname.endsWith("/app.css"));
+  if (!stylesheet) return;
+  let currentRevision = null;
+  let polling = false;
+  const readRevision = async () => {
+    const response = await fetch("/__tyrus/dev/revision", { cache: "no-store" });
+    if (!response.ok) return null;
+    return (await response.text()).trim();
+  };
+  const poll = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      const revision = await readRevision();
+      if (!revision || revision === "pending") return;
+      if (currentRevision === null) { currentRevision = revision; return; }
+      if (revision === currentRevision) return;
+      await new Promise(resolve => window.setTimeout(resolve, 200));
+      if (await readRevision() !== revision) return;
+      const nextUrl = new URL(stylesheet.href);
+      nextUrl.searchParams.set("__tyrus_dev", revision);
+      stylesheet.href = nextUrl.href;
+      currentRevision = revision;
+    } catch {}
+    finally { polling = false; }
+  };
+  poll();
+  window.setInterval(poll, 400);
+})();"#;
+
 const DEV_INSPECTOR_HTML: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Tyrus Reactive Inspector</title></head><body><script src=\"/__tyrus/devtools.js\"></script></body></html>";
 
 #[cfg(test)]
 mod tests {
     use super::{
-        DEV_INSPECTOR_HTML, DEV_INSPECTOR_SCRIPT, dev_inspector_response, inject_inspector_script,
-        resolve_dev_artifact, select_available_port,
+        DEV_INSPECTOR_HTML, DEV_INSPECTOR_SCRIPT, DEV_RELOAD_SCRIPT, dev_asset_revision,
+        dev_inspector_response, inject_inspector_script, resolve_dev_artifact,
+        select_available_port,
     };
     use std::fs;
     use std::io::Write;
@@ -434,7 +504,7 @@ mod tests {
         let html = inject_inspector_script(b"<html><body><main></main></body></html>".to_vec());
         let html = String::from_utf8(html).expect("HTML should remain UTF-8");
         assert!(
-            html.contains("<main></main><script src=\"/__tyrus/devtools.js\"></script></body>")
+            html.contains("<main></main><script src=\"/__tyrus/dev-reload.js\"></script><script src=\"/__tyrus/devtools.js\"></script></body>")
         );
     }
 
@@ -442,14 +512,18 @@ mod tests {
     fn inspector_script_handles_documents_without_body_and_invalid_utf8() {
         assert_eq!(
             inject_inspector_script(b"<main></main>".to_vec()),
-            b"<main></main><script src=\"/__tyrus/devtools.js\"></script>"
+            b"<main></main><script src=\"/__tyrus/dev-reload.js\"></script><script src=\"/__tyrus/devtools.js\"></script>"
         );
         assert_eq!(inject_inspector_script(vec![0xff, 0xfe]), vec![0xff, 0xfe]);
     }
 
     #[test]
     fn standalone_inspector_and_script_are_unavailable_without_dev_instrumentation() {
-        for path in ["__tyrus/inspector", "__tyrus/devtools.js"] {
+        for path in [
+            "__tyrus/inspector",
+            "__tyrus/devtools.js",
+            "__tyrus/dev-reload.js",
+        ] {
             assert_eq!(
                 dev_inspector_response(path, false).map(|response| response.0),
                 Some(404)
@@ -462,6 +536,67 @@ mod tests {
         assert!(dev_inspector_response("__tyrus/unknown", true).is_none());
         assert!(DEV_INSPECTOR_HTML.contains("/__tyrus/devtools.js"));
         assert!(DEV_INSPECTOR_HTML.contains("Tyrus Reactive Inspector"));
+    }
+
+    #[test]
+    fn development_css_revision_tracks_the_built_stylesheet() {
+        let root = std::env::temp_dir().join(format!("tyrus-css-revision-{}", std::process::id()));
+        let css = root.join("target/web/app.css");
+        fs::create_dir_all(css.parent().expect("CSS should have a parent directory"))
+            .expect("CSS directory should be created");
+        fs::write(&css, ".button{color:red}").expect("initial CSS should be written");
+        let initial = dev_asset_revision(&root).expect("initial CSS revision should exist");
+        fs::write(&css, ".button{color:blue}").expect("updated CSS should be written");
+        let updated = dev_asset_revision(&root).expect("updated CSS should exist");
+        assert_ne!(initial, updated);
+        fs::remove_dir_all(root).expect("temporary CSS directory should be removed");
+    }
+
+    #[test]
+    fn development_css_reload_script_is_valid_and_replaces_the_stylesheet_url() {
+        assert!(DEV_RELOAD_SCRIPT.contains("/__tyrus/dev/revision"));
+        assert!(DEV_RELOAD_SCRIPT.contains("stylesheet.href = nextUrl.href"));
+        let harness = [
+            r#"const link = { href: "http://localhost:7140/target/web/app.css" };
+let revision = "first";
+let poll;
+global.window = {
+  __tyrusCssReloadInstalled: false,
+  setTimeout(callback) { callback(); return 1; },
+  setInterval(callback) { poll = callback; return 1; }
+};
+global.document = { querySelectorAll() { return [link]; } };
+global.fetch = async () => ({ ok: true, text: async () => revision });
+"#,
+            DEV_RELOAD_SCRIPT,
+            r#"
+(async () => {
+  await new Promise(resolve => setImmediate(resolve));
+  revision = "second";
+  await poll();
+  await new Promise(resolve => setImmediate(resolve));
+  if (!link.href.includes("__tyrus_dev=second")) {
+    throw new Error(`stylesheet URL was not refreshed: ${link.href}`);
+  }
+})();
+"#,
+        ]
+        .concat();
+        let child = match Command::new("node")
+            .args(["-e", &harness])
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "reload script did not refresh the stylesheet: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

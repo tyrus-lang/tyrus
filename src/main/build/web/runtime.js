@@ -3913,6 +3913,7 @@ export function createCanvasRecorder(canvasSelector, mimeType) {
     let chunks = [];
     let disposed = false;
     let pendingStopResolve = null;
+    let pendingStopPromise = null;
     let recordingError = null;
 
     const stopTracks = () => {
@@ -3942,6 +3943,7 @@ export function createCanvasRecorder(canvasSelector, mimeType) {
         if (pendingStopResolve) {
             pendingStopResolve(__tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_DISPOSED", message: "The canvas recorder owner was disposed before recording finished." }));
             pendingStopResolve = null;
+            pendingStopPromise = null;
         }
     });
 
@@ -3950,6 +3952,9 @@ export function createCanvasRecorder(canvasSelector, mimeType) {
         if (disposed) return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_DISPOSED", message: "The canvas recorder owner has been disposed." });
         const act = String(action).toLowerCase();
         if (act === "start") {
+            if (pendingStopPromise) {
+                return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_ALREADY_ACTIVE", message: "Wait for the current canvas recording to finish before starting another." });
+            }
             if (recorder && recorder.state !== "inactive") {
                 return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_ALREADY_ACTIVE", message: "Stop the current canvas recording before starting another." });
             }
@@ -3972,10 +3977,13 @@ export function createCanvasRecorder(canvasSelector, mimeType) {
                 return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_START_FAILED", message: __tyrusWebErrorMessage(error) });
             }
         } else if (act === "stop") {
+            if (pendingStopPromise) return pendingStopPromise;
             if (!recorder || recorder.state === "inactive") return __tyrusWebOk("");
-            return new Promise((resolve) => {
+            pendingStopPromise = new Promise((resolve) => {
                 pendingStopResolve = resolve;
-                recorder.onstop = () => {
+            });
+            const stopPromise = pendingStopPromise;
+            recorder.onstop = () => {
                     let result;
                     if (recordingError) {
                         result = __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_STOP_FAILED", message: __tyrusWebErrorMessage(recordingError) });
@@ -3987,33 +3995,37 @@ export function createCanvasRecorder(canvasSelector, mimeType) {
                             result = __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_ENCODE_FAILED", message: __tyrusWebErrorMessage(error) });
                         }
                     }
-                    if (pendingStopResolve !== resolve) return;
+                    if (pendingStopPromise !== stopPromise) return;
                     pendingStopResolve = null;
+                    pendingStopPromise = null;
                     stopTracks();
                     stream = null;
                     recorder = null;
                     chunks = [];
-                    resolve(result);
+                    stopPromiseResolve(result);
                 };
-                recorder.onerror = (event) => {
-                    if (pendingStopResolve !== resolve) return;
-                    recordingError = event && event.error || new Error("The canvas recording failed.");
-                    pendingStopResolve = null;
-                    stopTracks();
-                    recorder = null;
-                    chunks = [];
-                    resolve(__tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_STOP_FAILED", message: __tyrusWebErrorMessage(event && event.error || "The canvas recording failed.") }));
-                };
-                try {
-                    recorder.stop();
-                } catch (error) {
-                    pendingStopResolve = null;
-                    stopTracks();
-                    recorder = null;
-                    chunks = [];
-                    resolve(__tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_STOP_FAILED", message: __tyrusWebErrorMessage(error) }));
-                }
-            });
+            const stopPromiseResolve = pendingStopResolve;
+            recorder.onerror = (event) => {
+                if (pendingStopPromise !== stopPromise) return;
+                recordingError = event && event.error || new Error("The canvas recording failed.");
+                pendingStopResolve = null;
+                pendingStopPromise = null;
+                stopTracks();
+                recorder = null;
+                chunks = [];
+                stopPromiseResolve(__tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_STOP_FAILED", message: __tyrusWebErrorMessage(event && event.error || "The canvas recording failed.") }));
+            };
+            try {
+                recorder.stop();
+            } catch (error) {
+                pendingStopResolve = null;
+                pendingStopPromise = null;
+                stopTracks();
+                recorder = null;
+                chunks = [];
+                stopPromiseResolve(__tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_STOP_FAILED", message: __tyrusWebErrorMessage(error) }));
+            }
+            return stopPromise;
         }
         return __tyrusWebErr({ code: "ERR_WEB_CANVAS_RECORDER_INVALID_ACTION", message: "The action must be `start` or `stop`." });
     };
