@@ -12,7 +12,14 @@ pub const DEFAULT_PORT: u16 = 7140;
 
 static RUNNING_SERVER: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 static SERVER_ROOT: OnceLock<Mutex<PathBuf>> = OnceLock::new();
+static DEV_ASSET_REVISIONS: OnceLock<Mutex<Option<DevAssetRevisions>>> = OnceLock::new();
 static DEV_INSPECTOR_ENABLED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DevAssetRevisions {
+    js: String,
+    css: Option<String>,
+}
 
 pub fn ensure_dev_server_with_inspector(
     root: &Path,
@@ -27,6 +34,11 @@ pub fn ensure_dev_server_with_inspector(
         }
     } else {
         let _ = SERVER_ROOT.set(Mutex::new(root.to_path_buf()));
+    }
+    let revisions = dev_asset_revisions(root);
+    let revision_slot = DEV_ASSET_REVISIONS.get_or_init(|| Mutex::new(None));
+    if let Ok(mut current) = revision_slot.lock() {
+        *current = revisions;
     }
 
     if RUNNING_SERVER.get().is_some() {
@@ -181,12 +193,21 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     let sanitized = decoded_path.trim_start_matches('/');
     if sanitized == "__tyrus/dev/revision" {
         if DEV_INSPECTOR_ENABLED.load(Ordering::Relaxed) {
-            let revision = dev_asset_revision(root).unwrap_or_else(|| "pending".to_string());
+            let revisions = DEV_ASSET_REVISIONS
+                .get()
+                .and_then(|slot| slot.lock().ok())
+                .and_then(|current| current.clone());
+            let revision = match revisions {
+                Some(revisions) => {
+                    serde_json::json!({ "js": revisions.js, "css": revisions.css }).to_string()
+                }
+                None => r#"{"js":null,"css":null}"#.to_string(),
+            };
             send_response(
                 &mut stream,
                 200,
                 "OK",
-                "text/plain; charset=utf-8",
+                "application/json; charset=utf-8",
                 revision.as_bytes(),
                 !is_head,
             );
@@ -315,12 +336,19 @@ fn resolve_dev_artifact(root: &Path, relative_path: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-fn dev_asset_revision(root: &Path) -> Option<String> {
-    let path = resolve_dev_artifact(root, "app.css")?;
+fn dev_asset_revision(root: &Path, filename: &str) -> Option<String> {
+    let path = resolve_dev_artifact(root, filename)?;
     let content = fs::read(path).ok()?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     content.hash(&mut hasher);
     Some(format!("{:016x}", hasher.finish()))
+}
+
+fn dev_asset_revisions(root: &Path) -> Option<DevAssetRevisions> {
+    Some(DevAssetRevisions {
+        js: dev_asset_revision(root, "app.js")?,
+        css: dev_asset_revision(root, "app.css"),
+    })
 }
 
 fn send_file_response(stream: &mut TcpStream, mime: &str, mut content: Vec<u8>, send_body: bool) {
@@ -454,26 +482,33 @@ const DEV_INSPECTOR_SCRIPT: &str = r#"(() => {
 })();"#;
 
 const DEV_RELOAD_SCRIPT: &str = r#"(() => {
-  if (window.__tyrusCssReloadInstalled) return;
-  window.__tyrusCssReloadInstalled = true;
+  if (window.__tyrusDevReloadInstalled) return;
+  window.__tyrusDevReloadInstalled = true;
   const findStylesheet = () => [...document.querySelectorAll('link[rel~="stylesheet"]')].find(link => new URL(link.href).pathname.endsWith("/app.css"));
   let currentRevision = null;
   let polling = false;
+  let reportedError = false;
   const readRevision = async () => {
     const response = await fetch("/__tyrus/dev/revision", { cache: "no-store" });
     if (!response.ok) return null;
-    return (await response.text()).trim();
+    return response.json();
   };
   const poll = async () => {
     if (polling) return;
     polling = true;
     try {
       const revision = await readRevision();
-      if (!revision || revision === "pending") return;
+      if (!revision?.js) return;
       if (currentRevision === null) { currentRevision = revision; return; }
-      if (revision === currentRevision) return;
-      await new Promise(resolve => window.setTimeout(resolve, 200));
-      if (await readRevision() !== revision) return;
+      if (revision.js !== currentRevision.js) {
+        window.location.reload();
+        return;
+      }
+      if (revision.css === currentRevision.css) return;
+      if (!revision.css) {
+        window.location.reload();
+        return;
+      }
       const currentStylesheet = findStylesheet();
       if (!currentStylesheet) {
         currentRevision = revision;
@@ -481,10 +516,14 @@ const DEV_RELOAD_SCRIPT: &str = r#"(() => {
         return;
       }
       const nextUrl = new URL(currentStylesheet.href);
-      nextUrl.searchParams.set("__tyrus_dev", revision);
+      nextUrl.searchParams.set("__tyrus_dev", revision.css);
       currentStylesheet.href = nextUrl.href;
       currentRevision = revision;
-    } catch {}
+      reportedError = false;
+    } catch (error) {
+      if (!reportedError) console.warn("Tyrus dev could not refresh the page:", error);
+      reportedError = true;
+    }
     finally { polling = false; }
   };
   poll();
@@ -496,7 +535,7 @@ const DEV_INSPECTOR_HTML: &str = "<!doctype html><html lang=\"en\"><head><meta c
 #[cfg(test)]
 mod tests {
     use super::{
-        DEV_INSPECTOR_HTML, DEV_INSPECTOR_SCRIPT, DEV_RELOAD_SCRIPT, dev_asset_revision,
+        DEV_INSPECTOR_HTML, DEV_INSPECTOR_SCRIPT, DEV_RELOAD_SCRIPT, dev_asset_revisions,
         dev_inspector_response, inject_inspector_script, resolve_dev_artifact,
         select_available_port,
     };
@@ -544,17 +583,27 @@ mod tests {
     }
 
     #[test]
-    fn development_css_revision_tracks_the_built_stylesheet() {
-        let root = std::env::temp_dir().join(format!("tyrus-css-revision-{}", std::process::id()));
+    fn development_asset_revisions_track_built_javascript_and_css() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-asset-revisions-{}", std::process::id()));
+        let js = root.join("target/web/app.js");
         let css = root.join("target/web/app.css");
         fs::create_dir_all(css.parent().expect("CSS should have a parent directory"))
             .expect("CSS directory should be created");
+        fs::write(&js, "document.body.className='border-4';")
+            .expect("initial JavaScript should be written");
         fs::write(&css, ".button{color:red}").expect("initial CSS should be written");
-        let initial = dev_asset_revision(&root).expect("initial CSS revision should exist");
+        let initial = dev_asset_revisions(&root).expect("initial revisions should exist");
         fs::write(&css, ".button{color:blue}").expect("updated CSS should be written");
-        let updated = dev_asset_revision(&root).expect("updated CSS should exist");
-        assert_ne!(initial, updated);
-        fs::remove_dir_all(root).expect("temporary CSS directory should be removed");
+        let css_updated = dev_asset_revisions(&root).expect("CSS revision should exist");
+        assert_eq!(initial.js, css_updated.js);
+        assert_ne!(initial.css, css_updated.css);
+        fs::write(&js, "document.body.className='border-8';")
+            .expect("updated JavaScript should be written");
+        let js_updated = dev_asset_revisions(&root).expect("JavaScript revision should exist");
+        assert_ne!(css_updated.js, js_updated.js);
+        assert_eq!(css_updated.css, js_updated.css);
+        fs::remove_dir_all(root).expect("temporary asset directory should be removed");
     }
 
     #[test]
@@ -564,16 +613,15 @@ mod tests {
         let harness = [
             r#"const initialLink = { href: "http://localhost:7140/target/web/app.css" };
 const link = { href: "http://localhost:7140/target/web/app.css" };
-let revision = "first";
+let revision = { js: "entry", css: "first" };
 let poll;
 let stylesheets = [];
 global.window = {
-  __tyrusCssReloadInstalled: false,
-  setTimeout(callback) { callback(); return 1; },
+  __tyrusDevReloadInstalled: false,
   setInterval(callback) { poll = callback; return 1; }
 };
 global.document = { querySelectorAll() { return stylesheets; } };
-global.fetch = async () => ({ ok: true, text: async () => revision });
+global.fetch = async () => ({ ok: true, json: async () => revision });
 "#,
             DEV_RELOAD_SCRIPT,
             r#"
@@ -582,7 +630,7 @@ global.fetch = async () => ({ ok: true, text: async () => revision });
   stylesheets = [initialLink];
   await poll();
   stylesheets = [link];
-  revision = "second";
+  revision = { js: "entry", css: "second" };
   await poll();
   await new Promise(resolve => setImmediate(resolve));
   if (!link.href.includes("__tyrus_dev=second")) {
@@ -612,23 +660,22 @@ global.fetch = async () => ({ ok: true, text: async () => revision });
     #[test]
     fn development_css_reload_script_reloads_when_the_stylesheet_link_is_missing() {
         let harness = [
-            r#"let revision = "first";
+            r#"let revision = { js: "entry", css: "first" };
 let poll;
 let reloads = 0;
 global.window = {
-  __tyrusCssReloadInstalled: false,
+  __tyrusDevReloadInstalled: false,
   location: { reload() { reloads += 1; } },
-  setTimeout(callback) { callback(); return 1; },
   setInterval(callback) { poll = callback; return 1; }
 };
 global.document = { querySelectorAll() { return []; } };
-global.fetch = async () => ({ ok: true, text: async () => revision });
+global.fetch = async () => ({ ok: true, json: async () => revision });
 "#,
             DEV_RELOAD_SCRIPT,
             r#"
 (async () => {
   await new Promise(resolve => setImmediate(resolve));
-  revision = "second";
+  revision = { js: "entry", css: "second" };
   await poll();
   if (reloads !== 1) throw new Error(`expected one fallback reload, got ${reloads}`);
 })();
@@ -648,6 +695,50 @@ global.fetch = async () => ({ ok: true, text: async () => revision });
         assert!(
             output.status.success(),
             "reload fallback did not refresh the page: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn development_reload_script_refreshes_the_page_when_tailwind_classes_change() {
+        let harness = [
+            r#"const link = { href: "http://localhost:7140/target/web/app.css" };
+let revision = { js: "border-4", css: "first" };
+let poll;
+let reloads = 0;
+global.window = {
+  __tyrusDevReloadInstalled: false,
+  location: { reload() { reloads += 1; } },
+  setInterval(callback) { poll = callback; return 1; }
+};
+global.document = { querySelectorAll() { return [link]; } };
+global.fetch = async () => ({ ok: true, json: async () => revision });
+"#,
+            DEV_RELOAD_SCRIPT,
+            r#"
+(async () => {
+  await new Promise(resolve => setImmediate(resolve));
+  revision = { js: "border-8", css: "second" };
+  await poll();
+  if (reloads !== 1) throw new Error(`expected the app to reload, got ${reloads}`);
+  if (link.href.includes("__tyrus_dev")) throw new Error("CSS changed before the app reloaded");
+})();
+"#,
+        ]
+        .concat();
+        let child = match Command::new("node")
+            .args(["-e", &harness])
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "JavaScript changes did not refresh the page: {}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
