@@ -438,24 +438,29 @@ fn web_target_scaffold_uses_tailwind_button_colors_only_when_enabled() {
     fs::create_dir_all(tailwind_root.join("src")).unwrap();
     write_target_sources(&tailwind_root, Target::Web, true);
     let tailwind_component =
-        fs::read_to_string(tailwind_root.join("src/components/counter.tyr")).unwrap();
+        fs::read_to_string(tailwind_root.join("src/components/CounterCard.tyr")).unwrap();
     let tailwind_css =
-        fs::read_to_string(tailwind_root.join("src/components/counter.css")).unwrap();
-    assert!(tailwind_component.contains("bg-rose-600 text-white hover:bg-rose-500"));
-    assert!(tailwind_component.contains("bg-emerald-600 text-white hover:bg-emerald-500"));
-    assert!(!tailwind_css.contains("background: #ffffff0c"));
-    assert!(!tailwind_css.contains("background: #70d6ad1a"));
+        fs::read_to_string(tailwind_root.join("src/components/CounterCard.css")).unwrap();
+    assert!(tailwind_component.contains("bg-rose-600/70 text-white hover:bg-rose-500/80"));
+    assert!(tailwind_component.contains("bg-emerald-600/70 text-white hover:bg-emerald-500/80"));
+    assert!(!tailwind_css.contains("background: rgba(148, 163, 184, 0.16)"));
+    let stylesheet = fs::read_to_string(tailwind_root.join("style.css")).unwrap();
+    assert!(stylesheet.contains("--bg-color: #0f172a;"));
+    assert!(stylesheet.contains(".app-root {"));
 
     let plain_root = root.join("plain");
     fs::create_dir_all(plain_root.join("src")).unwrap();
     write_target_sources(&plain_root, Target::Web, false);
     let plain_component =
-        fs::read_to_string(plain_root.join("src/components/counter.tyr")).unwrap();
-    let plain_css = fs::read_to_string(plain_root.join("src/components/counter.css")).unwrap();
+        fs::read_to_string(plain_root.join("src/components/CounterCard.tyr")).unwrap();
+    let plain_css = fs::read_to_string(plain_root.join("src/components/CounterCard.css")).unwrap();
     assert!(!plain_component.contains("bg-rose-600"));
     assert!(!plain_component.contains("bg-emerald-600"));
-    assert!(plain_css.contains("background: #ffffff0c"));
-    assert!(plain_css.contains("background: #70d6ad1a"));
+    assert!(plain_css.contains("background: rgba(148, 163, 184, 0.16)"));
+    assert!(plain_css.contains("background: rgba(148, 163, 184, 0.28)"));
+    assert!(plain_root.join("src/components/HomeBrand.tyr").is_file());
+    assert!(plain_root.join("src/components/DocsCard.tyr").is_file());
+    assert!(!plain_root.join("src/pages/home.tyr").exists());
     fs::remove_dir_all(&root).unwrap();
 }
 
