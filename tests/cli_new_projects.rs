@@ -209,8 +209,8 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(app.contains("import { DocsCard } from \"#/components/DocsCard\";"));
     assert!(app.contains("import { HomeBrand } from \"#/components/HomeBrand\";"));
     assert!(!project.join("src/counter.tyr").exists());
-    assert!(home_brand.contains("width=\"64\"\n"));
-    assert!(home_brand.contains("height=\"64\"\n"));
+    assert!(home_brand.contains("width=\"88\"\n"));
+    assert!(home_brand.contains("height=\"88\"\n"));
     assert!(home_brand.contains("class=\"hero-title\""));
     assert!(home_brand.contains("class=\"environment-pill\""));
     assert!(home_brand.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
@@ -233,7 +233,10 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(stylesheet.contains(".app-root {\n"));
     assert!(stylesheet.contains("radial-gradient"));
     assert!(stylesheet.contains(".content-grid"));
-    assert!(stylesheet.contains("@media (max-width: 640px)"));
+    assert!(stylesheet.contains("@media (max-width: 780px)"));
+    assert!(stylesheet.contains("@media (max-width: 780px) and (max-height: 720px)"));
+    assert!(stylesheet.contains("grid-template-columns: minmax(0, 0.95fr) minmax(360px, 1.05fr);"));
+    assert!(stylesheet.contains("min-height: 100svh;"));
     assert!(!stylesheet.contains(".counter-card"));
     assert!(!stylesheet.contains(".docs-card"));
     assert!(!project.join("src/main.css").exists());
@@ -245,13 +248,16 @@ fn the_web_project_generates_the_starter_and_builds() {
     let counter_styles =
         fs::read_to_string(project.join("src/components/CounterCard.css")).unwrap();
     let docs_styles = fs::read_to_string(project.join("src/components/DocsCard.css")).unwrap();
-    assert!(counter_styles.contains(".counter-live"));
+    assert!(!counter_styles.contains(".counter-live"));
     assert!(counter_styles.contains("focus-visible"));
     assert!(docs_styles.contains(".docs-card-arrow"));
+    assert!(docs_styles.contains("width: min(100%, 340px);"));
+    assert!(docs_styles.contains("min-height: 68px;"));
     assert!(counter_component.contains("count++"));
     assert!(counter_component.contains("count--"));
     assert!(counter_component.contains("setCount(0)"));
     assert!(counter_component.contains("Signal counter"));
+    assert!(!counter_component.contains("Live"));
     assert!(counter_component.contains("aria-label=\"Current count\""));
     assert!(app.contains("class=\"content-grid\""));
     assert!(app.contains("class=\"app-footer\""));

@@ -804,7 +804,6 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                 "                    <p class=\"counter-label\">Interactive demo</p>\n",
                 "                    <h2 id=\"counter-title\">Signal counter</h2>\n",
                 "                </div>\n",
-                "                <span class=\"counter-live\">Live</span>\n",
                 "            </div>\n",
                 "            <output\n",
                 "                class=\"counter-value\"\n",
@@ -880,8 +879,8 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                     "                <img\n",
                     "                    src=\"./public/tyrus-logo.png\"\n",
                     "                    alt=\"Tyrus logo\"\n",
-                    "                    width=\"64\"\n",
-                    "                    height=\"64\"\n",
+                    "                    width=\"88\"\n",
+                    "                    height=\"88\"\n",
                     "                />\n",
                     "                <span class=\"brand-name\">Tyrus</span>\n",
                     "                <span class=\"brand-divider\">/</span>\n",
@@ -1037,23 +1036,28 @@ body {
 
 .app-root {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 0.95fr) minmax(360px, 1.05fr);
+    grid-template-rows: minmax(0, 1fr) auto;
     align-content: center;
-    gap: 34px;
+    align-items: center;
+    gap: 18px 32px;
     width: min(1080px, 100%);
     min-height: 100vh;
+    min-height: 100svh;
     margin: 0 auto;
-    padding: 56px 32px 28px;
+    padding: clamp(18px, 3.5vh, 34px) 32px 18px;
 }
 
 .content-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+    grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
-    gap: 16px;
+    align-content: center;
+    gap: 12px;
 }
 
 .app-footer {
+    grid-column: 1 / -1;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1071,19 +1075,57 @@ button {
     color: inherit;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 780px) {
     .app-root {
-        gap: 26px;
-        padding: 32px 20px 22px;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto;
+        align-content: start;
+        gap: 22px;
+        padding: 24px 20px 18px;
     }
 
     .content-grid {
+        grid-column: 1;
         grid-template-columns: minmax(0, 1fr);
     }
 
     .app-footer {
         flex-direction: column;
         align-items: flex-start;
+        gap: 4px;
+    }
+}
+
+@media (max-width: 780px) and (max-height: 720px) {
+    .app-root {
+        gap: 14px;
+        padding-top: 14px;
+        padding-bottom: 12px;
+    }
+
+    .hero-tags {
+        display: none;
+    }
+
+    .brand-row {
+        min-height: 48px;
+    }
+
+    .brand-row img {
+        width: 48px;
+        height: 48px;
+    }
+
+    .hero-title {
+        font-size: 34px;
+    }
+
+    .hero-description {
+        font-size: 12px;
+    }
+
+    .counter-value {
+        font-size: 56px;
     }
 }
 "#;
@@ -1092,19 +1134,19 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 30px;
+    gap: 20px;
 }
 
 .brand-row {
     display: flex;
-    min-height: 54px;
+    min-height: 82px;
     align-items: center;
     gap: 10px;
 }
 
 .brand-row img {
-    width: 48px;
-    height: 48px;
+    width: 82px;
+    height: 82px;
     margin-right: 4px;
     object-fit: contain;
     filter: drop-shadow(0 8px 22px rgba(56, 189, 248, 0.24));
@@ -1165,7 +1207,7 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
 
 .hero-title {
     max-width: 700px;
-    font-size: clamp(42px, 7vw, 72px);
+    font-size: clamp(40px, 5.1vw, 60px);
     font-weight: 750;
     letter-spacing: -0.065em;
     line-height: 0.98;
@@ -1178,16 +1220,16 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
 
 .hero-description {
     max-width: 560px;
-    margin-top: 18px;
+    margin-top: 12px;
     color: var(--text-secondary);
-    font-size: clamp(15px, 2vw, 18px);
+    font-size: clamp(14px, 1.5vw, 16px);
 }
 
 .hero-tags {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 22px;
+    margin-top: 15px;
 }
 
 .hero-tags span {
@@ -1200,9 +1242,19 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
     font-weight: 600;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 780px) {
+    .hero-header {
+        gap: 14px;
+    }
+
     .brand-row {
         flex-wrap: wrap;
+        min-height: 60px;
+    }
+
+    .brand-row img {
+        width: 60px;
+        height: 60px;
     }
 
     .environment-pill {
@@ -1210,20 +1262,29 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
     }
 
     .hero-title {
-        font-size: clamp(40px, 13vw, 58px);
+        font-size: clamp(38px, 9vw, 52px);
+    }
+
+    .hero-description {
+        margin-top: 8px;
+        font-size: 14px;
+    }
+
+    .hero-tags {
+        margin-top: 12px;
     }
 }
 "#;
 
 const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
     display: flex;
-    width: 100%;
-    min-height: 100%;
+    width: min(100%, 340px);
+    min-height: 68px;
     align-items: center;
-    gap: 14px;
-    padding: 22px;
+    gap: 11px;
+    padding: 10px 13px;
     border: 1px solid var(--border-color);
-    border-radius: 20px;
+    border-radius: 15px;
     color: inherit;
     background: linear-gradient(145deg, rgba(18, 34, 56, 0.9), rgba(12, 23, 40, 0.82));
     text-decoration: none;
@@ -1243,15 +1304,15 @@ const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
 
 .docs-card-icon {
     display: grid;
-    width: 48px;
-    height: 48px;
+    width: 38px;
+    height: 38px;
     flex: 0 0 auto;
     place-items: center;
     border: 1px solid rgba(56, 189, 248, 0.18);
-    border-radius: 15px;
+    border-radius: 12px;
     color: #7dd3fc;
     background: rgba(2, 132, 199, 0.14);
-    font-size: 15px;
+    font-size: 12px;
     font-weight: 750;
     letter-spacing: -0.04em;
 }
@@ -1264,17 +1325,17 @@ const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
 }
 
 .docs-card-copy strong {
-    font-size: 15px;
+    font-size: 13px;
 }
 
 .docs-card-copy span {
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: 11px;
 }
 
 .docs-card-arrow {
     color: #7dd3fc;
-    font-size: 22px;
+    font-size: 16px;
     transition: transform 160ms ease;
 }
 
@@ -1305,8 +1366,8 @@ const WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS: &str = r#"
 
 const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
     width: 100%;
-    min-height: 100%;
-    padding: 26px;
+    min-height: 0;
+    padding: 20px;
     border: 1px solid rgba(148, 163, 184, 0.18);
     border-radius: 22px;
     background: linear-gradient(155deg, rgba(21, 38, 62, 0.94), rgba(11, 22, 39, 0.9));
@@ -1336,33 +1397,11 @@ const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
     letter-spacing: -0.03em;
 }
 
-.counter-live {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 9px;
-    border: 1px solid rgba(52, 211, 153, 0.18);
-    border-radius: 999px;
-    color: #a7f3d0;
-    background: rgba(5, 150, 105, 0.12);
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-}
-
-.counter-live::before {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #34d399;
-    content: "";
-}
-
 .counter-value {
     display: block;
-    margin: 28px 0 2px;
+    margin: 16px 0 2px;
     color: #f8fafc;
-    font-size: clamp(72px, 12vw, 104px);
+    font-size: clamp(62px, 9vw, 88px);
     font-variant-numeric: tabular-nums;
     font-weight: 750;
     letter-spacing: -0.075em;
@@ -1370,7 +1409,7 @@ const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
 }
 
 .counter-hint {
-    margin-bottom: 24px;
+    margin-bottom: 16px;
     color: var(--text-secondary);
     font-size: 12px;
 }
@@ -1382,8 +1421,8 @@ const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
 }
 
 .counter-actions button {
-    min-height: 50px;
-    padding: 0 18px;
+    min-height: 44px;
+    padding: 0 14px;
     border: 1px solid rgba(148, 163, 184, 0.18);
     border-radius: 14px;
     cursor: pointer;
@@ -1409,11 +1448,20 @@ const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
 
 @media (max-width: 640px) {
     .counter-card {
-        padding: 22px 18px;
+        padding: 16px;
     }
 
     .counter-actions {
         gap: 8px;
+    }
+
+    .counter-value {
+        margin-top: 12px;
+        font-size: clamp(56px, 17vw, 72px);
+    }
+
+    .counter-hint {
+        margin-bottom: 12px;
     }
 }
 "#;
