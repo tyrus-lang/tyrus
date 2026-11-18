@@ -1062,6 +1062,121 @@ if (typeof document !== 'undefined') {{
         }
     }
 
+    fn emit_match_pattern(
+        &mut self,
+        pattern: &MatchPattern,
+        subject: &str,
+        bindings: &mut Vec<String>,
+    ) -> String {
+        match pattern {
+            MatchPattern::Wildcard => "true".to_string(),
+            MatchPattern::Binding(name) => {
+                bindings.push(format!("const {name} = {subject};"));
+                "true".to_string()
+            }
+            MatchPattern::Lit(value) => {
+                format!("{subject} === {}", self.emit_expr_to_string(value))
+            }
+            MatchPattern::ResultVariant { success, binding } => {
+                if let Some(name) = binding {
+                    let field = if *success { "value" } else { "error" };
+                    bindings.push(format!("const {name} = {subject}.{field};"));
+                }
+                format!("{subject}.tag === {}", if *success { 0 } else { 1 })
+            }
+            MatchPattern::Tuple(elements) => {
+                let mut conditions = vec![
+                    format!("Array.isArray({subject})"),
+                    format!("{subject}.length === {}", elements.len()),
+                ];
+                for (index, element) in elements.iter().enumerate() {
+                    conditions.push(self.emit_match_pattern(
+                        element,
+                        &format!("{subject}[{index}]"),
+                        bindings,
+                    ));
+                }
+                conditions.join(" && ")
+            }
+            MatchPattern::Object(fields) => {
+                let mut conditions = vec![format!(
+                    "{subject} !== null && typeof {subject} === \"object\""
+                )];
+                for field in fields {
+                    let key = format!("{:?}", field.key);
+                    let value = format!("{subject}[{key}]");
+                    conditions.push(format!(
+                        "Object.prototype.hasOwnProperty.call({subject}, {key})"
+                    ));
+                    if let Some(literal) = &field.literal {
+                        conditions
+                            .push(format!("{value} === {}", self.emit_expr_to_string(literal)));
+                    }
+                    if let Some(binding) = &field.binding {
+                        bindings.push(format!("const {binding} = {value};"));
+                    }
+                }
+                conditions.join(" && ")
+            }
+            MatchPattern::Array { elements, .. } => {
+                let rest_index = elements.iter().position(MatchArrayElement::is_rest);
+                let required_len = elements.iter().filter(|element| !element.is_rest()).count();
+                let suffix_len = rest_index.map_or(0, |index| elements.len() - index - 1);
+                let mut conditions = vec![format!("Array.isArray({subject})")];
+                conditions.push(if rest_index.is_some() {
+                    format!("{subject}.length >= {required_len}")
+                } else {
+                    format!("{subject}.length === {required_len}")
+                });
+                for (index, element) in elements.iter().enumerate() {
+                    let value = if element.is_rest() {
+                        format!("{subject}.slice({index}, {subject}.length - {suffix_len})")
+                    } else if rest_index.is_some_and(|rest| index > rest) {
+                        let suffix_index = elements.len() - index;
+                        format!("{subject}[{subject}.length - {suffix_index}]")
+                    } else {
+                        format!("{subject}[{index}]")
+                    };
+                    conditions.push(self.emit_match_pattern(&element.pattern, &value, bindings));
+                }
+                conditions.join(" && ")
+            }
+            MatchPattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let mut conditions = Vec::new();
+                if let Some(start) = start {
+                    conditions.push(format!("{subject} >= {}", self.emit_expr_to_string(start)));
+                }
+                if let Some(end) = end {
+                    let operator = if *inclusive { "<=" } else { "<" };
+                    conditions.push(format!(
+                        "{subject} {operator} {}",
+                        self.emit_expr_to_string(end)
+                    ));
+                }
+                if conditions.is_empty() {
+                    "false".to_string()
+                } else {
+                    conditions.join(" && ")
+                }
+            }
+            MatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                binding,
+            } => {
+                if binding.is_some() {
+                    return "false".to_string();
+                }
+                format!("{subject} === {enum_name}.{variant}")
+            }
+            MatchPattern::Or(_) => "false".to_string(),
+        }
+    }
+
     fn emit_stmt(&mut self, stmt: &Stmt, indent: &str) {
         self.record_source_mapping(stmt.span);
         match &stmt.kind {
@@ -1367,58 +1482,48 @@ if (typeof document !== 'undefined') {{
                 let subject = self.emit_expr_to_string(expr);
                 self.output
                     .push_str(&format!("{indent}const {subject_name} = {subject};\n"));
-                let mut emitted_arm = false;
+                let matched_name = format!("{subject_name}_matched");
+                self.output
+                    .push_str(&format!("{indent}let {matched_name} = false;\n"));
                 for arm in arms {
-                    let (condition, binding) = match &arm.pattern {
-                        MatchPattern::ResultVariant { success, binding } => (
-                            format!("{subject_name}.tag === {}", if *success { 0 } else { 1 }),
-                            binding.as_ref().map(|name| {
-                                let field = if *success { "value" } else { "error" };
-                                format!("const {name} = {subject_name}.{field};\n")
-                            }),
-                        ),
-                        MatchPattern::Wildcard => ("true".to_string(), None),
-                        MatchPattern::Binding(name) => (
-                            "true".to_string(),
-                            Some(format!("const {name} = {subject_name};\n")),
-                        ),
-                        MatchPattern::Lit(value) => (
-                            format!("{subject_name} === {}", self.emit_expr_to_string(value)),
-                            None,
-                        ),
-                        _ => ("false".to_string(), None),
-                    };
-                    let condition = if let Some(guard) = &arm.guard {
-                        format!("({condition}) && ({})", self.emit_expr_to_string(guard))
-                    } else {
-                        condition
-                    };
-                    let branch = if emitted_arm { "else if" } else { "if" };
-                    self.output
-                        .push_str(&format!("{indent}{branch} ({condition}) {{\n"));
+                    let mut bindings = Vec::new();
+                    let condition =
+                        self.emit_match_pattern(&arm.pattern, &subject_name, &mut bindings);
+                    self.output.push_str(&format!(
+                        "{indent}if (!{matched_name} && ({condition})) {{\n"
+                    ));
                     let nested_indent = format!("{indent}  ");
-                    if let Some(binding) = binding {
-                        for line in binding.lines() {
-                            self.output.push_str(&format!("{nested_indent}{line}\n"));
+                    for binding in bindings {
+                        self.output.push_str(&format!("{nested_indent}{binding}\n"));
+                    }
+                    if let Some(guard) = &arm.guard {
+                        let guard_condition = self.emit_expr_to_string(guard);
+                        self.output
+                            .push_str(&format!("{nested_indent}if ({guard_condition}) {{\n"));
+                        let body_indent = format!("{nested_indent}  ");
+                        self.output
+                            .push_str(&format!("{body_indent}{matched_name} = true;\n"));
+                        for statement in &arm.body {
+                            self.emit_stmt(statement, &body_indent);
+                        }
+                        self.output.push_str(&format!("{nested_indent}}}\n"));
+                    } else {
+                        self.output
+                            .push_str(&format!("{nested_indent}{matched_name} = true;\n"));
+                        for statement in &arm.body {
+                            self.emit_stmt(statement, &nested_indent);
                         }
                     }
-                    for statement in &arm.body {
-                        self.emit_stmt(statement, &nested_indent);
-                    }
-                    self.output.push_str(&format!("{indent}}}"));
-                    emitted_arm = true;
+                    self.output.push_str(&format!("{indent}}}\n"));
                 }
                 if let Some(default_body) = default {
-                    let branch = if emitted_arm { "else {" } else { "{" };
-                    self.output.push_str(&format!("{indent}{branch}\n"));
+                    self.output
+                        .push_str(&format!("{indent}if (!{matched_name}) {{\n"));
                     let nested_indent = format!("{indent}  ");
                     for statement in default_body {
                         self.emit_stmt(statement, &nested_indent);
                     }
-                    self.output.push_str(&format!("{indent}}}"));
-                }
-                if emitted_arm || default.is_some() {
-                    self.output.push('\n');
+                    self.output.push_str(&format!("{indent}}}\n"));
                 }
             }
 

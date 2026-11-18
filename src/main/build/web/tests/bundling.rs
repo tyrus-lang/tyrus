@@ -1719,6 +1719,66 @@ fn async_result_matches_emit_and_execute_both_variants() {
 }
 
 #[test]
+fn web_match_emits_structural_range_and_guard_patterns() {
+    let source = r#"function main(): void {
+    const pair = [4, 9];
+    match (pair) {
+        [first, ...middle] => { console.log(first); console.log(middle.length); }
+        _ => { console.log("array-miss"); }
+    }
+    const record = { kind: "ready", value: 13 };
+    match (record) {
+        { kind: "ready", value } => { console.log(value); }
+        _ => { console.log("object-miss"); }
+    }
+    const score = 5;
+    match (score) {
+        1..=5 => { console.log("range"); }
+        _ => { console.log("range-miss"); }
+    }
+    const result = { tag: 0, value: 7 };
+    match (result) {
+        Ok(value) if (value > 5) => { console.log(value); }
+        _ => { console.log("guard-miss"); }
+    }
+}"#;
+    let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+    let program = tyrus_core::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("source should parse");
+    let project_dir =
+        std::env::temp_dir().join(format!("tyrus-web-match-patterns-{}", std::process::id()));
+    std::fs::create_dir_all(project_dir.join("src"))
+        .expect("temporary source directory should be created");
+    let (app_js, _) =
+        super::emit_web_bundle(&program, &project_dir, &[]).expect("web bundle should emit");
+    std::fs::create_dir_all(project_dir.join("target/web"))
+        .expect("temporary output directory should be created");
+    std::fs::write(project_dir.join("target/web/app.mjs"), app_js)
+        .expect("generated JavaScript should be written");
+    let output = Command::new("node")
+        .args(["target/web/app.mjs"])
+        .current_dir(&project_dir)
+        .output();
+    match output {
+        Ok(output) => {
+            assert!(
+                output.status.success(),
+                "generated program should run: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "4\n1\n13\nrange\n7\n"
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("failed to run generated JavaScript: {error}"),
+    }
+    std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");
+}
+
+#[test]
 fn nested_reactive_component_slots_keep_route_replacement_anchors() {
     let mut child = match Command::new("node")
         .args(["--input-type=module"])
