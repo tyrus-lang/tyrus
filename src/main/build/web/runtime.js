@@ -7209,14 +7209,14 @@ export function rawHtml(html) {
     };
 }
 
-export function render(vnode) {
+export function render(vnode, namespace = null) {
     if (vnode === null || vnode === undefined || vnode === false) {
         return document.createTextNode("");
     }
     if (Array.isArray(vnode)) {
         const frag = document.createDocumentFragment();
         for (const item of vnode) {
-            frag.appendChild(render(item));
+            frag.appendChild(render(item, namespace));
         }
         return frag;
     }
@@ -7776,7 +7776,7 @@ export function render(vnode) {
         currentEffect = null;
         try {
             const nextVNode = vnode.tag(vnode.props, vnode.children);
-            return render(nextVNode);
+            return render(nextVNode, namespace);
         } catch (thrown) {
             disposeOwner(componentOwner);
             if (currentErrorBoundary) {
@@ -7790,7 +7790,11 @@ export function render(vnode) {
             __tyrus_current_route_outlet = prevRouteOutlet;
         }
     }
-    const dom = document.createElement(vnode.tag || "div");
+    const tag = vnode.tag || "div";
+    const isSvg = namespace === "http://www.w3.org/2000/svg" || tag === "svg";
+    const dom = isSvg
+        ? document.createElementNS("http://www.w3.org/2000/svg", tag)
+        : document.createElement(tag);
     for (const [key, value] of Object.entries(vnode.props)) {
         if (key === "ref" && typeof value === "function") {
             __tyrus_dom_unpatchable.add(dom);
@@ -7864,7 +7868,8 @@ export function render(vnode) {
                 dom.classList.toggle(cls, Boolean(enabled));
             }
         } else if (key === "class" || key === "className") {
-            dom.className = value;
+            if (isSvg) dom.setAttribute("class", value);
+            else dom.className = value;
         } else if (key === "style" && typeof value === "object") {
             Object.assign(dom.style, value);
         } else if (key === "value") {
@@ -7880,7 +7885,7 @@ export function render(vnode) {
         }
     }
     for (const child of vnode.children) {
-        dom.appendChild(render(child));
+        dom.appendChild(render(child, isSvg && tag !== "foreignObject" ? "http://www.w3.org/2000/svg" : null));
     }
     return dom;
 }

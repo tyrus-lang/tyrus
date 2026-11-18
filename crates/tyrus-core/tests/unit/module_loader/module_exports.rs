@@ -522,6 +522,19 @@ fn web_module_exports_signals_and_router_primitives() {
 }
 
 #[test]
+fn lucide_icon_module_exports_the_starter_icons_as_components() {
+    for name in ["Minus", "Plus"] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:icons/lucide", name)
+            .unwrap_or_else(|| panic!("expected `{name}` to be exported by tyrus:icons/lucide"));
+        assert!(matches!(
+            info.ty,
+            Type::Function { params, ret }
+                if params.is_empty() && ret.as_ref() == &Type::Named("VNode".to_string())
+        ));
+    }
+}
+
+#[test]
 fn safe_html_constructors_and_raw_html_require_the_opaque_type() {
     let safe_html = Type::Named("SafeHtml".to_string());
     for (name, expected_params, expected_ret) in [

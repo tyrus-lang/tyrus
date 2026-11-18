@@ -207,8 +207,6 @@ fn the_web_project_generates_the_starter_and_builds() {
     let docs_card = fs::read_to_string(project.join("src/components/DocsCard.tyr")).unwrap();
     let counter_component =
         fs::read_to_string(project.join("src/components/CounterCard.tyr")).unwrap();
-    let minus_icon = fs::read_to_string(project.join("src/components/icons/Minus.tyr")).unwrap();
-    let plus_icon = fs::read_to_string(project.join("src/components/icons/Plus.tyr")).unwrap();
     let html = fs::read_to_string(project.join("index.html")).unwrap();
     assert!(app.contains("import { CounterCard } from \"#/components/CounterCard\";"));
     assert!(app.contains("import { DocsCard } from \"#/components/DocsCard\";"));
@@ -225,9 +223,12 @@ fn the_web_project_generates_the_starter_and_builds() {
     let dist_html = fs::read_to_string(project.join("dist/index.html")).unwrap();
     assert!(dist_html.contains("href=\"./app.css\""));
     let dist_css = fs::read_to_string(project.join("dist/app.css")).unwrap();
+    let dist_app = fs::read_to_string(project.join("dist/app.js")).unwrap();
     assert!(dist_css.contains("var(--bg-color)"));
     assert!(dist_css.contains(".counter-card"));
     assert!(dist_css.contains(".docs-card"));
+    assert!(dist_app.contains("M5 12h14"));
+    assert!(dist_app.contains("M12 5v14"));
     let dev_css = fs::read_to_string(project.join("target/web/app.css")).unwrap();
     assert!(dev_css.contains("var(--bg-color)"));
     assert!(dev_css.contains(".counter-card"));
@@ -264,15 +265,9 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(counter_component.contains("Signal counter"));
     assert!(!counter_component.contains("Live"));
     assert!(counter_component.contains("aria-label=\"Current count\""));
-    assert!(counter_component.contains("import { Minus } from \"#/components/icons/Minus\";"));
-    assert!(counter_component.contains("import { Plus } from \"#/components/icons/Plus\";"));
+    assert!(counter_component.contains("import { Minus, Plus } from \"tyrus:icons/lucide\";"));
     assert!(counter_component.contains("<Minus />"));
     assert!(counter_component.contains("<Plus />"));
-    assert!(minus_icon.contains("<path d=\"M5 12h14\" />"));
-    assert!(plus_icon.contains("<path d=\"M12 5v14\" />"));
-    assert!(plus_icon.contains("<path d=\"M5 12h14\" />"));
-    assert!(minus_icon.contains("aria-hidden=\"true\""));
-    assert!(plus_icon.contains("aria-hidden=\"true\""));
     assert!(app.contains("class=\"content-grid\""));
     assert!(app.contains("class=\"app-footer\""));
     assert!(!app.contains("VNode"));

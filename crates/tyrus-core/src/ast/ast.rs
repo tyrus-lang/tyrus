@@ -1434,6 +1434,7 @@ pub struct ModuleGraphImport {
     pub source: String,
     pub resolved_path: Option<String>,
     pub is_type_only: bool,
+    pub imported_targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

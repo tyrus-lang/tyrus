@@ -11,23 +11,20 @@ Lucide publica recursos estáticos independientes del framework, incluidos archi
 
 Los nombres de archivo de Lucide usan kebab-case en minúsculas, mientras que los identificadores de componentes Tyrus usan PascalCase. Convierte en mayúscula la inicial de cada palabra separada por guiones y elimina los guiones: `minus` pasa a `Minus`, y `square-arrow-left-enter` pasa a `SquareArrowLeftEnter`. La integración prevista `tyrus:icons/lucide` asignará estos nombres de componentes a los nombres correspondientes de los archivos SVG de Lucide.
 
-El scaffold web incluye actualmente componentes SVG locales `Minus` y `Plus` para probar la renderización de iconos en JSX. Son componentes del proyecto importados desde `#/components/icons/Minus` y `#/components/icons/Plus`; el import del paquete `tyrus:icons/lucide` todavía no está disponible.
+El módulo `tyrus:icons/lucide` exporta actualmente `Minus` y `Plus`. El scaffold web los importa directamente, y el compilador incluye en el bundle generado solo las definiciones de los componentes de icono importados. El resto del catálogo Lucide y la descarga bajo demanda de otros SVG están previstos.
 
 ```tyrus
-const Minus = () => (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path d="M5 12h14" />
-    </svg>
-);
+import { Minus, Plus } from "tyrus:icons/lucide";
 
 const CounterButton = () => (
-    <button type="button" aria-label="Decrease count">
-        <Minus />
-    </button>
+    <div>
+        <button type="button" aria-label="Decrease count"><Minus /></button>
+        <button type="button" aria-label="Increase count"><Plus /></button>
+    </div>
 );
 ```
 
-Cuando se implemente la integración del paquete, el import previsto usará nombres PascalCase y el compilador los asignará a recursos SVG individuales en kebab-case. Solo los iconos importados deberán incluirse en el bundle del proyecto; las aplicaciones no necesitarán realizar solicitudes en tiempo de ejecución a un CDN de Lucide.
+El compilador actual asigna los nombres de componentes PascalCase compatibles a sus definiciones SVG. A medida que crezca el catálogo, Tyrus asignará nombres como `SquareArrowLeftEnter` a `square-arrow-left-enter.svg`, descargará solo los SVG solicitados a una caché local versionada y evitará solicitudes a un CDN durante la ejecución en el navegador.
 
 ## Licencia
 

@@ -1519,10 +1519,12 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 
 ### Fase 10: Ícones Lucide no tyrus:web
 
-- [x] Adicionar ao scaffold web componentes SVG locais `Minus` e `Plus`, importados por alias e renderizados dentro dos botões acessíveis do contador, para validar ícones SVG no JSX do Tyrus.
+- [x] Adicionar o módulo nativo `tyrus:icons/lucide` com exports `Minus` e `Plus`, usar esses imports no scaffold web e emitir somente as definições importadas no bundle.
 - [x] Incluir no projeto gerado os avisos ISC e MIT correspondentes aos ícones `minus` e `plus` derivados do Feather, mantendo as atribuições necessárias junto ao scaffold.
+- [x] Renderizar elementos SVG com `createElementNS`, propagar o namespace para os elementos SVG filhos e definir `class` como atributo SVG, com teste de runtime para namespace e atributos.
+- [x] Corrigir os caminhos dos includes do tipo `SafeHtml` nos três locales para que o VitePress resolva `.fragments` a partir da raiz correta de `docs/`.
 - [x] Criar a página de documentação sobre Lucide nos três locales, com link para o catálogo oficial, licença upstream, exemplos SVG e conversão de nomes kebab-case para PascalCase.
-- [ ] Definir o contrato público do módulo `tyrus:icons/lucide`, incluindo nomes PascalCase, atributos SVG aceitos, tamanhos, cores herdadas por `currentColor` e suporte a `class` e propriedades ARIA.
+- [ ] Definir o contrato público dos componentes de ícone, incluindo atributos SVG aceitos, tamanhos, cores herdadas por `currentColor` e suporte a `class` e propriedades ARIA.
 - [ ] Obter e fixar uma versão oficial do pacote `lucide-static`, obter o inventário confiável de slugs e mapear identificadores Tyrus como `SquareArrowLeftEnter` para o arquivo `square-arrow-left-enter.svg`.
 - [ ] Baixar sob demanda somente os SVGs importados, com cache local por versão, HTTPS, verificação SHA-256 obtida de fonte confiável, limite de tamanho e tentativas recuperáveis; não fazer requests em tempo de execução no browser.
 - [ ] Transformar SVGs selecionados em componentes Tyrus seguros durante o build, preservar atributos válidos, rejeitar conteúdo ativo ou atributos inseguros, e garantir que somente os ícones usados entrem no bundle e nos chunks lazy correspondentes.

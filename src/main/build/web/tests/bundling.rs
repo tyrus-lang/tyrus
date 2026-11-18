@@ -1451,6 +1451,7 @@ fn module_graph_manifest_is_stable_and_preserves_module_boundaries() {
                     source: "tyrus:web".to_string(),
                     resolved_path: None,
                     is_type_only: false,
+                    imported_targets: Vec::new(),
                 }],
                 exports: Vec::new(),
             },
@@ -1461,6 +1462,7 @@ fn module_graph_manifest_is_stable_and_preserves_module_boundaries() {
                     source: "./types".to_string(),
                     resolved_path: Some("src/types.tyr".to_string()),
                     is_type_only: true,
+                    imported_targets: Vec::new(),
                 }],
                 exports: vec![tyrus_core::ast::ModuleGraphExport {
                     name: "Page".to_string(),

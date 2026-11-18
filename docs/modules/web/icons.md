@@ -11,23 +11,20 @@ Lucide publishes framework-independent static assets, including individual SVG f
 
 Lucide asset filenames use lowercase kebab-case, while Tyrus component identifiers use PascalCase. Convert each hyphen-separated word to an uppercase initial and remove the hyphens: `minus` becomes `Minus`, and `square-arrow-left-enter` becomes `SquareArrowLeftEnter`. The planned `tyrus:icons/lucide` integration will map these component names to the corresponding Lucide SVG filenames.
 
-The web scaffold currently includes local `Minus` and `Plus` SVG components so you can try rendering icons in JSX. They are project components imported from `#/components/icons/Minus` and `#/components/icons/Plus`; the `tyrus:icons/lucide` package import is not available yet.
+The `tyrus:icons/lucide` module currently exports `Minus` and `Plus`. The web scaffold imports them directly, and the compiler includes only the imported icon component definitions in the generated bundle. The rest of the Lucide catalog and downloading additional SVGs on demand are planned.
 
 ```tyrus
-const Minus = () => (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path d="M5 12h14" />
-    </svg>
-);
+import { Minus, Plus } from "tyrus:icons/lucide";
 
 const CounterButton = () => (
-    <button type="button" aria-label="Decrease count">
-        <Minus />
-    </button>
+    <div>
+        <button type="button" aria-label="Decrease count"><Minus /></button>
+        <button type="button" aria-label="Increase count"><Plus /></button>
+    </div>
 );
 ```
 
-When the package integration is implemented, the intended import will use PascalCase names while the compiler maps them to individual kebab-case SVG assets. Only imported icons should be included in the project bundle; applications should not need a runtime request to a Lucide CDN.
+The current compiler maps the supported PascalCase component names to their SVG definitions. As the catalog grows, Tyrus will map names such as `SquareArrowLeftEnter` to `square-arrow-left-enter.svg`, fetch only requested SVGs into a versioned local cache, and keep browser builds free of runtime CDN requests.
 
 ## License
 

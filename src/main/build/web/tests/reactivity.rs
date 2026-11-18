@@ -734,6 +734,64 @@ console.log(JSON.stringify({{
 }
 
 #[test]
+fn svg_elements_render_in_the_svg_namespace_with_svg_attributes() {
+    let mut child = match Command::new("node")
+        .args(["--input-type=module"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("failed to start Node.js: {error}"),
+    };
+    let script = format!(
+        r##"function makeNode(name, namespaceURI, nodeType = 1, nodeValue = "") {{
+  return {{
+    name, namespaceURI, nodeType, nodeValue, attributes: {{}}, children: [], style: {{}},
+    setAttribute(key, value) {{ this.attributes[key] = String(value); }},
+    removeAttribute(key) {{ delete this.attributes[key]; }},
+    appendChild(child) {{ this.children.push(child); child.parentNode = this; return child; }},
+    classList: {{ toggle() {{}} }}
+  }};
+}}
+const document = {{
+  createElement(name) {{ return makeNode(name, "http://www.w3.org/1999/xhtml"); }},
+  createElementNS(namespaceURI, name) {{ return makeNode(name, namespaceURI); }},
+  createTextNode(value) {{ return makeNode("#text", null, 3, String(value)); }},
+  createDocumentFragment() {{ return makeNode("#fragment", null, 11); }}
+}};
+{WEB_RUNTIME_PREAMBLE}
+const icon = render(h("svg", {{ class: "counter-icon", width: 18 }}, h("path", {{ d: "M5 12h14", "stroke-width": 2 }})));
+console.log(JSON.stringify({{
+  svgNamespace: icon.namespaceURI,
+  pathNamespace: icon.children[0].namespaceURI,
+  svgClass: icon.attributes.class,
+  pathData: icon.children[0].attributes.d,
+  strokeWidth: icon.children[0].attributes["stroke-width"]
+}}));
+"##
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin should be available")
+        .write_all(script.as_bytes())
+        .expect("runtime test script should be written");
+    let output = child.wait_with_output().expect("Node.js should finish");
+    assert!(
+        output.status.success(),
+        "runtime test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"svgNamespace":"http://www.w3.org/2000/svg","pathNamespace":"http://www.w3.org/2000/svg","svgClass":"counter-icon","pathData":"M5 12h14","strokeWidth":"2"}"#
+    );
+}
+
+#[test]
 fn owner_disposal_clears_owned_timers_and_releases_fired_timeouts() {
     let mut child = match Command::new("node")
         .args(["--input-type=module"])

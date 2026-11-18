@@ -576,6 +576,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:encoding",
     "tyrus:fs",
     "tyrus:http",
+    "tyrus:icons/lucide",
     "tyrus:math",
     "tyrus:memory",
     "tyrus:net",
@@ -1028,6 +1029,7 @@ impl ModuleLoader<'_> {
                             .specifiers
                             .iter()
                             .all(|specifier| specifier.kind == ImportKind::Type),
+                    imported_targets: Vec::new(),
                 })
                 .collect(),
             exports: Vec::new(),
@@ -1102,6 +1104,17 @@ impl ModuleLoader<'_> {
             };
             self.module_graph[graph_module_index].imports[import_index].resolved_path =
                 resolved_path;
+            self.module_graph[graph_module_index].imports[import_index].imported_targets = import
+                .specifiers
+                .iter()
+                .filter(|specifier| specifier.kind != ImportKind::Type)
+                .filter_map(|specifier| {
+                    imported_symbols
+                        .symbols
+                        .get(&specifier.imported)
+                        .map(|target| target.target.clone())
+                })
+                .collect();
 
             for specifier in &import.specifiers {
                 if !occupied.insert(specifier.local.clone()) {

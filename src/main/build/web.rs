@@ -940,6 +940,7 @@ impl WebEmitter {
             self.output.push_str(WEB_RUNTIME_PREAMBLE);
         }
         self.output.push('\n');
+        self.emit_lucide_components(program);
 
         for export_decl in &program.exports {
             if let Some(name) = export_decl.exported_name() {
@@ -1059,6 +1060,44 @@ if (typeof document !== 'undefined') {{
         if has_main {
             self.output
                 .push_str("\nif (typeof main === 'function') {\n  main();\n}\n");
+        }
+    }
+
+    fn emit_lucide_components(&mut self, program: &Program) {
+        let imported_targets = program
+            .module_graph
+            .iter()
+            .filter(|module| !module.item_range.is_empty())
+            .flat_map(|module| &module.imports)
+            .filter(|import| import.source == "tyrus:icons/lucide")
+            .flat_map(|import| import.imported_targets.iter().cloned())
+            .collect::<HashSet<_>>();
+        for (target, paths) in [
+            (tyrus_core::web::LUCIDE_MINUS_TARGET, &["M5 12h14"][..]),
+            (
+                tyrus_core::web::LUCIDE_PLUS_TARGET,
+                &["M12 5v14", "M5 12h14"][..],
+            ),
+        ] {
+            if !imported_targets.contains(target) {
+                continue;
+            }
+            let path_nodes = paths
+                .iter()
+                .map(|path| {
+                    format!(
+                        "h(\"path\", {{ d: {} }})",
+                        serde_json::to_string(path).unwrap_or_else(|_| "\"\"".to_string())
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.output.push_str(&format!(
+                "const {target} = (props = {{}}) => h(\"svg\", {{ ...props, class: props.class ?? \"counter-icon\", width: props.width ?? 18, height: props.height ?? 18, viewBox: \"0 0 24 24\", fill: \"none\", stroke: \"currentColor\", \"stroke-width\": 2, \"stroke-linecap\": \"round\", \"stroke-linejoin\": \"round\", \"aria-hidden\": true }}, {path_nodes});\n"
+            ));
+        }
+        if !imported_targets.is_empty() {
+            self.output.push('\n');
         }
     }
 

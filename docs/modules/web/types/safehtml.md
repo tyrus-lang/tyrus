@@ -17,4 +17,4 @@ const content = <section>{unsafeRawHtml(sanitized)}{unsafeRawHtml(escapedText)}<
 
 In browsers with Trusted Types, the constructors return a `TrustedHTML` value through the private `tyrus-web` policy. Content Security Policy deployments that restrict policy names must allow `tyrus-web` in the `trusted-types` directive. Without Trusted Types, the runtime returns a string while the Tyrus type system keeps the opaque boundary.
 
-<!-- @include: ../../../../.fragments/modules/web/types/safehtml.md -->
+<!-- @include: ../../../.fragments/modules/web/types/safehtml.md -->

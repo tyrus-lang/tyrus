@@ -651,6 +651,7 @@ fn build_native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:compress" => Some(crate::compress::compress_builtins()),
         "tyrus:fs" => Some(fs_builtins()),
         "tyrus:http" => Some(http_builtins()),
+        "tyrus:icons/lucide" => Some(crate::web::lucide_icon_builtins()),
         "tyrus:stream" => Some(stream_builtins()),
         "tyrus:process" => Some(process_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
