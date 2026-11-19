@@ -1644,9 +1644,9 @@ function main() { const route = <Route path="/" component={__tyrus_module_1_Coun
 
 #[test]
 fn lucide_imports_stay_in_the_app_or_lazy_chunk_that_uses_them() {
-    let source = r#"import { Minus } from "tyrus:icons/lucide";
+    let source = r#"import { Minus, SquareArrowLeftEnter as BackIcon } from "tyrus:icons/lucide";
 function main() { const icon = <Minus />; const route = <Route path="/" component={__tyrus_module_1_HomePage} />; }
-function __tyrus_module_1_HomePage() { return <div><ScreenShare /></div>; }"#;
+function __tyrus_module_1_HomePage() { return <div><BackIcon /></div>; }"#;
     let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
     let mut program = tyrus_core::parser::Parser::new(tokens)
         .parse_program()
@@ -1654,14 +1654,16 @@ function __tyrus_module_1_HomePage() { return <div><ScreenShare /></div>; }"#;
     let main_target =
         tyrus_core::module_loader::native_export_target("tyrus:icons/lucide", "Minus")
             .expect("Minus should have a native target");
-    let chunk_target =
-        tyrus_core::module_loader::native_export_target("tyrus:icons/lucide", "ScreenShare")
-            .expect("ScreenShare should have a native target");
+    let chunk_target = tyrus_core::module_loader::native_export_target(
+        "tyrus:icons/lucide",
+        "SquareArrowLeftEnter",
+    )
+    .expect("SquareArrowLeftEnter should have a native target");
     let main_import = tyrus_core::ast::ModuleGraphImport {
         source: "tyrus:icons/lucide".to_string(),
         resolved_path: None,
         is_type_only: false,
-        imported_targets: vec![main_target.clone()],
+        imported_targets: vec![main_target.clone(), main_target.clone()],
     };
     let chunk_import = tyrus_core::ast::ModuleGraphImport {
         source: "tyrus:icons/lucide".to_string(),
@@ -1696,10 +1698,31 @@ function __tyrus_module_1_HomePage() { return <div><ScreenShare /></div>; }"#;
     let pages_dir = project_dir.join("src/pages");
     std::fs::create_dir_all(&pages_dir).expect("temporary page directory should be created");
     std::fs::write(pages_dir.join("HomePage.tyr"), source).expect("page source should be written");
-    let bundle = super::emit_web_bundle_with_chunks(&program, &project_dir, &[])
-        .expect("icon chunk bundle should emit");
+    let fixture_svg =
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>"#;
+    let bundle = super::emit_web_bundle_with_assets(
+        &program,
+        &project_dir,
+        &[],
+        false,
+        HashMap::from([
+            ("minus".to_string(), fixture_svg.to_string()),
+            (
+                "square-arrow-left-enter".to_string(),
+                fixture_svg.to_string(),
+            ),
+        ]),
+    )
+    .expect("icon chunk bundle should emit");
     assert_eq!(bundle.chunks.len(), 1);
-    assert!(bundle.app_js.contains(&format!("const {main_target} =")));
+    assert_eq!(
+        bundle
+            .app_js
+            .matches(&format!("const {main_target} ="))
+            .count(),
+        1,
+        "duplicate imports should emit one icon definition"
+    );
     assert!(!bundle.app_js.contains(&format!("const {chunk_target} =")));
     assert!(
         bundle
@@ -2920,7 +2943,8 @@ fn web_emitter_preserves_resource_status_property_access() {
     let source = r#"const [profile] = resource((signal: unknown): Promise<string> => loadProfile(signal));
 print(profile.status);
 print(profile.loading);
-print(profile.error);"#;
+print(profile.error);
+const props = { onClick: profile.cancel };"#;
     let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
     let program = tyrus_core::parser::Parser::new(tokens)
         .parse_program()
@@ -2936,6 +2960,8 @@ print(profile.error);"#;
     assert!(emitter.output.contains("profile.status"));
     assert!(emitter.output.contains("profile.loading"));
     assert!(emitter.output.contains("profile.error"));
+    assert!(emitter.output.contains("onClick: profile.cancel"));
+    assert!(!emitter.output.contains("profile().cancel"));
 }
 
 #[test]

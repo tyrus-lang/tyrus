@@ -729,12 +729,20 @@ impl ModuleLoader<'_> {
             let imported_symbols = if is_native {
                 self.reject_if_sandboxed(&import.source)?;
                 Self::reject_test_framework_outside_test_file(path, &import.source)?;
-                native_builtins(&import.source)
-                    .cloned()
-                    .map(ModuleExports::from_native)
-                    .ok_or_else(|| {
-                        format!("error: unsupported native module `{}`", import.source)
-                    })?
+                let mut exports = native_builtins(&import.source).cloned().ok_or_else(|| {
+                    format!("error: unsupported native module `{}`", import.source)
+                })?;
+                if import.source == "tyrus:icons/lucide" {
+                    for specifier in &import.specifiers {
+                        if specifier.kind == ImportKind::Type {
+                            continue;
+                        }
+                        if let Some(export) = crate::web::lucide_icon_export(&specifier.imported) {
+                            exports.insert(specifier.imported.clone(), export);
+                        }
+                    }
+                }
+                ModuleExports::from_native(exports)
             } else {
                 let dependency = resolve_import_path_in_project(
                     &self.root,

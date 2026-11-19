@@ -9,7 +9,9 @@ use std::process::{Command, Stdio};
 use tyrus_core::ast::{Expr, ExprKind};
 use tyrus_core::span::Span;
 
-pub(super) use super::{WebChunk, emit_web_bundle_with_chunks, web_runtime_export_names};
+pub(super) use super::{
+    WebChunk, emit_web_bundle_with_assets, emit_web_bundle_with_chunks, web_runtime_export_names,
+};
 
 #[path = "tests/browser_apis.rs"]
 mod browser_apis;

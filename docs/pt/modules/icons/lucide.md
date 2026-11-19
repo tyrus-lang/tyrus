@@ -11,7 +11,7 @@ O Lucide publica assets SVG estáticos independentes de framework por meio do [`
 
 Os nomes dos arquivos do Lucide usam kebab-case em letras minúsculas, enquanto os identificadores de componentes Tyrus usam PascalCase. Coloque em maiúscula a inicial de cada palavra separada por hífen e remova os hífens: `minus` vira `Minus`, e `square-arrow-left-enter` vira `SquareArrowLeftEnter`.
 
-O módulo nativo `tyrus:icons/lucide` atualmente exporta `Minus`, `Plus` e `ScreenShare`. Os ícones importados são compilados como SVG inline, e o bundle gerado inclui somente as definições dos ícones importados. O conjunto atualmente suportado é intencionalmente menor que o catálogo completo do Lucide.
+Importe um ícone convertendo o nome do arquivo para PascalCase. O Tyrus resolve nomes PascalCase pelo catálogo fixado de `lucide-static` durante o build, então o módulo acessa o catálogo sem compilar ou incluir toda a coleção no executável do Tyrus. Por exemplo, `SquareArrowLeftEnter` corresponde a `square-arrow-left-enter.svg`. O build falha com uma mensagem acionável se o ícone não existir na versão fixada. Os ícones importados são compilados como SVG inline, e somente as definições importadas são emitidas no bundle principal ou no chunk lazy que as utiliza.
 
 ```tyrus
 import { Minus, Plus, ScreenShare } from "tyrus:icons/lucide";
@@ -26,6 +26,12 @@ const CounterButton = () => (
 ```
 
 Os componentes Lucide aceitam as dimensões opcionais `size`, `width` e `height` como strings ou inteiros. `size` tem valor padrão `18` e define as duas dimensões; `width` e `height` explícitos o substituem independentemente. As propriedades opcionais `color` e `strokeWidth` personalizam o traço, cujo padrão é `currentColor` e largura `2`. A propriedade `class` é encaminhada ao elemento SVG. Por padrão, os ícones ficam ocultos para tecnologias assistivas; `ariaLabel` atribui o papel de imagem e um nome acessível, enquanto `ariaHidden` pode substituir explicitamente o padrão quando não há um rótulo. Os ícones são SVG inline e não exigem requisições de rede em tempo de execução.
+
+## Download e cache durante o build
+
+O build fixa `lucide-static` na versão `1.75.0`. Se um SVG importado ainda não estiver no cache, o Tyrus lê por HTTPS o índice de metadados dos arquivos do pacote e baixa somente os SVGs solicitados. Antes de armazenar o asset, verifica o pacote e a versão, o caminho, o tipo MIME, o tamanho e o valor de integridade SHA-256 fornecido por esses metadados HTTPS. O cache é versionado por usuário e, no Unix, tem permissões restritas ao usuário atual. Os assets em cache são verificados novamente em cada build. Se o ícone estiver em cache, o build pode funcionar offline; um ícone ausente exige acesso à rede. Erros temporários de rede são exibidos e tentados novamente a cada cinco segundos até o sucesso ou interrupção. O navegador nunca baixa ícones de uma CDN.
+
+O parser SVG aceita somente XML limitado com namespace SVG explícito, elementos vetoriais conhecidos e listas de atributos permitidos por elemento. Ele rejeita conteúdo ativo, referências externas, estilos, manipuladores de eventos, entidades e geometria não suportada. Quando o build inclui ícones Lucide, uma cópia do aviso de licença é gravada em `dist/licenses/lucide-LICENSE.txt`. Ao atualizar a versão fixada do pacote, revise os nomes do catálogo, o sanitizador com os novos assets, o aviso de licença e os testes focados de build.
 
 ## Licença
 

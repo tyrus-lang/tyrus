@@ -569,6 +569,28 @@ fn lucide_icon_module_exports_the_starter_icons_as_components() {
 }
 
 #[test]
+fn lucide_icon_module_resolves_pascal_case_names_as_components() {
+    let info = crate::module_loader::native_export_analysis_info(
+        "tyrus:icons/lucide",
+        "SquareArrowLeftEnter",
+    )
+    .expect("PascalCase Lucide icon names should resolve dynamically");
+    assert_eq!(
+        crate::module_loader::native_export_target("tyrus:icons/lucide", "SquareArrowLeftEnter")
+            .as_deref(),
+        Some("__tyrus_module_lucide_square_arrow_left_enter")
+    );
+    let Type::Function { ret, .. } = info.ty else {
+        panic!("dynamic Lucide exports should be callable components");
+    };
+    assert_eq!(ret.as_ref(), &Type::Named("VNode".to_string()));
+    assert!(
+        crate::module_loader::native_export_analysis_info("tyrus:icons/lucide", "minus").is_none(),
+        "Lucide imports must use PascalCase names"
+    );
+}
+
+#[test]
 fn safe_html_constructors_and_raw_html_require_the_opaque_type() {
     let safe_html = Type::Named("SafeHtml".to_string());
     for (name, expected_params, expected_ret) in [

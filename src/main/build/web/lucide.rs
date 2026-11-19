@@ -6,14 +6,15 @@ const MAX_SVG_NODES: usize = 256;
 const MAX_SVG_DEPTH: usize = 8;
 const MAX_ATTRIBUTE_BYTES: usize = 4096;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SvgElement {
     name: String,
     attributes: Vec<(String, String)>,
     children: Vec<SvgElement>,
 }
 
-pub(super) fn pascal_case_to_slug(name: &str) -> Result<String, String> {
+#[cfg(test)]
+fn pascal_case_to_slug(name: &str) -> Result<String, String> {
     if name.is_empty() || !name.as_bytes()[0].is_ascii_uppercase() {
         return Err("Lucide component names must use PascalCase".into());
     }

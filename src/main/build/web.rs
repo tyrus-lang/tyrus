@@ -10,8 +10,10 @@ use tyrus_core::span::Span;
 mod css;
 #[path = "web/lucide.rs"]
 mod lucide;
+#[path = "web/lucide_download.rs"]
+mod lucide_download;
 use css::{ComponentStyle, discover_component_styles};
-use lucide::{emit_svg_elements, parse_lucide_svg, pascal_case_to_slug};
+use lucide::{emit_svg_elements, parse_lucide_svg};
 
 const WEB_RUNTIME_PREAMBLE: &str = include_str!("web/runtime.js");
 
@@ -251,6 +253,62 @@ pub fn emit_web_bundle_with_devtools(
     public_env: &[(String, Expr)],
     devtools: bool,
 ) -> Result<WebBundle, String> {
+    let lucide_svgs = load_requested_lucide_icons(program)?;
+    emit_web_bundle_with_assets(program, project_dir, public_env, devtools, lucide_svgs)
+}
+
+fn load_requested_lucide_icons(program: &Program) -> Result<HashMap<String, String>, String> {
+    let slugs = program
+        .module_graph
+        .iter()
+        .flat_map(|module| &module.imports)
+        .filter(|import| import.source == "tyrus:icons/lucide")
+        .flat_map(|import| &import.imported_targets)
+        .filter_map(|target| {
+            target
+                .strip_prefix("__tyrus_module_lucide_")
+                .map(|slug| slug.replace('_', "-"))
+        })
+        .collect::<HashSet<_>>();
+    if slugs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    lucide_download::load_icons(slugs)
+}
+
+fn emit_web_bundle_with_assets(
+    program: &Program,
+    project_dir: &Path,
+    public_env: &[(String, Expr)],
+    devtools: bool,
+    lucide_svgs: HashMap<String, String>,
+) -> Result<WebBundle, String> {
+    let mut parsed_lucide_svgs = HashMap::with_capacity(lucide_svgs.len());
+    for (slug, svg) in lucide_svgs {
+        let elements = parse_lucide_svg(&svg)
+            .map_err(|error| format!("Lucide icon `{slug}` failed SVG validation: {error}"))?;
+        parsed_lucide_svgs.insert(slug, elements);
+    }
+    for import in program
+        .module_graph
+        .iter()
+        .flat_map(|module| &module.imports)
+        .filter(|import| import.source == "tyrus:icons/lucide")
+    {
+        for target in &import.imported_targets {
+            let Some(slug) = target
+                .strip_prefix("__tyrus_module_lucide_")
+                .map(|slug| slug.replace('_', "-"))
+            else {
+                continue;
+            };
+            if !parsed_lucide_svgs.contains_key(&slug) {
+                return Err(format!(
+                    "internal: Lucide icon `{slug}` was imported but no verified SVG asset was prepared"
+                ));
+            }
+        }
+    }
     let src_dir = project_dir.join("src");
     let component_styles = discover_component_styles(project_dir)?;
     let mut ordered_styles = component_styles.iter().collect::<Vec<_>>();
@@ -283,6 +341,7 @@ pub fn emit_web_bundle_with_devtools(
         public_env.clone(),
         project_dir,
     );
+    emitter.lucide_svgs = parsed_lucide_svgs.clone();
     emitter.emit_program(program);
     if emitter.output.contains("__TYRUS_PRIVATE_ENV_ACCESS__") {
         return Err("browser code cannot access private `process.env` variables; expose only variables prefixed with `TYRUS_PUBLIC_`".to_string());
@@ -313,6 +372,7 @@ pub fn emit_web_bundle_with_devtools(
         if devtools {
             let mut dev_emitter =
                 WebEmitter::new(component_styles, all_scoped_css, public_env, project_dir);
+            dev_emitter.lucide_svgs = parsed_lucide_svgs;
             dev_emitter.devtools = true;
             dev_emitter.source_maps = true;
             dev_emitter.emit_program(program);
@@ -392,6 +452,7 @@ pub fn emit_web_bundle_with_devtools(
         public_env.clone(),
         project_dir,
     );
+    app_emitter.lucide_svgs = parsed_lucide_svgs.clone();
     app_emitter.devtools = devtools;
     app_emitter.source_maps = devtools;
     app_emitter.emit_program(&app_program);
@@ -433,6 +494,7 @@ pub fn emit_web_bundle_with_devtools(
             public_env.clone(),
             project_dir,
         );
+        chunk_emitter.lucide_svgs = parsed_lucide_svgs.clone();
         chunk_emitter.algebraic_enums = algebraic_enum_definitions(program);
         chunk_emitter.source_maps = devtools;
         chunk_emitter.emit_program(&chunk_program);
@@ -824,6 +886,7 @@ struct WebEmitter {
     current_source_path: Option<String>,
     source_mappings: Vec<WebSourceMapping>,
     source_cache: HashMap<String, String>,
+    lucide_svgs: HashMap<String, Vec<lucide::SvgElement>>,
     temporary_id: Rc<Cell<usize>>,
     algebraic_enums: HashMap<String, Vec<EnumMember>>,
 }
@@ -886,6 +949,7 @@ impl WebEmitter {
             current_source_path: None,
             source_mappings: Vec::new(),
             source_cache: HashMap::new(),
+            lucide_svgs: HashMap::new(),
             temporary_id: Rc::new(Cell::new(0)),
             algebraic_enums: HashMap::new(),
         }
@@ -908,6 +972,7 @@ impl WebEmitter {
             current_source_path: self.current_source_path.clone(),
             source_mappings: self.source_mappings.clone(),
             source_cache: self.source_cache.clone(),
+            lucide_svgs: self.lucide_svgs.clone(),
             temporary_id: self.temporary_id.clone(),
             algebraic_enums: self.algebraic_enums.clone(),
         }
@@ -1111,50 +1176,35 @@ if (typeof document !== 'undefined') {{
     }
 
     fn emit_lucide_components(&mut self, program: &Program) {
-        let imported_targets = program
+        let mut imported_targets = program
             .module_graph
             .iter()
             .filter(|module| !module.item_range.is_empty())
             .flat_map(|module| &module.imports)
             .filter(|import| import.source == "tyrus:icons/lucide")
             .flat_map(|import| import.imported_targets.iter().cloned())
-            .collect::<HashSet<_>>();
-        for (name, slug, target, svg) in [
-            (
-                "Minus",
-                "minus",
-                tyrus_core::web::LUCIDE_MINUS_TARGET,
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>"#,
-            ),
-            (
-                "Plus",
-                "plus",
-                tyrus_core::web::LUCIDE_PLUS_TARGET,
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#,
-            ),
-            (
-                "ScreenShare",
-                "screen-share",
-                tyrus_core::web::LUCIDE_SCREEN_SHARE_TARGET,
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m17 8 5 5-5 5"/><path d="m22 13h-9"/></svg>"#,
-            ),
-        ] {
-            if !imported_targets.contains(target) {
+            .filter(|target| target.starts_with("__tyrus_module_lucide_"))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        imported_targets.sort();
+        for target in imported_targets {
+            let Some(slug) = target
+                .strip_prefix("__tyrus_module_lucide_")
+                .map(|slug| slug.replace('_', "-"))
+            else {
                 continue;
-            }
-            assert_eq!(
-                pascal_case_to_slug(name).expect("built-in Lucide names are PascalCase"),
-                slug,
-                "built-in Lucide icon names must match their official slugs"
-            );
-            let path_nodes = emit_svg_elements(
-                &parse_lucide_svg(svg).expect("embedded Lucide SVG should pass its validator"),
-            );
+            };
+            let elements = self
+                .lucide_svgs
+                .get(&slug)
+                .expect("Lucide assets are validated before bundle emission");
+            let path_nodes = emit_svg_elements(elements);
             self.output.push_str(&format!(
                 "const {target} = (props = {{}}) => {{ const {{ size, width, height, color, strokeWidth, class: className, ariaLabel, ariaHidden }} = props; const accessibility = ariaLabel ? {{ role: \"img\", \"aria-label\": ariaLabel }} : {{ \"aria-hidden\": ariaHidden ?? true }}; return h(\"svg\", {{ ...accessibility, class: className ?? \"counter-icon\", width: width ?? size ?? 18, height: height ?? size ?? 18, viewBox: \"0 0 24 24\", fill: \"none\", stroke: color ?? \"currentColor\", \"stroke-width\": strokeWidth ?? 2, \"stroke-linecap\": \"round\", \"stroke-linejoin\": \"round\" }}, {path_nodes}); }};\n"
             ));
         }
-        if !imported_targets.is_empty() {
+        if !self.lucide_svgs.is_empty() {
             self.output.push('\n');
         }
     }
@@ -1900,6 +1950,7 @@ if (typeof document !== 'undefined') {{
                         && (field == "loading"
                             || field == "error"
                             || field == "status"
+                            || field == "cancel"
                             || field == "mutate"
                             || field == "refetch")
                     {
@@ -1916,6 +1967,7 @@ if (typeof document !== 'undefined') {{
                         && (field == "loading"
                             || field == "error"
                             || field == "status"
+                            || field == "cancel"
                             || field == "mutate"
                             || field == "refetch")
                     {

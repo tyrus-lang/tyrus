@@ -208,8 +208,13 @@ try {
     client = await DevToolsClient.connect(target.webSocketDebuggerUrl);
     const events = [];
     client.on("Network.requestWillBeSent", params => events.push({ method: "Network.requestWillBeSent", params }));
+    client.on("Network.responseReceived", params => events.push({ method: "Network.responseReceived", params }));
+    client.on("Network.loadingFailed", params => events.push({ method: "Network.loadingFailed", params }));
     client.on("Runtime.exceptionThrown", params => events.push({ method: "Runtime.exceptionThrown", params }));
+    client.on("Runtime.consoleAPICalled", params => events.push({ method: "Runtime.consoleAPICalled", params }));
+    client.on("Log.entryAdded", params => events.push({ method: "Log.entryAdded", params }));
     client.on("Page.exceptionThrown", params => events.push({ method: "Page.exceptionThrown", params }));
+    await client.send("Log.enable");
     await client.send("Page.enable");
     await client.send("Network.enable");
     await client.send("Network.setCacheDisabled", { cacheDisabled: true });
@@ -437,7 +442,20 @@ try {
     assert.equal(await client.evaluate("window.__tyrusFirstSummaryWidget !== document.querySelector('.widget-summary')"), true, "Dynamic should create a fresh widget after returning");
 
     await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/fetch').click()");
-    await waitFor(async () => (await client.evaluate("location.pathname === '/fetch' && document.querySelectorAll('.post-card').length > 0")), "Switch and Match initial branch");
+    try {
+        await waitFor(async () => (await client.evaluate("location.pathname === '/fetch' && document.querySelectorAll('.post-card').length > 0")), "Switch and Match initial branch");
+    } catch (error) {
+        const state = await client.evaluate("JSON.stringify({ path: location.pathname, text: document.body.innerText, posts: document.querySelectorAll('.post-card').length })");
+        const fetchEvents = events
+            .filter(event => event.params?.request?.url || event.params?.response?.url)
+            .map(event => ({ method: event.method, url: event.params.request?.url || event.params.response?.url, status: event.params.response?.status }));
+        const browserErrors = events.filter(event => ["Runtime.exceptionThrown", "Runtime.consoleAPICalled", "Log.entryAdded", "Page.exceptionThrown"].includes(event.method));
+        const chunkUrl = fetchEvents.find(event => event.url?.includes("/FetchPage-") && event.url.endsWith(".js"))?.url;
+        const importResult = chunkUrl
+            ? await client.send("Runtime.evaluate", { expression: `import(${JSON.stringify(chunkUrl)}).then(module => JSON.stringify(Object.keys(module))).catch(error => error.stack || String(error))`, returnByValue: true, awaitPromise: true })
+            : null;
+        throw new Error(`${error.message} Fetch route state: ${state}. Recent network events: ${JSON.stringify(fetchEvents.slice(-30))}. Browser errors: ${JSON.stringify(browserErrors)}. Chunk import: ${importResult?.result?.value}.`);
+    }
     await client.evaluate("[...document.querySelectorAll('.filter-tabs button')].find(item => item.innerText.trim() === 'Guides')?.click()");
     await waitFor(async () => (await client.evaluate("document.querySelector('.filter-notice')?.textContent.includes('guide') === true")), "Switch and Match guide branch");
     const switchBranchValid = await client.evaluate("[...document.querySelectorAll('.post-tag')].every(tag => tag.textContent.trim() === 'guide')");
