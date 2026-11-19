@@ -16,6 +16,8 @@ The JSON fetch helpers return these errors inside `Result`, not as rejected prom
 
 Clipboard helpers return errors inside `Result` with stable codes for unsupported capabilities, insecure contexts, denied permissions, cancelled operations, invalid selectors, missing elements, and operation failures.
 
+`loadWasm` returns loading failures inside `Result` with stable codes including `ERR_WEB_WASM_INVALID_URL`, `ERR_WEB_WASM_UNSUPPORTED`, `ERR_WEB_WASM_HTTP_ERROR`, `ERR_WEB_WASM_ABORTED`, `ERR_WEB_WASM_FETCH_FAILED`, and `ERR_WEB_WASM_INSTANTIATION_FAILED`.
+
 
 
 <!-- @include: ../../../.fragments/modules/web/types/weberror.md -->

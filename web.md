@@ -572,7 +572,7 @@ O Tyrus permite combinar a reatividade da interface web com a performance de alg
 3. **Consumo no Frontend**: Carregue o módulo de forma assíncrona com `loadWasm<T>("<nome>")`:
 
 ```tyrus
-import { loadWasm, onMount, signal } from "tyrus:web";
+import { loadWasm, onMount, signal, WebError } from "tyrus:web";
 
 interface MathModule {
     fib: (n: i32) => i32;
@@ -583,8 +583,11 @@ export const WasmDemo = () => {
     let [result, setResult] = signal<i32>(0);
 
     onMount(async (): Promise<void> => {
-        const wasm: MathModule = await loadWasm<MathModule>("math");
-        setResult(wasm.fib(20));
+        const loaded: Result<MathModule, WebError> = await loadWasm<MathModule>("math");
+        match (loaded) {
+            Ok(wasm) => { setResult(wasm.fib(20)); }
+            Err(error) => { console.error(error.code, error.message); }
+        }
     });
 
     return <div>Fibonacci: {result}</div>;
@@ -631,7 +634,7 @@ export const WasmDemo = () => {
 | `unsafeRawHtml` | Função | Injeção deliberada de HTML sem escape; o nome sinaliza a fronteira insegura e exige sanitização explícita de entrada não confiável. |
 | `fetchJson` | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Requisição HTTP GET no navegador com resposta JSON ou erro estruturado. |
 | `postJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Requisição HTTP POST com corpo JSON e resposta JSON ou erro estruturado. |
-| `loadWasm` | Função genérica | Carregamento e instanciação de binários WebAssembly. |
+| `loadWasm` | `<T>(url: string, imports?: unknown) => Promise<Result<T, WebError>>` | Carregamento e instanciação de binários WebAssembly com erros recuperáveis estruturados. |
 | `setTitle` | Função | Atualização do título do documento HTML. |
 | `setMeta` | Função | Configuração de meta tags no cabeçalho do documento. |
 | `setInterval` / `clearInterval` | Funções | Agendamento e cancelamento de timers periódicos. |
@@ -1251,15 +1254,17 @@ Os utilitários textuais também foram endurecidos: Base64 converte bytes UTF-8 
 
 #### P2: As APIs do navegador precisam de semântica explícita para capacidades, permissões e falhas
 
-O catálogo inclui câmera, geolocalização, área de transferência, notificações, wake locks, sensores de dispositivos, workers, armazenamento e outros recursos do navegador. Essas APIs variam conforme navegador, contexto seguro, gesto do usuário, permissão e dispositivo, mas as assinaturas frequentemente expõem apenas um valor ou `Promise<T>` (`crates/tyrus-core/src/web/web.rs:3549-9131`).
+O catálogo inclui câmera, geolocalização, área de transferência, notificações, wake locks, sensores, workers, armazenamento e outros recursos do navegador, declarados agora em `crates/tyrus-core/src/web/builtins_*.rs` e `types_*.rs`. As operações recuperáveis mais usadas retornam `Result` com `WebError`, mas a superfície ainda precisa de uma matriz de suporte por navegador e uma auditoria contínua das operações assíncronas restantes que usam `Promise<T>`.
 
-Solução: documente os requisitos de capacidade e segurança de cada API, retorne valores estruturados `Result` para falhas recuperáveis do navegador, diferencie recurso não suportado, permissão negada e erro transitório, e torne explícitos os handles de limpeza/cancelamento de operações duradouras. Mantenha uma matriz de suporte e teste nos mecanismos de navegador compatíveis.
+Solução: mantenha os contratos `Result<WebError>` para operações recuperáveis, diferencie recurso não suportado, permissão negada e erro transitório, e torne explícitos os handles de limpeza/cancelamento de operações duradouras. Conclua uma matriz de suporte por navegador e automatize testes nos mecanismos compatíveis.
 
-#### P2: Arquivos centrais da implementação ultrapassam o limite de 3.000 linhas do repositório
+#### P2: O runtime JavaScript ainda está concentrado em um arquivo grande
 
-`crates/tyrus-core/src/web/web.rs` tem 9.131 linhas e `src/main/build/web.rs` tem 7.861 linhas. Ambos excedem o limite do repositório para arquivos Rust, o que dificulta a revisão da API, o raciocínio sobre propriedade e ciclo de vida, os testes e as mudanças futuras.
+O inventário de APIs web foi separado em arquivos coesos (`builtins_advanced.rs`, `builtins_components.rs`, `builtins_core.rs`, `builtins_dom.rs`, `builtins_listeners.rs`, `builtins_utils.rs`, `interfaces.rs`, `targets.rs` e `types_*.rs`); `crates/tyrus-core/src/web/web.rs` está com 148 linhas e `src/main/build/web.rs` com 2.433, ambos dentro do limite de 3.000 linhas. `src/main/build/web/runtime.js` ainda concentra 9.114 linhas e merece uma divisão futura em partes coesas que preservem a geração determinística e os testes atuais.
 
-Solução: divida as definições de tipos/exports em módulos coesos, como reatividade central, DOM, roteamento, serviços do navegador e helpers avançados; divida o runtime JS e o emissor em módulos testáveis de forma independente. Mantenha inventários gerados como artefatos gerados, sem adicionar mais tabelas manuais.
+O contrato de `loadWasm<T>` agora é `Promise<Result<T, WebError>>`: carregamento HTTP e instanciação retornam `Err` com códigos estáveis em vez de rejeitar a Promise. O runtime e o teste cobrem carregamento bem-sucedido, HTTP 404, falha de rede e binário inválido; a documentação e o hover do LSP exibem o mesmo contrato.
+
+Solução: preserve a separação já aplicada aos exports e tipos Rust; divida o runtime JavaScript em módulos coesos de forma incremental, mantendo exports, ordem de inicialização e artefatos gerados determinísticos. Mantenha inventários gerados como artefatos gerados, sem adicionar mais tabelas manuais.
 
 ### Revisão do projeto de exemplo
 
@@ -1269,17 +1274,17 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 `../tyrus-web/src/pages/ListPage.tyr` demonstra identidade de linha keyed, estado local após reordenação, condições e acompanhamento de tarefas. A atualização de `For` é síncrona; `transition` cede uma tarefa do navegador antes do callback, mas não implementa reconciliação incremental nem preempção; a descrição da página evita prometer granularidade ou prioridade.
 
-`../tyrus-web/src/pages/DynamicPage.tyr` já usa `setSignalValue` para armazenar funções de componente sem executar essas funções como atualizadores. A seção de `createRoot`, porém, ainda descarta uma raiz vazia, enquanto o efeito exibido está fora dela. Mova o efeito para o proprietário da raiz e teste que o descarte interrompa novas execuções.
+`../tyrus-web/src/pages/DynamicPage.tyr` registra `onCleanup` dentro do owner criado por `createRoot`; o botão chama o disposer e executa a limpeza, enquanto a página atualiza o estado de descarte.
 
 `../tyrus-web/src/pages/LifecyclePage.tyr` registra o intervalo e sua limpeza enquanto o proprietário capturado por `onMount` está ativo; o timer agora também recebe descarte automático desse proprietário. O roteador agora descarta os listeners do navegador junto do owner e as trocas de rota descartam o owner do componente anterior; `route_changes_dispose_previous_component_owners` verifica a limpeza.
 
-`../tyrus-web/src/pages/WasmPage.tyr` usa `ErrorBoundary` em torno de uma chamada assíncrona a `loadWasm` feita por um efeito e por um manipulador de eventos. Essas falhas assíncronas não estão cobertas pela captura síncrona atual do boundary; use um `Result` explícito ou um signal de erro até que exista propagação de falhas assíncronas ao boundary.
+`../tyrus-web/src/pages/WasmPage.tyr` agora consome `loadWasm` com `match` em `Ok`/`Err` e exibe o código e a mensagem de `WebError` no status da página; o `ErrorBoundary` foi removido desse fluxo assíncrono.
 
-`../tyrus-web/src/pages/DevicePage.tyr` e `../tyrus-web/src/pages/DomPage.tyr` combinam muitas APIs em demonstrações grandes. Elas devem mostrar os caminhos de recurso não suportado/permissão negada, e operações que registram listeners ou adquirem recursos devem demonstrar a limpeza quando a página for desmontada.
+`../tyrus-web/src/pages/DevicePage.tyr` solicita a permissão antes de mostrar notificações, apresenta falhas de permissão/capacidade no estado da página e libera wake lock, gravação, listeners e URLs ao desmontar. `../tyrus-web/src/pages/DomPage.tyr` agora interrompe o medidor de microfone e a reprodução de áudio no cleanup do owner; o callback de erro do medidor expõe falhas de capacidade e permissão.
 
-`../tyrus-web/src/components/Counter.tyr` inclui `setCount(count++)`, uma forma pouco clara que esconde o contrato pretendido do setter. Prefira uma única forma canônica de atualização nos exemplos introdutórios e mostre atualizações por função em um exemplo específico que comprove sua semântica.
+`../tyrus-web/src/components/Counter.tyr` agora demonstra apenas as operações explícitas de diminuir, aumentar e resetar o signal, removendo `setCount(count++)` e a duplicação de formas de atualização.
 
-`../tyrus-web/index.html` aponta para arquivos gerados em `target/web`, enquanto o projeto também contém arquivos `dist` versionados. Documente qual comando gera cada saída, qual diretório o servidor de desenvolvimento serve e se os arquivos em `dist` devem ser versionados; caso contrário, arquivos gerados desatualizados podem dar a impressão de que um build quebrado está funcionando.
+`../tyrus-web/index.html` e o servidor de desenvolvimento usam os artefatos em `target/web`; `tyrus build` também atualiza `dist`, que está ignorado pelo `.gitignore` do exemplo. Os scripts `build` e `dev` estão declarados em `tyrus.json`, então os arquivos de `dist` não são a fonte servida nem devem ser versionados.
 
 ### Ordem de implementação recomendada
 
@@ -1437,7 +1442,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Corrigir e testar `createAdaptiveRate` para não recriar timers depois do descarte enquanto uma consulta de bateria está pendente, e documentar sua regra real de intervalo de 2,5 vezes quando a bateria está abaixo de 20% e descarregando.
 - [x] Cobrir as APIs de viewport, seleção, reset de formulário, scroll, pointer lock, largura de scrollbar e fallback de refresh rate; fazer `getDeviceCpuCores` retornar o sentinela documentado `0` quando `navigator.hardwareConcurrency` está ausente.
 - [x] Cobrir anúncios acessíveis, speech synthesis, lista de vozes, cópia e listener do clipboard, `beforeunload`, ciclo de visibilidade, atalhos e BroadcastChannel, incluindo descarte e callbacks tardios.
-- [x] Testar `loadWasm` com módulo executável real, resolução de nomes simples e caminhos relativos, alias limpo do export Tyrus e preservação do nome bruto do módulo.
+- [x] Testar `loadWasm` com módulo executável real, resolução de nomes simples e caminhos relativos, alias limpo e nome bruto do export Tyrus, HTTP 404, falha de rede e binário inválido; erros recuperáveis são entregues como `Err(WebError)`.
 - [x] Cobrir posição geográfica, orientação de tela, UUID e HMAC, carregamento e detecção de fontes, capacidades de Picture-in-Picture, Screen Wake Lock, Web Share e EyeDropper, leitura de uso de memória e limpeza segura de campos.
 - [x] Cobrir geometria de popover, drag, zoom por roda e pinch, pan/zoom, destaque de texto, ripples e alternância de classe, incluindo remoção dos handlers.
 - [x] Cobrir ResizeObserver, IntersectionObserver, MutationObserver, media queries, scroll progress, scroll spy, movimento do dispositivo, URLSearchParams e estado do histórico, verificando eventos e descarte.
@@ -1495,6 +1500,10 @@ A auditoria do contrato assíncrono alinhou o alias `Resource<T>` com o acessor 
 - [x] Migrar `resizeImage` e `cropImage` para `Promise<Result<string, WebError>>`, classificar falhas de suporte, decodificação, dimensões, limites do recorte, criação do canvas, transformação e codificação, impor limites de memória previsíveis, testar sucesso e falhas e documentar os contratos nos três locales.
 - [x] Migrar a ação retornada por `createCanvasRecorder` para `Promise<Result<string, WebError>>`, validar seletor, MIME, ação e transições de estado, compartilhar o resultado entre chamadas concorrentes de `stop`, rejeitar novos inícios durante a finalização, encerrar recorder e tracks no descarte do owner, testar sucesso/falhas/descarte e documentar códigos e revogação de URLs blob nos três locales.
 - [x] Padronizar as falhas recuperáveis das APIs de navegador em `Result` e `WebError` com códigos estáveis para suporte ausente, contexto inseguro, permissão, cancelamento, validação e falhas transitórias; documentar ativação do usuário e requisitos por API, expor handles de cancelamento onde necessários e cobrir sucesso, erro e descarte por testes de runtime e tipo.
+- [x] Alinhar `loadWasm<T>` a `Promise<Result<T, WebError>>`, expor o argumento opcional de imports personalizado, garantir que falhas de URL, suporte, HTTP, cancelamento, rede e instanciação cumpram a Promise com códigos estáveis, preservar os imports `env` padrão junto dos customizados e cobrir o contrato no runtime, type checker, LSP, documentação trilíngue e projeto `../tyrus-web`.
+- [x] Preservar interfaces nomeadas e seus membros chamáveis ao extrair payloads `Ok`/`Err` de `Result`, em vez de reduzir a interface para um objeto estrutural sem assinaturas; cobrir chamadas de função em teste semântico e compilar o exemplo WebAssembly real.
+- [x] Atualizar `../tyrus-web`: solicitar permissão antes de disparar notificações, exibir erros de capacidade/permissão e descartar wake locks, gravações, listeners, URLs temporárias, medidor de microfone e reprodução de áudio ao desmontar as páginas; simplificar o contador e demonstrar cleanup em `createRoot`.
+- [x] Confirmar no build de produção que JavaScript e CSS web passam pelo minificador, incluindo os chunks de rota; o build `--release` do exemplo produziu `dist/app.js` com 309.817 bytes frente aos 394.487 bytes do build debug.
 - [x] Validar a integração real em Chromium com o smoke test do projeto `../tyrus-web` e executar os 22 testes de browser APIs com capacidades simuladas, cobrindo permissões, clipboard, mídia, orientação, persistência, IndexedDB, service worker, recorder, cancelamento e descarte; a matriz em navegadores e dispositivos adicionais fica como verificação manual de release.
 
 ### Fase 9: Diferenciais próprios do tyrus:web

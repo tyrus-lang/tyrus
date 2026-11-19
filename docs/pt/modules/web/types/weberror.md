@@ -16,6 +16,8 @@ Os helpers de requisição retornam esses erros dentro de `Result`, não como re
 
 Os helpers de clipboard retornam erros dentro de `Result` com códigos estáveis para capacidades não suportadas, contextos inseguros, permissões negadas, operações canceladas, seletores inválidos, elementos ausentes e falhas da operação.
 
+`loadWasm` retorna falhas de carregamento dentro de `Result` com códigos estáveis, incluindo `ERR_WEB_WASM_INVALID_URL`, `ERR_WEB_WASM_UNSUPPORTED`, `ERR_WEB_WASM_HTTP_ERROR`, `ERR_WEB_WASM_ABORTED`, `ERR_WEB_WASM_FETCH_FAILED` e `ERR_WEB_WASM_INSTANTIATION_FAILED`.
+
 
 
 <!-- @include: ../../../../.fragments/modules/web/types/weberror.md -->

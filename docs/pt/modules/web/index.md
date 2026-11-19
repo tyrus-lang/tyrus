@@ -120,7 +120,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`announce`](./lifecycle.md) | `(message: string) => void` | Injeta mensagem em região viva ARIA. |
 | [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa intersecção de elemento no viewport. |
 | [`createResizeObserver`](./lifecycle.md) | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observa alterações de tamanho de elemento. |
-| [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Carrega e instancia módulos WebAssembly com funções exportadas limpas. |
+| [`loadWasm`](./wasm.md) | `<T>(url: string, imports?: unknown) => Promise<Result<T, WebError>>` | Carrega e instancia um módulo WebAssembly e retorna falhas recuperáveis como `WebError`. |
 
 ## Conceitos Principais
 

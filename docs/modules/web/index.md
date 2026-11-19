@@ -120,7 +120,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`announce`](./lifecycle.md) | `(message: string) => void` | Injects message into ARIA live region. |
 | [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observes viewport element intersection. |
 | [`createResizeObserver`](./lifecycle.md) | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observes element size changes. |
-| [`loadWasm`](./wasm.md) | `(url: string) => Promise<unknown>` | Fetches and instantiates a WebAssembly module with clean exports. |
+| [`loadWasm`](./wasm.md) | `<T>(url: string, imports?: unknown) => Promise<Result<T, WebError>>` | Fetches and instantiates a WebAssembly module, returning recoverable failures as `WebError`. |
 
 ## Core Concepts
 

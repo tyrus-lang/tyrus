@@ -16,6 +16,8 @@ Los helpers de solicitudes devuelven estos errores dentro de `Result`, no como r
 
 Los helpers del portapapeles devuelven errores dentro de `Result` con códigos estables para capacidades no compatibles, contextos inseguros, permisos denegados, operaciones canceladas, selectores no válidos, elementos ausentes y fallos de operación.
 
+`loadWasm` devuelve fallos de carga dentro de `Result` con códigos estables, incluidos `ERR_WEB_WASM_INVALID_URL`, `ERR_WEB_WASM_UNSUPPORTED`, `ERR_WEB_WASM_HTTP_ERROR`, `ERR_WEB_WASM_ABORTED`, `ERR_WEB_WASM_FETCH_FAILED` y `ERR_WEB_WASM_INSTANTIATION_FAILED`.
+
 
 
 <!-- @include: ../../../../.fragments/modules/web/types/weberror.md -->

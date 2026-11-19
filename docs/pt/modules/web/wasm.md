@@ -47,19 +47,26 @@ Ao compilar seu projeto, o backend LLVM WebAssembly do Tyrus gera bytecode WebAs
 
 ## Carregamento e Execução: loadWasm
 
-`loadWasm` faz o fetch, instancia e conecta as funções exportadas do WebAssembly em um objeto JavaScript/Tyrus limpo:
+`loadWasm` busca, instancia e conecta as funções exportadas do WebAssembly em um objeto Tyrus limpo. A Promise é cumprida com `Ok(module)` em caso de sucesso e `Err(error)` para falhas de busca, HTTP ou instanciação:
 
-<SignatureBlock label="Assinatura">loadWasm(url: string): Promise&lt;unknown&gt;</SignatureBlock>
+<SignatureBlock label="Assinatura">loadWasm&lt;T&gt;(url: string, imports?: unknown): Promise&lt;Result&lt;T, WebError&gt;&gt;</SignatureBlock>
 
 ```tyrus
-import { signal, loadWasm } from "tyrus:web";
+import { signal, loadWasm, WebError } from "tyrus:web";
+
+interface MathModule {
+    fib(n: i32): i32;
+}
 
 export const WasmDemo = () => {
     let [result, setResult] = signal<i32>(0);
 
     const calculate = async () => {
-        const wasm: any = await loadWasm("math");
-        setResult(wasm.fib(20));
+        const loaded: Result<MathModule, WebError> = await loadWasm<MathModule>("math");
+        match (loaded) {
+            Ok(wasm) => { setResult(wasm.fib(20)); }
+            Err(error) => { console.error(error.code, error.message); }
+        }
     };
 
     return (
@@ -72,3 +79,5 @@ export const WasmDemo = () => {
 ```
 
 `loadWasm` resolve nomes simples de módulo (como `"math"`) automaticamente para `./public/wasm/math.wasm`.
+
+Passe o objeto opcional `imports` quando um módulo precisar de imports WebAssembly personalizados. As entradas de `env` são mescladas com o import padrão `tyrus_panic` do Tyrus.

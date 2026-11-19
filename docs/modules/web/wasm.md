@@ -47,19 +47,26 @@ When building your project, the Tyrus LLVM WebAssembly backend emits clean nativ
 
 ## Loading and Execution: loadWasm
 
-`loadWasm` fetches, instantiates, and binds exported WebAssembly functions into a clean JavaScript/Tyrus object:
+`loadWasm` fetches, instantiates, and binds exported WebAssembly functions into a clean Tyrus object. It fulfills with `Ok(module)` on success and `Err(error)` for fetch, HTTP, or instantiation failures:
 
-<SignatureBlock label="Signature">loadWasm(url: string): Promise&lt;unknown&gt;</SignatureBlock>
+<SignatureBlock label="Signature">loadWasm&lt;T&gt;(url: string, imports?: unknown): Promise&lt;Result&lt;T, WebError&gt;&gt;</SignatureBlock>
 
 ```tyrus
-import { signal, loadWasm } from "tyrus:web";
+import { signal, loadWasm, WebError } from "tyrus:web";
+
+interface MathModule {
+    fib(n: i32): i32;
+}
 
 export const WasmDemo = () => {
     let [result, setResult] = signal<i32>(0);
 
     const calculate = async () => {
-        const wasm: any = await loadWasm("math");
-        setResult(wasm.fib(20));
+        const loaded: Result<MathModule, WebError> = await loadWasm<MathModule>("math");
+        match (loaded) {
+            Ok(wasm) => { setResult(wasm.fib(20)); }
+            Err(error) => { console.error(error.code, error.message); }
+        }
     };
 
     return (
@@ -72,3 +79,5 @@ export const WasmDemo = () => {
 ```
 
 `loadWasm` resolves bare module names (such as `"math"`) to `./public/wasm/math.wasm` automatically.
+
+Pass the optional `imports` object when a module needs custom WebAssembly imports. Its `env` entries are merged with Tyrus's default `tyrus_panic` import.

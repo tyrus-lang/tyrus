@@ -98,7 +98,9 @@ fn native_modules_keep_distinct_battery_info_layouts() {
         root.join("main.tyr"),
         r#"
             import { BatteryInfo as OsBatteryInfo } from "tyrus:os";
-            import { BatteryInfo, StorageEstimate, WebError, cacheDelete, cacheMatch, cachePut, clearAppBadge, createScreenOrientationLock, getBattery, getDisplayMedia, getStorageEstimate, getUserMedia, idbClear, idbCount, idbDelete, idbGet, idbGetAllKeys, idbSet, isStoragePersisted, lockScreenOrientation, requestFullscreen, requestStoragePersistence, setAppBadge, share } from "tyrus:web";
+            import { BatteryInfo, StorageEstimate, WebError, cacheDelete, cacheMatch, cachePut, clearAppBadge, createScreenOrientationLock, getBattery, getDisplayMedia, getStorageEstimate, getUserMedia, idbClear, idbCount, idbDelete, idbGet, idbGetAllKeys, idbSet, isStoragePersisted, loadWasm, lockScreenOrientation, requestFullscreen, requestStoragePersistence, setAppBadge, share } from "tyrus:web";
+
+            interface MathWasm { fib: (n: i32) => i32; }
 
             const osBatteryTime = (value: OsBatteryInfo): u32 => value.timeToEmpty ?? 0;
             const webBatteryTime = (value: BatteryInfo): f64 => value.chargingTime;
@@ -123,6 +125,8 @@ fn native_modules_keep_distinct_battery_info_layouts() {
             const storagePersistence: Promise<Result<boolean, WebError>> = requestStoragePersistence();
             const orientationLock: Promise<Result<boolean, WebError>> = lockScreenOrientation("landscape-primary");
             const orientationController: Promise<Result<boolean, WebError>> = createScreenOrientationLock("portrait-primary");
+            const wasmModule: Promise<Result<MathWasm, WebError>> = loadWasm<MathWasm>("math");
+            const wasmModuleWithImports: Promise<Result<MathWasm, WebError>> = loadWasm<MathWasm>("math", { env: {} });
         "#,
     )
     .unwrap();

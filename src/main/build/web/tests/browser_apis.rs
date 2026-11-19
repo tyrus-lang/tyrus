@@ -788,18 +788,41 @@ const wasmBytes = new Uint8Array([
 ]);
 const requested = [];
 const originalFetch = globalThis.fetch;
+const originalInstantiate = WebAssembly.instantiate;
+let capturedImports;
+WebAssembly.instantiate = (bytes, imports) => {{
+  if (imports.env.custom_import === 7) capturedImports = imports;
+  return originalInstantiate(bytes, imports);
+}};
 globalThis.fetch = async (url) => {{
   requested.push(String(url));
-  return {{ arrayBuffer: async () => wasmBytes.buffer }};
+  return {{ ok: true, status: 200, arrayBuffer: async () => wasmBytes.buffer }};
 }};
 const window = {{ location: {{ hash: "", pathname: "/", protocol: "http:" }} }};
 {WEB_RUNTIME_PREAMBLE}
 const module = await loadWasm("math");
 const relativeModule = await loadWasm("./math.wasm");
+await loadWasm("math", {{ env: {{ custom_import: 7 }}, custom: {{ value: true }} }});
+globalThis.fetch = async () => ({{ ok: false, status: 404 }});
+const missingModule = await loadWasm("missing");
+globalThis.fetch = async () => {{ throw new TypeError("offline"); }};
+const offlineModule = await loadWasm("offline");
+globalThis.fetch = async () => {{ const error = new Error("aborted"); error.name = "AbortError"; throw error; }};
+const abortedModule = await loadWasm("aborted");
+globalThis.fetch = async () => ({{ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }});
+const invalidModule = await loadWasm("invalid");
+const invalidUrlModule = await loadWasm("");
+globalThis.fetch = undefined;
+const unsupportedModule = await loadWasm("unsupported");
 globalThis.fetch = originalFetch;
+WebAssembly.instantiate = originalInstantiate;
 console.log(JSON.stringify({{
-  requested, cleanedCall: module.fib(), rawCall: module.__tyrus_module_0_fib(),
-  relativeCall: relativeModule.fib(), originalExportRetained: typeof module.__tyrus_module_0_fib === "function"
+  requested, resultTag: module.tag, cleanedCall: module.value.fib(), rawCall: module.value.__tyrus_module_0_fib(),
+  relativeTag: relativeModule.tag, relativeCall: relativeModule.value.fib(), originalExportRetained: typeof module.value.__tyrus_module_0_fib === "function",
+  missingCode: missingModule.error.code, offlineCode: offlineModule.error.code, abortedCode: abortedModule.error.code,
+  invalidCode: invalidModule.error.code, invalidUrlCode: invalidUrlModule.error.code, unsupportedCode: unsupportedModule.error.code,
+  defaultPanicImport: typeof capturedImports.env.tyrus_panic === "function", customEnvImport: capturedImports.env.custom_import,
+  customRootImport: capturedImports.custom.value
 }}));
 "##
     );
@@ -819,12 +842,27 @@ console.log(JSON.stringify({{
         serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
     assert_eq!(
         actual["requested"],
-        serde_json::json!(["/public/wasm/math.wasm", "/math.wasm"])
+        serde_json::json!([
+            "/public/wasm/math.wasm",
+            "/math.wasm",
+            "/public/wasm/math.wasm"
+        ])
     );
+    assert_eq!(actual["resultTag"], 0);
     assert_eq!(actual["cleanedCall"], 42);
     assert_eq!(actual["rawCall"], 42);
+    assert_eq!(actual["relativeTag"], 0);
     assert_eq!(actual["relativeCall"], 42);
     assert_eq!(actual["originalExportRetained"], true);
+    assert_eq!(actual["missingCode"], "ERR_WEB_WASM_HTTP_ERROR");
+    assert_eq!(actual["offlineCode"], "ERR_WEB_WASM_FETCH_FAILED");
+    assert_eq!(actual["abortedCode"], "ERR_WEB_WASM_ABORTED");
+    assert_eq!(actual["invalidCode"], "ERR_WEB_WASM_INSTANTIATION_FAILED");
+    assert_eq!(actual["invalidUrlCode"], "ERR_WEB_WASM_INVALID_URL");
+    assert_eq!(actual["unsupportedCode"], "ERR_WEB_WASM_UNSUPPORTED");
+    assert_eq!(actual["defaultPanicImport"], true);
+    assert_eq!(actual["customEnvImport"], 7);
+    assert_eq!(actual["customRootImport"], true);
 }
 
 #[test]

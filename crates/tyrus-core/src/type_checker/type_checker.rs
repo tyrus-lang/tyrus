@@ -4754,9 +4754,14 @@ impl TypeChecker {
                 if crate::native_handles::is_handle_type(variant) {
                     ValueType::Known((**variant).clone())
                 } else {
-                    match self.resolve_object_type(variant) {
-                        Some(fields) => ValueType::Object(fields),
-                        None => ValueType::Known((**variant).clone()),
+                    match variant.as_ref() {
+                        Type::Named(name) if self.interfaces.contains_key(name) => {
+                            ValueType::Known((**variant).clone())
+                        }
+                        _ => match self.resolve_object_type(variant) {
+                            Some(fields) => ValueType::Object(fields),
+                            None => ValueType::Known((**variant).clone()),
+                        },
                     }
                 }
             }

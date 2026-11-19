@@ -238,18 +238,17 @@ pub fn location_type() -> Type {
 
 /// The `loadWasm` function type.
 ///
-/// Signature: `loadWasm<T>(url: string) -> Promise<T>`
+/// Signature: `loadWasm<T>(url: string, imports?: unknown) -> Promise<Result<T, WebError>>`
 pub fn load_wasm_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {
             name: "T".to_string(),
             constraint: None,
         }],
-        params: vec![Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Generic("T".to_string())],
-        }),
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Unknown))],
+        ret: Box::new(promise_result_web_error_type(Type::Generic(
+            "T".to_string(),
+        ))),
     }
 }
 

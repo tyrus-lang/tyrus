@@ -253,7 +253,7 @@ pub(crate) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:web", "mount") => &["selector", "root"][..],
         ("tyrus:web", "rawHtml") => &["html"][..],
         ("tyrus:web", "navigate") => &["path"][..],
-        ("tyrus:web", "loadWasm") => &["name", "imports"][..],
+        ("tyrus:web", "loadWasm") => &["url", "imports"][..],
         (
             "tyrus:web",
             "Route" | "Link" | "NavLink" | "Show" | "For" | "Switch" | "Match" | "ErrorBoundary"

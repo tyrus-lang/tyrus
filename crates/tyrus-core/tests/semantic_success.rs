@@ -80,6 +80,25 @@ fn preserves_native_handle_types_in_result_match_bindings() {
 }
 
 #[test]
+fn preserves_interface_function_members_in_result_match_bindings() {
+    assert_well_typed(
+        r#"
+            interface MathModule {
+                fib: (n: i32) => i32;
+            }
+            function calculate(result: Result<MathModule, string>): i32 {
+                let value: i32 = 0;
+                match (result) {
+                    Ok(wasm) => { value = wasm.fib(10); }
+                    Err(_) => { return value; }
+                }
+                return value;
+            }
+        "#,
+    );
+}
+
+#[test]
 fn accepts_transition_promises_from_global_and_local_dispatchers() {
     assert_well_typed(
         r#"

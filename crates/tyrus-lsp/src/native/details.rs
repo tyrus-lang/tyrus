@@ -775,7 +775,9 @@ pub(crate) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:web", "location") => Some("() => string"),
         ("tyrus:web", "useParams") => Some("() => Record<string, string>"),
         ("tyrus:web", "useLocation") => Some("() => string"),
-        ("tyrus:web", "loadWasm") => Some("<T>(name: string, imports?: unknown) => Promise<T>"),
+        ("tyrus:web", "loadWasm") => {
+            Some("<T>(url: string, imports?: unknown) => Promise<Result<T, WebError>>")
+        }
         ("tyrus:web", "VNode") => Some("interface VNode"),
         ("tyrus:web", "WebError") => Some("interface WebError"),
         ("tyrus:web", "RouteProps") => Some("interface RouteProps"),

@@ -8667,37 +8667,58 @@ export function Dynamic(props, children) {
 }
 
 export async function loadWasm(url, customImports = {}) {
-    const defaultImports = {
-        env: {
-            tyrus_panic: (msg, line, col) => {
-                console.error("Tyrus WebAssembly panic at line", line, "col", col);
-                throw new Error("Tyrus WebAssembly panic");
-            },
-            ...(customImports.env || {}),
-        },
-        ...customImports,
-    };
+    if (typeof url !== "string" || url.length === 0) {
+        return __tyrusWebErr({ code: "ERR_WEB_WASM_INVALID_URL", message: "A non-empty WebAssembly URL is required." });
+    }
+    if (typeof fetch !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_WASM_UNSUPPORTED", message: "This browser does not support fetch." });
+    }
+    if (typeof WebAssembly === "undefined" || typeof WebAssembly.instantiate !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_WASM_UNSUPPORTED", message: "This browser does not support WebAssembly." });
+    }
     let resolvedUrl = url;
-    if (typeof resolvedUrl === "string" && !resolvedUrl.startsWith("http://") && !resolvedUrl.startsWith("https://") && !resolvedUrl.startsWith("/")) {
+    if (!resolvedUrl.startsWith("http://") && !resolvedUrl.startsWith("https://") && !resolvedUrl.startsWith("/")) {
         if (resolvedUrl.startsWith("./")) {
             resolvedUrl = "/" + resolvedUrl.slice(2);
         } else if (!resolvedUrl.startsWith("../")) {
             resolvedUrl = "/public/wasm/" + (resolvedUrl.endsWith(".wasm") ? resolvedUrl : resolvedUrl + ".wasm");
         }
     }
-    const response = await fetch(resolvedUrl);
-    const bytes = await response.arrayBuffer();
-    const { instance } = await WebAssembly.instantiate(bytes, defaultImports);
-
-    const raw = instance.exports;
-    const clean = { ...raw };
-    for (const key of Object.keys(raw)) {
-        const match = key.match(/^__tyrus_module_\d+_(.+)$/);
-        if (match) {
-            clean[match[1]] = raw[key];
+    try {
+        const defaultImports = {
+            ...customImports,
+            env: {
+                tyrus_panic: (msg, line, col) => {
+                    console.error("Tyrus WebAssembly panic at line", line, "col", col);
+                    throw new Error("Tyrus WebAssembly panic");
+                },
+                ...(customImports.env || {}),
+            },
+        };
+        const response = await fetch(resolvedUrl);
+        if (!response || response.ok === false) {
+            const status = response && Number.isFinite(response.status) ? response.status : 0;
+            return __tyrusWebErr({ code: "ERR_WEB_WASM_HTTP_ERROR", message: `WebAssembly request failed with HTTP status ${status}.` });
         }
+        const bytes = await response.arrayBuffer();
+        const { instance } = await WebAssembly.instantiate(bytes, defaultImports);
+        const raw = instance.exports;
+        const clean = { ...raw };
+        for (const key of Object.keys(raw)) {
+            const match = key.match(/^__tyrus_module_\d+_(.+)$/);
+            if (match) {
+                clean[match[1]] = raw[key];
+            }
+        }
+        return __tyrusWebOk(clean);
+    } catch (error) {
+        const code = __tyrusWebErrorName(error) === "AbortError"
+            ? "ERR_WEB_WASM_ABORTED"
+            : error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError || error instanceof WebAssembly.RuntimeError
+                ? "ERR_WEB_WASM_INSTANTIATION_FAILED"
+                : "ERR_WEB_WASM_FETCH_FAILED";
+        return __tyrusWebErr({ code, message: __tyrusWebErrorMessage(error) });
     }
-    return clean;
 }
 
 export const __tyrus_web_signal_new = signal;
