@@ -1517,13 +1517,15 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 - [x] Cobrir opções do gerador, conteúdo/layout do starter, compilação do projeto gerado, validação de `tyrus.json`, invocação Tailwind, retry, checksum e coexistência do CSS escopado com testes focados.
 - [x] Documentar `tyrus new --target web`, o campo `tailwind`, preparação automática e retry nos três locales de `docs/`, atualizar README e manter o exemplo gerado executável.
 
-### Fase 10: Ícones Lucide no tyrus:web
+### Fase 10: Coleções de ícones em `tyrus:icons`
 
-- [x] Adicionar o módulo nativo `tyrus:icons/lucide` com exports `Minus` e `Plus`, usar esses imports no scaffold web e emitir somente as definições importadas no bundle.
+- [x] Criar a seção de documentação `tyrus:icons`, separada de `tyrus:web`, com uma página de visão geral e uma página Lucide nos três locales para permitir a inclusão futura de outras coleções.
+- [x] Adicionar o módulo nativo `tyrus:icons/lucide` com exports `Minus`, `Plus` e `ScreenShare`, usar `Minus` e `Plus` no scaffold web e emitir somente as definições importadas no bundle.
+- [x] Fazer `size` definir largura e altura dos ícones SVG por padrão, manter `width` e `height` explícitos como substituições independentes e centralizar o conteúdo dos botões do scaffold.
 - [x] Incluir no projeto gerado os avisos ISC e MIT correspondentes aos ícones `minus` e `plus` derivados do Feather, mantendo as atribuições necessárias junto ao scaffold.
 - [x] Renderizar elementos SVG com `createElementNS`, propagar o namespace para os elementos SVG filhos e definir `class` como atributo SVG, com teste de runtime para namespace e atributos.
 - [x] Corrigir os caminhos dos includes do tipo `SafeHtml` nos três locales para que o VitePress resolva `.fragments` a partir da raiz correta de `docs/`.
-- [x] Criar a página de documentação sobre Lucide nos três locales, com link para o catálogo oficial, licença upstream, exemplos SVG e conversão de nomes kebab-case para PascalCase.
+- [x] Documentar Lucide na seção `tyrus:icons` nos três locales, com link para o catálogo oficial, licença upstream, exemplo de `size` e conversão de nomes kebab-case para PascalCase.
 - [ ] Definir o contrato público dos componentes de ícone, incluindo atributos SVG aceitos, tamanhos, cores herdadas por `currentColor` e suporte a `class` e propriedades ARIA.
 - [ ] Obter e fixar uma versão oficial do pacote `lucide-static`, obter o inventário confiável de slugs e mapear identificadores Tyrus como `SquareArrowLeftEnter` para o arquivo `square-arrow-left-enter.svg`.
 - [ ] Baixar sob demanda somente os SVGs importados, com cache local por versão, HTTPS, verificação SHA-256 obtida de fonte confiável, limite de tamanho e tentativas recuperáveis; não fazer requests em tempo de execução no browser.

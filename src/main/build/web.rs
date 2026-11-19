@@ -1078,6 +1078,16 @@ if (typeof document !== 'undefined') {{
                 tyrus_core::web::LUCIDE_PLUS_TARGET,
                 &["M12 5v14", "M5 12h14"][..],
             ),
+            (
+                tyrus_core::web::LUCIDE_SCREEN_SHARE_TARGET,
+                &[
+                    "M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3",
+                    "M8 21h8",
+                    "M12 17v4",
+                    "m17 8 5 5-5 5",
+                    "m22 13h-9",
+                ][..],
+            ),
         ] {
             if !imported_targets.contains(target) {
                 continue;
@@ -1093,7 +1103,7 @@ if (typeof document !== 'undefined') {{
                 .collect::<Vec<_>>()
                 .join(", ");
             self.output.push_str(&format!(
-                "const {target} = (props = {{}}) => h(\"svg\", {{ ...props, class: props.class ?? \"counter-icon\", width: props.width ?? 18, height: props.height ?? 18, viewBox: \"0 0 24 24\", fill: \"none\", stroke: \"currentColor\", \"stroke-width\": 2, \"stroke-linecap\": \"round\", \"stroke-linejoin\": \"round\", \"aria-hidden\": true }}, {path_nodes});\n"
+                "const {target} = (props = {{}}) => {{ const {{ size, ...svgProps }} = props; return h(\"svg\", {{ ...svgProps, class: svgProps.class ?? \"counter-icon\", width: svgProps.width ?? size ?? 18, height: svgProps.height ?? size ?? 18, viewBox: \"0 0 24 24\", fill: \"none\", stroke: \"currentColor\", \"stroke-width\": 2, \"stroke-linecap\": \"round\", \"stroke-linejoin\": \"round\", \"aria-hidden\": true }}, {path_nodes}); }};\n"
             ));
         }
         if !imported_targets.is_empty() {

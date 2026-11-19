@@ -523,7 +523,7 @@ fn web_module_exports_signals_and_router_primitives() {
 
 #[test]
 fn lucide_icon_module_exports_the_starter_icons_as_components() {
-    for name in ["Minus", "Plus"] {
+    for name in ["Minus", "Plus", "ScreenShare"] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:icons/lucide", name)
             .unwrap_or_else(|| panic!("expected `{name}` to be exported by tyrus:icons/lucide"));
         assert!(matches!(

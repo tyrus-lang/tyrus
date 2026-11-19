@@ -199,8 +199,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
     treap: 'Treap',
-    scopedCss: 'Scoped CSS',
-    webIcons: 'Lucide Icons'
+    scopedCss: 'Scoped CSS'
   },
   pt: {
     docs: 'Docs',
@@ -398,8 +397,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
     treap: 'Treap',
-    scopedCss: 'CSS com Escopo',
-    webIcons: 'Ícones Lucide'
+    scopedCss: 'CSS com Escopo'
   },
   es: {
     docs: 'Docs',
@@ -597,8 +595,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
     treap: 'Treap',
-    scopedCss: 'CSS con Ámbito',
-    webIcons: 'Iconos Lucide'
+    scopedCss: 'CSS con Ámbito'
   }
 }
 
@@ -1151,6 +1148,14 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:icons',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/icons/') },
+            { text: 'Lucide', link: withLocale('/modules/icons/lucide') }
+          ]
+        },
+        {
           text: 'tyrus:web',
           collapsed: true,
           items: [
@@ -1164,7 +1169,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'VirtualFor', link: withLocale('/modules/web/virtual-for') },
             { text: 'mount', link: withLocale('/modules/web/mount') },
             { text: 'rawHtml', link: withLocale('/modules/web/raw-html') },
-            { text: t.webIcons, link: withLocale('/modules/web/icons') },
             { text: 'VNode', link: withLocale('/modules/web/vnode') },
                 { text: 'SafeHtml', link: withLocale('/modules/web/types/safehtml') },
             { text: t.scopedCss, link: withLocale('/modules/web/scoped-css') },

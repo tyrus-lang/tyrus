@@ -173,7 +173,7 @@ fn the_api_project_builds_as_generated() {
 
 #[test]
 fn the_web_project_generates_the_starter_and_builds() {
-    let (_workspace, project) = build_generated_project("web");
+    let (workspace, project) = build_generated_project("web");
     let formatted = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .args(["fmt", "--check"])
         .current_dir(&project)
@@ -229,6 +229,8 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(dist_css.contains(".docs-card"));
     assert!(dist_app.contains("M5 12h14"));
     assert!(dist_app.contains("M12 5v14"));
+    assert!(dist_app.contains("width: svgProps.width ?? size ?? 18"));
+    assert!(dist_app.contains("height: svgProps.height ?? size ?? 18"));
     let dev_css = fs::read_to_string(project.join("target/web/app.css")).unwrap();
     assert!(dev_css.contains("var(--bg-color)"));
     assert!(dev_css.contains(".counter-card"));
@@ -256,6 +258,8 @@ fn the_web_project_generates_the_starter_and_builds() {
     let docs_styles = fs::read_to_string(project.join("src/components/DocsCard.css")).unwrap();
     assert!(!counter_styles.contains(".counter-live"));
     assert!(counter_styles.contains("focus-visible"));
+    assert!(counter_styles.contains("align-items: center;"));
+    assert!(counter_styles.contains("justify-content: center;"));
     assert!(docs_styles.contains(".docs-card-arrow"));
     assert!(docs_styles.contains("width: min(100%, 240px);"));
     assert!(docs_styles.contains("min-height: 54px;"));
@@ -272,4 +276,24 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(app.contains("class=\"app-footer\""));
     assert!(!app.contains("VNode"));
     assert!(!counter_component.contains("VNode"));
+
+    let icon_usage = counter_component
+        .replace(
+            "import { Minus, Plus } from \"tyrus:icons/lucide\";",
+            "import { Minus, Plus, ScreenShare } from \"tyrus:icons/lucide\";",
+        )
+        .replace(
+            "<Plus />",
+            "<Plus size=\"48\" /><ScreenShare size=\"32\" />",
+        );
+    fs::write(project.join("src/components/CounterCard.tyr"), icon_usage).unwrap();
+    let rebuilt = workspace.tyrus(&project, &["build"]);
+    assert_success(
+        &rebuilt,
+        "building web project with a sized ScreenShare icon",
+    );
+    let rebuilt_app = fs::read_to_string(project.join("dist/app.js")).unwrap();
+    assert!(rebuilt_app.contains("svgProps.width ?? size ?? 18"));
+    assert!(rebuilt_app.contains("size: \"48\""));
+    assert!(rebuilt_app.contains("M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"));
 }

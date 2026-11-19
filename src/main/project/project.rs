@@ -1439,6 +1439,9 @@ const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
 }
 
 .counter-actions button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     min-height: 44px;
     padding: 0 14px;
     border-radius: 14px;
