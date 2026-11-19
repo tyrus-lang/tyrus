@@ -108,23 +108,65 @@ fn hex_digit(value: u8) -> char {
 }
 
 fn scope_component_css(css: &str, scope_id: &str) -> Result<String, String> {
-    let mut parser = CssScopeParser::new(css, scope_id);
+    let keyframes = collect_keyframes(css, scope_id)?;
+    let mut parser = CssScopeParser::new(css, scope_id, &keyframes);
     parser.parse_rule_list()
+}
+
+fn collect_keyframes(css: &str, scope_id: &str) -> Result<HashMap<String, String>, String> {
+    let empty_keyframes = HashMap::new();
+    let mut parser = CssScopeParser::new(css, scope_id, &empty_keyframes);
+    let mut names = HashMap::new();
+    parser.collect_keyframes(&mut names)?;
+    Ok(names)
 }
 
 struct CssScopeParser<'a> {
     source: &'a str,
     scope_id: &'a str,
+    keyframes: &'a HashMap<String, String>,
     cursor: usize,
 }
 
 impl<'a> CssScopeParser<'a> {
-    fn new(source: &'a str, scope_id: &'a str) -> Self {
+    fn new(source: &'a str, scope_id: &'a str, keyframes: &'a HashMap<String, String>) -> Self {
         Self {
             source,
             scope_id,
+            keyframes,
             cursor: 0,
         }
+    }
+
+    fn collect_keyframes(&mut self, names: &mut HashMap<String, String>) -> Result<(), String> {
+        let mut ignored = String::new();
+        while self.cursor < self.source.len() {
+            self.copy_trivia(&mut ignored)?;
+            if self.cursor == self.source.len() {
+                break;
+            }
+            let (boundary, delimiter) = self.find_boundary(self.cursor)?;
+            let prelude = &self.source[self.cursor..boundary];
+            match delimiter {
+                b';' => self.cursor = boundary + 1,
+                b'{' => {
+                    let (body_end, after_block) = self.find_block_end(boundary)?;
+                    let body = &self.source[boundary + 1..body_end];
+                    if is_keyframes_at_rule(prelude) {
+                        let name = keyframe_name(prelude)?;
+                        names.insert(name.to_string(), scoped_keyframe_name(self.scope_id, name));
+                    } else if is_group_at_rule(prelude) {
+                        let empty_keyframes = HashMap::new();
+                        let mut nested = CssScopeParser::new(body, self.scope_id, &empty_keyframes);
+                        nested.collect_keyframes(names)?;
+                    }
+                    self.cursor = after_block;
+                }
+                b'}' => return Err("unexpected closing brace".into()),
+                _ => unreachable!(),
+            }
+        }
+        Ok(())
     }
 
     fn parse_rule_list(&mut self) -> Result<String, String> {
@@ -152,14 +194,18 @@ impl<'a> CssScopeParser<'a> {
                     let (body_end, after_block) = self.find_block_end(boundary)?;
                     let body = &self.source[boundary + 1..body_end];
                     if is_group_at_rule(prelude) {
-                        let mut nested = CssScopeParser::new(body, self.scope_id);
+                        let mut nested = CssScopeParser::new(body, self.scope_id, self.keyframes);
                         let scoped_body = nested.parse_rule_list()?;
                         output.push_str(prelude);
                         output.push('{');
                         output.push_str(&scoped_body);
                         output.push('}');
                     } else if is_keyframes_at_rule(prelude) || is_declaration_at_rule(prelude) {
-                        output.push_str(prelude);
+                        if is_keyframes_at_rule(prelude) {
+                            output.push_str(&rewrite_keyframes_prelude(prelude, self.keyframes)?);
+                        } else {
+                            output.push_str(prelude);
+                        }
                         output.push('{');
                         output.push_str(body);
                         output.push('}');
@@ -198,7 +244,7 @@ impl<'a> CssScopeParser<'a> {
                             output.push_str(selector);
                         }
                         output.push('{');
-                        output.push_str(body);
+                        output.push_str(&rewrite_animation_declarations(body, self.keyframes)?);
                         output.push('}');
                     }
                     self.cursor = after_block;
@@ -329,6 +375,199 @@ impl<'a> CssScopeParser<'a> {
         }
         Err("unterminated CSS rule block".into())
     }
+}
+
+fn keyframe_name(prelude: &str) -> Result<&str, String> {
+    let name_start = prelude.find(char::is_whitespace).unwrap_or(prelude.len());
+    let rest = prelude[name_start..].trim();
+    let name_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let name = &rest[..name_end];
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err("scoped keyframes require a plain identifier name".into());
+    }
+    Ok(name)
+}
+
+fn scoped_keyframe_name(scope_id: &str, name: &str) -> String {
+    let mut scoped = String::with_capacity(7 + scope_id.len() * 2 + name.len());
+    scoped.push_str("tyr-kf-");
+    for byte in scope_id.bytes() {
+        scoped.push(hex_digit(byte >> 4));
+        scoped.push(hex_digit(byte & 0x0f));
+    }
+    scoped.push('-');
+    scoped.push_str(name);
+    scoped
+}
+
+fn rewrite_keyframes_prelude(
+    prelude: &str,
+    keyframes: &HashMap<String, String>,
+) -> Result<String, String> {
+    let name = keyframe_name(prelude)?;
+    let scoped = keyframes
+        .get(name)
+        .ok_or_else(|| format!("missing scoped keyframe mapping for `{name}`"))?;
+    let name_start = prelude.find(char::is_whitespace).unwrap_or(prelude.len());
+    let rest = &prelude[name_start..];
+    let leading = rest.len() - rest.trim_start().len();
+    let token_end = name_start + leading + name.len();
+    let mut output = String::with_capacity(prelude.len() + scoped.len());
+    output.push_str(&prelude[..name_start + leading]);
+    output.push_str(scoped);
+    output.push_str(&prelude[token_end..]);
+    Ok(output)
+}
+
+fn rewrite_animation_declarations(
+    declarations: &str,
+    keyframes: &HashMap<String, String>,
+) -> Result<String, String> {
+    let bytes = declarations.as_bytes();
+    let mut output = String::with_capacity(declarations.len());
+    let mut start = 0;
+    let mut cursor = 0;
+    let mut quote = None;
+    let mut parentheses = 0_u32;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                cursor = (cursor + 2).min(bytes.len());
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+            cursor += 1;
+            continue;
+        }
+        if bytes[cursor..].starts_with(b"/*") {
+            cursor = skip_comment(declarations, cursor)?;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => quote = Some(byte),
+            b'(' => parentheses += 1,
+            b')' => parentheses = parentheses.saturating_sub(1),
+            b';' if parentheses == 0 => {
+                output.push_str(&rewrite_animation_declaration(
+                    &declarations[start..cursor],
+                    keyframes,
+                )?);
+                output.push(';');
+                start = cursor + 1;
+            }
+            b'\\' => cursor = (cursor + 2).min(bytes.len()),
+            _ => {}
+        }
+        cursor += 1;
+    }
+    output.push_str(&rewrite_animation_declaration(
+        &declarations[start..],
+        keyframes,
+    )?);
+    Ok(output)
+}
+
+fn rewrite_animation_declaration(
+    declaration: &str,
+    keyframes: &HashMap<String, String>,
+) -> Result<String, String> {
+    let Some(colon) = declaration.find(':') else {
+        return Ok(declaration.to_string());
+    };
+    let property = declaration[..colon].trim().to_ascii_lowercase();
+    if !is_animation_property(&property) {
+        return Ok(declaration.to_string());
+    }
+    let value_start = colon + 1;
+    let rewritten = rewrite_animation_value(&declaration[value_start..], keyframes)?;
+    Ok(format!("{}{rewritten}", &declaration[..value_start]))
+}
+
+fn is_animation_property(property: &str) -> bool {
+    ["", "-webkit-", "-moz-", "-o-"].iter().any(|prefix| {
+        property
+            .strip_prefix(prefix)
+            .is_some_and(|name| matches!(name, "animation" | "animation-name"))
+    })
+}
+
+fn rewrite_animation_value(
+    value: &str,
+    keyframes: &HashMap<String, String>,
+) -> Result<String, String> {
+    let bytes = value.as_bytes();
+    let mut output = String::with_capacity(value.len());
+    let mut cursor = 0;
+    let mut token_start = 0;
+    let mut quote = None;
+    let mut parentheses = 0_u32;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                cursor = (cursor + 2).min(bytes.len());
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+            cursor += 1;
+            continue;
+        }
+        if bytes[cursor..].starts_with(b"/*") {
+            cursor = skip_comment(value, cursor)?;
+            continue;
+        }
+        if parentheses == 0 && (byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')) {
+            let start = cursor;
+            cursor += 1;
+            while cursor < bytes.len()
+                && (bytes[cursor].is_ascii_alphanumeric() || matches!(bytes[cursor], b'_' | b'-'))
+            {
+                cursor += 1;
+            }
+            output.push_str(&value[token_start..start]);
+            let token = &value[start..cursor];
+            let is_function = next_non_trivia(value, cursor)?.is_some_and(|next| next == b'(');
+            output.push_str(if is_function {
+                token
+            } else {
+                keyframes.get(token).map_or(token, String::as_str)
+            });
+            token_start = cursor;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => quote = Some(byte),
+            b'(' => parentheses += 1,
+            b')' => parentheses = parentheses.saturating_sub(1),
+            _ => {}
+        }
+        cursor += 1;
+    }
+    output.push_str(&value[token_start..]);
+    Ok(output)
+}
+
+fn next_non_trivia(source: &str, mut cursor: usize) -> Result<Option<u8>, String> {
+    let bytes = source.as_bytes();
+    while cursor < bytes.len() {
+        if bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        } else if bytes[cursor..].starts_with(b"/*") {
+            cursor = skip_comment(source, cursor)?;
+        } else {
+            return Ok(Some(bytes[cursor]));
+        }
+    }
+    Ok(None)
 }
 
 fn split_selector_list(selector_list: &str) -> Result<Vec<&str>, String> {
@@ -524,7 +763,9 @@ fn excerpt(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{component_scope_id, discover_component_styles, scope_component_css};
+    use super::{
+        component_scope_id, discover_component_styles, scope_component_css, scoped_keyframe_name,
+    };
     use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
@@ -617,15 +858,60 @@ mod tests {
     #[test]
     fn nested_group_rules_are_scoped_and_keyframes_are_preserved() {
         let scoped = scope_component_css(
-            "@media (min-width: 40rem) { .card, :focus { color: red; } } @keyframes fade { from { opacity: 0; } to { opacity: 1; } } @font-face { font-family: demo; src: url(\"a,b.woff2\"); }",
+            "@media (min-width: 40rem) { .card, :focus { animation: fade 1s ease; color: red; } } @keyframes fade { from { opacity: 0; } to { opacity: 1; } } @font-face { font-family: demo; src: url(\"a,b.woff2\"); }",
             "tyr-src%2FCard.tyr",
         )
         .unwrap();
         assert!(scoped.contains("@media (min-width: 40rem)"));
         assert!(scoped.contains("[data-tyr=\"tyr-src%2FCard.tyr\"] .card"));
         assert!(scoped.contains("[data-tyr=\"tyr-src%2FCard.tyr\"]:focus"));
-        assert!(scoped.contains("@keyframes fade { from { opacity: 0; } to { opacity: 1; } }"));
+        let scoped_name = scoped_keyframe_name("tyr-src%2FCard.tyr", "fade");
+        assert!(scoped.contains(&format!(
+            "@keyframes {scoped_name} {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}"
+        )));
+        assert!(scoped.contains(&format!("animation: {scoped_name} 1s ease")));
         assert!(scoped.contains("@font-face { font-family: demo; src: url(\"a,b.woff2\"); }"));
+    }
+
+    #[test]
+    fn keyframe_names_are_unique_per_component_and_animation_names_follow_them() {
+        let first = scope_component_css(
+            "@keyframes pulse { to { opacity: 0; } } @keyframes steps { to { opacity: 1; } } .first { animation-name: pulse; animation-name: globalPulse; animation: pulse 1s steps(2, end), 2s pulse; animation: steps(2, end) 1s steps; -webkit-animation-name: pulse; -webkit-animation: pulse 1s; --label: pulse; content: 'pulse'; }",
+            "tyr-src%2Fpages%2FFirst.tyr",
+        )
+        .unwrap();
+        let second = scope_component_css(
+            "@keyframes pulse { to { opacity: 1; } } .second { animation: pulse 2s; }",
+            "tyr-src%2Fpages%2FSecond.tyr",
+        )
+        .unwrap();
+        let first_name = scoped_keyframe_name("tyr-src%2Fpages%2FFirst.tyr", "pulse");
+        let second_name = scoped_keyframe_name("tyr-src%2Fpages%2FSecond.tyr", "pulse");
+        assert_ne!(first_name, second_name);
+        assert!(first.contains(&format!("@keyframes {first_name}")));
+        assert!(first.contains(&format!("animation-name: {first_name}")));
+        assert!(first.contains("animation-name: globalPulse"));
+        assert!(first.contains(&format!(
+            "animation: {first_name} 1s steps(2, end), 2s {first_name}"
+        )));
+        assert!(first.contains(&format!("-webkit-animation-name: {first_name}")));
+        assert!(first.contains(&format!("-webkit-animation: {first_name} 1s")));
+        let steps_name = scoped_keyframe_name("tyr-src%2Fpages%2FFirst.tyr", "steps");
+        assert!(first.contains(&format!("animation: steps(2, end) 1s {steps_name}")));
+        assert!(first.contains("--label: pulse"));
+        assert!(first.contains("content: 'pulse'"));
+        assert!(second.contains(&format!("@keyframes {second_name}")));
+        assert!(second.contains(&format!("animation: {second_name} 2s")));
+    }
+
+    #[test]
+    fn unsupported_keyframe_name_forms_fail_with_a_clear_error() {
+        let error = scope_component_css(
+            "@keyframes 'fade in' { to { opacity: 0; } }",
+            "tyr-src%2FCard.tyr",
+        )
+        .unwrap_err();
+        assert!(error.contains("scoped keyframes require a plain identifier name"));
     }
 
     #[test]

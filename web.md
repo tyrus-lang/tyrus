@@ -1116,13 +1116,10 @@ Primitivas de nível industrial para observação contínua de renderização, f
 
 ## 11. Status de Conclusão e Próximos Passos
 
-1. **APIs e Capacidades Nativas de Navegador**: O módulo oferece uma superfície ampla de APIs nativas tipadas. O inventário de assinaturas e exports e os testes focados do runtime estão implementados; APIs dependentes de permissões e hardware ainda exigem validação em navegadores e dispositivos compatíveis.
-2. **Hidratação e renderização no servidor**:
-   Renderização antecipada de nós HTML em tempo de compilação ou no backend `tyrus:http` com hidratação de reatividade fina no navegador.
-3. **Suspense e Transições Assíncronas**:
-   Coordenação de carregamento assíncrono com fallback de carregamento automático para recursos remotos e módulos WebAssembly pesados.
-4. **Animações e Transições CSS Reativas**:
-   Diretivas de entrada e saída automática de elementos com transições CSS fluidas.
+1. **APIs e Capacidades Nativas de Navegador**: O catálogo possui assinaturas e targets verificados, testes comportamentais e contratos `Result` para falhas recuperáveis; APIs que exigem permissões, ativação do usuário ou hardware ainda precisam da matriz manual de release em navegadores e dispositivos compatíveis.
+2. **Renderização no servidor**: `renderToString` fornece serialização HTML síncrona e estática; integração com `tyrus:http`, espera de recursos e hidratação não fazem parte do contrato implementado.
+3. **Suspense e trabalho assíncrono**: `Suspense`, `Resource` e `Task` têm contratos e testes de ciclo de vida; `startTransition` acompanha trabalho mas executa callbacks imediatamente e não implementa agendamento ou priorização.
+4. **Animações e transições CSS reativas**: APIs de animação do navegador estão disponíveis, mas diretivas automáticas de entrada/saída com transições CSS ainda não foram implementadas.
 
 ## 12. Revisão da implementação
 
@@ -1130,9 +1127,9 @@ Data da revisão: 2026-11-17. Esta seção revisa a implementação em `crates/t
 
 ### Avaliação
 
-`tyrus:web` tem uma superfície ampla e agora inclui owners hierárquicos, reconciliação keyed de listas e descarte de vários recursos do navegador. Permanecem lacunas na preservação de estado de componentes de função aninhados, no contexto assíncrono de owners e nos testes comportamentais das APIs dependentes do DOM.
+Esta revisão começou em 2026-11-17; os itens concluídos nas fases posteriores abaixo atualizam os achados originais. O runtime usa owners hierárquicos, reconciliação keyed e descarte de recursos do navegador; registro de cleanup após `await` usa o callback explícito de `createRoot`, sem depender de contexto assíncrono implícito. `Suspense`, `Task`, roteamento aninhado, APIs recuperáveis em `Result`, testes de browser e escopo de keyframes foram implementados e verificados em fases posteriores.
 
-Considere hidratação e a validação em navegadores de APIs que dependem de permissões, hardware ou políticas do dispositivo como trabalho em andamento. `createRoot` e `Suspense` já têm implementação e contratos documentados; `For` preserva e move slots keyed, reconcilia recursivamente elementos HTML compatíveis e mantém os signals locais do componente keyed, enquanto recria componentes de função aninhados; `Show` e `Switch` descartam o ramo atual e criam o selecionado novamente.
+As lacunas atuais registradas são a preservação de estado de componentes de função aninhados dentro de itens keyed, a gramática CSS intencionalmente limitada e a matriz manual de APIs dependentes de permissões/hardware em navegadores e dispositivos compatíveis. Hidratação não faz parte do contrato de `renderToString`; `startTransition` não agenda trabalho e diretivas automáticas de entrada/saída CSS ainda não existem.
 
 A revisão começou com inspeção estática; achados corrigidos foram reclassificados como resolvidos e acompanhados por testes focados. Os itens pendentes abaixo descrevem limitações que continuam presentes, não tarefas já encerradas em fases posteriores.
 
@@ -1236,7 +1233,7 @@ Próximo passo: se o uso real exigir granularidade por propriedade ou provedores
 
 Os estilos são indexados pelo caminho de módulo normalizado, e o atributo `data-tyr` usa uma codificação estável e sem colisões desse caminho, então componentes com o mesmo nome-base não substituem mais o CSS um do outro. O novo módulo `src/main/build/web/css.rs` preserva vírgulas dentro de funções, seletores de atributo, strings e comentários, escopa regras agrupadas aninhadas e retorna erro com o caminho do arquivo para at-rules desconhecidas ou CSS fora da gramática limitada. Testes focados cobrem componentes de mesmo nome, `:is()`, `:not()`, atributos, strings, comentários, `@media`, keyframes e falhas de sintaxe; o build do `../tyrus-web` e o harness Chrome também passaram.
 
-Ainda falta completar o escopo de nomes de keyframes, ampliar os casos de sintaxe CSS suportados sem transformação insegura e cobrir seletores globais e source maps/diagnósticos de CSS. A gramática atual recusa regras de estilo aninhadas, valores de propriedades customizadas com chaves e at-rules desconhecidas; nomes de keyframes permanecem globais e devem ser únicos.
+O escopo de nomes de keyframes agora usa identificadores derivados do caminho do componente e atualiza referências locais em `animation` e `animation-name`, com teste para nomes iguais em componentes diferentes. Permanecem limitados os casos de sintaxe CSS: regras de estilo aninhadas, valores de propriedades customizadas com chaves, at-rules desconhecidas, seletores globais e source maps/diagnósticos de CSS continuam fora do suporte seguro atual.
 
 #### Resolvido: inventário de exports e validação de runtime de `tyrus:web`
 
@@ -1457,9 +1454,9 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 
 ### Fase 6: Prioridade imediata: corrigir o CSS escopado e modularizar a implementação
 
-O CSS escopado e a primeira etapa de modularização foram concluídos. O catálogo do `tyrus:web` agora está dividido em módulos de tipos, interfaces, targets e grupos de exports; o emissor separa CSS, runtime JavaScript e testes por subsistema. Os arquivos Rust extraídos permanecem abaixo do limite de 3.000 linhas. A emissão de `match` no target web foi corrigida para os padrões `Ok`/`Err`, com teste executável após `await`; o build do exemplo e o harness de navegador voltaram a passar, incluindo IndexedDB. Ainda falta completar a migração de todas as APIs de navegador para `Result` e a matriz manual em navegadores e dispositivos.
+O CSS escopado, a modularização inicial, a emissão de `match` e a migração das APIs recuperáveis de navegador para `Result` foram concluídos. Os arquivos extraídos permanecem abaixo do limite de 3.000 linhas e o harness Chromium cobre rotas, chunks, prefetch, retry e inspetor. Permanecem como validação manual de release a matriz de navegadores/dispositivos para APIs que exigem permissões ou hardware, além das limitações CSS registradas na revisão abaixo.
 
-- [x] Corrigir o escopo CSS para gerar identificadores estáveis a partir do caminho normalizado do módulo, evitando colisões entre componentes com o mesmo nome-base, e substituir o parser parcial por um parser CSS adequado ou por uma gramática limitada que rejeite sintaxes não suportadas com diagnóstico; cobrir `:is()`, `:not()`, listas de seletores aninhadas, at-rules, comentários, keyframes e seletores globais com testes, documentar limites nos três locales e validar o resultado no `../tyrus-web`.
+- [x] Corrigir o escopo CSS para gerar identificadores estáveis a partir do caminho normalizado do módulo, evitar colisões entre componentes com o mesmo nome-base e manter uma gramática limitada que rejeita sintaxes não suportadas com diagnóstico; cobrir `:is()`, `:not()`, listas de seletores aninhadas, at-rules, comentários, keyframes, referências de `animation`/`animation-name` e seletores globais com testes, documentar os limites nos três locales e validar o resultado no `../tyrus-web`.
 - [x] Dividir `crates/tyrus-core/src/web/web.rs` e `src/main/build/web.rs` em módulos coesos por subsistema, preservando a API pública, os targets de runtime, a ordem e o conteúdo dos artefatos; manter cada arquivo Rust dentro do limite de 3.000 linhas, manter funções dentro do limite de 300 linhas salvo exceções registradas, migrar os testes relevantes junto dos módulos e validar o workspace e o projeto `../tyrus-web`.
 - [x] Emitir `match` com padrões `Ok` e `Err` no target web, preservar bindings e guards e executar os dois ramos depois de `await` em teste do JavaScript gerado e no harness de navegador do exemplo.
 - [x] Emitir e executar no target web padrões de tupla, objeto, array com rest no meio, faixa numérica e `Ok`/`Err`; declarar bindings antes de avaliar guards e garantir que um guard falso permita avaliar o braço seguinte.
@@ -1475,6 +1472,7 @@ A auditoria do contrato assíncrono alinhou o alias `Resource<T>` com o acessor 
 - [x] Expor `Resource.cancel()` como cancelamento manual explícito: abortar quando `AbortController` estiver disponível, invalidar resultados tardios, limpar `loading`, publicar o estado `"cancelled"`, preservar o último valor e permitir nova chamada a `refetch`; validar runtime e tipagem, documentar nos três locales e preservar a semântica de descarte do owner.
 - [x] Dar suporte seguro ao registro de cleanup após `await` por API explícita de owner; o segundo argumento de `createRoot` registra no owner capturado sem contexto global compartilhado e executa imediatamente limpezas tardias após o descarte, com testes de owners concorrentes e descarte, e documentação nos três locales.
 - [x] Fixar por testes de runtime que componentes keyed de `<For>` preservam identidade DOM, estado local, handlers e owners enquanto atualizam props e índice, e que `<Show>`, `<Switch>` e `<Dynamic>` descartam effects e cleanups ao trocar de ramo; documentar nos três locales que os ramos condicionais remontam com estado local novo e itens sem chave usam a posição como identidade.
+- [ ] Preservar instâncias, signals locais e owners de componentes de função aninhados dentro de itens keyed de `<For>` quando as props do componente pai mudarem; remontar somente quando o tipo/posição do nó mudar, descartar exatamente uma vez ao remover o item e cobrir identidade DOM, handlers, cleanup e estado local por testes de runtime e browser.
 - [x] Completar a validação da política de owners no browser real, cobrindo troca e retorno de ramos de `<Show>`, `<Switch>` e `<Dynamic>`, além de reordenação e remoção de itens keyed, identidade DOM, estado local, atualização de props e descarte de listeners, e registrar a execução no harness do projeto de exemplo.
 
 ### Fase 8: Renderização, navegação e capacidades do navegador
