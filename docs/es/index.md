@@ -23,7 +23,7 @@ features:
   - title: Seguridad por default
     details: Ownership, borrowing, Non-Lexical Lifetimes, límites numéricos, validadores y exhaustividad antes de producción.
   - title: Tooling enterprise para APIs
-    details: Scaffolding, formatter, linter, LSP, REPL, web playground, entornos sellados y 20 módulos nativos juntos.
+    details: Scaffolding, formatter, linter, LSP, REPL, web playground, entornos sellados y 22 módulos nativos juntos.
 ---
 
 <section class="tyrus-home-section tyrus-home-split">
@@ -335,6 +335,10 @@ features:
 <strong>tyrus:http</strong>
 <span>Servidor HTTP/1.1 y HTTP/2, rutas automáticas, Swagger y WebSocket.</span>
 </a>
+<a class="tyrus-home-card" href="/es/modules/icons/">
+<strong>tyrus:icons</strong>
+<span>Colecciones de iconos eliminables mediante tree-shaking y compiladas como SVG inline, empezando por Lucide.</span>
+</a>
 <a class="tyrus-home-card" href="/modules/math/">
 <strong>tyrus:math</strong>
 <span>Constantes, trigonometría, teoría de números, geometría y combinatoria.</span>
@@ -378,6 +382,10 @@ features:
 <a class="tyrus-home-card" href="/modules/utils/">
 <strong>tyrus:utils</strong>
 <span>Estilización de texto en la terminal con styleText, colores ANSI y banners ASCII FIGlet.</span>
+</a>
+<a class="tyrus-home-card" href="/es/modules/web/">
+<strong>tyrus:web</strong>
+<span>Framework frontend reactivo nativo con signals, componentes, rutas y CSS con ámbito.</span>
 </a>
 </div>
 </section>

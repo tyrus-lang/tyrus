@@ -944,6 +944,14 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:icons',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/icons/') },
+            { text: 'Lucide', link: withLocale('/modules/icons/lucide') }
+          ]
+        },
+        {
           text: 'tyrus:math',
           collapsed: true,
           items: [
@@ -1145,14 +1153,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.guideOverview, link: withLocale('/modules/utils/') },
             { text: t.styleText, link: withLocale('/modules/utils/style-text') },
             { text: t.figlet, link: withLocale('/modules/utils/figlet') }
-          ]
-        },
-        {
-          text: 'tyrus:icons',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/icons/') },
-            { text: 'Lucide', link: withLocale('/modules/icons/lucide') }
           ]
         },
         {

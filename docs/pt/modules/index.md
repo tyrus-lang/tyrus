@@ -20,6 +20,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:encoding`](./encoding/) | Conversão explícita de UTF-8, UTF-16, hexadecimal, Base64, Base32 e radix. |
 | [`tyrus:fs`](./fs/) | Leitura e escrita síncrona de arquivos para programas nativos. |
 | [`tyrus:http`](./http/) | Servidor HTTP, rotas, resposta, status e helpers orientados a API. |
+| [`tyrus:icons`](./icons/) | Coleções de ícones removíveis pelo tree-shaking e compiladas como SVG inline, começando pelo Lucide. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |
 | [`tyrus:memory`](./memory/) | Ownership explícito, apagamento seguro e consultas de layout em tempo de compilação. |
 | [`tyrus:net`](./net/) | Parsing de endereços, resolução de nomes com `Result`, comunicação TCP e UDP assíncrona e sondagens condicionais à capacidade. |

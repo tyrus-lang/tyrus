@@ -1521,7 +1521,7 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 
 - [x] Criar a seção de documentação `tyrus:icons`, separada de `tyrus:web`, com uma página de visão geral e uma página Lucide nos três locales para permitir a inclusão futura de outras coleções.
 - [x] Adicionar o módulo nativo `tyrus:icons/lucide` com exports `Minus`, `Plus` e `ScreenShare`, usar `Minus` e `Plus` no scaffold web e emitir somente as definições importadas no bundle.
-- [x] Fazer `size` definir largura e altura dos ícones SVG por padrão, manter `width` e `height` explícitos como substituições independentes e centralizar o conteúdo dos botões do scaffold.
+- [x] Fazer `size` definir largura e altura dos ícones SVG por padrão, manter `width` e `height` explícitos como substituições independentes, usar ícones de tamanho 32 no scaffold, centralizar os botões com CSS e Tailwind e igualar a largura dos cards de contador e documentação.
 - [x] Incluir no projeto gerado os avisos ISC e MIT correspondentes aos ícones `minus` e `plus` derivados do Feather, mantendo as atribuições necessárias junto ao scaffold.
 - [x] Renderizar elementos SVG com `createElementNS`, propagar o namespace para os elementos SVG filhos e definir `class` como atributo SVG, com teste de runtime para namespace e atributos.
 - [x] Corrigir os caminhos dos includes do tipo `SafeHtml` nos três locales para que o VitePress resolva `.fragments` a partir da raiz correta de `docs/`.

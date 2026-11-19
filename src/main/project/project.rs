@@ -825,7 +825,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                 "                        return count--;\n",
                 "                    }}\n",
                 "                >\n",
-                "                    <Minus />\n",
+                "                    <Minus size=\"32\" />\n",
                 "                </button>\n",
                 "                <button\n",
                 "                    type=\"button\"\n",
@@ -844,7 +844,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                 "                        return count++;\n",
                 "                    }}\n",
                 "                >\n",
-                "                    <Plus />\n",
+                "                    <Plus size=\"32\" />\n",
                 "                </button>\n",
                 "            </div>\n",
                 "        </section>\n",
@@ -854,7 +854,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
             .replace(
                 "                    __MINUS_TAILWIND_ATTRIBUTE__\n",
                 if tailwind {
-                    "                    class=\"bg-rose-600/70 text-white hover:bg-rose-500/80\"\n"
+                    WEB_STARTER_TAILWIND_MINUS_ATTRIBUTE
                 } else {
                     ""
                 },
@@ -862,7 +862,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
             .replace(
                 "                    __PLUS_TAILWIND_ATTRIBUTE__\n",
                 if tailwind {
-                    "                    class=\"bg-emerald-600/70 text-white hover:bg-emerald-500/80\"\n"
+                    WEB_STARTER_TAILWIND_PLUS_ATTRIBUTE
                 } else {
                     ""
                 },
@@ -1286,9 +1286,12 @@ const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
 }
 "#;
 
+const WEB_STARTER_TAILWIND_MINUS_ATTRIBUTE: &str = "                    class=\"inline-flex items-center justify-center bg-rose-600/70 text-white hover:bg-rose-500/80\"\n";
+const WEB_STARTER_TAILWIND_PLUS_ATTRIBUTE: &str = "                    class=\"inline-flex items-center justify-center bg-emerald-600/70 text-white hover:bg-emerald-500/80\"\n";
+
 const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
     display: flex;
-    width: min(100%, 240px);
+    width: 100%;
     min-height: 54px;
     align-items: center;
     gap: 8px;
@@ -1513,6 +1516,7 @@ pub(super) fn api_lint_config_json() -> String {
 mod web_target_tests {
     use super::{
         NewDatabase, Target, WEB_STARTER_COUNTER_CSS, WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS,
+        WEB_STARTER_TAILWIND_MINUS_ATTRIBUTE, WEB_STARTER_TAILWIND_PLUS_ATTRIBUTE,
         new_project_config, resolve_new_tailwind,
     };
 
@@ -1528,6 +1532,16 @@ mod web_target_tests {
         assert!(!shared_button_rule.contains("border:"));
         assert!(!WEB_STARTER_COUNTER_CSS.contains("border-color:"));
         assert!(WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS.contains("border: 1px solid"));
+    }
+
+    #[test]
+    fn tailwind_starter_icon_buttons_use_centering_and_the_requested_colors() {
+        assert!(WEB_STARTER_TAILWIND_MINUS_ATTRIBUTE.contains(
+            "inline-flex items-center justify-center bg-rose-600/70 text-white hover:bg-rose-500/80"
+        ));
+        assert!(WEB_STARTER_TAILWIND_PLUS_ATTRIBUTE.contains(
+            "inline-flex items-center justify-center bg-emerald-600/70 text-white hover:bg-emerald-500/80"
+        ));
     }
 
     #[test]

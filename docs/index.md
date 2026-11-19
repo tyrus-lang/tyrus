@@ -23,7 +23,7 @@ features:
   - title: Safety by default
     details: Ownership, borrowing, Non-Lexical Lifetimes, numeric bounds, validators, and exhaustiveness enforced before production.
   - title: Enterprise API tooling
-    details: Scaffolding, formatter, linter, LSP, REPL, web playground, sealed environments, and 20 native modules ship together.
+    details: Scaffolding, formatter, linter, LSP, REPL, web playground, sealed environments, and 22 native modules ship together.
 ---
 
 <section class="tyrus-home-section tyrus-home-split">
@@ -335,6 +335,10 @@ features:
 <strong>tyrus:http</strong>
 <span>HTTP/1.1 and HTTP/2 server, automatic routes, Swagger, and WebSocket.</span>
 </a>
+<a class="tyrus-home-card" href="/modules/icons/">
+<strong>tyrus:icons</strong>
+<span>Tree-shakeable icon collections compiled to inline SVG, starting with Lucide.</span>
+</a>
 <a class="tyrus-home-card" href="/modules/math/">
 <strong>tyrus:math</strong>
 <span>Constants, trigonometry, number theory, geometry, and combinatorics.</span>
@@ -378,6 +382,10 @@ features:
 <a class="tyrus-home-card" href="/modules/utils/">
 <strong>tyrus:utils</strong>
 <span>Terminal text styling with styleText, ANSI colors, and ASCII FIGlet banners.</span>
+</a>
+<a class="tyrus-home-card" href="/modules/web/">
+<strong>tyrus:web</strong>
+<span>Native reactive frontend framework with signals, components, routing, and scoped CSS.</span>
 </a>
 </div>
 </section>

@@ -261,7 +261,7 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(counter_styles.contains("align-items: center;"));
     assert!(counter_styles.contains("justify-content: center;"));
     assert!(docs_styles.contains(".docs-card-arrow"));
-    assert!(docs_styles.contains("width: min(100%, 240px);"));
+    assert!(docs_styles.contains("width: 100%;"));
     assert!(docs_styles.contains("min-height: 54px;"));
     assert!(counter_component.contains("count++"));
     assert!(counter_component.contains("count--"));
@@ -270,8 +270,8 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(!counter_component.contains("Live"));
     assert!(counter_component.contains("aria-label=\"Current count\""));
     assert!(counter_component.contains("import { Minus, Plus } from \"tyrus:icons/lucide\";"));
-    assert!(counter_component.contains("<Minus />"));
-    assert!(counter_component.contains("<Plus />"));
+    assert!(counter_component.contains("<Minus size=\"32\" />"));
+    assert!(counter_component.contains("<Plus size=\"32\" />"));
     assert!(app.contains("class=\"content-grid\""));
     assert!(app.contains("class=\"app-footer\""));
     assert!(!app.contains("VNode"));
@@ -283,7 +283,7 @@ fn the_web_project_generates_the_starter_and_builds() {
             "import { Minus, Plus, ScreenShare } from \"tyrus:icons/lucide\";",
         )
         .replace(
-            "<Plus />",
+            "<Plus size=\"32\" />",
             "<Plus size=\"48\" /><ScreenShare size=\"32\" />",
         );
     fs::write(project.join("src/components/CounterCard.tyr"), icon_usage).unwrap();
