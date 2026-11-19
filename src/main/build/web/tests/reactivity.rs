@@ -2037,9 +2037,21 @@ const reactiveRoot = firstSlot.children[0];
 setItems([{{ ...firstUpdated, label: "Dynamic Updated", reactiveValue: true }}]);
 const dynamicRootUpdated = firstSlot.children[0] !== reactiveRoot && firstSlot.children[0].value === "Dynamic Updated:0:false" && document.activeElement === firstSlot.children[0] && firstSlot.children[0].selectionStart === 1 && firstSlot.children[0].selectionEnd === 3;
 const [nestedItems, setNestedItems] = signal([{{ id: "nested-first", label: "Nested first" }}, {{ id: "nested-second", label: "Nested second" }}]);
+const disposedNestedComponents = [];
+const NestedCounter = (props) => {{
+  const [count, setCount] = signal(0);
+  onCleanup(() => disposedNestedComponents.push(props.id));
+  return {{ tag: "button", props: {{ onClick: () => setCount(value => value + 1) }}, children: [`${{props.label}}:${{String(count())}}`], __isVNode: true }};
+}};
+const NestedAlternate = (props) => {{
+  const [count, setCount] = signal(10);
+  onCleanup(() => disposedNestedComponents.push(`alternate:${{props.id}}`));
+  return {{ tag: "button", props: {{ onClick: () => setCount(value => value + 1) }}, children: [`Alternate:${{String(count())}}`], __isVNode: true }};
+}};
 const NestedRow = (props) => {{
   const [count, setCount] = signal(0);
   return {{ tag: "section", props: {{ class: "nested-row" }}, children: [
+    {{ tag: props.item.alternate ? NestedAlternate : NestedCounter, props: {{ id: props.item.id, label: props.item.label }}, children: [], __isVNode: true }},
     {{ tag: "button", props: {{ onClick: () => setCount(value => value + 1) }}, children: [() => String(count())], __isVNode: true }},
     {{ tag: "span", props: {{}}, children: [props.item.label], __isVNode: true }}
   ], __isVNode: true }};
@@ -2048,13 +2060,31 @@ const nestedList = For({{ get each() {{ return nestedItems(); }}, keyBy: "id" }}
 const disposeNested = mount("#nested", nestedList);
 const nestedFirstSlot = nestedContainer.children[0].children[0];
 const nestedSection = nestedFirstSlot.children[0];
-const nestedButton = nestedSection.children[0];
+const nestedCounterSlot = nestedSection.children[0];
+const nestedCounterButton = nestedCounterSlot.children[0];
+const nestedButton = nestedSection.children[1];
+nestedCounterButton.listeners.get("click")();
 nestedButton.listeners.get("click")();
 setNestedItems([{{ id: "nested-second", label: "Nested second" }}, {{ id: "nested-first", label: "Nested first updated" }}]);
-const nestedStableDom = nestedContainer.children[0].children[1].children[0] === nestedSection && nestedSection.children[0] === nestedButton;
-const nestedTextUpdated = nestedSection.children[1].children[0].nodeValue === "Nested first updated";
-nestedButton.listeners.get("click")();
-const nestedSignalAndHandlerPreserved = nestedButton.children[0].children[0].nodeValue === "2";
+const nestedRowDomStable = nestedContainer.children[0].children[1].children[0] === nestedSection;
+const nestedCounterSlotStable = nestedSection.children[0] === nestedCounterSlot;
+const nestedCounterButtonStable = nestedCounterSlot.children[0] === nestedCounterButton;
+const nestedStableDom = nestedRowDomStable && nestedCounterSlotStable && nestedCounterButtonStable;
+const nestedTextUpdated = nestedSection.children[2].children[0].nodeValue === "Nested first updated" && nestedCounterButton.children[0].nodeValue === "Nested first updated:1";
+const updatedNestedSection = nestedFirstSlot.children[0];
+const updatedNestedCounterButton = updatedNestedSection.children[0].children[0];
+const updatedNestedButton = updatedNestedSection.children[1];
+updatedNestedCounterButton.listeners.get("click")();
+updatedNestedButton.listeners.get("click")();
+const nestedSignalAndHandlerPreserved = updatedNestedButton.children[0].children[0].nodeValue === "2" && updatedNestedCounterButton.children[0].nodeValue === "Nested first updated:2";
+setNestedItems([{{ id: "nested-first", label: "Nested first updated", alternate: true }}, {{ id: "nested-second", label: "Nested second" }}]);
+const nestedTypeChangeText = nestedFirstSlot.children[0].children[0].children[0].children[0].nodeValue;
+const nestedTypeChangeCleanup = disposedNestedComponents.join(",");
+const nestedTypeChangeReset = nestedTypeChangeText === "Alternate:10" && nestedTypeChangeCleanup === "nested-first";
+nestedFirstSlot.children[0].children[0].children[0].listeners.get("click")();
+const nestedTypeChangeHandler = nestedFirstSlot.children[0].children[0].children[0].children[0].nodeValue === "Alternate:11";
+setNestedItems([{{ id: "nested-second", label: "Nested second" }}]);
+const nestedRemovedCleanupOnce = disposedNestedComponents.join(",") === "nested-first,alternate:nested-first";
 disposeNested();
 setItems([]);
 const fallbackText = wrapper.children[0].nodeValue;
@@ -2078,6 +2108,11 @@ console.log(JSON.stringify({{
   nestedStableDom,
   nestedTextUpdated,
   nestedSignalAndHandlerPreserved,
+  nestedTypeChangeReset,
+  nestedTypeChangeHandler,
+  nestedTypeChangeText,
+  nestedTypeChangeCleanup,
+  nestedRemovedCleanupOnce,
   fallbackText,
   cleanupBeforeInvalidKeys,
   invalidKeysPreserveFallback,
@@ -2100,7 +2135,7 @@ console.log(JSON.stringify({{
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r#"{"reorderedSlotsStable":true,"keyedDomStable":true,"updatedIndexText":"First Updated:1:true","focusAndSelectionPreserved":true,"updatedEventHandler":true,"retainedSlotStable":true,"changedRootFocusAndSelectionPreserved":true,"dynamicRootUpdated":true,"nestedStableDom":true,"nestedTextUpdated":true,"nestedSignalAndHandlerPreserved":true,"fallbackText":"empty","cleanupBeforeInvalidKeys":"first,second","invalidKeysPreserveFallback":true,"invalidKeyReported":true,"signalOrderReported":true}"#
+        r#"{"reorderedSlotsStable":true,"keyedDomStable":true,"updatedIndexText":"First Updated:1:true","focusAndSelectionPreserved":true,"updatedEventHandler":true,"retainedSlotStable":true,"changedRootFocusAndSelectionPreserved":true,"dynamicRootUpdated":true,"nestedStableDom":true,"nestedTextUpdated":true,"nestedSignalAndHandlerPreserved":true,"nestedTypeChangeReset":true,"nestedTypeChangeHandler":true,"nestedTypeChangeText":"Alternate:10","nestedTypeChangeCleanup":"nested-first","nestedRemovedCleanupOnce":true,"fallbackText":"empty","cleanupBeforeInvalidKeys":"first,second","invalidKeysPreserveFallback":true,"invalidKeyReported":true,"signalOrderReported":true}"#
     );
 }
 

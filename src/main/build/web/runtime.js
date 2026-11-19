@@ -2,6 +2,7 @@
 let currentEffect = null;
 let currentOwner = null;
 let currentComponentState = null;
+let currentNestedComponentContext = null;
 let currentErrorBoundary = null;
 let currentSuspense = null;
 let isBatching = false;
@@ -265,6 +266,97 @@ function patchKeyedComponentDom(container, nextNode, owner) {
     const patched = patchKeyedDomNode(previous, nextNode, owner);
     if (previous !== patched || container.childNodes.length !== 1) container.replaceChildren(patched);
     restoreDomFocus(container, focus);
+}
+
+function renderRetainedNestedComponent(vnode, namespace) {
+    const context = currentNestedComponentContext;
+    const index = context.cursor++;
+    const previous = context.previous.get(index);
+    let instance = previous;
+    if (!instance || instance.tag !== vnode.tag) {
+        if (instance) disposeOwner(instance.owner);
+        const owner = createOwner(currentComponentState.owner);
+        const parentOwner = currentOwner;
+        const parentState = currentComponentState;
+        currentOwner = owner;
+        currentComponentState = null;
+        const [version, bump] = signal(0);
+        currentOwner = parentOwner;
+        currentComponentState = parentState;
+        instance = {
+            tag: vnode.tag,
+            owner,
+            slot: document.createElement("span"),
+            state: { signals: [], signalCursor: 0, signalCount: null, owner, hasRendered: false },
+            props: vnode.props || {},
+            childrenProps: vnode.children || [],
+            children: new Map(),
+            bump,
+        };
+        instance.slot.className = "tyrus-component-slot";
+        instance.slot.style.display = "contents";
+        __tyrus_dom_unpatchable.add(instance.slot);
+        const parentEffect = currentEffect;
+        const previousNestedContext = currentNestedComponentContext;
+        currentOwner = owner;
+        try {
+            effect(() => {
+                version();
+                const previousOutputOwner = currentOwner;
+                const previousComponentState = currentComponentState;
+                const previousEffect = currentEffect;
+                const previousChildContext = currentNestedComponentContext;
+                const nestedChildren = new Map();
+                const nestedContext = { previous: instance.children, next: nestedChildren, cursor: 0 };
+                const outputOwner = createOwner(currentOwner);
+                instance.state.signalCursor = 0;
+                instance.state.renderComputation = currentEffect;
+                currentOwner = outputOwner;
+                currentComponentState = instance.state;
+                currentNestedComponentContext = nestedContext;
+                let renderedSuccessfully = false;
+                try {
+                    const componentVNode = instance.tag(instance.props, instance.childrenProps);
+                    if (instance.state.signalCount === null) {
+                        instance.state.signalCount = instance.state.signalCursor;
+                    } else if (instance.state.signalCursor !== instance.state.signalCount) {
+                        throw new Error("A nested keyed component must call signal() in the same order on every render");
+                    }
+                    instance.state.hasRendered = true;
+                    currentEffect = null;
+                    const nextDom = render(componentVNode, namespace);
+                    patchKeyedComponentDom(instance.slot, nextDom, outputOwner);
+                    for (const [childIndex, child] of instance.children) {
+                        if (!nestedChildren.has(childIndex)) disposeOwner(child.owner);
+                    }
+                    instance.children = nestedChildren;
+                    renderedSuccessfully = true;
+                } finally {
+                    currentNestedComponentContext = previousChildContext;
+                    currentComponentState = previousComponentState;
+                    currentEffect = previousEffect;
+                    currentOwner = previousOutputOwner;
+                    if (!renderedSuccessfully) {
+                        disposeOwner(outputOwner);
+                        for (const [childIndex, child] of nestedChildren) {
+                            if (instance.children.get(childIndex) !== child) disposeOwner(child.owner);
+                        }
+                    }
+                }
+            });
+        } finally {
+            currentNestedComponentContext = previousNestedContext;
+            currentEffect = parentEffect;
+            currentOwner = parentOwner;
+            currentComponentState = parentState;
+        }
+    } else {
+        instance.props = vnode.props || {};
+        instance.childrenProps = vnode.children || [];
+        instance.bump(value => value + 1);
+    }
+    context.next.set(index, instance);
+    return instance.slot;
 }
 
 export function setSignalValue(setter, value) {
@@ -7502,6 +7594,7 @@ export function render(vnode, namespace = null) {
                     component = {
                         tag: itemVNode.tag,
                         outputOwner: null,
+                        nestedComponents: new Map(),
                         updateProps(nextProps, nextChildren) {
                             instance.props = nextProps;
                             instance.children = nextChildren;
@@ -7533,11 +7626,29 @@ export function render(vnode, namespace = null) {
                                     throw new Error("A keyed component must call signal() in the same order on every render");
                                 }
                                 componentState.hasRendered = true;
-                                currentComponentState = previousComponentState;
                                 currentEffect = null;
-                                const nextDom = render(componentVNode);
-                                patchKeyedComponentDom(record.slot, nextDom, outputOwner);
-                                renderedItem = record.slot.firstChild;
+                                const previousNestedContext = currentNestedComponentContext;
+                                const nextChildren = new Map();
+                                const nestedContext = { previous: component.nestedComponents, next: nextChildren, cursor: 0 };
+                                currentNestedComponentContext = nestedContext;
+                                let renderedSuccessfully = false;
+                                try {
+                                    const nextDom = render(componentVNode);
+                                    patchKeyedComponentDom(record.slot, nextDom, outputOwner);
+                                    renderedItem = record.slot.firstChild;
+                                    for (const [childIndex, child] of nestedContext.previous) {
+                                        if (!nextChildren.has(childIndex)) disposeOwner(child.owner);
+                                    }
+                                    component.nestedComponents = nextChildren;
+                                    renderedSuccessfully = true;
+                                } finally {
+                                    currentNestedComponentContext = previousNestedContext;
+                                    if (!renderedSuccessfully) {
+                                        for (const [childIndex, child] of nextChildren) {
+                                            if (nestedContext.previous.get(childIndex) !== child) disposeOwner(child.owner);
+                                        }
+                                    }
+                                }
                             } finally {
                                 currentComponentState = previousComponentState;
                                 currentEffect = previousEffect;
@@ -7907,6 +8018,9 @@ export function render(vnode, namespace = null) {
         });
     }
     if (typeof vnode.tag === "function") {
+        if (currentNestedComponentContext && currentComponentState) {
+            return renderRetainedNestedComponent(vnode, namespace);
+        }
         const componentOwner = createOwner(currentOwner);
         const prevOwner = currentOwner;
         const prev = currentEffect;

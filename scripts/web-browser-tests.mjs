@@ -49,6 +49,21 @@ function startProjectServer() {
     const server = http.createServer((request, response) => {
         const url = new URL(request.url || "/", "http://127.0.0.1");
         const pathname = decodeURIComponent(url.pathname);
+        if (pathname === "/__tyrus/runtime.js") {
+            const runtimeFile = path.join(repositoryRoot, "src", "main", "build", "web", "runtime.js");
+            fs.readFile(runtimeFile, (error, contents) => {
+                if (error) {
+                    response.writeHead(500).end("Unable to load the Tyrus Web runtime");
+                    return;
+                }
+                response.writeHead(200, {
+                    "content-type": "application/javascript; charset=utf-8",
+                    "cache-control": "no-store",
+                });
+                response.end(contents);
+            });
+            return;
+        }
         if (pathname === "/__tyrus/inspector") {
             response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
             response.end("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Tyrus Reactive Inspector</title></head><body><script src=\"/__tyrus/devtools.js\"></script></body></html>");
@@ -420,6 +435,54 @@ try {
     await waitFor(async () => (await client.evaluate("[...document.querySelectorAll('.lifecycle-info-box')].some(item => item.innerText.includes('Cleanup calls: 2'))")), "Show owner cleanup after returning and hiding again");
     assert(showOwnerReturn.freshBranch, "Show should create a fresh child branch after returning");
 
+    const nestedKeyedComponentsResponse = await client.send("Runtime.evaluate", {
+        expression: `(async () => {
+        const { For, mount, onCleanup, signal } = await import("/__tyrus/runtime.js");
+        const root = document.createElement("div");
+        document.body.append(root);
+        const [items, setItems] = signal([
+            { id: "first", label: "First" },
+            { id: "second", label: "Second" },
+        ]);
+        const cleanups = [];
+        const Child = props => {
+            const [count, setCount] = signal(0);
+            onCleanup(() => cleanups.push(props.id));
+            return { tag: "button", props: { onClick: () => setCount(value => value + 1) }, children: [props.label + ":" + String(count())], __isVNode: true };
+        };
+        const Row = props => ({
+            tag: "section",
+            props: { class: "browser-keyed-row" },
+            children: [{ tag: Child, props: { id: props.item.id, label: props.item.label }, children: [], __isVNode: true }],
+            __isVNode: true,
+        });
+        const dispose = mount(root, For({ get each() { return items(); }, keyBy: "id" }, [
+            (item, index) => ({ tag: Row, props: { item, index }, children: [], __isVNode: true }),
+        ]));
+        const firstRow = root.querySelector(".browser-keyed-row");
+        const firstButton = firstRow.querySelector("button");
+        firstButton.click();
+        setItems([{ id: "second", label: "Second" }, { id: "first", label: "Updated" }]);
+        const retainedRow = root.querySelectorAll(".browser-keyed-row")[1];
+        const retainedButton = retainedRow.querySelector("button");
+        const preservedAfterReorder = retainedRow === firstRow && retainedButton === firstButton && retainedButton.textContent === "Updated:1";
+        retainedButton.click();
+        const signalUpdatedDom = retainedButton.textContent === "Updated:2";
+        setItems([{ id: "second", label: "Second" }]);
+        const disposedOnRemoval = !firstRow.isConnected && cleanups.join(",") === "first";
+        dispose();
+        root.remove();
+        return { preservedAfterReorder, signalUpdatedDom, disposedOnRemoval };
+    })()`,
+        returnByValue: true,
+        awaitPromise: true,
+    });
+    if (nestedKeyedComponentsResponse.exceptionDetails) throw new Error(nestedKeyedComponentsResponse.exceptionDetails.text);
+    const nestedKeyedComponents = nestedKeyedComponentsResponse.result.value;
+    assert.equal(nestedKeyedComponents.preservedAfterReorder, true, "nested keyed components should preserve DOM and local signal state when parent props and row order change");
+    assert.equal(nestedKeyedComponents.signalUpdatedDom, true, "a nested component signal should update its own real DOM");
+    assert.equal(nestedKeyedComponents.disposedOnRemoval, true, "removing a keyed row should dispose its nested component owner once");
+
     await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/dynamic').click()");
     try {
         await waitFor(async () => (await client.evaluate("location.pathname === '/dynamic' && document.querySelector('.widget-summary') !== null")), "Dynamic component initial branch");
@@ -480,7 +543,7 @@ try {
     assert(!events.some(event => event.method === "Runtime.exceptionThrown" || event.method === "Page.exceptionThrown"), "the browser should not report uncaught exceptions");
 
     const sourceMapSummary = hasDevtoolsRuntime ? "source maps for app and route chunks" : "non-instrumented app path";
-    console.log(`Browser checks passed: signal-driven DOM updates, route owner disposal and remount, three-level nested outlets and merged route parameters, Show/Switch/Dynamic owner branch round-trips, keyed list identity, index updates and removal, typed SafeHtml and Trusted Types DOM insertion, IndexedDB store/read/list/count/delete/clear, nested reactive store mutation in the real DOM, ${sourceMapSummary}, initial chunk isolation, prefetch reuse, recoverable failure, retry, and the separate inspector window.`);
+    console.log(`Browser checks passed: signal-driven DOM updates, route owner disposal and remount, three-level nested outlets and merged route parameters, Show/Switch/Dynamic owner branch round-trips, keyed list identity, nested keyed component state and cleanup, index updates and removal, typed SafeHtml and Trusted Types DOM insertion, IndexedDB store/read/list/count/delete/clear, nested reactive store mutation in the real DOM, ${sourceMapSummary}, initial chunk isolation, prefetch reuse, recoverable failure, retry, and the separate inspector window.`);
 } finally {
     client?.close();
     server?.close();
