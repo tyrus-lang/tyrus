@@ -54,9 +54,35 @@ Se transforma en:
 }
 ```
 
-Las listas de selectores se dividen solo en las comas de nivel superior, por lo que las comas dentro de `:is()`, `:not()`, selectores de atributos, cadenas y comentarios se conservan. Las reglas de agrupación como `@media`, `@supports`, `@container` y `@layer` reciben el ámbito de forma recursiva. Cada nombre de keyframe escrito como identificador simple recibe un prefijo derivado de la ruta del componente, y las referencias correspondientes en `animation` y `animation-name` de esa hoja se reescriben con el mismo nombre; los nombres entrecomillados o con escapes se rechazan. Las referencias de animación sin un keyframe local correspondiente permanecen sin cambios. Las at-rules de declaración se conservan. Los selectores globales como `html`, `body` y `:root`, las importaciones, los namespaces, las declaraciones de charset, las at-rules desconocidas, las reglas de estilo anidadas y las propiedades personalizadas con valores entre llaves se rechazan con un error de compilación en lugar de reescribirse incorrectamente; mueve esas reglas al `style.css` global hasta que sean compatibles.
+Las listas de selectores se dividen solo en las comas de nivel superior, por lo que las comas dentro de `:is()`, `:not()`, selectores de atributos, cadenas y comentarios se conservan. Las reglas de estilo anidadas admiten `&` para referirse al selector padre y anidamiento descendiente implícito cuando se omite `&`; las listas de selectores anidadas se expanden para cada selector padre. Las reglas de agrupación anidadas como `@media`, `@supports`, `@container`, `@layer` y `@starting-style` conservan el ámbito del padre. El anidamiento se limita a 64 niveles y 4.096 selectores expandidos por regla para limitar el trabajo de compilación. Las reglas de agrupación en la raíz de la hoja también reciben el ámbito de forma recursiva. Cada nombre de keyframe escrito como identificador simple recibe un prefijo derivado de la ruta del componente, y las referencias correspondientes en `animation` y `animation-name` de esa hoja se reescriben con el mismo nombre; los nombres entrecomillados o con escapes se rechazan. Las referencias de animación sin un keyframe local correspondiente permanecen sin cambios. Los comentarios CSS alrededor de una propiedad `animation` o `animation-name`, incluidos los comentarios con dos puntos, no interfieren con la reescritura de keyframes y se conservan en la hoja de estilos generada. Las at-rules de declaración se conservan. Se conservan los bloques equilibrados entre llaves en los valores de propiedades personalizadas, incluidos bloques anidados y punto y coma. Los selectores globales como `html`, `body` y `:root`, las importaciones, los namespaces, las declaraciones de charset, las at-rules desconocidas y las at-rules de declaración anidadas se rechazan con un error de compilación en lugar de reescribirse incorrectamente; mueve esas reglas al `style.css` global hasta que sean compatibles.
 
 Estos atributos derivados de la ruta impiden que componentes con el mismo nombre base compartan el ámbito de los selectores. Así, los estilos definidos para `Header` no afectan clases coincidentes de otro componente.
+
+## Selectores Anidados
+
+Usa `&` para incluir el selector padre completo. Sin `&`, el selector anidado apunta a un descendiente. Tyrus expande estas reglas durante la compilación, por lo que la hoja de estilos emitida no depende del soporte nativo del navegador para CSS anidado:
+
+```css
+.card {
+    color: #1f2937;
+
+    &:hover {
+        color: #111827;
+    }
+
+    .title {
+        font-weight: 700;
+    }
+
+    @media (max-width: 40rem) {
+        & .icon {
+            display: none;
+        }
+    }
+}
+```
+
+El compilador limita el anidamiento a 64 niveles y 4.096 selectores expandidos por regla. `@starting-style` se trata como una regla de agrupación y sus selectores reciben el ámbito del componente en la raíz de la hoja o dentro de una regla del componente. Las at-rules de declaración siguen sin ser compatibles dentro de reglas del componente; se conservan las at-rules de declaración en la raíz, como `@font-face`.
 
 ## Hoja de Estilos Unificada para Producción
 

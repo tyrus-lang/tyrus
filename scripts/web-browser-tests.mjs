@@ -483,6 +483,64 @@ try {
     assert.equal(nestedKeyedComponents.signalUpdatedDom, true, "a nested component signal should update its own real DOM");
     assert.equal(nestedKeyedComponents.disposedOnRemoval, true, "removing a keyed row should dispose its nested component owner once");
 
+    const suspenseResponse = await client.send("Runtime.evaluate", {
+        expression: `(async () => {
+        const { Suspense, effect, h, mount, onCleanup, onMount, signal } = await import("/__tyrus/runtime.js");
+        const root = document.createElement("div");
+        document.body.append(root);
+        const deferred = () => {
+            let resolve;
+            const promise = new Promise(done => resolve = done);
+            return { promise, resolve };
+        };
+        const eventWork = deferred();
+        const mountWork = deferred();
+        const effectWork = deferred();
+        let fallbackCleanups = 0;
+        let contentCleanups = 0;
+        const Fallback = () => {
+            onCleanup(() => fallbackCleanups++);
+            return h("p", {}, "waiting");
+        };
+        const Content = () => {
+            const [effectStarted, setEffectStarted] = signal(false);
+            onCleanup(() => contentCleanups++);
+            effect(() => effectStarted() ? effectWork.promise : undefined);
+            onMount(() => mountWork.promise);
+            return h("button", { onClick: () => { setEffectStarted(true); return eventWork.promise; } }, "ready");
+        };
+        const dispose = mount(root, Suspense({ fallback: Fallback }, [h(Content, {})]));
+        const initialContentVisible = root.textContent === "ready";
+        root.querySelector("button").click();
+        const fallbackVisibleAfterEventPromise = root.textContent === "waiting";
+        eventWork.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        mountWork.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const fallbackRemainsWhileEffectWorkPending = root.textContent === "waiting";
+        effectWork.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const contentRestored = root.textContent === "ready";
+        const fallbackDisposed = fallbackCleanups;
+        dispose();
+        root.remove();
+        return { initialContentVisible, fallbackVisibleAfterEventPromise, fallbackRemainsWhileEffectWorkPending, contentRestored, fallbackDisposed, contentDisposed: contentCleanups };
+    })()`,
+        returnByValue: true,
+        awaitPromise: true,
+    });
+    if (suspenseResponse.exceptionDetails) throw new Error(suspenseResponse.exceptionDetails.text);
+    const suspenseLifecycle = suspenseResponse.result.value;
+    assert.equal(suspenseLifecycle.initialContentVisible, true, "Suspense should initially render its content in Chrome");
+    assert.equal(suspenseLifecycle.fallbackVisibleAfterEventPromise, true, "Suspense should show the fallback for a pending descendant event Promise");
+    assert.equal(suspenseLifecycle.fallbackRemainsWhileEffectWorkPending, true, "Suspense should keep the fallback visible until concurrent onMount and effect Promises settle");
+    assert.equal(suspenseLifecycle.contentRestored, true, "Suspense should restore content after all tracked Promises settle");
+    assert.equal(suspenseLifecycle.fallbackDisposed, 1, "Suspense should dispose the fallback owner when content returns");
+    assert.equal(suspenseLifecycle.contentDisposed, 1, "unmounting Suspense should dispose its retained content owner once");
+
     await client.evaluate("[...document.querySelectorAll('a')].find(item => item.getAttribute('href') === '/dynamic').click()");
     try {
         await waitFor(async () => (await client.evaluate("location.pathname === '/dynamic' && document.querySelector('.widget-summary') !== null")), "Dynamic component initial branch");
@@ -543,7 +601,7 @@ try {
     assert(!events.some(event => event.method === "Runtime.exceptionThrown" || event.method === "Page.exceptionThrown"), "the browser should not report uncaught exceptions");
 
     const sourceMapSummary = hasDevtoolsRuntime ? "source maps for app and route chunks" : "non-instrumented app path";
-    console.log(`Browser checks passed: signal-driven DOM updates, route owner disposal and remount, three-level nested outlets and merged route parameters, Show/Switch/Dynamic owner branch round-trips, keyed list identity, nested keyed component state and cleanup, index updates and removal, typed SafeHtml and Trusted Types DOM insertion, IndexedDB store/read/list/count/delete/clear, nested reactive store mutation in the real DOM, ${sourceMapSummary}, initial chunk isolation, prefetch reuse, recoverable failure, retry, and the separate inspector window.`);
+    console.log(`Browser checks passed: signal-driven DOM updates, route owner disposal and remount, three-level nested outlets and merged route parameters, Show/Switch/Dynamic owner branch round-trips, keyed list identity, nested keyed component state and cleanup, Suspense fallback/content transitions and owner disposal for concurrent event/onMount/effect Promises, index updates and removal, typed SafeHtml and Trusted Types DOM insertion, IndexedDB store/read/list/count/delete/clear, nested reactive store mutation in the real DOM, ${sourceMapSummary}, initial chunk isolation, prefetch reuse, recoverable failure, retry, and the separate inspector window.`);
 } finally {
     client?.close();
     server?.close();

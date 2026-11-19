@@ -215,37 +215,8 @@ impl<'a> CssScopeParser<'a> {
                             at_rule_name(prelude).unwrap_or("unknown")
                         ));
                     } else {
-                        validate_declaration_block(body)?;
-                        let selectors = split_selector_list(prelude)?;
-                        for (index, selector) in selectors.iter().enumerate() {
-                            if index != 0 {
-                                output.push_str(", ");
-                            }
-                            let selector = selector.trim();
-                            if selector.is_empty() {
-                                return Err(
-                                    "selector lists cannot contain an empty selector".into()
-                                );
-                            }
-                            if is_global_selector(selector) {
-                                return Err(format!(
-                                    "global selector `{}` is not supported in a component stylesheet; move it to the global `style.css`",
-                                    excerpt(selector)
-                                ));
-                            }
-                            let prefix = format!("[data-tyr=\"{}\"]", self.scope_id);
-                            output.push_str(&prefix);
-                            if !selector.starts_with(':') {
-                                output.push(' ');
-                                output.push_str(selector);
-                                output.push_str(", ");
-                                output.push_str(&prefix);
-                            }
-                            output.push_str(selector);
-                        }
-                        output.push('{');
-                        output.push_str(&rewrite_animation_declarations(body, self.keyframes)?);
-                        output.push('}');
+                        let selectors = scoped_selector_list(prelude, self.scope_id)?;
+                        output.push_str(&parse_style_block(body, &selectors, self.keyframes, 0)?);
                     }
                     self.cursor = after_block;
                 }
@@ -377,6 +348,276 @@ impl<'a> CssScopeParser<'a> {
     }
 }
 
+fn scoped_selector_list(prelude: &str, scope_id: &str) -> Result<Vec<String>, String> {
+    let selectors = split_selector_list(prelude)?;
+    let mut scoped = Vec::with_capacity(selectors.len() * 2);
+    let prefix = format!("[data-tyr=\"{scope_id}\"]");
+    for selector in selectors {
+        let selector = selector.trim();
+        if selector.is_empty() {
+            return Err("selector lists cannot contain an empty selector".into());
+        }
+        if is_global_selector(selector) {
+            return Err(format!(
+                "global selector `{}` is not supported in a component stylesheet; move it to the global `style.css`",
+                excerpt(selector)
+            ));
+        }
+        if selector.starts_with(':') {
+            scoped.push(format!("{prefix}{selector}"));
+        } else {
+            scoped.push(format!("{prefix} {selector}"));
+            scoped.push(format!("{prefix}{selector}"));
+        }
+    }
+    Ok(scoped)
+}
+
+fn parse_style_block(
+    source: &str,
+    parent_selectors: &[String],
+    keyframes: &HashMap<String, String>,
+    depth: usize,
+) -> Result<String, String> {
+    if depth > 64 {
+        return Err("nested CSS rules exceed the maximum nesting depth of 64".into());
+    }
+    let parser = CssScopeParser::new(source, "", keyframes);
+    let mut output = String::new();
+    let mut declarations_start = 0;
+    let mut item_start = 0;
+    let mut cursor = 0;
+    while cursor < source.len() {
+        let (boundary, delimiter) = find_style_boundary(source, cursor)?;
+        match delimiter {
+            b';' => {
+                cursor = boundary + 1;
+                item_start = cursor;
+            }
+            b'{' => {
+                let prelude = &source[item_start..boundary];
+                if is_custom_property_declaration(prelude) {
+                    let (_, after_block) = parser.find_block_end(boundary)?;
+                    cursor = after_block;
+                    continue;
+                }
+                let selector = prelude.trim();
+                if selector.is_empty() {
+                    return Err(
+                        "empty nested CSS rules are unsupported in scoped stylesheets".into(),
+                    );
+                }
+                emit_scoped_declarations(
+                    &mut output,
+                    parent_selectors,
+                    &source[declarations_start..item_start],
+                    keyframes,
+                )?;
+                let (body_end, after_block) = parser.find_block_end(boundary)?;
+                if selector.starts_with('@') {
+                    if !is_group_at_rule(selector) {
+                        return Err(format!(
+                            "nested at-rule `{}` is unsupported in scoped stylesheets",
+                            at_rule_name(selector).unwrap_or("unknown")
+                        ));
+                    }
+                    output.push_str(selector);
+                    output.push('{');
+                    output.push_str(&parse_style_block(
+                        &source[boundary + 1..body_end],
+                        parent_selectors,
+                        keyframes,
+                        depth + 1,
+                    )?);
+                    output.push('}');
+                } else {
+                    let nested_selectors = expand_nested_selector_list(parent_selectors, selector)?;
+                    output.push_str(&parse_style_block(
+                        &source[boundary + 1..body_end],
+                        &nested_selectors,
+                        keyframes,
+                        depth + 1,
+                    )?);
+                }
+                cursor = after_block;
+                declarations_start = after_block;
+                item_start = after_block;
+            }
+            b'}' => return Err("unexpected closing brace in CSS declarations".into()),
+            _ => {
+                emit_scoped_declarations(
+                    &mut output,
+                    parent_selectors,
+                    &source[declarations_start..],
+                    keyframes,
+                )?;
+                declarations_start = source.len();
+                cursor = source.len();
+            }
+        }
+    }
+    if declarations_start < source.len() {
+        emit_scoped_declarations(
+            &mut output,
+            parent_selectors,
+            &source[declarations_start..],
+            keyframes,
+        )?;
+    }
+    Ok(output)
+}
+
+fn emit_scoped_declarations(
+    output: &mut String,
+    selectors: &[String],
+    declarations: &str,
+    keyframes: &HashMap<String, String>,
+) -> Result<(), String> {
+    if declarations.trim().is_empty() {
+        return Ok(());
+    }
+    validate_declaration_block(declarations)?;
+    output.push_str(&selectors.join(", "));
+    output.push('{');
+    output.push_str(&rewrite_animation_declarations(declarations, keyframes)?);
+    output.push('}');
+    Ok(())
+}
+
+fn find_style_boundary(source: &str, start: usize) -> Result<(usize, u8), String> {
+    let bytes = source.as_bytes();
+    let mut cursor = start;
+    let mut quote = None;
+    let mut parentheses = 0_u32;
+    let mut brackets = 0_u32;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                cursor = (cursor + 2).min(bytes.len());
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+            cursor += 1;
+            continue;
+        }
+        if bytes[cursor..].starts_with(b"/*") {
+            cursor = skip_comment(source, cursor)?;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => quote = Some(byte),
+            b'(' => parentheses += 1,
+            b')' if parentheses == 0 => return Err("unmatched `)` in CSS declarations".into()),
+            b')' => parentheses -= 1,
+            b'[' => brackets += 1,
+            b']' if brackets == 0 => return Err("unmatched `]` in CSS declarations".into()),
+            b']' => brackets -= 1,
+            b';' if parentheses == 0 && brackets == 0 => return Ok((cursor, byte)),
+            b'{' if parentheses == 0 && brackets == 0 => return Ok((cursor, byte)),
+            b'}' if parentheses == 0 && brackets == 0 => return Ok((cursor, byte)),
+            b'\\' => cursor = (cursor + 2).min(bytes.len()),
+            _ => {}
+        }
+        cursor += 1;
+    }
+    if quote.is_some() || parentheses != 0 || brackets != 0 {
+        return Err("unbalanced string, function, or attribute in CSS declarations".into());
+    }
+    Ok((bytes.len(), 0))
+}
+
+fn expand_nested_selector_list(parents: &[String], nested: &str) -> Result<Vec<String>, String> {
+    const MAX_EXPANDED_SELECTORS: usize = 4096;
+    let nested_selectors = split_selector_list(nested)?;
+    let expansion_count = parents.len().saturating_mul(nested_selectors.len());
+    if expansion_count > MAX_EXPANDED_SELECTORS {
+        return Err(format!(
+            "nested CSS selector expansion exceeds the limit of {MAX_EXPANDED_SELECTORS} selectors"
+        ));
+    }
+    let mut expanded = Vec::with_capacity(expansion_count);
+    for parent in parents {
+        for selector in &nested_selectors {
+            let selector = selector.trim();
+            if selector.is_empty() {
+                return Err("nested selector lists cannot contain an empty selector".into());
+            }
+            let (selector, replaced_parent) = replace_nesting_parent(selector, parent)?;
+            if replaced_parent {
+                expanded.push(selector);
+            } else {
+                expanded.push(format!("{parent} {selector}"));
+            }
+        }
+    }
+    Ok(expanded)
+}
+
+fn replace_nesting_parent(selector: &str, parent: &str) -> Result<(String, bool), String> {
+    let bytes = selector.as_bytes();
+    let mut output = String::with_capacity(selector.len() + parent.len());
+    let mut cursor = 0;
+    let mut quote = None;
+    let mut brackets = 0_u32;
+    let mut replaced_parent = false;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if let Some(delimiter) = quote {
+            if byte == b'\\' {
+                let end = (cursor + 2).min(bytes.len());
+                output.push_str(&selector[cursor..end]);
+                cursor = end;
+                continue;
+            }
+            if byte == delimiter {
+                quote = None;
+            }
+            output.push(char::from(byte));
+            cursor += 1;
+            continue;
+        }
+        if bytes[cursor..].starts_with(b"/*") {
+            let end = skip_comment(selector, cursor)?;
+            output.push_str(&selector[cursor..end]);
+            cursor = end;
+            continue;
+        }
+        if byte == b'\\' {
+            let end = (cursor + 2).min(bytes.len());
+            output.push_str(&selector[cursor..end]);
+            cursor = end;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => {
+                quote = Some(byte);
+                output.push(char::from(byte));
+            }
+            b'[' => {
+                brackets += 1;
+                output.push('[');
+            }
+            b']' => {
+                brackets = brackets.saturating_sub(1);
+                output.push(']');
+            }
+            b'&' if brackets == 0 => {
+                output.push_str(parent);
+                replaced_parent = true;
+            }
+            _ => output.push(char::from(byte)),
+        }
+        cursor += 1;
+    }
+    if quote.is_some() || brackets != 0 {
+        return Err("unbalanced string or attribute in nested CSS selector".into());
+    }
+    Ok((output, replaced_parent))
+}
+
 fn keyframe_name(prelude: &str) -> Result<&str, String> {
     let name_start = prelude.find(char::is_whitespace).unwrap_or(prelude.len());
     let rest = prelude[name_start..].trim();
@@ -433,6 +674,7 @@ fn rewrite_animation_declarations(
     let mut cursor = 0;
     let mut quote = None;
     let mut parentheses = 0_u32;
+    let mut braces = 0_u32;
     while cursor < bytes.len() {
         let byte = bytes[cursor];
         if let Some(delimiter) = quote {
@@ -454,7 +696,9 @@ fn rewrite_animation_declarations(
             b'\'' | b'"' => quote = Some(byte),
             b'(' => parentheses += 1,
             b')' => parentheses = parentheses.saturating_sub(1),
-            b';' if parentheses == 0 => {
+            b'{' => braces += 1,
+            b'}' => braces = braces.saturating_sub(1),
+            b';' if parentheses == 0 && braces == 0 => {
                 output.push_str(&rewrite_animation_declaration(
                     &declarations[start..cursor],
                     keyframes,
@@ -478,16 +722,53 @@ fn rewrite_animation_declaration(
     declaration: &str,
     keyframes: &HashMap<String, String>,
 ) -> Result<String, String> {
-    let Some(colon) = declaration.find(':') else {
+    let Some(colon) = find_declaration_property_colon(declaration)? else {
         return Ok(declaration.to_string());
     };
-    let property = declaration[..colon].trim().to_ascii_lowercase();
+    let property = remove_css_comments(&declaration[..colon])?
+        .trim()
+        .to_ascii_lowercase();
     if !is_animation_property(&property) {
         return Ok(declaration.to_string());
     }
     let value_start = colon + 1;
     let rewritten = rewrite_animation_value(&declaration[value_start..], keyframes)?;
     Ok(format!("{}{rewritten}", &declaration[..value_start]))
+}
+
+fn find_declaration_property_colon(declaration: &str) -> Result<Option<usize>, String> {
+    let bytes = declaration.as_bytes();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        if bytes[cursor..].starts_with(b"/*") {
+            cursor = skip_comment(declaration, cursor)?;
+        } else if bytes[cursor] == b'\\' {
+            cursor = (cursor + 2).min(bytes.len());
+        } else if bytes[cursor] == b':' {
+            return Ok(Some(cursor));
+        } else {
+            cursor += 1;
+        }
+    }
+    Ok(None)
+}
+
+fn remove_css_comments(source: &str) -> Result<String, String> {
+    let bytes = source.as_bytes();
+    let mut output = String::with_capacity(source.len());
+    let mut cursor = 0;
+    let mut segment_start = 0;
+    while cursor < bytes.len() {
+        if bytes[cursor..].starts_with(b"/*") {
+            output.push_str(&source[segment_start..cursor]);
+            cursor = skip_comment(source, cursor)?;
+            segment_start = cursor;
+        } else {
+            cursor += 1;
+        }
+    }
+    output.push_str(&source[segment_start..]);
+    Ok(output)
 }
 
 fn is_animation_property(property: &str) -> bool {
@@ -630,9 +911,11 @@ fn split_selector_list(selector_list: &str) -> Result<Vec<&str>, String> {
 fn validate_declaration_block(block: &str) -> Result<(), String> {
     let bytes = block.as_bytes();
     let mut cursor = 0;
+    let mut declaration_start = 0;
     let mut quote = None;
     let mut parentheses = 0_u32;
     let mut brackets = 0_u32;
+    let mut custom_property_braces = 0_u32;
     while cursor < bytes.len() {
         let byte = bytes[cursor];
         if let Some(delimiter) = quote {
@@ -662,20 +945,46 @@ fn validate_declaration_block(block: &str) -> Result<(), String> {
                 return Err("unmatched `]` in CSS declarations".into());
             }
             b']' => brackets -= 1,
-            b'{' | b'}' if parentheses == 0 && brackets == 0 => {
-                return Err(
-                    "nested CSS rules and brace-valued declarations are unsupported in scoped stylesheets".into(),
-                );
+            b'{' if parentheses == 0 && brackets == 0 => {
+                if custom_property_braces > 0 {
+                    custom_property_braces += 1;
+                } else if is_custom_property_declaration(&block[declaration_start..cursor]) {
+                    custom_property_braces = 1;
+                } else {
+                    return Err("nested CSS rules are unsupported in scoped stylesheets".into());
+                }
+            }
+            b'}' if parentheses == 0 && brackets == 0 && custom_property_braces > 0 => {
+                custom_property_braces -= 1;
+            }
+            b'}' if parentheses == 0 && brackets == 0 => {
+                return Err("unexpected closing brace in CSS declarations".into());
+            }
+            b';' if parentheses == 0 && brackets == 0 && custom_property_braces == 0 => {
+                declaration_start = cursor + 1;
             }
             b'\\' => cursor = (cursor + 2).min(bytes.len()),
             _ => {}
         }
         cursor += 1;
     }
-    if quote.is_some() || parentheses != 0 || brackets != 0 {
-        return Err("unbalanced string, function, or attribute in CSS declarations".into());
+    if quote.is_some() || parentheses != 0 || brackets != 0 || custom_property_braces != 0 {
+        return Err(
+            "unbalanced string, function, attribute, or custom property block in CSS declarations"
+                .into(),
+        );
     }
     Ok(())
+}
+
+fn is_custom_property_declaration(declaration: &str) -> bool {
+    let Some(colon) = declaration.find(':') else {
+        return false;
+    };
+    let property = declaration[..colon].trim();
+    property.starts_with("--")
+        && property.len() > 2
+        && !property.bytes().any(|byte| byte.is_ascii_whitespace())
 }
 
 fn skip_comment(source: &str, start: usize) -> Result<usize, String> {
@@ -725,7 +1034,9 @@ fn is_group_at_rule(prelude: &str) -> bool {
         at_rule_name(prelude)
             .map(str::to_ascii_lowercase)
             .as_deref(),
-        Some("media" | "supports" | "container" | "layer" | "document" | "scope")
+        Some(
+            "media" | "supports" | "container" | "layer" | "document" | "scope" | "starting-style"
+        )
     )
 }
 
@@ -752,7 +1063,6 @@ fn is_declaration_at_rule(prelude: &str) -> bool {
                 | "font-feature-values"
                 | "viewport"
                 | "-ms-viewport"
-                | "starting-style"
         )
     )
 }
@@ -856,6 +1166,64 @@ mod tests {
     }
 
     #[test]
+    fn brace_valued_custom_properties_are_preserved_and_do_not_split_animation_declarations() {
+        let scoped = scope_component_css(
+            ".card { --theme: { color: red; nested: { gap: 1px; }; }; animation: pulse 1s; } @keyframes pulse { to { opacity: 0; } }",
+            "tyr-src%2Fcomponents%2FCard.tyr",
+        )
+        .unwrap();
+        let scoped_name = scoped_keyframe_name("tyr-src%2Fcomponents%2FCard.tyr", "pulse");
+        assert!(scoped.contains("--theme: { color: red; nested: { gap: 1px; }; };"));
+        assert!(scoped.contains(&format!("animation: {scoped_name} 1s;")));
+    }
+
+    #[test]
+    fn nested_style_rules_expand_parent_selectors_and_validate_custom_property_blocks() {
+        let nested = scope_component_css(
+            ".card, .panel { color: red; &:hover, > .item { color: blue; .label { opacity: 1; @media (hover: hover) { color: green; } } } .icon[data-content=\"&\"] { color: green; } }",
+            "tyr-x",
+        )
+        .unwrap();
+        assert!(nested.contains("[data-tyr=\"tyr-x\"] .card, [data-tyr=\"tyr-x\"].card, [data-tyr=\"tyr-x\"] .panel, [data-tyr=\"tyr-x\"].panel{ color: red;}"), "{nested}");
+        assert!(nested.contains("[data-tyr=\"tyr-x\"] .card:hover"));
+        assert!(nested.contains("[data-tyr=\"tyr-x\"].card:hover"));
+        assert!(nested.contains("[data-tyr=\"tyr-x\"] .card > .item"));
+        assert!(nested.contains("[data-tyr=\"tyr-x\"] .card:hover .label"));
+        assert!(
+            nested.contains("@media (hover: hover){[data-tyr=\"tyr-x\"] .card:hover .label,"),
+            "{nested}"
+        );
+        assert!(nested.contains("{ color: green; }}"));
+        assert!(nested.contains("[data-tyr=\"tyr-x\"] .card .icon[data-content=\"&\"]"));
+        assert!(scope_component_css(".card { --theme: { color: red; }", "tyr-x").is_err());
+    }
+
+    #[test]
+    fn nested_css_rejects_excessive_selector_expansion_and_depth() {
+        let selectors = (0..2049)
+            .map(|index| format!(".selector-{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let selector_error = scope_component_css(
+            &format!("{selectors} {{ & .child {{ color: red; }} }}"),
+            "tyr-x",
+        )
+        .unwrap_err();
+        assert!(selector_error.contains("selector expansion exceeds the limit"));
+
+        let mut deeply_nested = String::new();
+        for index in 0..=65 {
+            deeply_nested.push_str(&format!(".nested-{index} {{ "));
+        }
+        deeply_nested.push_str("color: red;");
+        for _ in 0..=65 {
+            deeply_nested.push_str(" }");
+        }
+        let depth_error = scope_component_css(&deeply_nested, "tyr-x").unwrap_err();
+        assert!(depth_error.contains("maximum nesting depth of 64"));
+    }
+
+    #[test]
     fn nested_group_rules_are_scoped_and_keyframes_are_preserved() {
         let scoped = scope_component_css(
             "@media (min-width: 40rem) { .card, :focus { animation: fade 1s ease; color: red; } } @keyframes fade { from { opacity: 0; } to { opacity: 1; } } @font-face { font-family: demo; src: url(\"a,b.woff2\"); }",
@@ -871,6 +1239,26 @@ mod tests {
         )));
         assert!(scoped.contains(&format!("animation: {scoped_name} 1s ease")));
         assert!(scoped.contains("@font-face { font-family: demo; src: url(\"a,b.woff2\"); }"));
+    }
+
+    #[test]
+    fn starting_style_rules_keep_component_scope_at_root_and_when_nested() {
+        let scoped = scope_component_css(
+            "@starting-style { .dialog { opacity: 0; } } .card { @starting-style { opacity: 0; } }",
+            "tyr-src%2Fcomponents%2FDialog.tyr",
+        )
+        .unwrap();
+        let scope = "[data-tyr=\"tyr-src%2Fcomponents%2FDialog.tyr\"]";
+        assert!(
+            scoped.contains(&format!(
+                "@starting-style {{ {scope} .dialog, {scope}.dialog"
+            )),
+            "{scoped}"
+        );
+        assert!(
+            scoped.contains(&format!("@starting-style{{{scope} .card, {scope}.card")),
+            "{scoped}"
+        );
     }
 
     #[test]
@@ -902,6 +1290,20 @@ mod tests {
         assert!(first.contains("content: 'pulse'"));
         assert!(second.contains(&format!("@keyframes {second_name}")));
         assert!(second.contains(&format!("animation: {second_name} 2s")));
+    }
+
+    #[test]
+    fn animation_rewriting_ignores_comments_around_the_property_name_and_colon() {
+        let scoped = scope_component_css(
+            "@keyframes pulse { to { opacity: 0; } } .card { /* colon: in comment */ animation /* property: note */ : pulse 1s; /* leading property comment */ animation-name: pulse; }",
+            "tyr-src%2Fcomponents%2FCard.tyr",
+        )
+        .unwrap();
+        let name = scoped_keyframe_name("tyr-src%2Fcomponents%2FCard.tyr", "pulse");
+        assert!(scoped.contains(&format!("animation /* property: note */ : {name} 1s")));
+        assert!(scoped.contains("/* colon: in comment */"));
+        assert!(scoped.contains("/* leading property comment */"));
+        assert!(scoped.contains(&format!("animation-name: {name}")));
     }
 
     #[test]
