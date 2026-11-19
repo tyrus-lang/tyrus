@@ -603,9 +603,21 @@ impl GenericDefs {
                     args,
                 };
             }
+            "TaskHandle" if args.len() == 2 => {
+                return Type::Apply {
+                    name: "__TyrusWebTask".to_string(),
+                    args,
+                };
+            }
             "__TyrusWebResource" if args.len() == 1 => {
                 return Type::Apply {
                     name: "__TyrusWebResource".to_string(),
+                    args,
+                };
+            }
+            "__TyrusWebTask" if args.len() == 2 => {
+                return Type::Apply {
+                    name: "__TyrusWebTask".to_string(),
                     args,
                 };
             }

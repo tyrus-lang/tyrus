@@ -269,6 +269,171 @@ console.log(JSON.stringify({{
 }
 
 #[test]
+fn create_task_enforces_latest_parallel_queue_cancel_and_owner_disposal() {
+    let mut child = match Command::new("node")
+        .args(["--input-type=module"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("failed to start Node.js: {error}"),
+    };
+    let script = format!(
+        r#"{WEB_RUNTIME_PREAMBLE}
+const deferred = () => {{ let resolve; const promise = new Promise(done => resolve = done); return {{ promise, resolve }}; }};
+const flush = async () => {{ await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }};
+const latestRequests = [];
+const latest = createTask((signal) => {{ const request = deferred(); latestRequests.push({{ signal, ...request }}); return request.promise; }});
+latest.run();
+await flush();
+latest.run();
+await flush();
+const latestAbortedOld = latestRequests[0].signal.aborted;
+latestRequests[1].resolve({{ tag: 0, value: 2 }});
+latestRequests[0].resolve({{ tag: 0, value: 1 }});
+await flush();
+const latestState = latest.status === "success" && latest.value === 2 && !latest.pending;
+const failureTask = createTask(() => Promise.resolve({{ tag: 1, error: {{ code: "ERR_TEST" }} }}));
+failureTask.run();
+await flush();
+const resultFailureIsTyped = failureTask.status === "failure" && failureTask.error.code === "ERR_TEST" && failureTask.exception === undefined;
+const parallelRequests = [];
+const parallel = createTask((signal) => {{ const request = deferred(); parallelRequests.push({{ signal, ...request }}); return request.promise; }}, "parallel");
+parallel.run();
+parallel.run();
+await flush();
+parallelRequests[1].resolve({{ tag: 0, value: 20 }});
+await flush();
+const parallelKeepsOlderWorkPending = parallel.pending && parallel.value === 20;
+parallelRequests[0].resolve({{ tag: 0, value: 10 }});
+await flush();
+const parallelIgnoresObsoleteCompletion = !parallel.pending && parallel.value === 20;
+const queueRequests = [];
+const queued = createTask((signal) => {{ const request = deferred(); queueRequests.push({{ signal, ...request }}); return request.promise; }}, "queue");
+queued.run();
+queued.run();
+await flush();
+const queueIsSerial = queueRequests.length === 1 && queued.pending;
+queueRequests[0].resolve({{ tag: 0, value: 30 }});
+await flush();
+const queueStartedNext = queueRequests.length === 2;
+queueRequests[1].resolve({{ tag: 0, value: 40 }});
+await flush();
+const queueCommitsLastQueued = queued.status === "success" && queued.value === 40 && !queued.pending;
+const cancelRequests = [];
+const cancellable = createTask((signal) => {{ const request = deferred(); cancelRequests.push({{ signal, ...request }}); return request.promise; }});
+cancellable.run();
+await flush();
+cancellable.cancel();
+cancelRequests[0].resolve({{ tag: 0, value: 50 }});
+await flush();
+const cancelInvalidatesLateResults = cancelRequests[0].signal.aborted && cancellable.status === "cancelled" && !cancellable.pending && cancellable.value === undefined;
+let disposeTask;
+let disposeSignal;
+const ownerTask = createRoot((dispose) => {{
+  disposeTask = createTask((signal) => {{ disposeSignal = signal; return new Promise(() => {{}}); }});
+  disposeTask.run();
+  return dispose;
+}});
+await flush();
+ownerTask();
+const disposalAbortsTask = disposeSignal.aborted && !disposeTask.pending;
+let componentSignal;
+const componentTask = createTask((signal) => new Promise(() => componentSignal = signal));
+let disposeComponent;
+const componentChildren = createRoot((dispose) => {{
+  disposeComponent = dispose;
+  return Task({{ task: componentTask }}, ["task child"]);
+}});
+await flush();
+const taskComponentStartsIdleHandle = componentChildren[0] === "task child" && componentTask.status === "pending";
+disposeComponent();
+const taskComponentCancelsOnOwnerDisposal = componentSignal.aborted && componentTask.status === "cancelled";
+let invalidConcurrencyRejected = false;
+try {{ createTask(() => Promise.resolve({{ tag: 0, value: 1 }}), "sometimes"); }} catch (_) {{ invalidConcurrencyRejected = true; }}
+console.log(JSON.stringify({{ latestAbortedOld, latestState, resultFailureIsTyped, parallelKeepsOlderWorkPending, parallelIgnoresObsoleteCompletion, queueIsSerial, queueStartedNext, queueCommitsLastQueued, cancelInvalidatesLateResults, disposalAbortsTask, taskComponentStartsIdleHandle, taskComponentCancelsOnOwnerDisposal, invalidConcurrencyRejected }}));
+"#
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin should be available")
+        .write_all(script.as_bytes())
+        .expect("runtime test script should be written");
+    let output = child.wait_with_output().expect("Node.js should finish");
+    assert!(
+        output.status.success(),
+        "runtime test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"latestAbortedOld":true,"latestState":true,"resultFailureIsTyped":true,"parallelKeepsOlderWorkPending":true,"parallelIgnoresObsoleteCompletion":true,"queueIsSerial":true,"queueStartedNext":true,"queueCommitsLastQueued":true,"cancelInvalidatesLateResults":true,"disposalAbortsTask":true,"taskComponentStartsIdleHandle":true,"taskComponentCancelsOnOwnerDisposal":true,"invalidConcurrencyRejected":true}"#
+    );
+}
+
+#[test]
+fn resource_manual_cancel_is_terminal_and_can_be_refetched() {
+    let mut child = match Command::new("node")
+        .args(["--input-type=module"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("failed to start Node.js: {error}"),
+    };
+    let script = format!(
+        r#"{WEB_RUNTIME_PREAMBLE}
+const requests = [];
+let read;
+let refetch;
+const dispose = createRoot((disposeRoot) => {{
+  [read, refetch] = resource((signal) => new Promise((resolve) => requests.push({{ signal, resolve }})), "cached");
+  return disposeRoot;
+}});
+read.cancel();
+const cancelled = read.status === "cancelled" && !read.loading && read() === "cached" && requests[0].signal.aborted;
+requests[0].resolve("stale");
+await Promise.resolve();
+await Promise.resolve();
+const staleValueIgnored = read() === "cached" && read.status === "cancelled";
+read.cancel();
+const repeatedCancelIsIdempotent = requests[0].signal.aborted;
+refetch();
+const refetchRestarts = requests.length === 2 && read.status === "pending" && read.loading;
+requests[1].resolve("fresh");
+await Promise.resolve();
+await Promise.resolve();
+const resultCommitted = read() === "fresh" && read.status === "success";
+dispose();
+console.log(JSON.stringify({{ cancelled, staleValueIgnored, repeatedCancelIsIdempotent, refetchRestarts, resultCommitted }}));
+"#
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin should be available")
+        .write_all(script.as_bytes())
+        .expect("runtime test script should be written");
+    let output = child.wait_with_output().expect("Node.js should finish");
+    assert!(
+        output.status.success(),
+        "runtime test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"cancelled":true,"staleValueIgnored":true,"repeatedCancelIsIdempotent":true,"refetchRestarts":true,"resultCommitted":true}"#
+    );
+}
+
+#[test]
 fn resource_exposes_pending_success_and_error_states_across_refetch() {
     let mut child = match Command::new("node")
         .args(["--input-type=module"])

@@ -34,6 +34,7 @@ Como en otros módulos nativos de Tyrus, una interfaz exportada debe importarse 
 | [`SafeHtml`](./types/safehtml.md) | Valor opaco producido por `sanitizeHtml` o `escapeHtmlToSafeHtml` para el límite de `unsafeRawHtml`. |
 | [`SuspenseProps`](./types/suspenseprops.md) | Contenido alternativo para recursos asíncronos pendientes. |
 | [`Resource`](./types/resource.md) | Datos reactivos asíncronos con estado de carga y error. |
+| [`TaskHandle`](./types/taskhandle.md) | Estado reactivo y controles de una tarea asíncrona. |
 | [`PortalProps`](./types/portalprops.md) | Elemento o selector de destino para `<Portal>`. |
 | [`DynamicProps`](./types/dynamicprops.md) | Componente o etiqueta seleccionados por `<Dynamic>`. |
 | [`GeoPosition`](./types/geoposition.md) | Latitud, longitud y precisión de geolocalización. |

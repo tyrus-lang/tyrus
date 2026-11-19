@@ -34,6 +34,7 @@ Like other native modules in Tyrus, an exported interface must be imported by na
 | [`SafeHtml`](./types/safehtml.md) | Opaque value produced by `sanitizeHtml` or `escapeHtmlToSafeHtml` for the `unsafeRawHtml` boundary. |
 | [`SuspenseProps`](./types/suspenseprops.md) | Fallback content for pending asynchronous resources. |
 | [`Resource`](./types/resource.md) | Asynchronous reactive data with loading and error state. |
+| [`TaskHandle`](./types/taskhandle.md) | Reactive state and controls for an asynchronous task. |
 | [`PortalProps`](./types/portalprops.md) | Target element or selector for `<Portal>`. |
 | [`DynamicProps`](./types/dynamicprops.md) | Component or tag selected by `<Dynamic>`. |
 | [`GeoPosition`](./types/geoposition.md) | Latitude, longitude, and accuracy from geolocation. |

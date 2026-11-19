@@ -955,6 +955,45 @@ pub(super) fn populate_web_builtins_dom(map: &mut HashMap<String, ExportInfo>) {
             },
         ),
         (
+            "TaskHandle".to_string(),
+            ExportInfo {
+                target: "TaskHandle".to_string(),
+                ty: Type::Generic("T".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(task_handle_alias_type()),
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Task".to_string(),
+            ExportInfo {
+                target: "Task".to_string(),
+                ty: task_component_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "createTask".to_string(),
+            ExportInfo {
+                target: CREATE_TASK_TARGET.to_string(),
+                ty: create_task_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "transition".to_string(),
             ExportInfo {
                 target: TRANSITION_TARGET.to_string(),

@@ -3968,6 +3968,10 @@ impl TypeChecker {
                         params: Vec::new(),
                         ret: Box::new(Type::Void),
                     },
+                    "cancel" => Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Void),
+                    },
                     "mutate" => Type::Function {
                         params: vec![args[0].clone()],
                         ret: Box::new(Type::Void),
@@ -3976,6 +3980,28 @@ impl TypeChecker {
                         self.error(
                             "E0609",
                             format!("no property `{field}` on a web resource"),
+                            Some(field),
+                        );
+                        return ValueType::Error;
+                    }
+                };
+                return ValueType::Known(property_type);
+            }
+            if name == "__TyrusWebTask" && args.len() == 2 {
+                let property_type = match field {
+                    "status" => Type::Str,
+                    "pending" => Type::Bool,
+                    "value" => Type::Optional(Box::new(args[0].clone())),
+                    "error" => Type::Optional(Box::new(args[1].clone())),
+                    "exception" => Type::Optional(Box::new(Type::Unknown)),
+                    "run" | "cancel" => Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Void),
+                    },
+                    _ => {
+                        self.error(
+                            "E0609",
+                            format!("no property `{field}` on a web task handle"),
                             Some(field),
                         );
                         return ValueType::Error;

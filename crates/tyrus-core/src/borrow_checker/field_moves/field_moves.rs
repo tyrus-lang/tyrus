@@ -24,7 +24,7 @@ impl BorrowChecker {
             && self.lookup(name).is_some_and(|binding| {
                 matches!(
                     binding.ty,
-                    Type::Apply { ref name, .. } if name == "__TyrusWebResource"
+                    Type::Apply { ref name, .. } if matches!(name.as_str(), "__TyrusWebResource" | "__TyrusWebTask")
                 )
             })
         {

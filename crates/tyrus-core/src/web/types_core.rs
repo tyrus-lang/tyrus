@@ -448,6 +448,87 @@ pub fn resource_type() -> Type {
     }
 }
 
+/// The `createTask` function type: `<T, E>(work: (signal: unknown) => Promise<Result<T, E>>, concurrency?: string) => TaskHandle<T, E>`.
+pub fn create_task_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![
+            TypeParam {
+                name: "T".to_string(),
+                constraint: None,
+            },
+            TypeParam {
+                name: "E".to_string(),
+                constraint: None,
+            },
+        ],
+        params: vec![
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Result {
+                        success: Box::new(Type::Generic("T".to_string())),
+                        error: Box::new(Type::Generic("E".to_string())),
+                    }],
+                }),
+            },
+            Type::Optional(Box::new(Type::Str)),
+        ],
+        ret: Box::new(Type::Apply {
+            name: "__TyrusWebTask".to_string(),
+            args: vec![
+                Type::Generic("T".to_string()),
+                Type::Generic("E".to_string()),
+            ],
+        }),
+    }
+}
+
+/// The `TaskHandle<T, E>` structural alias.
+pub fn task_handle_alias_type() -> Type {
+    Type::Apply {
+        name: "__TyrusWebTask".to_string(),
+        args: vec![
+            Type::Generic("T".to_string()),
+            Type::Generic("E".to_string()),
+        ],
+    }
+}
+
+/// The `<Task>` component signature, generic over the task's result and error.
+pub fn task_component_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![
+            TypeParam {
+                name: "T".to_string(),
+                constraint: None,
+            },
+            TypeParam {
+                name: "E".to_string(),
+                constraint: None,
+            },
+        ],
+        params: vec![Type::Object(vec![
+            Field {
+                name: "task".to_string(),
+                ty: Type::Apply {
+                    name: "__TyrusWebTask".to_string(),
+                    args: vec![
+                        Type::Generic("T".to_string()),
+                        Type::Generic("E".to_string()),
+                    ],
+                },
+                readonly: true,
+                optional: false,
+                decorators: Vec::new(),
+                span: Span::DUMMY,
+            },
+            web_optional_field("autoRun", Type::Bool),
+        ])],
+        ret: Box::new(Type::Named("VNode".to_string())),
+    }
+}
+
 /// The `fetchJson` function type: `<T>(url: string, signal?: unknown) -> Promise<Result<T, WebError>>`.
 pub fn fetch_json_type() -> Type {
     Type::GenericFunction {

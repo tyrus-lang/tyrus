@@ -366,6 +366,14 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(tuple.into()));
         }
 
+        let is_task = callee == "createTask"
+            || callee == tyrus_core::web::CREATE_TASK_TARGET
+            || tyrus_core::module_loader::original_global_name(callee) == "createTask";
+        if is_task {
+            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+            return Ok(Some(ptr_ty.const_null().into()));
+        }
+
         let is_transition = callee == "transition"
             || callee == tyrus_core::web::TRANSITION_TARGET
             || tyrus_core::module_loader::original_global_name(callee) == "transition";

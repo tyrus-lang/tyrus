@@ -1101,6 +1101,30 @@ impl TypeChecker {
             }
             return ValueType::Error;
         }
+        if let ValueType::Known(Type::Apply {
+            name,
+            args: task_types,
+        }) = &object_ty
+            && name == "__TyrusWebTask"
+            && task_types.len() == 2
+        {
+            match method {
+                "run" | "cancel" if args.is_empty() => return ValueType::Known(Type::Void),
+                "run" | "cancel" => self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` expects no arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                ),
+                _ => {}
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
         if matches!(object_ty, ValueType::Unknown) {
             for arg in args {
                 self.check_expr(arg);

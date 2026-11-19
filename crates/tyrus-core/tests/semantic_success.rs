@@ -3778,6 +3778,7 @@ fn accepts_resource_accessor_value_and_state_properties() {
         const requestError: unknown? = profile.error;
         const currentValue: string = profile();
         profile.refetch();
+        profile.cancel();
         profile.mutate(currentValue);
         refetch();
         print(currentStatus);
@@ -3790,4 +3791,43 @@ fn accepts_resource_accessor_value_and_state_properties() {
         .filter(|diagnostic| diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error)
         .collect::<Vec<_>>();
     assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn accepts_typed_task_handles_and_the_create_task_contract() {
+    let source = r#"
+        import { Match, Switch, Task, TaskHandle, createTask, fetchJson, WebError } from "tyrus:web";
+
+        function load(signal: unknown): Promise<Result<string, WebError>> {
+            return fetchJson<string>("/message", signal);
+        }
+
+        const task: TaskHandle<string, WebError> = createTask(load, "latest");
+        const status: string = task.status;
+        const pending: boolean = task.pending;
+        const value: string? = task.value;
+        const error: WebError? = task.error;
+        const exception: unknown? = task.exception;
+        task.run();
+        task.cancel();
+        const TaskPanel = () => (
+            <Task task={task}>
+                <Switch fallback={<p>Idle</p>}>
+                    <Match when={task.status === "pending"}><p>Working</p></Match>
+                    <Match when={task.status === "success"}><p>{task.value?.length}</p></Match>
+                    <Match when={task.status === "failure"}><p>{task.error?.message}</p></Match>
+                    <Match when={task.status === "cancelled"}><p>Cancelled</p></Match>
+                </Switch>
+            </Task>
+        );
+        print(status);
+        print(pending);
+    "#;
+    let analysis = tyrus_core::analysis::analyze_standalone_source(source);
+    let errors = analysis
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected diagnostics: {errors:#?}");
 }

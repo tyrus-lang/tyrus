@@ -6748,6 +6748,16 @@ export function Suspense(props, children) {
     };
 }
 
+export function Task(props, children) {
+    const task = props && props.task;
+    if (!task || typeof task.run !== "function") {
+        throw new TypeError("Task expects a task handle in its `task` prop");
+    }
+    onCleanup(() => task.cancel());
+    if ((!props || props.autoRun !== false) && task.status === "idle") task.run();
+    return children || [];
+}
+
 export function resource(fetcher, initial) {
     const [data, setData] = signal(initial !== undefined ? initial : null);
     const [loading, setLoading] = signal(true);
@@ -6758,6 +6768,7 @@ export function resource(fetcher, initial) {
     const errorBoundary = currentErrorBoundary;
     let generation = 0;
     let active = true;
+    let requestPending = true;
     let activeController = null;
 
     if (owner && !owner.disposed) {
@@ -6777,6 +6788,7 @@ export function resource(fetcher, initial) {
         if (activeController) activeController.abort();
         const controller = typeof AbortController === "function" ? new AbortController() : null;
         activeController = controller;
+        requestPending = true;
         setLoading(true);
         setError(null);
         setStatus("pending");
@@ -6787,6 +6799,7 @@ export function resource(fetcher, initial) {
         } catch (err) {
             if (active && requestGeneration === generation) {
                 activeController = null;
+                requestPending = false;
                 setError(err);
                 setLoading(false);
                 setStatus("error");
@@ -6798,6 +6811,7 @@ export function resource(fetcher, initial) {
         if (!result || typeof result.then !== "function") {
             if (active && requestGeneration === generation) {
                 activeController = null;
+                requestPending = false;
                 setData(result);
                 setLoading(false);
                 setStatus("success");
@@ -6808,6 +6822,7 @@ export function resource(fetcher, initial) {
         const request = Promise.resolve(result).then((value) => {
             if (active && requestGeneration === generation) {
                 activeController = null;
+                requestPending = false;
                 setData(value);
                 setLoading(false);
                 setStatus("success");
@@ -6816,6 +6831,7 @@ export function resource(fetcher, initial) {
         }, (err) => {
             if (active && requestGeneration === generation) {
                 activeController = null;
+                requestPending = false;
                 setError(err);
                 setLoading(false);
                 setStatus("error");
@@ -6829,6 +6845,19 @@ export function resource(fetcher, initial) {
 
     const refetch = () => {
         startRequest().catch(() => {});
+    };
+
+    const cancel = () => {
+        if (!active || !requestPending) return;
+        generation += 1;
+        requestPending = false;
+        if (activeController) {
+            activeController.abort();
+            activeController = null;
+        }
+        setError(null);
+        setLoading(false);
+        setStatus("cancelled");
     };
 
     startRequest().catch(() => {});
@@ -6865,8 +6894,121 @@ export function resource(fetcher, initial) {
         setStatus("success");
     };
     reader.refetch = refetch;
+    reader.cancel = cancel;
 
     return [reader, refetch];
+}
+
+export function createTask(work, concurrency = "latest") {
+    if (typeof work !== "function") throw new TypeError("createTask expects a work function");
+    if (!["latest", "parallel", "queue"].includes(concurrency)) {
+        throw new TypeError("createTask concurrency must be `latest`, `parallel`, or `queue`");
+    }
+
+    const [status, setStatus] = signal("idle");
+    const [pending, setPending] = signal(false);
+    const [value, setValue] = signal(undefined);
+    const [error, setError] = signal(undefined);
+    const [exception, setException] = signal(undefined);
+    const owner = currentOwner;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    const active = new Map();
+    const queue = [];
+    let generation = 0;
+    let disposed = false;
+
+    const refreshPending = () => setPending(active.size > 0 || queue.length > 0);
+    const abortActive = () => {
+        for (const controller of active.values()) controller?.abort();
+        active.clear();
+    };
+    const reportException = (job, caught) => {
+        if (disposed || job.id !== generation) return;
+        setError(undefined);
+        setException(caught);
+        setStatus("failure");
+        if (boundary) boundary(caught);
+        else console.error("Task error:", caught);
+    };
+    const finishJob = (job, controller, result, caught, failed = false) => {
+        active.delete(job.id);
+        if (!disposed && job.id === generation) {
+            if (failed) {
+                reportException(job, caught);
+            } else if (result && result.tag === 0) {
+                setValue(result.value);
+                setError(undefined);
+                setException(undefined);
+                setStatus("success");
+            } else if (result && result.tag === 1) {
+                setError(result.error);
+                setException(undefined);
+                setStatus("failure");
+            } else {
+                reportException(job, new TypeError("Task work must fulfill with a Result value"));
+            }
+        }
+        if (concurrency === "queue" && !disposed && queue.length > 0) {
+            launch(queue.shift());
+        } else {
+            refreshPending();
+        }
+        return controller;
+    };
+    const launch = (job) => {
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        active.set(job.id, controller);
+        refreshPending();
+        const request = Promise.resolve().then(() => {
+            if (disposed || (concurrency === "latest" && job.id !== generation)) return undefined;
+            return runWithOwner(owner, boundary, suspense, () => work(controller ? controller.signal : undefined));
+        }).then(
+            (result) => finishJob(job, controller, result, undefined),
+            (caught) => finishJob(job, controller, undefined, caught, true)
+        );
+        if (suspense) suspense.add(request);
+    };
+    const run = () => {
+        if (disposed) return;
+        const job = { id: ++generation };
+        setStatus("pending");
+        setError(undefined);
+        setException(undefined);
+        if (concurrency === "latest") abortActive();
+        if (concurrency === "queue" && active.size > 0) queue.push(job);
+        else launch(job);
+    };
+    const cancel = () => {
+        if (disposed || (!active.size && queue.length === 0)) return;
+        generation += 1;
+        queue.length = 0;
+        abortActive();
+        setError(undefined);
+        setException(undefined);
+        setPending(false);
+        setStatus("cancelled");
+    };
+
+    if (owner && !owner.disposed) {
+        owner.cleanups.push(() => {
+            disposed = true;
+            generation += 1;
+            queue.length = 0;
+            abortActive();
+            setPending(false);
+        });
+    }
+
+    const handle = { run, cancel };
+    Object.defineProperties(handle, {
+        status: { get: status, enumerable: true },
+        pending: { get: pending, enumerable: true },
+        value: { get: value, enumerable: true },
+        error: { get: error, enumerable: true },
+        exception: { get: exception, enumerable: true },
+    });
+    return handle;
 }
 
 const __tyrusWebOk = (value) => ({ tag: 0, value });
@@ -8803,3 +8945,4 @@ export const __tyrus_web_create_focus_trap_container = createFocusTrapContainer;
 export const __tyrus_web_create_smooth_scroll_top = createSmoothScrollTop;
 export const __tyrus_web_create_smooth_scroll_bottom = createSmoothScrollBottom;
 export const __tyrus_web_create_dynamic_favicon = createDynamicFavicon;
+export const __tyrus_web_create_task = createTask;

@@ -702,6 +702,7 @@ impl Type {
                 args.iter().all(Type::is_copy)
             }
             Type::Apply { name, .. } if name == "__TyrusWebResource" => true,
+            Type::Apply { name, .. } if name == "__TyrusWebTask" => true,
             _ => false,
         }
     }

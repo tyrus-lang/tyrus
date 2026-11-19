@@ -49,7 +49,7 @@ impl BorrowChecker {
                     && self.lookup(name).is_some_and(|binding| {
                         matches!(
                             binding.ty,
-                            Type::Apply { ref name, .. } if name == "__TyrusWebResource"
+                            Type::Apply { ref name, .. } if matches!(name.as_str(), "__TyrusWebResource" | "__TyrusWebTask")
                         )
                     })
                 {
@@ -255,7 +255,7 @@ impl BorrowChecker {
                     } else if !matches!(var.ty, Type::Function { .. } | Type::Throws { .. })
                         && !matches!(
                             var.ty,
-                            Type::Apply { ref name, .. } if name == "__TyrusWebResource"
+                            Type::Apply { ref name, .. } if matches!(name.as_str(), "__TyrusWebResource" | "__TyrusWebTask")
                         )
                     {
                         self.error(format!("error: `{callee}` is not callable"));

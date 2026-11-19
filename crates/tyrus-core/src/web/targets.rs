@@ -28,6 +28,7 @@ pub const FETCH_JSON_TARGET: &str = "__tyrus_web_fetch_json";
 pub const POST_JSON_TARGET: &str = "__tyrus_web_post_json";
 pub const SUSPENSE_TARGET: &str = "__tyrus_web_Suspense";
 pub const RESOURCE_TARGET: &str = "__tyrus_web_resource";
+pub const CREATE_TASK_TARGET: &str = "__tyrus_web_create_task";
 pub const TRANSITION_TARGET: &str = "__tyrus_web_transition";
 pub const START_TRANSITION_TARGET: &str = "__tyrus_web_start_transition";
 pub const RENDER_TO_STRING_TARGET: &str = "__tyrus_web_render_to_string";

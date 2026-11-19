@@ -1181,6 +1181,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'WebAssembly', link: withLocale('/modules/web/wasm') },
             { text: 'ErrorBoundary', link: withLocale('/modules/web/error-boundary') },
             { text: 'Suspense', link: withLocale('/modules/web/suspense') },
+            { text: 'Task', link: withLocale('/modules/web/tasks') },
             { text: 'Transitions', link: withLocale('/modules/web/transitions') },
             { text: 'Portal', link: withLocale('/modules/web/portal') },
             { text: 'Dynamic', link: withLocale('/modules/web/dynamic') },
@@ -1189,7 +1190,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
               text: t.webTypes,
               collapsed: true,
               items: [
-                { text: t.guideOverview, link: withLocale('/modules/web/types') }
+                { text: t.guideOverview, link: withLocale('/modules/web/types') },
+                { text: 'TaskHandle', link: withLocale('/modules/web/types/taskhandle') }
               ]
             }
           ]

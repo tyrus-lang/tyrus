@@ -2853,6 +2853,27 @@ pub(super) fn infer_generic_types(
                 infer_generic_types(expected, &ValueType::Known(actual), substitutions);
             }
         }
+        (
+            Type::Result {
+                success: expected_success,
+                error: expected_error,
+            },
+            Some(Type::Result {
+                success: actual_success,
+                error: actual_error,
+            }),
+        ) => {
+            infer_generic_types(
+                expected_success,
+                &ValueType::Known(*actual_success),
+                substitutions,
+            );
+            infer_generic_types(
+                expected_error,
+                &ValueType::Known(*actual_error),
+                substitutions,
+            );
+        }
         _ => {}
     }
 }
@@ -3154,6 +3175,7 @@ pub(super) fn is_builtin_type_name(name: &str) -> bool {
             | "Error"
             | "AggregateError"
             | "__TyrusWebResource"
+            | "__TyrusWebTask"
             | "__HttpReplyStatus"
             | "DigestStream"
     )
