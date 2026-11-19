@@ -73,6 +73,79 @@ console.log(JSON.stringify({{
 }
 
 #[test]
+fn browser_transitions_yield_once_and_skip_callbacks_after_owner_disposal() {
+    let mut child = match Command::new("node")
+        .args(["--input-type=module"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("failed to start Node.js: {error}"),
+    };
+    let script = format!(
+        r#"{WEB_RUNTIME_PREAMBLE}
+const timers = new Map();
+let nextTimer = 1;
+globalThis.window = {{
+  setTimeout(callback) {{ const id = nextTimer++; timers.set(id, callback); return id; }},
+  clearTimeout(id) {{ timers.delete(id); }}
+}};
+const flushTimers = () => {{ const callbacks = [...timers.values()]; timers.clear(); for (const callback of callbacks) callback(); }};
+const [pending, run] = transition();
+let called = false;
+const task = run(() => {{ called = true; }});
+const pendingBeforeDispatch = pending();
+const calledBeforeDispatch = called;
+flushTimers();
+await task;
+let scheduledRejection;
+const rejectedTask = run(() => Promise.reject(new Error("scheduled failure")));
+flushTimers();
+try {{ await rejectedTask; }} catch (error) {{ scheduledRejection = error.message; }}
+let cleanupRan = false;
+let disposeTransitionOwner;
+const ownerTask = createRoot(dispose => {{
+  disposeTransitionOwner = dispose;
+  return startTransition(() => onCleanup(() => cleanupRan = true));
+}});
+flushTimers();
+await ownerTask;
+disposeTransitionOwner();
+let disposedCallbackRan = false;
+const cancelledTask = createRoot(dispose => {{
+  const result = startTransition(() => disposedCallbackRan = true);
+  dispose();
+  return result;
+}});
+await cancelledTask;
+console.log(JSON.stringify({{
+  pendingBeforeDispatch, calledBeforeDispatch, calledAfterDispatch: called,
+  scheduledRejection, cleanupRan, disposedCallbackRan, pendingAfterCompletion: pending()
+}}));
+"#
+    );
+    child
+        .stdin
+        .take()
+        .expect("stdin should be available")
+        .write_all(script.as_bytes())
+        .expect("runtime test script should be written");
+    let output = child.wait_with_output().expect("Node.js should finish");
+    assert!(
+        output.status.success(),
+        "runtime test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"pendingBeforeDispatch":true,"calledBeforeDispatch":false,"calledAfterDispatch":true,"scheduledRejection":"scheduled failure","cleanupRan":true,"disposedCallbackRan":false,"pendingAfterCompletion":false}"#
+    );
+}
+
+#[test]
 fn create_root_registers_cleanups_after_await_without_crossing_owners() {
     let mut child = match Command::new("node")
         .args(["--input-type=module"])

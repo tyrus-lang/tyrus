@@ -5,7 +5,7 @@ description: Acompanhe callbacks síncronos ou assíncronos e exponha indicadore
 
 # Transições
 
-`transition` e `startTransition` executam os callbacks imediatamente e expõem um indicador reativo de pendência até os valores retornados serem concluídos. Aceitam resultados síncronos e Promises, propagam rejeições ao chamador e acompanham tarefas sobrepostas de forma independente. Não adiam, priorizam, interrompem nem agendam a renderização.
+`transition` e `startTransition` expõem um indicador reativo de pendência até os valores retornados serem concluídos. No navegador, adiam a chamada do callback por uma tarefa de timer para que o navegador possa processar trabalho pendente antes do callback. Aceitam resultados síncronos e Promises, propagam rejeições ao chamador e acompanham tarefas sobrepostas de forma independente. Não priorizam nem interrompem a execução do callback, e ceder a execução não garante que um frame seja pintado.
 
 <SignatureBlock label="Assinatura">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; unknown) =&gt; Promise&lt;void&gt;]&lt;br&gt;startTransition(fn: () =&gt; unknown) -&gt; Promise&lt;void&gt;</SignatureBlock>
 
@@ -57,13 +57,14 @@ export const NavigationTabs = () => {
 
 ## Como Funciona
 
-1. Chamar `startTransition(fn)` ou o dispatcher retornado por `transition()` invoca `fn` imediatamente.
-2. O acessor de pendência fica `true` até os valores ou Promises retornados serem concluídos; tarefas sobrepostas mantêm o indicador ativo até todas terminarem.
-3. As duas APIs retornam `Promise<void>` e propagam rejeições dos callbacks. Callbacks síncronos também são concluídos de forma assíncrona pela normalização da Promise, então o indicador pode durar pouco demais para ser exibido. Esta API acompanha trabalho, mas não agenda a renderização.
+1. Chamar `startTransition(fn)` ou o dispatcher retornado por `transition()` define o acessor de pendência como `true` e agenda `fn` para a próxima tarefa de timer no navegador.
+2. Se o owner ativo for descartado antes da chamada, o callback é ignorado, o timer é cancelado e a Promise retornada é concluída.
+3. O callback executa com o owner, o limite de erro e o limite de Suspense capturados. Seu valor ou Promise retornado é aguardado; tarefas sobrepostas mantêm o estado pendente ativo até todo o trabalho chamado terminar.
+4. Sem um `window` do navegador, o callback executa imediatamente, mantendo determinísticos os testes de runtime fora do browser. Nenhuma API prioriza ou interrompe o callback, e o navegador não tem garantia de pintar antes da chamada.
 
 ## Referência da API
 
 | Função | Assinatura | Descrição |
 |--------|------------|-----------|
 | `transition` | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Retorna um sinal de pendência com escopo e um executor que acompanha tarefas sobrepostas. |
-| `startTransition` | `(fn: () => unknown) => Promise<void>` | Acompanha a execução do callback em um sinal global de pendência; não agenda a renderização. |
+| `startTransition` | `(fn: () => unknown) => Promise<void>` | Cede uma tarefa de timer do navegador antes do callback e acompanha trabalho simultâneo num sinal global; não prioriza nem interrompe a renderização. |

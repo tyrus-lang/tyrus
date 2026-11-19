@@ -7135,6 +7135,53 @@ export async function fetchJson(url, signal) {
 let currentTransitionCount = 0;
 const [isGlobalPending, setIsGlobalPending] = signal(false);
 
+function scheduleTransitionCallback(fn) {
+    if (typeof window === "undefined" || typeof window.setTimeout !== "function") {
+        try {
+            return Promise.resolve(fn());
+        } catch (error) {
+            return Promise.reject(error);
+        }
+    }
+    const owner = currentOwner && !currentOwner.disposed ? currentOwner : null;
+    const boundary = currentErrorBoundary;
+    const suspense = currentSuspense;
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        let timer = 0;
+        const removeOwnerCleanup = () => {
+            if (!owner) return;
+            const index = owner.cleanups.indexOf(cancel);
+            if (index !== -1) owner.cleanups.splice(index, 1);
+        };
+        const cancel = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            removeOwnerCleanup();
+            resolve();
+        };
+        timer = window.setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            removeOwnerCleanup();
+            if (owner && owner.disposed) {
+                resolve();
+                return;
+            }
+            let result;
+            try {
+                result = runWithOwner(owner, boundary, suspense, fn);
+            } catch (error) {
+                reject(error);
+                return;
+            }
+            Promise.resolve(result).then(resolve, reject);
+        }, 0);
+        if (owner) owner.cleanups.push(cancel);
+    });
+}
+
 export function startTransition(fn) {
     setIsGlobalPending(true);
     currentTransitionCount++;
@@ -7144,21 +7191,13 @@ export function startTransition(fn) {
             setIsGlobalPending(false);
         }
     };
-    try {
-        const res = fn();
-        return Promise.resolve(res).then(
-            () => {
-                finish();
-            },
-            (error) => {
-                finish();
-                throw error;
-            }
-        );
-    } catch (err) {
-        finish();
-        return Promise.reject(err);
-    }
+    return scheduleTransitionCallback(fn).then(
+        () => finish(),
+        (error) => {
+            finish();
+            throw error;
+        }
+    );
 }
 
 export function transition(fn) {
@@ -7174,21 +7213,13 @@ export function transition(fn) {
             pendingCount = Math.max(0, pendingCount - 1);
             setPending(pendingCount > 0);
         };
-        try {
-            const res = task();
-            return Promise.resolve(res).then(
-                () => {
-                    finish();
-                },
-                (error) => {
-                    finish();
-                    throw error;
-                }
-            );
-        } catch (err) {
-            finish();
-            return Promise.reject(err);
-        }
+        return scheduleTransitionCallback(task).then(
+            () => finish(),
+            (error) => {
+                finish();
+                throw error;
+            }
+        );
     };
     return [pending, run];
 }

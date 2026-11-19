@@ -5,7 +5,7 @@ description: Track synchronous or asynchronous callback work and expose pending 
 
 # Transitions
 
-`transition` and `startTransition` run callbacks immediately and expose a reactive pending indicator until their returned values settle. They accept synchronous results and Promises, propagate rejection to the caller, and track overlapping work independently. They do not defer, prioritize, interrupt, or schedule rendering.
+`transition` and `startTransition` expose a reactive pending indicator until their returned values settle. In a browser, they defer callback invocation by one timer task so the browser can process pending work before the callback runs. They accept synchronous results and Promises, propagate rejection to the caller, and track overlapping work independently. They do not prioritize or interrupt callback execution, and yielding does not guarantee that a frame is painted.
 
 <SignatureBlock label="Signature">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; unknown) =&gt; Promise&lt;void&gt;]&lt;br&gt;startTransition(fn: () =&gt; unknown) -&gt; Promise&lt;void&gt;</SignatureBlock>
 
@@ -57,13 +57,14 @@ export const NavigationTabs = () => {
 
 ## How It Works
 
-1. Calling `startTransition(fn)` or the dispatcher returned by `transition()` invokes `fn` immediately.
-2. The pending accessor becomes `true` until each returned value or Promise settles; overlapping tasks keep it true until all tasks settle.
-3. Both APIs return `Promise<void>` and propagate callback rejections. Synchronous callbacks still settle asynchronously through Promise normalization, so their pending indicator may be too brief to paint. This API tracks work but does not schedule rendering.
+1. Calling `startTransition(fn)` or the dispatcher returned by `transition()` sets the pending accessor to `true` and schedules `fn` for the next timer task in a browser.
+2. If the active owner is disposed before dispatch, the callback is skipped, the timer is cleared, and the returned Promise resolves.
+3. The callback runs with its captured owner, error boundary, and Suspense boundary. Its returned value or Promise is awaited; overlapping tasks keep pending state active until all dispatched work settles.
+4. Without a browser `window`, the callback runs immediately, which keeps non-browser runtime tests deterministic. Neither API prioritizes or interrupts callback work, and the browser is not guaranteed to paint before dispatch.
 
 ## API Reference
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `transition` | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Returns a scoped pending signal and a callback runner that tracks overlapping work. |
-| `startTransition` | `(fn: () => unknown) => Promise<void>` | Tracks callback execution in a global pending signal; it does not schedule rendering. |
+| `startTransition` | `(fn: () => unknown) => Promise<void>` | Yields one browser timer task before running the callback and tracks overlapping work globally; it does not prioritize or interrupt rendering. |

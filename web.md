@@ -267,7 +267,7 @@ O componente que cria o `resource` precisa ser renderizado como filho do `<Suspe
 
 ### 3.6. Transições Reativas com `transition` e `startTransition`
 
-A implementação atual não adia nem prioriza atualizações síncronas: `startTransition` executa a tarefa imediatamente e expõe `isPending` principalmente enquanto uma tarefa assíncrona retornada permanece pendente. O agendador que permite dividir trabalho custoso sem bloquear a interface ainda está planejado:
+No navegador, `startTransition` define `isPending` imediatamente e adia o callback até a próxima tarefa de timer, dando ao browser uma oportunidade de processar atualizações pendentes antes do trabalho. O callback não é interrompido nem recebe prioridade, e o navegador não garante que um frame seja pintado antes da chamada. Se o owner for descartado enquanto o callback aguarda, o timer é cancelado e a Promise se resolve sem executar o callback; fora do browser, o callback executa imediatamente:
 
 ```tyrus
 import { transition, signal, Show } from "tyrus:web";
@@ -1118,7 +1118,7 @@ Primitivas de nível industrial para observação contínua de renderização, f
 
 1. **APIs e Capacidades Nativas de Navegador**: O catálogo possui assinaturas e targets verificados, testes comportamentais e contratos `Result` para falhas recuperáveis; APIs que exigem permissões, ativação do usuário ou hardware ainda precisam da matriz manual de release em navegadores e dispositivos compatíveis.
 2. **Renderização no servidor**: `renderToString` fornece serialização HTML síncrona e estática; integração com `tyrus:http`, espera de recursos e hidratação não fazem parte do contrato implementado.
-3. **Suspense e trabalho assíncrono**: `Suspense`, `Resource` e `Task` têm contratos e testes de ciclo de vida; `startTransition` acompanha trabalho mas executa callbacks imediatamente e não implementa agendamento ou priorização.
+3. **Suspense e trabalho assíncrono**: `Suspense`, `Resource` e `Task` têm contratos e testes de ciclo de vida; `startTransition` cede uma tarefa do navegador antes de executar o callback e acompanha trabalhos sobrepostos, sem preempção ou prioridade.
 4. **Animações e transições CSS reativas**: APIs de animação do navegador estão disponíveis, mas diretivas automáticas de entrada/saída com transições CSS ainda não foram implementadas.
 
 ## 12. Revisão da implementação
@@ -1129,7 +1129,7 @@ Data da revisão: 2026-11-17. Esta seção revisa a implementação em `crates/t
 
 Esta revisão começou em 2026-11-17; os itens concluídos nas fases posteriores abaixo atualizam os achados originais. O runtime usa owners hierárquicos, reconciliação keyed e descarte de recursos do navegador; registro de cleanup após `await` usa o callback explícito de `createRoot`, sem depender de contexto assíncrono implícito. `Suspense`, `Task`, roteamento aninhado, APIs recuperáveis em `Result`, testes de browser e escopo de keyframes foram implementados e verificados em fases posteriores.
 
-As lacunas atuais registradas são a gramática CSS intencionalmente limitada e a matriz manual de APIs dependentes de permissões/hardware em navegadores e dispositivos compatíveis. Hidratação não faz parte do contrato de `renderToString`; `startTransition` não agenda trabalho e diretivas automáticas de entrada/saída CSS ainda não existem.
+As lacunas atuais registradas são a gramática CSS intencionalmente limitada, a matriz manual de APIs dependentes de permissões/hardware em navegadores e dispositivos compatíveis e a ausência de diretivas automáticas de entrada/saída CSS. Hidratação não faz parte do contrato de `renderToString`; `startTransition` cede uma tarefa do navegador, mas não divide nem interrompe trabalho custoso.
 
 A revisão começou com inspeção estática; achados corrigidos foram reclassificados como resolvidos e acompanhados por testes focados. Os itens pendentes abaixo descrevem limitações que continuam presentes, não tarefas já encerradas em fases posteriores.
 
@@ -1185,9 +1185,9 @@ Componentes de função aninhados dentro de uma linha keyed agora são retidos p
 
 A página `ListPage` usa IDs de item e `keyBy="id"` (`../tyrus-web/src/pages/ListPage.tyr`), demonstrando que as checkboxes continuam associadas ao estado local do item após inverter a ordem e que o índice visível acompanha a nova posição.
 
-#### Resolvido: `transition` acompanha tarefas, sem prometer agendamento
+#### Resolvido: `transition` acompanha tarefas e cede controle ao navegador
 
-`startTransition` executa a tarefa imediatamente e mantém um contador global de pendências até o valor ou thenable retornado se resolver. `transition()` oferece o mesmo contrato com contador local. Ambos retornam `Promise<void>` e propagam a rejeição; o contador continua ativo até todas as tarefas concorrentes concluírem. A API não interrompe nem agenda trabalho: callbacks síncronos executam na pilha atual e sua pendência pode ser curta demais para aparecer. A documentação em três locales e as páginas de exemplo agora descrevem a API como acompanhamento de tarefas, sem afirmar que ela posterga renderização ou garante tempo para pintar o indicador.
+`startTransition` define o estado pendente e agenda o callback para a próxima tarefa do timer do navegador; `transition()` oferece o mesmo contrato com contador local. Ambos retornam `Promise<void>`, acompanham tarefas concorrentes e propagam rejeições. A chamada restaura o owner, o limite de erro e o limite de Suspense capturados; descartar o owner antes da execução cancela o timer e resolve a Promise sem chamar o callback. Fora do browser, a execução continua imediata. A API não divide nem interrompe o trabalho e não garante uma pintura antes do callback.
 
 #### P1: `Suspense` e `resource` ainda precisam de contratos completos de estado e ciclo de vida
 
@@ -1267,7 +1267,7 @@ O exemplo é uma vitrine interativa útil, mas apresenta demonstrações como se
 
 `../tyrus-web/src/pages/ComputedPage.tyr` anteriormente descrevia valores computed como lazy, embora o runtime os avaliasse imediatamente. O contrato agora é explicitamente eager, está coberto por um teste de regressão e foi alinhado no exemplo e na documentação nos três idiomas.
 
-`../tyrus-web/src/pages/ListPage.tyr` demonstra identidade de linha keyed, estado local após reordenação, condições e acompanhamento de tarefas. A atualização de `For` é síncrona e `transition` não implementa um agendador; a descrição da página agora evita prometer granularidade ou agendamento.
+`../tyrus-web/src/pages/ListPage.tyr` demonstra identidade de linha keyed, estado local após reordenação, condições e acompanhamento de tarefas. A atualização de `For` é síncrona; `transition` cede uma tarefa do navegador antes do callback, mas não implementa reconciliação incremental nem preempção; a descrição da página evita prometer granularidade ou prioridade.
 
 `../tyrus-web/src/pages/DynamicPage.tyr` já usa `setSignalValue` para armazenar funções de componente sem executar essas funções como atualizadores. A seção de `createRoot`, porém, ainda descarta uma raiz vazia, enquanto o efeito exibido está fora dela. Mova o efeito para o proprietário da raiz e teste que o descarte interrompa novas execuções.
 
@@ -1357,6 +1357,7 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Fazer `Suspense` acompanhar Promises retornadas por handlers descendentes, effects e `onMount` iniciadas após a renderização inicial, manter o owner do conteúdo vivo enquanto o fallback está visível, descartar o owner do fallback ao restaurar o conteúdo e descartar ambos ao desmontar o limite; cobrir operações concorrentes e ciclo de vida com teste focado.
 - [x] Definir e testar os limites de captura e reset de `ErrorBoundary` para renderização, effects, manipuladores síncronos, promises retornadas por manipuladores e rejeições de fetchers de recursos; documentar que trabalho destacado e valores `Err` exigem tratamento explícito.
 - [x] Definir `transition` e `startTransition` para aceitar callbacks com resultado síncrono ou Promise e retornar `Promise<void>`; alinhar os tipos especiais do codegen, retornar um placeholder LLVM com o tipo correto no alvo web e cobrir o IR, a concorrência e rejeições com testes focados.
+- [x] Fazer `transition` e `startTransition` cederem uma tarefa do event loop do navegador antes de invocar callbacks, manter o estado pendente ativo durante callbacks síncronos e Promises, restaurar owner/boundaries capturados, cancelar a execução agendada no descarte do owner e resolver sua Promise sem efeitos tardios; preservar execução imediata fora do browser e cobrir dispatch, rejeições e descarte com testes.
 - [x] Expor `sanitizeHtml` com cópia por allowlist de elementos e atributos, remoção de elementos executáveis, handlers, estilos inline e URLs inseguras; documentar o uso com `unsafeRawHtml`, integrar ao exemplo e cobrir os filtros de HTML com teste focado.
 - [x] Tornar `createForm` seguro contra chaves de protótipo, completar ações para envio, tocar todos os campos e limpar erros, preservar nomes repetidos e metadados de arquivos em `getFormData`, corrigir limites numéricos de validadores e cobrir os contratos com testes focados e documentação nos três locales.
 - [x] Implementar `<VirtualFor>` com janela de altura fixa, identidade keyed obrigatória, overscan, espaçadores de scroll, índice original, descarte de listeners e cobertura de scroll em 10.000 itens; documentar props e limitações nos três locales.

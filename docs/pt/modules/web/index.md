@@ -34,7 +34,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>, initial?: T) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados pendente, sucesso, erro e cancelado, preserva o último valor durante a atualização e oferece cancelamento explícito. |
 | [`createTask`](./tasks.md) | <T, E>(work: (signal: unknown) => Promise<Result<T, E>>, concurrency?: string) => TaskHandle<T, E> | Cria uma tarefa repetível com estados Result tipados e concorrência latest, parallel ou queue. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Acompanha tarefas sobrepostas com um sinal local de pendência. |
-| [`startTransition`](./transitions.md) | `(fn: () => unknown) => Promise<void>` | Acompanha tarefas sobrepostas globalmente sem agendar a renderização. |
+| [`startTransition`](./transitions.md) | `(fn: () => unknown) => Promise<void>` | Cede uma tarefa de timer do navegador antes do callback e acompanha tarefas sobrepostas globalmente. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Serializa sincronamente uma árvore do virtual DOM para HTML estático; não oferece tratamento de requisições do servidor nem hidratação. |
 | [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Monta nós de virtual DOM em um elemento DOM de destino ou no document.body. |
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza um componente ou tag decidido dinamicamente em tempo de execucao. |

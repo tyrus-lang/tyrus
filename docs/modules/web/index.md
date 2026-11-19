@@ -34,7 +34,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>, initial?: T) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with pending, success, error, and cancelled states, preserves the last value during refetch, and supports explicit cancellation. |
 | [`createTask`](./tasks.md) | <T, E>(work: (signal: unknown) => Promise<Result<T, E>>, concurrency?: string) => TaskHandle<T, E> | Creates a repeatable task with typed Result states and latest, parallel, or queue concurrency. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Tracks overlapping work with a scoped pending signal. |
-| [`startTransition`](./transitions.md) | `(fn: () => unknown) => Promise<void>` | Tracks overlapping work globally without scheduling rendering. |
+| [`startTransition`](./transitions.md) | `(fn: () => unknown) => Promise<void>` | Yields one browser timer task before callback execution and tracks overlapping work globally. |
 | [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Synchronously serializes a virtual DOM tree to static HTML; it does not provide server request handling or hydration. |
 | [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Mounts child virtual DOM nodes into a target DOM container or document.body. |
 | [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renders a component or tag determined dynamically at runtime. |

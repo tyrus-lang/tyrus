@@ -5,7 +5,7 @@ description: Sigue callbacks síncronos o asíncronos y expone indicadores de es
 
 # Transiciones
 
-`transition` y `startTransition` ejecutan los callbacks de inmediato y exponen un indicador reactivo de espera hasta que se resuelvan los valores devueltos. Aceptan resultados síncronos y Promises, propagan los rechazos al llamador y siguen tareas simultáneas de forma independiente. No posponen, priorizan, interrumpen ni programan el renderizado.
+`transition` y `startTransition` exponen un indicador reactivo de espera hasta que se resuelvan los valores devueltos. En el navegador, aplazan la invocación del callback hasta la siguiente tarea de timer para que el navegador pueda procesar trabajo pendiente antes del callback. Aceptan resultados síncronos y Promises, propagan los rechazos al llamador y siguen tareas simultáneas de forma independiente. No priorizan ni interrumpen la ejecución del callback, y ceder la ejecución no garantiza que se pinte un frame.
 
 <SignatureBlock label="Firma">transition() -&gt; [() =&gt; boolean, (fn: () =&gt; unknown) =&gt; Promise&lt;void&gt;]&lt;br&gt;startTransition(fn: () =&gt; unknown) -&gt; Promise&lt;void&gt;</SignatureBlock>
 
@@ -57,13 +57,14 @@ export const NavigationTabs = () => {
 
 ## Cómo Funciona
 
-1. Invocar `startTransition(fn)` o el dispatcher devuelto por `transition()` llama a `fn` de inmediato.
-2. El descriptor de espera permanece en `true` hasta que se resuelvan los valores o Promises devueltos; las tareas simultáneas lo mantienen activo hasta que todas terminen.
-3. Ambas API devuelven `Promise<void>` y propagan los rechazos de los callbacks. Los callbacks síncronos también se resuelven de forma asíncrona mediante la normalización de la Promise, por lo que la espera puede durar demasiado poco para mostrarse. Esta API sigue el trabajo, pero no programa el renderizado.
+1. Invocar `startTransition(fn)` o el dispatcher devuelto por `transition()` establece el indicador de espera en `true` y programa `fn` para la siguiente tarea de timer en el navegador.
+2. Si se descarta el owner activo antes de la invocación, se omite el callback, se cancela el timer y se resuelve la Promise devuelta.
+3. El callback se ejecuta con el owner, el límite de error y el límite Suspense capturados. Se espera su valor o Promise devuelto; las tareas simultáneas mantienen el estado de espera activo hasta que termine todo el trabajo invocado.
+4. Sin un `window` del navegador, el callback se ejecuta de inmediato, lo que mantiene deterministas las pruebas de runtime fuera del browser. Ninguna API prioriza ni interrumpe el callback, y el navegador no tiene garantía de pintar antes de la invocación.
 
 ## Referencia de la API
 
 | Función | Firma | Descripción |
 |---------|-------|-------------|
 | `transition` | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Devuelve una señal de espera con ámbito y un ejecutor que sigue tareas simultáneas. |
-| `startTransition` | `(fn: () => unknown) => Promise<void>` | Sigue la ejecución del callback mediante una señal global de espera; no programa el renderizado. |
+| `startTransition` | `(fn: () => unknown) => Promise<void>` | Cede una tarea de timer del navegador antes de ejecutar el callback y sigue el trabajo simultáneo mediante una señal global; no prioriza ni interrumpe el renderizado. |
