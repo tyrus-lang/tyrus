@@ -5995,6 +5995,7 @@ dependencies = [
  "reqwest",
  "rexpect",
  "rmcp",
+ "roxmltree",
  "rustls",
  "schemars",
  "serde",

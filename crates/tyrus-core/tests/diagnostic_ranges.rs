@@ -9,6 +9,16 @@ const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 fn cases() -> Vec<(&'static str, &'static str)> {
     vec![
         (
+            "E3313: missing JSX accessible name and keyboard alternative",
+            r#"const Search = () => (
+    <>
+        <input type="search" />
+        <div onClick={() => 1}>Open</div>
+    </>
+);
+"#,
+        ),
+        (
             "E3108: an inline handler that answers by returning",
             r#"import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
 

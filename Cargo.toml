@@ -167,6 +167,7 @@ reedline = "0.50"
 nu-ansi-term = "0.50"
 serde_json.workspace = true
 serde.workspace = true
+roxmltree = "0.20"
 rmcp.workspace = true
 schemars.workspace = true
 sha2.workspace = true

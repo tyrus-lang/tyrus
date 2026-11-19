@@ -1643,6 +1643,85 @@ function main() { const route = <Route path="/" component={__tyrus_module_1_Coun
 }
 
 #[test]
+fn lucide_imports_stay_in_the_app_or_lazy_chunk_that_uses_them() {
+    let source = r#"import { Minus } from "tyrus:icons/lucide";
+function main() { const icon = <Minus />; const route = <Route path="/" component={__tyrus_module_1_HomePage} />; }
+function __tyrus_module_1_HomePage() { return <div><ScreenShare /></div>; }"#;
+    let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+    let mut program = tyrus_core::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("source should parse");
+    let main_target =
+        tyrus_core::module_loader::native_export_target("tyrus:icons/lucide", "Minus")
+            .expect("Minus should have a native target");
+    let chunk_target =
+        tyrus_core::module_loader::native_export_target("tyrus:icons/lucide", "ScreenShare")
+            .expect("ScreenShare should have a native target");
+    let main_import = tyrus_core::ast::ModuleGraphImport {
+        source: "tyrus:icons/lucide".to_string(),
+        resolved_path: None,
+        is_type_only: false,
+        imported_targets: vec![main_target.clone()],
+    };
+    let chunk_import = tyrus_core::ast::ModuleGraphImport {
+        source: "tyrus:icons/lucide".to_string(),
+        resolved_path: None,
+        is_type_only: false,
+        imported_targets: vec![chunk_target.clone()],
+    };
+    let route_item = program
+        .items
+        .iter()
+        .position(|item| matches!(item, tyrus_core::ast::Item::FnDecl { name, .. } if name == "__tyrus_module_1_HomePage"))
+        .expect("route component should be present");
+    program.module_graph = vec![
+        tyrus_core::ast::ModuleGraphModule {
+            path: "src/main.tyr".to_string(),
+            item_range: 0..route_item,
+            imports: vec![main_import],
+            exports: Vec::new(),
+        },
+        tyrus_core::ast::ModuleGraphModule {
+            path: "src/pages/HomePage.tyr".to_string(),
+            item_range: route_item..program.items.len(),
+            imports: vec![chunk_import],
+            exports: vec![tyrus_core::ast::ModuleGraphExport {
+                name: "HomePage".to_string(),
+                target: "__tyrus_module_1_HomePage".to_string(),
+            }],
+        },
+    ];
+    let project_dir =
+        std::env::temp_dir().join(format!("tyrus-web-lucide-chunks-{}", std::process::id()));
+    let pages_dir = project_dir.join("src/pages");
+    std::fs::create_dir_all(&pages_dir).expect("temporary page directory should be created");
+    std::fs::write(pages_dir.join("HomePage.tyr"), source).expect("page source should be written");
+    let bundle = super::emit_web_bundle_with_chunks(&program, &project_dir, &[])
+        .expect("icon chunk bundle should emit");
+    assert_eq!(bundle.chunks.len(), 1);
+    assert!(bundle.app_js.contains(&format!("const {main_target} =")));
+    assert!(!bundle.app_js.contains(&format!("const {chunk_target} =")));
+    assert!(
+        bundle
+            .app_js
+            .contains("class: className ?? \"counter-icon\"")
+    );
+    assert!(bundle.app_js.contains("width: width ?? size ?? 18"));
+    assert!(!bundle.app_js.contains("...svgProps"));
+    assert!(
+        bundle.chunks[0]
+            .source
+            .contains(&format!("const {chunk_target} ="))
+    );
+    assert!(
+        !bundle.chunks[0]
+            .source
+            .contains(&format!("const {main_target} ="))
+    );
+    std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");
+}
+
+#[test]
 fn algebraic_enum_values_and_payload_patterns_execute_in_web_bundles() {
     let source = r#"enum Command {
     Quit,

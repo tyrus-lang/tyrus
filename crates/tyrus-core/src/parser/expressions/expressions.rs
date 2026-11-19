@@ -721,12 +721,14 @@ impl Parser {
         if matches!(self.peek(), Some(Token::Slash)) {
             self.advance();
             self.expect(&Token::Gt)?;
+            let span = self.finish_span(__start);
             return Ok(ExprKind::JsxElement(Box::new(JsxElement {
                 tag,
                 attributes,
                 children: Vec::new(),
+                span,
             }))
-            .spanned(self.finish_span(__start)));
+            .spanned(span));
         }
 
         self.expect(&Token::Gt)?;
@@ -808,12 +810,14 @@ impl Parser {
             }
         }
 
+        let span = self.finish_span(__start);
         Ok(ExprKind::JsxElement(Box::new(JsxElement {
             tag,
             attributes,
             children,
+            span,
         }))
-        .spanned(self.finish_span(__start)))
+        .spanned(span))
     }
 
     pub(super) fn parse_jsx_fragment(&mut self) -> Result<Expr, String> {
@@ -879,8 +883,8 @@ impl Parser {
             }
         }
 
-        Ok(ExprKind::JsxFragment(Box::new(JsxFragment { children }))
-            .spanned(self.finish_span(__start)))
+        let span = self.finish_span(__start);
+        Ok(ExprKind::JsxFragment(Box::new(JsxFragment { children, span })).spanned(span))
     }
 
     pub(super) fn parse_template_literal(&self, source: &str) -> Result<Expr, String> {

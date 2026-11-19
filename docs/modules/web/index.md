@@ -30,6 +30,7 @@ description: Reactive frontend web application primitives, DOM mounting, and rou
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Catches child rendering, effect, event handler, and resource fetcher failures and displays fallback UI. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordinates resources and Promises returned from descendant event handlers, effects, and `onMount` callbacks. |
 | [`Task`](./tasks.md) | (props: { task: TaskHandle<T, E>; autoRun?: boolean }) => VNode | Runs an owner-scoped task and cancels it when the component owner is disposed. |
+| [Accessibility diagnostics](./accessibility.md) | Compiler and Language Server warnings | Checks common accessible names, local ID references, and keyboard alternatives for JSX interactions. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>, initial?: T) => [Resource<T>, () => void]` | Creates an asynchronous reactive data resource with pending, success, error, and cancelled states, preserves the last value during refetch, and supports explicit cancellation. |
 | [`createTask`](./tasks.md) | <T, E>(work: (signal: unknown) => Promise<Result<T, E>>, concurrency?: string) => TaskHandle<T, E> | Creates a repeatable task with typed Result states and latest, parallel, or queue concurrency. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Tracks overlapping work with a scoped pending signal. |

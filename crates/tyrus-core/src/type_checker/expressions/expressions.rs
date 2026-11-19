@@ -682,6 +682,7 @@ impl TypeChecker {
                 }
             }
             ExprKind::JsxElement(element) => {
+                self.check_jsx_accessibility(element);
                 if element.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
                     self.mark_used(&element.tag);
                 }
@@ -719,6 +720,7 @@ impl TypeChecker {
                 ValueType::Known(Type::Named("VNode".to_string()))
             }
             ExprKind::JsxFragment(fragment) => {
+                self.check_jsx_fragment_accessibility(fragment);
                 for child in &fragment.children {
                     match child {
                         JsxChild::Element(child_elem) => {

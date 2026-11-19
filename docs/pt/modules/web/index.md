@@ -30,6 +30,7 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 | [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura falhas de renderização, efeitos, manipuladores de eventos e fetchers de recursos filhos e exibe interface de contingência. |
 | [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordena recursos e Promises retornadas por manipuladores de eventos, effects e callbacks `onMount` descendentes. |
 | [`Task`](./tasks.md) | (props: { task: TaskHandle<T, E>; autoRun?: boolean }) => VNode | Executa uma tarefa ligada ao owner e a cancela quando o owner do componente é descartado. |
+| [Diagnósticos de acessibilidade](./accessibility.md) | Avisos do compilador e do Language Server | Verifica nomes acessíveis comuns, referências locais a IDs e alternativas de teclado para interações JSX. |
 | [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>, initial?: T) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados pendente, sucesso, erro e cancelado, preserva o último valor durante a atualização e oferece cancelamento explícito. |
 | [`createTask`](./tasks.md) | <T, E>(work: (signal: unknown) => Promise<Result<T, E>>, concurrency?: string) => TaskHandle<T, E> | Cria uma tarefa repetível com estados Result tipados e concorrência latest, parallel ou queue. |
 | [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Acompanha tarefas sobrepostas com um sinal local de pendência. |

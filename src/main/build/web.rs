@@ -8,7 +8,10 @@ use tyrus_core::span::Span;
 
 #[path = "web/css.rs"]
 mod css;
+#[path = "web/lucide.rs"]
+mod lucide;
 use css::{ComponentStyle, discover_component_styles};
+use lucide::{emit_svg_elements, parse_lucide_svg, pascal_case_to_slug};
 
 const WEB_RUNTIME_PREAMBLE: &str = include_str!("web/runtime.js");
 
@@ -1116,38 +1119,39 @@ if (typeof document !== 'undefined') {{
             .filter(|import| import.source == "tyrus:icons/lucide")
             .flat_map(|import| import.imported_targets.iter().cloned())
             .collect::<HashSet<_>>();
-        for (target, paths) in [
-            (tyrus_core::web::LUCIDE_MINUS_TARGET, &["M5 12h14"][..]),
+        for (name, slug, target, svg) in [
             (
-                tyrus_core::web::LUCIDE_PLUS_TARGET,
-                &["M12 5v14", "M5 12h14"][..],
+                "Minus",
+                "minus",
+                tyrus_core::web::LUCIDE_MINUS_TARGET,
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>"#,
             ),
             (
+                "Plus",
+                "plus",
+                tyrus_core::web::LUCIDE_PLUS_TARGET,
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#,
+            ),
+            (
+                "ScreenShare",
+                "screen-share",
                 tyrus_core::web::LUCIDE_SCREEN_SHARE_TARGET,
-                &[
-                    "M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3",
-                    "M8 21h8",
-                    "M12 17v4",
-                    "m17 8 5 5-5 5",
-                    "m22 13h-9",
-                ][..],
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m17 8 5 5-5 5"/><path d="m22 13h-9"/></svg>"#,
             ),
         ] {
             if !imported_targets.contains(target) {
                 continue;
             }
-            let path_nodes = paths
-                .iter()
-                .map(|path| {
-                    format!(
-                        "h(\"path\", {{ d: {} }})",
-                        serde_json::to_string(path).unwrap_or_else(|_| "\"\"".to_string())
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+            assert_eq!(
+                pascal_case_to_slug(name).expect("built-in Lucide names are PascalCase"),
+                slug,
+                "built-in Lucide icon names must match their official slugs"
+            );
+            let path_nodes = emit_svg_elements(
+                &parse_lucide_svg(svg).expect("embedded Lucide SVG should pass its validator"),
+            );
             self.output.push_str(&format!(
-                "const {target} = (props = {{}}) => {{ const {{ size, color, strokeWidth, ariaLabel, ariaHidden, ...svgProps }} = props; const accessibility = ariaLabel ? {{ role: \"img\", \"aria-label\": ariaLabel }} : {{ \"aria-hidden\": ariaHidden ?? true }}; return h(\"svg\", {{ ...svgProps, ...accessibility, class: svgProps.class ?? \"counter-icon\", width: svgProps.width ?? size ?? 18, height: svgProps.height ?? size ?? 18, viewBox: \"0 0 24 24\", fill: \"none\", stroke: color ?? \"currentColor\", \"stroke-width\": strokeWidth ?? 2, \"stroke-linecap\": \"round\", \"stroke-linejoin\": \"round\" }}, {path_nodes}); }};\n"
+                "const {target} = (props = {{}}) => {{ const {{ size, width, height, color, strokeWidth, class: className, ariaLabel, ariaHidden }} = props; const accessibility = ariaLabel ? {{ role: \"img\", \"aria-label\": ariaLabel }} : {{ \"aria-hidden\": ariaHidden ?? true }}; return h(\"svg\", {{ ...accessibility, class: className ?? \"counter-icon\", width: width ?? size ?? 18, height: height ?? size ?? 18, viewBox: \"0 0 24 24\", fill: \"none\", stroke: color ?? \"currentColor\", \"stroke-width\": strokeWidth ?? 2, \"stroke-linecap\": \"round\", \"stroke-linejoin\": \"round\" }}, {path_nodes}); }};\n"
             ));
         }
         if !imported_targets.is_empty() {

@@ -35,6 +35,8 @@ mod calls;
 mod expressions;
 #[path = "http/http.rs"]
 mod http;
+#[path = "jsx_accessibility.rs"]
+mod jsx_accessibility;
 #[path = "methods/methods.rs"]
 mod methods;
 #[path = "statements/statements.rs"]

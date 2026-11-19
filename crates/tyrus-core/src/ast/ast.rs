@@ -1008,11 +1008,13 @@ pub struct JsxElement {
     pub tag: String,
     pub attributes: Vec<JsxAttribute>,
     pub children: Vec<JsxChild>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct JsxFragment {
     pub children: Vec<JsxChild>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]

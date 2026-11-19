@@ -48,6 +48,8 @@ The `clipboardWriteText`, `clipboardReadText`, `copyToClipboard`, `readFromClipb
 
 `createTask()` provides owner-scoped asynchronous work with typed `Promise<Result<T, E>>` outcomes, reactive status and value fields, cancellation, and `latest`, `parallel`, or FIFO `queue` concurrency. The `<Task>` component auto-runs an idle task and cancels it when its owner is disposed; task states can be rendered with `Switch` and `Match`. See [Tasks](docs/modules/web/tasks.md).
 
+The compiler and Language Server emit the non-blocking `E3313` accessibility warning for JSX controls without accessible names, invalid static local label/ARIA ID references, and non-native `onClick` handlers without a keyboard handler. These checks are intentionally incomplete and do not replace assistive-technology or browser testing; see [JSX accessibility diagnostics](docs/modules/web/accessibility.md).
+
 For raw HTML, `unsafeRawHtml` accepts only the opaque `SafeHtml` type. Create it with `sanitizeHtml` for allowlist-sanitized markup or `escapeHtmlToSafeHtml` to render plain text literally; ordinary strings and object literals cannot be passed to the sink. The browser runtime uses Trusted Types when the API is available.
 
 ## Documentation
