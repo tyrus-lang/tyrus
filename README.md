@@ -6,6 +6,8 @@
 
 Tyrus is a native programming language with concise syntax and ownership and borrowing checks.
 
+`match` supports literal and range alternatives separated by `|`, so several cases can share one arm. Alternative patterns cannot introduce bindings yet, and the compiler reports `E0658` if they do.
+
 ## Getting Started
 
 Install Tyrus on macOS, Linux, or WSL:

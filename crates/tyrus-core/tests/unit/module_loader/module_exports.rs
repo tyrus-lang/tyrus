@@ -526,11 +526,42 @@ fn lucide_icon_module_exports_the_starter_icons_as_components() {
     for name in ["Minus", "Plus", "ScreenShare"] {
         let info = crate::module_loader::native_export_analysis_info("tyrus:icons/lucide", name)
             .unwrap_or_else(|| panic!("expected `{name}` to be exported by tyrus:icons/lucide"));
-        assert!(matches!(
-            info.ty,
-            Type::Function { params, ret }
-                if params.is_empty() && ret.as_ref() == &Type::Named("VNode".to_string())
-        ));
+        let Type::Function { params, ret } = info.ty else {
+            panic!("`{name}` should have a callable component signature");
+        };
+        assert_eq!(ret.as_ref(), &Type::Named("VNode".to_string()));
+        let [Type::Object(fields)] = params.as_slice() else {
+            panic!("`{name}` should accept one icon props object");
+        };
+        for prop in [
+            "size",
+            "width",
+            "height",
+            "color",
+            "strokeWidth",
+            "class",
+            "ariaLabel",
+            "ariaHidden",
+        ] {
+            assert!(
+                fields
+                    .iter()
+                    .any(|field| field.name == prop && field.optional),
+                "`{name}` should expose optional `{prop}`"
+            );
+        }
+        assert_eq!(
+            fields.iter().find(|field| field.name == "size").unwrap().ty,
+            Type::Union(vec![Type::I32, Type::Str])
+        );
+        assert_eq!(
+            fields
+                .iter()
+                .find(|field| field.name == "strokeWidth")
+                .unwrap()
+                .ty,
+            Type::F64
+        );
     }
 }
 

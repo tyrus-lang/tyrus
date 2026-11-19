@@ -1643,6 +1643,124 @@ function main() { const route = <Route path="/" component={__tyrus_module_1_Coun
 }
 
 #[test]
+fn algebraic_enum_values_and_payload_patterns_execute_in_web_bundles() {
+    let source = r#"enum Command {
+    Quit,
+    Move(i32, i32),
+    Write(string),
+}
+enum WebEvent {
+    PageLoad,
+    Paste { text: string, source: string },
+}
+function main(): void {
+    const moved = Command.Move(10, 20);
+    match (moved) {
+        Command.Move(x, y) => { console.log(x + y); }
+        _ => { console.log("move-miss"); }
+    }
+    const write = Command.Write("hello");
+    match (write) {
+        Command.Write(message) => { console.log(message); }
+        _ => { console.log("write-miss"); }
+    }
+    match (Command.Quit) {
+        Command.Quit => { console.log("quit"); }
+        _ => { console.log("quit-miss"); }
+    }
+    const paste = WebEvent.Paste({ text: "hello", source: "clipboard" });
+    match (paste) {
+        WebEvent.Paste { text, source } => { console.log(text + ":" + source); }
+        _ => { console.log("paste-miss"); }
+    }
+}"#;
+    let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+    let program = tyrus_core::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("source should parse");
+    let project_dir =
+        std::env::temp_dir().join(format!("tyrus-web-algebraic-enum-{}", std::process::id()));
+    std::fs::create_dir_all(project_dir.join("src"))
+        .expect("temporary source directory should be created");
+    let (app_js, _) =
+        super::emit_web_bundle(&program, &project_dir, &[]).expect("web bundle should emit");
+    std::fs::create_dir_all(project_dir.join("target/web"))
+        .expect("temporary output directory should be created");
+    std::fs::write(project_dir.join("target/web/app.mjs"), app_js)
+        .expect("generated JavaScript should be written");
+    let output = Command::new("node")
+        .args(["target/web/app.mjs"])
+        .current_dir(&project_dir)
+        .output();
+    match output {
+        Ok(output) => {
+            assert!(
+                output.status.success(),
+                "generated program should run: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "30\nhello\nquit\nhello:clipboard\n"
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("failed to execute generated JavaScript: {error}"),
+    }
+    std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");
+}
+
+#[test]
+fn web_match_alternatives_emit_and_execute_combined_conditions() {
+    let source = r#"function main(): void {
+    const clientStatus = 404;
+    match (clientStatus) {
+        400 | 404 => { console.log("client error"); }
+        _ => { console.log("client miss"); }
+    }
+    const serverStatus = 503;
+    match (serverStatus) {
+        500..=599 | 429 => { console.log("server error"); }
+        _ => { console.log("server miss"); }
+    }
+}"#;
+    let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+    let program = tyrus_core::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("source should parse");
+    let project_dir =
+        std::env::temp_dir().join(format!("tyrus-web-match-or-{}", std::process::id()));
+    std::fs::create_dir_all(project_dir.join("src"))
+        .expect("temporary source directory should be created");
+    let (app_js, _) =
+        super::emit_web_bundle(&program, &project_dir, &[]).expect("web bundle should emit");
+    std::fs::create_dir_all(project_dir.join("target/web"))
+        .expect("temporary output directory should be created");
+    std::fs::write(project_dir.join("target/web/app.mjs"), app_js)
+        .expect("generated JavaScript should be written");
+    let output = Command::new("node")
+        .args(["target/web/app.mjs"])
+        .current_dir(&project_dir)
+        .output();
+    match output {
+        Ok(output) => {
+            assert!(
+                output.status.success(),
+                "generated program should run: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "client error\nserver error\n"
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("failed to execute generated JavaScript: {error}"),
+    }
+    std::fs::remove_dir_all(&project_dir).expect("temporary project should be removed");
+}
+
+#[test]
 fn arrow_functions_emit_parseable_object_returns() {
     let source = "type Setup = { dispose: () => void; ready: boolean; }; const buildTestOwner = (disposeRoot: () => void, ready: boolean): Setup => ({ dispose: disposeRoot, ready }); function main() {}";
     let tokens = tyrus_core::lexer::lex(source).expect("source should lex");

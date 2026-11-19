@@ -23,6 +23,34 @@ pub const LUCIDE_MINUS_TARGET: &str = "__tyrus_module_lucide_minus";
 pub const LUCIDE_PLUS_TARGET: &str = "__tyrus_module_lucide_plus";
 pub const LUCIDE_SCREEN_SHARE_TARGET: &str = "__tyrus_module_lucide_screen_share";
 
+fn lucide_icon_prop(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: true,
+        optional: true,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
+}
+
+fn lucide_icon_component_type() -> Type {
+    let dimension = Type::Union(vec![Type::I32, Type::Str]);
+    Type::Function {
+        params: vec![Type::Object(vec![
+            lucide_icon_prop("size", dimension.clone()),
+            lucide_icon_prop("width", dimension.clone()),
+            lucide_icon_prop("height", dimension),
+            lucide_icon_prop("color", Type::Str),
+            lucide_icon_prop("strokeWidth", Type::F64),
+            lucide_icon_prop("class", Type::Str),
+            lucide_icon_prop("ariaLabel", Type::Str),
+            lucide_icon_prop("ariaHidden", Type::Bool),
+        ])],
+        ret: Box::new(Type::Named("VNode".to_string())),
+    }
+}
+
 pub(crate) fn lucide_icon_builtins() -> HashMap<String, ExportInfo> {
     [
         ("Minus", LUCIDE_MINUS_TARGET),
@@ -35,7 +63,7 @@ pub(crate) fn lucide_icon_builtins() -> HashMap<String, ExportInfo> {
             name.to_string(),
             ExportInfo {
                 target: target.to_string(),
-                ty: optional_component_type(),
+                ty: lucide_icon_component_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

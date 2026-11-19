@@ -2142,6 +2142,24 @@ fn structural_in_over_an_object_compares_field_names_by_length_and_bytes() {
 }
 
 #[test]
+fn match_or_patterns_codegen_as_combined_conditions() {
+    let ir = compile_to_ir(
+        r#"function main(): void {
+            const status: i32 = 404;
+            match (status) {
+                400 | 404 => { console.log("client error"); }
+                _ => { console.log("other"); }
+            }
+        }"#,
+        "match-or-pattern",
+    );
+    assert!(
+        ir.contains("or i1"),
+        "expected combined alternative tests:\n{ir}"
+    );
+}
+
+#[test]
 fn closed_range_match_pattern_emits_signed_bounds_check() {
     let source = r#"
         function main() {

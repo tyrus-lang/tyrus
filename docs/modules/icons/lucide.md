@@ -20,12 +20,12 @@ const CounterButton = () => (
     <div>
         <button type="button" aria-label="Decrease count"><Minus size="48" /></button>
         <button type="button" aria-label="Increase count"><Plus size="48" /></button>
-        <ScreenShare size="24" />
+        <ScreenShare size="24" color="currentColor" strokeWidth={1.5} class="screen-share" ariaLabel="Share screen" />
     </div>
 );
 ```
 
-The `size` prop sets both SVG dimensions. You can also provide `width` or `height` separately; an explicit dimension takes precedence over `size`. Icons use `currentColor` for their stroke, so their color follows the surrounding CSS text color. Icons are inline SVG and require no runtime network request.
+Lucide components accept optional `size`, `width`, and `height` dimensions as strings or integers. `size` defaults to `18` and sets both dimensions; explicit `width` and `height` override it independently. The optional `color` and `strokeWidth` props customize the stroke, which defaults to `currentColor` and width `2`. The `class` prop is forwarded to the SVG element. Icons are hidden from assistive technology by default; `ariaLabel` gives an icon the image role and accessible name, while `ariaHidden` can explicitly override the default when no label is supplied. Icons are inline SVG and require no runtime network request.
 
 ## License
 

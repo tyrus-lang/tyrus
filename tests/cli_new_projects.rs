@@ -284,7 +284,7 @@ fn the_web_project_generates_the_starter_and_builds() {
         )
         .replace(
             "<Plus size=\"32\" />",
-            "<Plus size=\"48\" /><ScreenShare size=\"32\" />",
+            "<Plus size=\"48\" /><ScreenShare size=\"32\" color=\"tomato\" strokeWidth={3} class=\"screen-share\" ariaLabel=\"Share screen\" />",
         );
     fs::write(project.join("src/components/CounterCard.tyr"), icon_usage).unwrap();
     let rebuilt = workspace.tyrus(&project, &["build"]);
@@ -295,5 +295,10 @@ fn the_web_project_generates_the_starter_and_builds() {
     let rebuilt_app = fs::read_to_string(project.join("dist/app.js")).unwrap();
     assert!(rebuilt_app.contains("svgProps.width ?? size ?? 18"));
     assert!(rebuilt_app.contains("size: \"48\""));
+    assert!(rebuilt_app.contains("stroke: color ?? \"currentColor\""));
+    assert!(rebuilt_app.contains("\"stroke-width\": strokeWidth ?? 2"));
+    assert!(rebuilt_app.contains("role: \"img\""));
+    assert!(rebuilt_app.contains("\"aria-label\": ariaLabel"));
+    assert!(rebuilt_app.contains("class: svgProps.class ?? \"counter-icon\""));
     assert!(rebuilt_app.contains("M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"));
 }

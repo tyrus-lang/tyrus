@@ -430,6 +430,7 @@ pub fn emit_web_bundle_with_devtools(
             public_env.clone(),
             project_dir,
         );
+        chunk_emitter.algebraic_enums = algebraic_enum_definitions(program);
         chunk_emitter.source_maps = devtools;
         chunk_emitter.emit_program(&chunk_program);
         let source_mappings = chunk_emitter.source_mappings.clone();
@@ -821,6 +822,7 @@ struct WebEmitter {
     source_mappings: Vec<WebSourceMapping>,
     source_cache: HashMap<String, String>,
     temporary_id: Rc<Cell<usize>>,
+    algebraic_enums: HashMap<String, Vec<EnumMember>>,
 }
 
 fn emit_env_literal(expr: &Expr) -> Option<String> {
@@ -839,6 +841,23 @@ fn is_process_env_expr(expr: &Expr) -> bool {
         ExprKind::FieldAccess { object, field }
             if field == "env" && matches!(object.kind(), ExprKind::Ident(name) if name == "process")
     )
+}
+
+fn algebraic_enum_definitions(program: &Program) -> HashMap<String, Vec<EnumMember>> {
+    program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::EnumDecl { name, members, .. }
+                if members
+                    .iter()
+                    .any(|member| !matches!(member.payload, EnumPayload::Unit)) =>
+            {
+                Some((name.clone(), members.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 impl WebEmitter {
@@ -865,6 +884,7 @@ impl WebEmitter {
             source_mappings: Vec::new(),
             source_cache: HashMap::new(),
             temporary_id: Rc::new(Cell::new(0)),
+            algebraic_enums: HashMap::new(),
         }
     }
 
@@ -886,6 +906,7 @@ impl WebEmitter {
             source_mappings: self.source_mappings.clone(),
             source_cache: self.source_cache.clone(),
             temporary_id: self.temporary_id.clone(),
+            algebraic_enums: self.algebraic_enums.clone(),
         }
     }
 
@@ -934,6 +955,8 @@ impl WebEmitter {
     }
 
     fn emit_program(&mut self, program: &Program) {
+        self.algebraic_enums
+            .extend(algebraic_enum_definitions(program));
         if self.devtools {
             self.output.push_str(&web_runtime_preamble_with_devtools());
         } else {
@@ -972,12 +995,33 @@ impl WebEmitter {
                 Item::EnumDecl { name, members, .. } => {
                     self.output
                         .push_str(&format!("export const {name} = Object.freeze({{\n"));
-                    for (i, m) in members.iter().enumerate() {
-                        let val = match &m.value {
-                            Some(expr) => self.emit_expr_to_string(expr),
-                            None => i.to_string(),
-                        };
-                        self.output.push_str(&format!("  {}: {val},\n", m.name));
+                    let is_algebraic = members
+                        .iter()
+                        .any(|member| !matches!(member.payload, EnumPayload::Unit));
+                    for (i, member) in members.iter().enumerate() {
+                        if is_algebraic {
+                            match &member.payload {
+                                EnumPayload::Unit => self.output.push_str(&format!(
+                                    "  {}: Object.freeze({{ tag: {i}, variant: {:?} }}),\n",
+                                    member.name, member.name
+                                )),
+                                EnumPayload::Tuple(_) => self.output.push_str(&format!(
+                                    "  {}: (...value) => ({{ tag: {i}, variant: {:?}, value }}),\n",
+                                    member.name, member.name
+                                )),
+                                EnumPayload::Struct(_) => self.output.push_str(&format!(
+                                    "  {}: (value) => ({{ tag: {i}, variant: {:?}, value }}),\n",
+                                    member.name, member.name
+                                )),
+                            }
+                        } else {
+                            let value = match &member.value {
+                                Some(expr) => self.emit_expr_to_string(expr),
+                                None => i.to_string(),
+                            };
+                            self.output
+                                .push_str(&format!("  {}: {value},\n", member.name));
+                        }
                     }
                     self.output.push_str("});\n\n");
                 }
@@ -1103,7 +1147,7 @@ if (typeof document !== 'undefined') {{
                 .collect::<Vec<_>>()
                 .join(", ");
             self.output.push_str(&format!(
-                "const {target} = (props = {{}}) => {{ const {{ size, ...svgProps }} = props; return h(\"svg\", {{ ...svgProps, class: svgProps.class ?? \"counter-icon\", width: svgProps.width ?? size ?? 18, height: svgProps.height ?? size ?? 18, viewBox: \"0 0 24 24\", fill: \"none\", stroke: \"currentColor\", \"stroke-width\": 2, \"stroke-linecap\": \"round\", \"stroke-linejoin\": \"round\", \"aria-hidden\": true }}, {path_nodes}); }};\n"
+                "const {target} = (props = {{}}) => {{ const {{ size, color, strokeWidth, ariaLabel, ariaHidden, ...svgProps }} = props; const accessibility = ariaLabel ? {{ role: \"img\", \"aria-label\": ariaLabel }} : {{ \"aria-hidden\": ariaHidden ?? true }}; return h(\"svg\", {{ ...svgProps, ...accessibility, class: svgProps.class ?? \"counter-icon\", width: svgProps.width ?? size ?? 18, height: svgProps.height ?? size ?? 18, viewBox: \"0 0 24 24\", fill: \"none\", stroke: color ?? \"currentColor\", \"stroke-width\": strokeWidth ?? 2, \"stroke-linecap\": \"round\", \"stroke-linejoin\": \"round\" }}, {path_nodes}); }};\n"
             ));
         }
         if !imported_targets.is_empty() {
@@ -1217,12 +1261,79 @@ if (typeof document !== 'undefined') {{
                 variant,
                 binding,
             } => {
-                if binding.is_some() {
+                let Some(members) = self.algebraic_enums.get(enum_name) else {
+                    return format!("{subject} === {enum_name}.{variant}");
+                };
+                let Some((tag, member)) = members
+                    .iter()
+                    .enumerate()
+                    .find(|(_, member)| member.name == *variant)
+                else {
                     return "false".to_string();
+                };
+                let mut conditions = vec![format!("{subject}.tag === {tag}")];
+                if let Some(binding) = binding {
+                    match (&member.payload, binding.as_ref()) {
+                        (EnumPayload::Tuple(payload_types), MatchPattern::Tuple(elements)) => {
+                            if elements.len() != payload_types.len() {
+                                return "false".to_string();
+                            }
+                            for (index, element) in elements.iter().enumerate() {
+                                conditions.push(self.emit_match_pattern(
+                                    element,
+                                    &format!("{subject}.value[{index}]"),
+                                    bindings,
+                                ));
+                            }
+                        }
+                        (EnumPayload::Tuple(payload_types), MatchPattern::Binding(name))
+                            if payload_types.len() == 1 =>
+                        {
+                            bindings.push(format!("const {name} = {subject}.value[0];"));
+                        }
+                        (EnumPayload::Struct(_), MatchPattern::Object(_)) => {
+                            conditions.push(self.emit_match_pattern(
+                                binding,
+                                &format!("{subject}.value"),
+                                bindings,
+                            ));
+                        }
+                        (EnumPayload::Struct(_), MatchPattern::Binding(name)) => {
+                            bindings.push(format!("const {name} = {subject}.value;"));
+                        }
+                        (EnumPayload::Unit, _) => return "false".to_string(),
+                        _ => return "false".to_string(),
+                    }
                 }
-                format!("{subject} === {enum_name}.{variant}")
+                conditions.join(" && ")
             }
-            MatchPattern::Or(_) => "false".to_string(),
+            MatchPattern::Or(patterns) => {
+                let conditions = patterns
+                    .iter()
+                    .map(|alternative| {
+                        let mut alternative_bindings = Vec::new();
+                        let condition = self.emit_match_pattern(
+                            alternative,
+                            subject,
+                            &mut alternative_bindings,
+                        );
+                        if alternative_bindings.is_empty() {
+                            condition
+                        } else {
+                            "false".to_string()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                if conditions.is_empty() {
+                    "false".to_string()
+                } else {
+                    conditions
+                        .into_iter()
+                        .map(|condition| format!("({condition})"))
+                        .collect::<Vec<_>>()
+                        .join(" || ")
+                }
+            }
         }
     }
 
@@ -1760,6 +1871,16 @@ if (typeof document !== 'undefined') {{
             }
 
             ExprKind::FieldAccess { object, field } => {
+                if let ExprKind::Ident(enum_name) = &object.kind
+                    && let Some(members) = self.algebraic_enums.get(enum_name)
+                    && let Some((tag, member)) = members
+                        .iter()
+                        .enumerate()
+                        .find(|(_, member)| member.name == *field)
+                    && matches!(member.payload, EnumPayload::Unit)
+                {
+                    return format!("({{ tag: {tag}, variant: {field:?} }})");
+                }
                 if is_process_env_expr(expr) {
                     return "__TYRUS_PRIVATE_ENV_ACCESS__".to_string();
                 }
@@ -1882,6 +2003,28 @@ if (typeof document !== 'undefined') {{
                 args,
                 ..
             } => {
+                if let ExprKind::Ident(enum_name) = &object.kind
+                    && let Some(members) = self.algebraic_enums.get(enum_name)
+                    && let Some((tag, member)) = members
+                        .iter()
+                        .enumerate()
+                        .find(|(_, member)| member.name == *method)
+                {
+                    let payload = match member.payload {
+                        EnumPayload::Unit => return format!("{enum_name}.{method}"),
+                        EnumPayload::Tuple(_) => format!(
+                            "[{}]",
+                            args.iter()
+                                .map(|arg| self.emit_expr_to_string(arg))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        EnumPayload::Struct(_) => args
+                            .first()
+                            .map_or_else(|| "{}".to_string(), |arg| self.emit_expr_to_string(arg)),
+                    };
+                    return format!("({{ tag: {tag}, variant: {method:?}, value: {payload} }})");
+                }
                 let obj_str = self.emit_expr_to_string(object);
                 if method == "copy" && args.is_empty() {
                     return obj_str;

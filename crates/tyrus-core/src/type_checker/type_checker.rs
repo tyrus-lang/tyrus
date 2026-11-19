@@ -308,6 +308,24 @@ struct FinalizerRegistration {
     captures: HashSet<String>,
 }
 
+fn match_pattern_has_bindings(pattern: &MatchPattern) -> bool {
+    match pattern {
+        MatchPattern::Binding(_) => true,
+        MatchPattern::ResultVariant { binding, .. } => binding.is_some(),
+        MatchPattern::Tuple(elements) | MatchPattern::Or(elements) => {
+            elements.iter().any(match_pattern_has_bindings)
+        }
+        MatchPattern::Object(fields) => fields.iter().any(|field| field.binding.is_some()),
+        MatchPattern::Array { elements, .. } => elements
+            .iter()
+            .any(|element| match_pattern_has_bindings(&element.pattern)),
+        MatchPattern::EnumVariant { binding, .. } => {
+            binding.as_deref().is_some_and(match_pattern_has_bindings)
+        }
+        MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Range { .. } => false,
+    }
+}
+
 pub struct TypeChecker {
     cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     confined_closures: crate::escape_analysis::ConfinedClosures,
@@ -5001,11 +5019,19 @@ impl TypeChecker {
                     }
                 }
             }
-            MatchPattern::Or(_) => self.error(
-                "E0658",
-                "match OR patterns are not supported yet".to_string(),
-                None,
-            ),
+            MatchPattern::Or(patterns) => {
+                if patterns.iter().any(match_pattern_has_bindings) {
+                    self.error_at(
+                        "E0658",
+                        "OR-pattern alternatives cannot introduce bindings yet".to_string(),
+                        pattern_span,
+                    );
+                } else {
+                    for alternative in patterns {
+                        self.check_match_pattern_support(alternative, subject_ty, pattern_span);
+                    }
+                }
+            }
             MatchPattern::Object(fields) => {
                 for field in fields {
                     if let Some(literal) = &field.literal

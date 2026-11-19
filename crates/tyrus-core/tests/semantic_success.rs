@@ -3513,6 +3513,22 @@ fn accepts_algebraic_enum_with_mixed_variants() {
 }
 
 #[test]
+fn accepts_match_or_patterns_without_bindings() {
+    assert_well_typed(
+        r#"
+            const classify = (status: i32): string => {
+                match (status) {
+                    400 | 404 => { return "client error"; }
+                    500..=599 | 429 => { return "server error"; }
+                    _ => { return "other"; }
+                }
+            };
+            const message: string = classify(404);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_match_on_algebraic_enum_with_exhaustive_patterns() {
     assert_well_typed(
         r#"

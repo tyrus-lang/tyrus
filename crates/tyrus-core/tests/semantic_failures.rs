@@ -175,6 +175,20 @@ fn let_can_be_deferred() {
 }
 
 #[test]
+fn rejects_bindings_inside_match_or_patterns() {
+    let codes = error_codes(
+        r#"function main(): void {
+            const status: i32 = 404;
+            match (status) {
+                400 | code => { console.log(code); }
+                _ => {}
+            }
+        }"#,
+    );
+    assert!(codes.contains(&"E0658"), "expected E0658, got {codes:?}");
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn rejects_semantically_invalid_programs() {
     let cases = [

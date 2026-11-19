@@ -1463,7 +1463,8 @@ O CSS escopado e a primeira etapa de modularização foram concluídos. O catál
 - [x] Dividir `crates/tyrus-core/src/web/web.rs` e `src/main/build/web.rs` em módulos coesos por subsistema, preservando a API pública, os targets de runtime, a ordem e o conteúdo dos artefatos; manter cada arquivo Rust dentro do limite de 3.000 linhas, manter funções dentro do limite de 300 linhas salvo exceções registradas, migrar os testes relevantes junto dos módulos e validar o workspace e o projeto `../tyrus-web`.
 - [x] Emitir `match` com padrões `Ok` e `Err` no target web, preservar bindings e guards e executar os dois ramos depois de `await` em teste do JavaScript gerado e no harness de navegador do exemplo.
 - [x] Emitir e executar no target web padrões de tupla, objeto, array com rest no meio, faixa numérica e `Ok`/`Err`; declarar bindings antes de avaliar guards e garantir que um guard falso permita avaliar o braço seguinte.
-- [ ] Completar a emissão no target web para todas as variantes de `MatchPattern` (tupla, objeto, array, enum, faixa, alternância e bindings compostos), com cobertura de runtime e rejeição explícita de padrões ainda não suportados para nunca gerar um ramo silenciosamente falso.
+- [x] Emitir enums algébricos no target web como valores tagged, preservar construtores unitários, posicionais e struct, e extrair payloads posicionais ou nomeados em `match`; cobrir execução do JavaScript gerado para as três formas de variante.
+- [x] Completar a emissão no target web para padrões de tupla, objeto, array, enum algébrico, faixa e alternância; alternativas sem bindings são emitidas como condições combinadas e alternativas que declaram bindings são rejeitadas com `E0658`, sem permitir ramos silenciosamente falsos; cobrir os casos suportados com testes de runtime.
 
 ### Fase 7: Segurança e consistência do runtime assíncrono
 
@@ -1526,7 +1527,7 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 - [x] Renderizar elementos SVG com `createElementNS`, propagar o namespace para os elementos SVG filhos e definir `class` como atributo SVG, com teste de runtime para namespace e atributos.
 - [x] Corrigir os caminhos dos includes do tipo `SafeHtml` nos três locales para que o VitePress resolva `.fragments` a partir da raiz correta de `docs/`.
 - [x] Documentar Lucide na seção `tyrus:icons` nos três locales, com link para o catálogo oficial, licença upstream, exemplo de `size` e conversão de nomes kebab-case para PascalCase.
-- [ ] Definir o contrato público dos componentes de ícone, incluindo atributos SVG aceitos, tamanhos, cores herdadas por `currentColor` e suporte a `class` e propriedades ARIA.
+- [x] Definir e tipar os props públicos dos componentes Lucide (`size`, `width`, `height`, `color`, `strokeWidth`, `class`, `ariaLabel` e `ariaHidden`), aplicar defaults e precedência de dimensões, encaminhar classe/cor/traço ao SVG, definir acessibilidade oculta por padrão e documentar o contrato nos três locales com testes.
 - [ ] Obter e fixar uma versão oficial do pacote `lucide-static`, obter o inventário confiável de slugs e mapear identificadores Tyrus como `SquareArrowLeftEnter` para o arquivo `square-arrow-left-enter.svg`.
 - [ ] Baixar sob demanda somente os SVGs importados, com cache local por versão, HTTPS, verificação SHA-256 obtida de fonte confiável, limite de tamanho e tentativas recuperáveis; não fazer requests em tempo de execução no browser.
 - [ ] Transformar SVGs selecionados em componentes Tyrus seguros durante o build, preservar atributos válidos, rejeitar conteúdo ativo ou atributos inseguros, e garantir que somente os ícones usados entrem no bundle e nos chunks lazy correspondentes.

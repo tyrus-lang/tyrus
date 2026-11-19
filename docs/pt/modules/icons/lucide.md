@@ -20,12 +20,12 @@ const CounterButton = () => (
     <div>
         <button type="button" aria-label="Decrease count"><Minus size="48" /></button>
         <button type="button" aria-label="Increase count"><Plus size="48" /></button>
-        <ScreenShare size="24" />
+        <ScreenShare size="24" color="currentColor" strokeWidth={1.5} class="screen-share" ariaLabel="Share screen" />
     </div>
 );
 ```
 
-A propriedade `size` define as duas dimensões do SVG. Também é possível informar `width` ou `height` separadamente; uma dimensão explícita tem prioridade sobre `size`. Os ícones usam `currentColor` no traço, então a cor acompanha a propriedade CSS de cor do texto ao redor. Os ícones são SVG inline e não exigem requisições de rede em tempo de execução.
+Os componentes Lucide aceitam as dimensões opcionais `size`, `width` e `height` como strings ou inteiros. `size` tem valor padrão `18` e define as duas dimensões; `width` e `height` explícitos o substituem independentemente. As propriedades opcionais `color` e `strokeWidth` personalizam o traço, cujo padrão é `currentColor` e largura `2`. A propriedade `class` é encaminhada ao elemento SVG. Por padrão, os ícones ficam ocultos para tecnologias assistivas; `ariaLabel` atribui o papel de imagem e um nome acessível, enquanto `ariaHidden` pode substituir explicitamente o padrão quando não há um rótulo. Os ícones são SVG inline e não exigem requisições de rede em tempo de execução.
 
 ## Licença
 
