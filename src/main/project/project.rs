@@ -868,15 +868,6 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                 },
             );
             fs::write(root.join("src/components/CounterCard.tyr"), counter_source).unwrap();
-            fs::create_dir_all(root.join("licenses")).unwrap();
-            fs::write(
-                root.join("licenses/lucide-LICENSE.txt"),
-                include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/src/main/project/assets/lucide-LICENSE.txt"
-                )),
-            )
-            .unwrap();
             fs::write(
                 root.join("src/components/HomeBrand.tyr"),
                 concat!(
@@ -1561,5 +1552,16 @@ mod web_target_tests {
     fn tailwind_cli_choice_is_parsed_without_prompting() {
         assert!(resolve_new_tailwind(Target::Web, Some("true")));
         assert!(!resolve_new_tailwind(Target::Web, Some("false")));
+    }
+
+    #[test]
+    fn web_scaffold_does_not_copy_tyrus_license_notices_into_projects() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-web-scaffold-license-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        super::write_target_sources(&root, Target::Web, false);
+        assert!(!root.join("licenses/lucide-LICENSE.txt").exists());
+        assert!(root.join("src/components/CounterCard.tyr").is_file());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

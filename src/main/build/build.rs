@@ -853,7 +853,7 @@ fn emit_web_artifacts(
 
     let dist_dir = dir.join("dist");
     let _ = fs::create_dir_all(&dist_dir);
-    write_lucide_license(program, &dist_dir);
+    remove_stale_lucide_license(&dist_dir);
     write_web_chunks(&dist_dir, &chunks);
     write_web_css_chunks(&dist_dir, &chunk_css);
     write_web_source_maps(&dist_dir, bundle.source_map.as_deref(), &source_maps);
@@ -1053,21 +1053,15 @@ fn write_web_artifact(path: &Path, contents: &str, report_success: bool) {
     }
 }
 
-fn write_lucide_license(program: &tyrus_core::ast::Program, dist_dir: &Path) {
-    let includes_icons = program
-        .module_graph
-        .iter()
-        .flat_map(|module| &module.imports)
-        .any(|import| import.source == "tyrus:icons/lucide" && !import.imported_targets.is_empty());
+fn remove_stale_lucide_license(dist_dir: &Path) {
     let license_path = dist_dir.join("licenses/lucide-LICENSE.txt");
-    if includes_icons {
-        write_web_artifact(
-            &license_path,
-            include_str!("../project/assets/lucide-LICENSE.txt"),
-            false,
-        );
-    } else if license_path.is_file() {
-        let _ = fs::remove_file(license_path);
+    if let Err(error) = fs::remove_file(&license_path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "warning: could not remove `{}`: {error}",
+                license_path.display()
+            );
+        }
     }
 }
 
@@ -1396,7 +1390,8 @@ fn llvm_tool_start_error(
 #[cfg(test)]
 mod tests {
     use super::{
-        llvm_tool_start_error, minify_css, minify_js, write_lucide_license, write_web_source_maps,
+        llvm_tool_start_error, minify_css, minify_js, remove_stale_lucide_license,
+        write_web_source_maps,
     };
 
     #[test]
@@ -1427,6 +1422,24 @@ mod tests {
     }
 
     #[test]
+    fn stale_lucide_license_is_removed_without_touching_other_dist_files() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-web-stale-license-{}", std::process::id()));
+        let licenses = root.join("licenses");
+        std::fs::create_dir_all(&licenses).unwrap();
+        let license = licenses.join("lucide-LICENSE.txt");
+        std::fs::write(&license, "old generated notice").unwrap();
+        std::fs::write(licenses.join("third-party.txt"), "keep").unwrap();
+        remove_stale_lucide_license(&root);
+        assert!(!license.exists());
+        assert_eq!(
+            std::fs::read_to_string(licenses.join("third-party.txt")).unwrap(),
+            "keep"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn javascript_minifier_compacts_code_and_preserves_line_boundaries() {
         let source =
             "// banner\nconst value = 1; /* explanation */\nconst label = \"hello world\";\n";
@@ -1438,42 +1451,6 @@ mod tests {
         let minified_icon = minify_js(icon);
         assert!(minified_icon.contains("h(\"svg\""));
         assert!(minified_icon.contains("d:\"M5 12h14\""));
-    }
-
-    #[test]
-    fn lucide_license_is_added_only_when_an_icon_is_imported() {
-        use tyrus_core::ast::{ModuleGraphImport, ModuleGraphModule, Program};
-
-        let root =
-            std::env::temp_dir().join(format!("tyrus-web-lucide-license-{}", std::process::id()));
-        let license = root.join("licenses/lucide-LICENSE.txt");
-        std::fs::create_dir_all(&root).unwrap();
-        let mut program = Program {
-            imports: Vec::new(),
-            exports: Vec::new(),
-            items: Vec::new(),
-            auto_route_exports: Vec::new(),
-            module_graph: vec![ModuleGraphModule {
-                path: "src/main.tyr".into(),
-                item_range: 0..0,
-                imports: vec![ModuleGraphImport {
-                    source: "tyrus:icons/lucide".into(),
-                    resolved_path: None,
-                    is_type_only: false,
-                    imported_targets: vec!["__tyrus_module_lucide_minus".into()],
-                }],
-                exports: Vec::new(),
-            }],
-        };
-        write_lucide_license(&program, &root);
-        let contents = std::fs::read_to_string(&license).unwrap();
-        assert!(contents.contains("ISC License"));
-        assert!(contents.contains("MIT License"));
-
-        program.module_graph[0].imports[0].imported_targets.clear();
-        write_lucide_license(&program, &root);
-        assert!(!license.exists());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

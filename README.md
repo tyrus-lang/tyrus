@@ -34,7 +34,7 @@ Choose the web target for a responsive signal-counter starter with a branded her
 
 In web projects, `tyrus dev` refreshes the browser after a successful build when `app.js` changes, including Tailwind class changes in `.tyr` files. When only `app.css` changes, it updates the stylesheet link without reloading the page.
 
-Web projects can import Lucide icons from `tyrus:icons/lucide`, for example `import { Minus, Plus } from "tyrus:icons/lucide";`. Tyrus maps PascalCase imports to the pinned `lucide-static` catalog during the build, downloads only uncached imported SVGs, verifies their HTTPS metadata and SHA-256 digests, and emits only icons used by the app or each lazy route chunk. The generated SVGs are sanitized and inline, so the browser makes no icon CDN requests; license notices are copied to `dist/licenses/`.
+Web projects can import Lucide icons from `tyrus:icons/lucide`, for example `import { Minus, Plus } from "tyrus:icons/lucide";`. Tyrus maps PascalCase imports to the pinned `lucide-static` catalog during the build, downloads only uncached imported SVGs, verifies their HTTPS metadata and SHA-256 digests, and emits only icons used by the app or each lazy route chunk. The generated SVGs are sanitized and inline, so the browser makes no icon CDN requests. Tyrus retains the applicable license notices in its own distribution; generated projects and app bundles do not receive duplicate license files.
 
 Build artifacts go to `target/debug/` by default and `target/release/` with `tyrus build --release`. `tyrus dev` uses `target/debug/` and clears the terminal before each rebuild so the latest status replaces earlier failures.
 
