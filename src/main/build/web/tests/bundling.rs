@@ -303,6 +303,7 @@ let failImageEncode = false;
 const canvasElement = {{ toDataURL(type) {{ if (type === "image/tainted") throw new Error("tainted"); return "existing-canvas:" + type; }} }};
 const video = {{ videoWidth: 640, videoHeight: 480 }};
 const capture = {{ getBoundingClientRect() {{ return {{ width: 120.6, height: 80.4 }}; }}, cloneNode() {{ return {{ tagName: "DIV" }}; }} }};
+const hugeCapture = {{ getBoundingClientRect() {{ return {{ width: 9000, height: 9000 }}; }}, cloneNode() {{ return {{ tagName: "DIV" }}; }} }};
 class CanvasFixture {{
   constructor() {{ this.width = 0; this.height = 0; this.ctx = {{ font: "", measureText(text) {{ return {{ width: text.length * 12 }}; }}, drawImage(...args) {{ draws.push(args.map((value) => value && value.src ? value.src : value && value.tagName ? value.tagName : value)); }}, getImageData() {{ if (failPixelRead) throw new Error("tainted pixels"); const data = new Uint8ClampedArray(400); for (let i = 0; i < data.length; i += 4) {{ data[i] = 100; data[i + 1] = 150; data[i + 2] = 200; data[i + 3] = 255; }} return {{ data }}; }} }}; }}
   getContext(type) {{ return type === "2d" ? this.ctx : null; }}
@@ -311,7 +312,7 @@ class CanvasFixture {{
 class ImageFixture {{ constructor() {{ this.width = 400; this.height = 200; }} set src(value) {{ this._src = value; if (String(value).startsWith("error:")) this.onerror(); else this.onload(); }} get src() {{ return this._src; }} }}
 globalThis.Image = ImageFixture;
 globalThis.XMLSerializer = class {{ serializeToString(node) {{ return `<${{node.tagName.toLowerCase()}}>captured</${{node.tagName.toLowerCase()}}>`; }} }};
-globalThis.document = {{ querySelector(selector) {{ return {{ "#canvas": canvasElement, "#video": video, "#capture": capture }}[selector] || null; }}, createElement(tag) {{ if (tag === "canvas") {{ const canvas = new CanvasFixture(); canvases.push(canvas); return canvas; }} return {{}}; }} }};
+globalThis.document = {{ querySelector(selector) {{ if (selector === "[") throw new Error("invalid selector"); return {{ "#canvas": canvasElement, "#video": video, "#capture": capture, "#huge": hugeCapture }}[selector] || null; }}, createElement(tag) {{ if (tag === "canvas") {{ const canvas = new CanvasFixture(); canvases.push(canvas); return canvas; }} return {{}}; }} }};
 globalThis.window = {{ isSecureContext: true, location: {{ href: "https://example.test/", pathname: "/", hash: "" }} }};
 {WEB_RUNTIME_PREAMBLE}
 const measuredText = measureText("abcd", "12px serif");
@@ -337,6 +338,8 @@ const taintedDominant = await extractDominantColor("image:tainted");
 failPixelRead = false;
 const screenshot = await captureElementScreenshot("#capture");
 const missingScreenshot = await captureElementScreenshot("#missing");
+const invalidScreenshotSelector = await captureElementScreenshot("[");
+const oversizedScreenshot = await captureElementScreenshot("#huge");
 const resizeDraw = draws.find((args) => args.length === 5 && args[0] === "image:source");
 const cropDraw = draws.find((args) => args.length === 9 && args[0] === "image:source");
 globalThis.document = undefined;
@@ -344,7 +347,8 @@ const missingCanvas = canvasToDataUrl("#canvas", "image/png");
 const fallbackMeasure = measureText("abcd", "12px serif");
 const missingImage = await resizeImage("unchanged", 20, 20, 0.5);
 const missingDominant = await extractDominantColor("image:source");
-console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, resized, invalidResize, oversizedResize, excessiveAreaResize, failedResize, encodeFailure, cropped, invalidCrop, outOfBoundsCrop, failedCrop, dominant, invalidDominant, taintedDominant, screenshot, missingScreenshot, resizeDraw, cropDraw, canvasCount: canvases.length, missingCanvas, fallbackMeasure, missingImage, missingDominant }}));
+const missingDomScreenshot = await captureElementScreenshot("#capture");
+console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, resized, invalidResize, oversizedResize, excessiveAreaResize, failedResize, encodeFailure, cropped, invalidCrop, outOfBoundsCrop, failedCrop, dominant, invalidDominant, taintedDominant, screenshot, missingScreenshot, invalidScreenshotSelector, oversizedScreenshot, resizeDraw, cropDraw, canvasCount: canvases.length, missingCanvas, fallbackMeasure, missingImage, missingDominant, missingDomScreenshot }}));
 "##
     );
     child
@@ -361,7 +365,7 @@ console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, re
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"measuredText":48,"canvasData":"existing-canvas:image/webp","taintedCanvas":"","photo":"image/png:640x480:default","resized":{"tag":0,"value":"image/jpeg:200x100:1"},"invalidResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"oversizedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"excessiveAreaResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"failedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"encodeFailure":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_ENCODE_FAILED","message":"tainted image canvas"}},"cropped":{"tag":0,"value":"image/png:50x40:default"},"invalidCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Crop coordinates must be non-negative integers and dimensions must be positive integers."}},"outOfBoundsCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS","message":"The crop rectangle extends beyond the decoded image."}},"failedCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"dominant":{"tag":0,"value":"#6496c8"},"invalidDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_INVALID_SOURCE","message":"A non-empty image data URL is required."}},"taintedDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_READ_FAILED","message":"tainted pixels"}},"screenshot":"image/png:121x80:default","missingScreenshot":"","resizeDraw":["image:source",0,0,200,100],"cropDraw":["image:source",10,20,50,40,0,0,50,40],"canvasCount":8,"missingCanvas":"","fallbackMeasure":32,"missingImage":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CANVAS_UNSUPPORTED","message":"Image processing requires browser image and canvas support."}},"missingDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CANVAS_UNSUPPORTED","message":"Image processing requires browser image and canvas support."}}}"##
+        r##"{"measuredText":48,"canvasData":"existing-canvas:image/webp","taintedCanvas":"","photo":"image/png:640x480:default","resized":{"tag":0,"value":"image/jpeg:200x100:1"},"invalidResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"oversizedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"excessiveAreaResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"failedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"encodeFailure":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_ENCODE_FAILED","message":"tainted image canvas"}},"cropped":{"tag":0,"value":"image/png:50x40:default"},"invalidCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Crop coordinates must be non-negative integers and dimensions must be positive integers."}},"outOfBoundsCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS","message":"The crop rectangle extends beyond the decoded image."}},"failedCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"dominant":{"tag":0,"value":"#6496c8"},"invalidDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_INVALID_SOURCE","message":"A non-empty image data URL is required."}},"taintedDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_READ_FAILED","message":"tainted pixels"}},"screenshot":{"tag":0,"value":"image/png:121x80:default"},"missingScreenshot":{"tag":1,"error":{"code":"ERR_WEB_SCREENSHOT_TARGET_NOT_FOUND","message":"No element matched the screenshot selector."}},"invalidScreenshotSelector":{"tag":1,"error":{"code":"ERR_WEB_SCREENSHOT_INVALID_SELECTOR","message":"invalid selector"}},"oversizedScreenshot":{"tag":1,"error":{"code":"ERR_WEB_SCREENSHOT_DIMENSIONS_INVALID","message":"Screenshot dimensions exceed the supported pixel limits."}},"resizeDraw":["image:source",0,0,200,100],"cropDraw":["image:source",10,20,50,40,0,0,50,40],"canvasCount":8,"missingCanvas":"","fallbackMeasure":32,"missingImage":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CANVAS_UNSUPPORTED","message":"Image processing requires browser image and canvas support."}},"missingDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CANVAS_UNSUPPORTED","message":"Image processing requires browser image and canvas support."}},"missingDomScreenshot":{"tag":1,"error":{"code":"ERR_WEB_SCREENSHOT_UNSUPPORTED","message":"Element screenshots require browser DOM support."}}}"##
     );
 }
 
@@ -570,6 +574,10 @@ console.log(JSON.stringify({{ clipboardWrites, clipboardRead, directClipboardWri
     assert_eq!(actual["wakeRequested"]["value"], true);
     assert_eq!(actual["wakeReleased"]["tag"], 0);
     assert_eq!(actual["wakeReleases"], 2);
+    assert_eq!(actual["screenAwake"]["tag"], 0);
+    assert_eq!(actual["screenAwake"]["value"], true);
+    assert_eq!(actual["screenReleased"]["tag"], 0);
+    assert_eq!(actual["screenReleased"]["value"], false);
     assert_eq!(
         actual["deniedCopy"]["error"]["code"],
         "ERR_WEB_CLIPBOARD_PERMISSION_DENIED"
@@ -589,6 +597,10 @@ console.log(JSON.stringify({{ clipboardWrites, clipboardRead, directClipboardWri
     assert_eq!(actual["unsupported"]["blob"]["tag"], 1);
     assert_eq!(
         actual["unsupported"]["wake"]["error"]["code"],
+        "ERR_WEB_WAKE_LOCK_UNSUPPORTED"
+    );
+    assert_eq!(
+        actual["unsupported"]["awake"]["error"]["code"],
         "ERR_WEB_WAKE_LOCK_UNSUPPORTED"
     );
     assert_eq!(
@@ -675,7 +687,7 @@ console.log(JSON.stringify({{ calls, currentSearch, updatedSearch, updatedHref, 
 }
 
 #[test]
-fn permissions_service_workers_battery_and_beacon_resolve_errors_to_contract_fallbacks() {
+fn permissions_service_workers_battery_and_beacon_resolve_errors_to_structured_results() {
     let mut child = match Command::new("node")
         .args(["--input-type=module"])
         .stdin(Stdio::piped())
@@ -720,7 +732,7 @@ unsupportedPermissionName = true;
 const unsupportedPermissionState = await queryPermission("camera");
 unsupportedPermissionName = false;
 const battery = await getBattery();
-const batteryStatus = JSON.parse(await getBatteryStatus());
+const batteryStatus = await getBatteryStatus();
 const beaconSent = sendBeaconData("/metrics", "ready");
 beaconMode = "full";
 const beaconFull = sendBeaconData("/metrics", "busy");
@@ -754,7 +766,7 @@ console.log(JSON.stringify({{ registered, unregistered, permission, invalidPermi
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"registered":{"tag":0},"unregistered":{"tag":0,"value":true},"permission":{"tag":0,"value":"prompt"},"invalidPermissionName":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_INVALID_NAME","message":"A non-empty browser permission name is required."}},"insecurePermission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_SECURE_CONTEXT","message":"Permission queries require a secure browser context."}},"unsupportedPermissionState":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_NAME_UNSUPPORTED","message":"This browser does not support the requested permission name."}},"battery":{"tag":0,"value":{"level":0.4,"charging":false,"chargingTime":120}},"batteryStatus":{"charging":false,"level":0.4,"chargingTime":120,"dischargingTime":0},"beaconSent":true,"beaconFull":false,"beaconThrow":false,"deniedPermission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_QUERY_FAILED","message":"The browser could not query this permission."}},"failedRegistration":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_REGISTER_FAILED","message":"registration failed"}},"failedUnregistration":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNREGISTER_FAILED","message":"lookup failed"}},"failedBattery":{"tag":1,"error":{"code":"ERR_WEB_BATTERY_READ_FAILED","message":"battery unavailable"}},"failedBatteryStatus":"{}","unsupported":{"register":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNSUPPORTED","message":"Service Workers are not supported by this browser."}},"unregister":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNSUPPORTED","message":"Service Workers are not supported by this browser."}},"permission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_QUERY_UNSUPPORTED","message":"The Permissions API is not supported by this browser."}},"battery":{"tag":1,"error":{"code":"ERR_WEB_BATTERY_UNSUPPORTED","message":"The Battery Status API is not supported by this browser."}},"batteryStatus":"{}","beacon":false},"calls":[["register","/sw.js"],"unregister",["permission","geolocation"],["permission","camera"],["beacon","/metrics","ready"],["beacon","/metrics","busy"],["beacon","/metrics","invalid"],["permission","camera"],["register","/bad-sw.js"]]}"##
+        r##"{"registered":{"tag":0},"unregistered":{"tag":0,"value":true},"permission":{"tag":0,"value":"prompt"},"invalidPermissionName":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_INVALID_NAME","message":"A non-empty browser permission name is required."}},"insecurePermission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_SECURE_CONTEXT","message":"Permission queries require a secure browser context."}},"unsupportedPermissionState":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_NAME_UNSUPPORTED","message":"This browser does not support the requested permission name."}},"battery":{"tag":0,"value":{"level":0.4,"charging":false,"chargingTime":120}},"batteryStatus":{"tag":0,"value":"{\"charging\":false,\"level\":0.4,\"chargingTime\":120,\"dischargingTime\":0}"},"beaconSent":true,"beaconFull":false,"beaconThrow":false,"deniedPermission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_QUERY_FAILED","message":"The browser could not query this permission."}},"failedRegistration":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_REGISTER_FAILED","message":"registration failed"}},"failedUnregistration":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNREGISTER_FAILED","message":"lookup failed"}},"failedBattery":{"tag":1,"error":{"code":"ERR_WEB_BATTERY_READ_FAILED","message":"battery unavailable"}},"failedBatteryStatus":{"tag":1,"error":{"code":"ERR_WEB_BATTERY_READ_FAILED","message":"battery unavailable"}},"unsupported":{"register":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNSUPPORTED","message":"Service Workers are not supported by this browser."}},"unregister":{"tag":1,"error":{"code":"ERR_WEB_SERVICE_WORKER_UNSUPPORTED","message":"Service Workers are not supported by this browser."}},"permission":{"tag":1,"error":{"code":"ERR_WEB_PERMISSION_QUERY_UNSUPPORTED","message":"The Permissions API is not supported by this browser."}},"battery":{"tag":1,"error":{"code":"ERR_WEB_BATTERY_UNSUPPORTED","message":"The Battery Status API is not supported by this browser."}},"batteryStatus":{"tag":1,"error":{"code":"ERR_WEB_BATTERY_UNSUPPORTED","message":"The Battery Status API is not supported by this browser."}},"beacon":false},"calls":[["register","/sw.js"],"unregister",["permission","geolocation"],["permission","camera"],["beacon","/metrics","ready"],["beacon","/metrics","busy"],["beacon","/metrics","invalid"],["permission","camera"],["register","/bad-sw.js"]]}"##
     );
 }
 
@@ -1153,7 +1165,7 @@ function dispatch(tx, req, action) {{
     }} catch (_) {{ tx.onerror?.(); tx.onabort?.(); }}
   }});
 }}
-const indexedDB = {{
+const mockIndexedDB = {{
   open(name) {{
     openCount++;
     const req = request();
@@ -1194,7 +1206,7 @@ const indexedDB = {{
 }};
 globalThis.window = {{ location: {{ pathname: "/", hash: "" }} }};
 globalThis.document = {{}};
-Object.defineProperty(globalThis, "indexedDB", {{ configurable: true, value: indexedDB }});
+Object.defineProperty(globalThis, "indexedDB", {{ configurable: true, value: mockIndexedDB }});
 {WEB_RUNTIME_PREAMBLE}
 const client = createIndexedDbClient("profile_db", "profiles");
 const setResult = await client("set", "ada", "Ada Lovelace");
@@ -1234,7 +1246,7 @@ console.log(JSON.stringify({{ setResult, readResult, missingResult, deleteResult
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"setResult":"ok","readResult":"Ada Lovelace","missingResult":"","deleteResult":"ok","readAfterDelete":"","clearResult":"ok","readAfterClear":"","invalidAction":"","invalidActionDidNotOpen":true,"transactionError":"","transactionAbort":"","openError":"","everySuccessfulOpenClosed":true,"openCount":12,"transactionCount":11,"closeCount":11,"unsupported":""}"##
+        r##"{"setResult":{"tag":0,"value":"ok"},"readResult":{"tag":0,"value":"Ada Lovelace"},"missingResult":{"tag":0,"value":""},"deleteResult":{"tag":0,"value":"ok"},"readAfterDelete":{"tag":0,"value":""},"clearResult":{"tag":0,"value":"ok"},"readAfterClear":{"tag":0,"value":""},"invalidAction":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_INVALID_ACTION","message":"The IndexedDB action must be get, set, delete, or clear."}},"invalidActionDidNotOpen":true,"transactionError":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_TRANSACTION_FAILED","message":"The IndexedDB transaction failed."}},"transactionAbort":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_TRANSACTION_FAILED","message":"The IndexedDB transaction failed."}},"openError":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_OPEN_FAILED","message":"forced failure"}},"everySuccessfulOpenClosed":true,"openCount":11,"transactionCount":10,"closeCount":10,"unsupported":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_UNSUPPORTED","message":"IndexedDB is not supported by this browser."}}}"##
     );
 }
 

@@ -28,4 +28,14 @@ Image helpers return decode, canvas, validation, and pixel-read failures inside 
 
 
 
+Battery status, EyeDropper, and element screenshot helpers return unsupported API, secure-context, cancellation, selector, missing-target, canvas, and operation failures inside `Result`. Their stable codes use the `ERR_WEB_BATTERY_*`, `ERR_WEB_EYEDROPPER_*`, and `ERR_WEB_SCREENSHOT_*` prefixes.
+
+
+Worker task APIs return task failures inside `Result` with stable codes for unsupported Workers, creation failures, worker errors, unserializable results, unavailable pools, and owner disposal: `ERR_WEB_WORKER_UNSUPPORTED`, `ERR_WEB_WORKER_CREATE_FAILED`, `ERR_WEB_WORKER_TASK_FAILED`, `ERR_WEB_WORKER_RESULT_SERIALIZE`, `ERR_WEB_WORKER_POOL_UNAVAILABLE`, and `ERR_WEB_WORKER_DISPOSED`.
+
+The configurable IndexedDB client returns open, transaction, unsupported API, invalid configuration, and invalid action failures inside `Result` using `ERR_WEB_INDEXEDDB_UNSUPPORTED`, `ERR_WEB_INDEXEDDB_INVALID_CONFIG`, `ERR_WEB_INDEXEDDB_INVALID_ACTION`, `ERR_WEB_INDEXEDDB_OPEN_FAILED`, and `ERR_WEB_INDEXEDDB_TRANSACTION_FAILED`.
+
+Font loading, notification, Web Share, Screen Wake Lock, and WebRTC operations return stable `ERR_WEB_FONT_*`, `ERR_WEB_NOTIFICATION_*`, `ERR_WEB_SHARE_*`, `ERR_WEB_WAKE_LOCK_*`, and `ERR_WEB_WEBRTC_*` errors inside `Result` for permission denial, cancellation, unsupported APIs, invalid input, and operation failures.
+
+
 <!-- @include: ../../../.fragments/modules/web/types/weberror.md -->

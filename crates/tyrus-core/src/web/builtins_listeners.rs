@@ -695,7 +695,7 @@ pub(super) fn populate_web_builtins_listeners(map: &mut HashMap<String, ExportIn
             "runWorkerTask".to_string(),
             ExportInfo {
                 target: RUN_WORKER_TASK_TARGET.to_string(),
-                ty: two_str_to_promise_str_type(),
+                ty: two_str_to_promise_result_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

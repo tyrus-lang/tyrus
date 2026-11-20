@@ -4666,73 +4666,71 @@ export function createPanZoom(containerSelector, optionsJson) {
 }
 
 export function createPeerConnection(configJson, onIceCandidate, onTrack) {
+    let setupError;
     if (typeof window === "undefined" || typeof RTCPeerConnection === "undefined") {
-        return async () => "";
+        setupError = { code: "ERR_WEB_WEBRTC_UNSUPPORTED", message: "WebRTC is not supported by this browser." };
     }
     let config = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
     try {
-        if (configJson) {
-            config = typeof configJson === "string" ? JSON.parse(configJson) : configJson;
-        }
-    } catch (e) {}
-
+        if (configJson) config = typeof configJson === "string" ? JSON.parse(configJson) : configJson;
+    } catch (error) {
+        setupError = { code: "ERR_WEB_WEBRTC_INVALID_CONFIG", message: __tyrusWebErrorMessage(error) };
+    }
     let pc = null;
-    try {
-        pc = new RTCPeerConnection(config);
-        if (typeof onIceCandidate === "function") {
-            pc.onicecandidate = (e) => {
-                if (e.candidate) {
-                    onIceCandidate(JSON.stringify(e.candidate));
-                }
+    if (!setupError) {
+        try {
+            pc = new RTCPeerConnection(config);
+            if (typeof onIceCandidate === "function") pc.onicecandidate = (event) => {
+                if (event.candidate) onIceCandidate(JSON.stringify(event.candidate));
             };
+            if (typeof onTrack === "function") pc.ontrack = (event) => onTrack(event.track ? event.track.kind : "unknown");
+        } catch (error) {
+            setupError = { code: "ERR_WEB_WEBRTC_CREATE_FAILED", message: __tyrusWebErrorMessage(error) };
         }
-        if (typeof onTrack === "function") {
-            pc.ontrack = (e) => {
-                onTrack(e.track ? e.track.kind : "unknown");
-            };
-        }
-    } catch (e) {}
-
+    }
     const controller = async (action, payload) => {
-        if (!pc) return "";
+        if (setupError) return __tyrusWebErr(setupError);
+        if (!pc) return __tyrusWebErr({ code: "ERR_WEB_WEBRTC_CREATE_FAILED", message: "The peer connection is unavailable." });
         const act = String(action).toLowerCase();
-        if (act === "createoffer") {
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            return JSON.stringify(offer);
-        } else if (act === "createanswer") {
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            return JSON.stringify(answer);
-        } else if (act === "setremote") {
+        if (act === "createoffer" || act === "createanswer") {
             try {
-                const sdp = typeof payload === "string" ? JSON.parse(payload) : payload;
-                await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-                return "ok";
-            } catch (e) {
-                return "error";
+                const description = act === "createoffer" ? await pc.createOffer() : await pc.createAnswer();
+                await pc.setLocalDescription(description);
+                return __tyrusWebOk(JSON.stringify(description));
+            } catch (error) {
+                return __tyrusWebErr({ code: act === "createoffer" ? "ERR_WEB_WEBRTC_OFFER_FAILED" : "ERR_WEB_WEBRTC_ANSWER_FAILED", message: __tyrusWebErrorMessage(error) });
             }
-        } else if (act === "addice") {
-            try {
-                const candidate = typeof payload === "string" ? JSON.parse(payload) : payload;
-                await pc.addIceCandidate(new RTCIceCandidate(candidate));
-                return "ok";
-            } catch (e) {
-                return "error";
-            }
-        } else if (act === "close") {
-            pc.close();
-            return "closed";
         }
-        return "";
+        if (act === "setremote" || act === "addice") {
+            let value;
+            try {
+                value = typeof payload === "string" ? JSON.parse(payload) : payload;
+            } catch (error) {
+                return __tyrusWebErr({ code: "ERR_WEB_WEBRTC_INVALID_PAYLOAD", message: __tyrusWebErrorMessage(error) });
+            }
+            try {
+                if (act === "setremote") await pc.setRemoteDescription(new RTCSessionDescription(value));
+                else await pc.addIceCandidate(new RTCIceCandidate(value));
+                return __tyrusWebOk("ok");
+            } catch (error) {
+                return __tyrusWebErr({ code: act === "setremote" ? "ERR_WEB_WEBRTC_REMOTE_DESCRIPTION_FAILED" : "ERR_WEB_WEBRTC_ICE_FAILED", message: __tyrusWebErrorMessage(error) });
+            }
+        }
+        if (act === "close") {
+            try {
+                pc.close();
+                return __tyrusWebOk("closed");
+            } catch (error) {
+                return __tyrusWebErr({ code: "ERR_WEB_WEBRTC_CLOSE_FAILED", message: __tyrusWebErrorMessage(error) });
+            }
+        }
+        return __tyrusWebErr({ code: "ERR_WEB_WEBRTC_INVALID_ACTION", message: "The WebRTC action must be createOffer, createAnswer, setRemote, addIce, or close." });
     };
-
     onCleanup(() => {
         if (pc) {
-            try { pc.close(); } catch (e) {}
+            try { pc.close(); } catch (error) {}
         }
     });
-
     return controller;
 }
 
@@ -5264,18 +5262,20 @@ export function createSkeleton(selector, animationType) {
 }
 
 export async function runWorkerTask(workerScriptUrl, payloadJson) {
-    if (typeof Worker === "undefined") return "";
+    if (typeof Worker === "undefined") {
+        return __tyrusWebErr({ code: "ERR_WEB_WORKER_UNSUPPORTED", message: "Web Workers are not supported by this browser." });
+    }
     const owner = currentOwner;
     const boundary = currentErrorBoundary;
     const suspense = currentSuspense;
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
         let worker;
         let settled = false;
         const dispose = registerOwnedCleanup(() => {
             if (settled) return;
             settled = true;
             try { worker?.terminate(); } catch {}
-            reject(new Error("Worker task owner has been disposed"));
+            resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_DISPOSED", message: "The owner was disposed before the worker task completed." }));
         }, owner);
         const finish = (callback) => {
             if (settled) return;
@@ -5286,19 +5286,34 @@ export async function runWorkerTask(workerScriptUrl, payloadJson) {
         };
         try {
             worker = new Worker(String(workerScriptUrl));
+        } catch (error) {
+            finish(() => resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_CREATE_FAILED", message: __tyrusWebErrorMessage(error) })));
+            return;
+        }
+        try {
             worker.onmessage = (event) => finish(() => {
-                resolve(typeof event.data === "string" ? event.data : JSON.stringify(event.data));
+                if (typeof event.data === "string") {
+                    resolve(__tyrusWebOk(event.data));
+                    return;
+                }
+                try {
+                    const data = JSON.stringify(event.data);
+                    if (typeof data !== "string") throw new Error("The worker returned a value that cannot be serialized.");
+                    resolve(__tyrusWebOk(data));
+                } catch (error) {
+                    resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_RESULT_SERIALIZE", message: __tyrusWebErrorMessage(error) }));
+                }
             });
-            worker.onerror = (error) => finish(() => reject(error));
+            worker.onerror = (error) => finish(() => resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_TASK_FAILED", message: __tyrusWebErrorMessage(error?.message || error) })));
             worker.postMessage(payloadJson);
         } catch (error) {
-            finish(() => reject(error));
+            finish(() => resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_TASK_FAILED", message: __tyrusWebErrorMessage(error) })));
         }
     });
 }
 
 export function createWorkerPool(workerScriptUrl, poolSize) {
-    if (typeof Worker === "undefined") return async () => "";
+    if (typeof Worker === "undefined") return async () => __tyrusWebErr({ code: "ERR_WEB_WORKER_UNSUPPORTED", message: "Web Workers are not supported by this browser." });
     const owner = currentOwner;
     const boundary = currentErrorBoundary;
     const suspense = currentSuspense;
@@ -5327,7 +5342,17 @@ export function createWorkerPool(workerScriptUrl, poolSize) {
             if (disposed) return;
             runWithOwner(owner, boundary, suspense, () => {
                 activeTasks.delete(task);
-                task.resolve(typeof e.data === "string" ? e.data : JSON.stringify(e.data));
+                if (typeof e.data === "string") {
+                    task.resolve(__tyrusWebOk(e.data));
+                } else {
+                    try {
+                        const data = JSON.stringify(e.data);
+                        if (typeof data !== "string") throw new Error("The worker returned a value that cannot be serialized.");
+                        task.resolve(__tyrusWebOk(data));
+                    } catch (error) {
+                        task.resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_RESULT_SERIALIZE", message: __tyrusWebErrorMessage(error) }));
+                    }
+                }
                 workers.push(w);
                 dispatchNext();
             });
@@ -5336,7 +5361,7 @@ export function createWorkerPool(workerScriptUrl, poolSize) {
             if (disposed) return;
             runWithOwner(owner, boundary, suspense, () => {
                 activeTasks.delete(task);
-                task.reject(err);
+                task.resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_TASK_FAILED", message: __tyrusWebErrorMessage(err?.message || err) }));
                 workers.push(w);
                 dispatchNext();
             });
@@ -5345,7 +5370,7 @@ export function createWorkerPool(workerScriptUrl, poolSize) {
             w.postMessage(task.payload);
         } catch (error) {
             activeTasks.delete(task);
-            task.reject(error);
+            task.resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_TASK_FAILED", message: __tyrusWebErrorMessage(error) }));
             workers.push(w);
             dispatchNext();
         }
@@ -5353,9 +5378,9 @@ export function createWorkerPool(workerScriptUrl, poolSize) {
 
     registerOwnedCleanup(() => {
         disposed = true;
-        const error = new Error("Worker pool owner has been disposed");
-        for (const task of activeTasks) task.reject(error);
-        for (const task of queue) task.reject(error);
+        const error = __tyrusWebErr({ code: "ERR_WEB_WORKER_DISPOSED", message: "The owner was disposed before the worker task completed." });
+        for (const task of activeTasks) task.resolve(error);
+        for (const task of queue) task.resolve(error);
         activeTasks.clear();
         queue.length = 0;
         workers.length = 0;
@@ -5368,12 +5393,12 @@ export function createWorkerPool(workerScriptUrl, poolSize) {
     }, owner);
 
     return (payload) => {
-        if (disposed || (owner && owner.disposed)) return Promise.reject(new Error("Worker pool has been disposed"));
+        if (disposed || (owner && owner.disposed)) return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_DISPOSED", message: "The worker pool owner has been disposed." }));
         if (workers.length === 0 && activeTasks.size === 0) {
-            return Promise.reject(new Error("Worker pool has no available workers"));
+            return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_POOL_UNAVAILABLE", message: "The worker pool has no available workers." }));
         }
-        return new Promise((resolve, reject) => {
-            const task = { payload, resolve, reject };
+        return new Promise((resolve) => {
+            const task = { payload, resolve };
             queue.push(task);
             dispatchNext();
         });
@@ -5655,17 +5680,19 @@ export function createSharedWorker(scriptUrl, onMessage) {
 }
 
 export async function getBatteryStatus() {
-    if (typeof navigator === "undefined" || typeof navigator.getBattery !== "function") return "{}";
+    if (typeof navigator === "undefined" || typeof navigator.getBattery !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_BATTERY_UNSUPPORTED", message: "The Battery Status API is not supported by this browser." });
+    }
     try {
         const b = await navigator.getBattery();
-        return JSON.stringify({
+        return __tyrusWebOk(JSON.stringify({
             charging: b.charging,
             level: b.level,
             chargingTime: b.chargingTime,
             dischargingTime: b.dischargingTime
-        });
-    } catch (e) {
-        return "{}";
+        }));
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_BATTERY_READ_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -5896,13 +5923,22 @@ export function createMediaQueryList(query, onChange) {
 }
 
 export async function createEyeDropperPicker() {
-    if (typeof window === "undefined" || !window.EyeDropper) return "";
+    if (typeof window === "undefined" || !window.EyeDropper) {
+        return __tyrusWebErr({ code: "ERR_WEB_EYEDROPPER_UNSUPPORTED", message: "The EyeDropper API is not supported by this browser." });
+    }
+    if (window.isSecureContext === false) {
+        return __tyrusWebErr({ code: "ERR_WEB_EYEDROPPER_SECURE_CONTEXT", message: "The EyeDropper API requires a secure browser context." });
+    }
     try {
         const eyeDropper = new window.EyeDropper();
         const result = await eyeDropper.open();
-        return result && result.sRGBHex ? String(result.sRGBHex) : "";
-    } catch {
-        return "";
+        if (!result || typeof result.sRGBHex !== "string") {
+            return __tyrusWebErr({ code: "ERR_WEB_EYEDROPPER_FAILED", message: "The EyeDropper API returned no color." });
+        }
+        return __tyrusWebOk(String(result.sRGBHex));
+    } catch (error) {
+        const code = __tyrusWebErrorCode(error, "ERR_WEB_EYEDROPPER_FAILED", "ERR_WEB_EYEDROPPER_ABORTED");
+        return __tyrusWebErr({ code, message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -5956,59 +5992,75 @@ export function createAudioVisualizer(audioSelector, canvasSelector, mode) {
 }
 
 export async function captureElementScreenshot(selector) {
-    if (typeof document === "undefined" || !selector) return "";
+    if (typeof document === "undefined") {
+        return __tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_UNSUPPORTED", message: "Element screenshots require browser DOM support." });
+    }
+    if (typeof selector !== "string" || !selector.trim()) {
+        return __tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_INVALID_SELECTOR", message: "A non-empty CSS selector is required." });
+    }
     try {
-        const el = document.querySelector(selector);
-        if (!el || typeof Image === "undefined" || typeof XMLSerializer === "undefined") return "";
+        let el;
+        try {
+            el = document.querySelector(selector);
+        } catch (error) {
+            return __tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_INVALID_SELECTOR", message: __tyrusWebErrorMessage(error) });
+        }
+        if (!el) return __tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_TARGET_NOT_FOUND", message: "No element matched the screenshot selector." });
+        if (typeof Image === "undefined" || typeof XMLSerializer === "undefined" || typeof document.createElement !== "function") {
+            return __tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_UNSUPPORTED", message: "The browser does not support the APIs required for element screenshots." });
+        }
         const rect = el.getBoundingClientRect();
+        const width = Math.max(1, Math.round(rect.width));
+        const height = Math.max(1, Math.round(rect.height));
+        if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0 || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width > 16384 || height > 16384 || width * height > 64 * 1024 * 1024) {
+            return __tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_DIMENSIONS_INVALID", message: "Screenshot dimensions exceed the supported pixel limits." });
+        }
         const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(rect.width));
-        canvas.height = Math.max(1, Math.round(rect.height));
+        canvas.width = width;
+        canvas.height = height;
         const ctx = canvas.getContext("2d");
-        if (!ctx) return "";
+        if (!ctx) return __tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_CANVAS_UNAVAILABLE", message: "The browser could not create a 2D canvas context." });
         const clone = el.cloneNode(true);
         const xml = new XMLSerializer().serializeToString(clone);
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}"><foreignObject width="100%" height="100%">${xml}</foreignObject></svg>`;
         const img = new Image();
-        return new Promise((resolve) => {
+        return await new Promise((resolve) => {
             img.onload = () => {
                 try {
                     ctx.drawImage(img, 0, 0);
-                    resolve(canvas.toDataURL("image/png"));
-                } catch (_) {
-                    resolve("");
+                    resolve(__tyrusWebOk(canvas.toDataURL("image/png")));
+                } catch (error) {
+                    resolve(__tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_RENDER_FAILED", message: __tyrusWebErrorMessage(error) }));
                 }
             };
-            img.onerror = () => resolve("");
+            img.onerror = () => resolve(__tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_RENDER_FAILED", message: "The browser could not render the selected element." }));
             try {
                 img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-            } catch (_) {
-                resolve("");
+            } catch (error) {
+                resolve(__tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_RENDER_FAILED", message: __tyrusWebErrorMessage(error) }));
             }
         });
-    } catch (_) {
-        return "";
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_SCREENSHOT_RENDER_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
 let __tyrus_screen_wake_sentinel = null;
 export async function keepScreenAwake(enable) {
-    if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return false;
+    if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return __tyrusWebErr({ code: "ERR_WEB_WAKE_LOCK_UNSUPPORTED", message: "Screen Wake Lock is not supported by this browser." });
+    if (typeof window !== "undefined" && window.isSecureContext === false) return __tyrusWebErr({ code: "ERR_WEB_WAKE_LOCK_SECURE_CONTEXT", message: "Screen Wake Lock requires a secure context." });
     try {
         if (enable) {
-            if (!__tyrus_screen_wake_sentinel) {
-                __tyrus_screen_wake_sentinel = await navigator.wakeLock.request("screen");
-            }
-            return true;
-        } else {
-            if (__tyrus_screen_wake_sentinel) {
-                await __tyrus_screen_wake_sentinel.release();
-                __tyrus_screen_wake_sentinel = null;
-            }
-            return false;
+            if (!__tyrus_screen_wake_sentinel) __tyrus_screen_wake_sentinel = await navigator.wakeLock.request("screen");
+            return __tyrusWebOk(true);
         }
-    } catch {
-        return false;
+        if (__tyrus_screen_wake_sentinel) {
+            await __tyrus_screen_wake_sentinel.release();
+            __tyrus_screen_wake_sentinel = null;
+        }
+        return __tyrusWebOk(false);
+    } catch (error) {
+        return __tyrusWebErr({ code: enable ? "ERR_WEB_WAKE_LOCK_REQUEST_FAILED" : "ERR_WEB_WAKE_LOCK_RELEASE_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -6026,36 +6078,26 @@ export function sendBeaconData(url, payload) {
 }
 
 export async function createSystemNotification(title, body, iconUrl) {
-    if (typeof window === "undefined" || !("Notification" in window) || !title) return false;
+    if (typeof window === "undefined" || !("Notification" in window)) return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_UNSUPPORTED", message: "Notifications are not supported by this browser." });
+    if (!title) return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_INVALID_TITLE", message: "A non-empty notification title is required." });
     try {
-        let perm = Notification.permission;
-        if (perm === "default") {
-            perm = await Notification.requestPermission();
-        }
-        if (perm === "granted") {
-            new Notification(String(title), {
-                body: body ? String(body) : undefined,
-                icon: iconUrl ? String(iconUrl) : undefined
-            });
-            return true;
-        }
-        return false;
-    } catch {
-        return false;
+        let permission = Notification.permission;
+        if (permission === "default") permission = await Notification.requestPermission();
+        if (permission !== "granted") return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_PERMISSION_DENIED", message: "The browser did not grant notification permission." });
+        new Notification(String(title), { body: body ? String(body) : undefined, icon: iconUrl ? String(iconUrl) : undefined });
+        return __tyrusWebOk(true);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_NOTIFICATION_REQUEST_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
 export async function createWebShareTarget(title, text, url) {
-    if (typeof navigator === "undefined" || !navigator.share) return false;
+    if (typeof navigator === "undefined" || !navigator.share) return __tyrusWebErr({ code: "ERR_WEB_SHARE_UNSUPPORTED", message: "Web Share is not supported by this browser." });
     try {
-        await navigator.share({
-            title: title ? String(title) : undefined,
-            text: text ? String(text) : undefined,
-            url: url ? String(url) : undefined
-        });
-        return true;
-    } catch {
-        return false;
+        await navigator.share({ title: title ? String(title) : undefined, text: text ? String(text) : undefined, url: url ? String(url) : undefined });
+        return __tyrusWebOk(true);
+    } catch (error) {
+        return __tyrusWebErr({ code: error?.name === "AbortError" ? "ERR_WEB_SHARE_ABORTED" : "ERR_WEB_SHARE_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -6149,11 +6191,14 @@ export function isTouchScreenDevice() {
 }
 
 export function createIndexedDbClient(dbName, storeName) {
-    if (typeof indexedDB === "undefined" || !dbName || !storeName) {
-        return async () => "";
+    if (typeof indexedDB === "undefined") {
+        return async () => __tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_UNSUPPORTED", message: "IndexedDB is not supported by this browser." });
+    }
+    if (typeof dbName !== "string" || !dbName.trim() || typeof storeName !== "string" || !storeName.trim()) {
+        return async () => __tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_INVALID_CONFIG", message: "Database and object store names must be non-empty strings." });
     }
     const openDb = () => new Promise((resolve, reject) => {
-        const req = indexedDB.open(String(dbName), 1);
+        const req = indexedDB.open(dbName, 1);
         req.onupgradeneeded = () => {
             const db = req.result;
             if (!db.objectStoreNames.contains(storeName)) {
@@ -6165,48 +6210,58 @@ export function createIndexedDbClient(dbName, storeName) {
     });
 
     return async (action, key, value) => {
-        if (!["get", "set", "delete", "clear"].includes(action)) return "";
+        if (!["get", "set", "delete", "clear"].includes(action)) {
+            return __tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_INVALID_ACTION", message: "The IndexedDB action must be get, set, delete, or clear." });
+        }
         let db;
         try {
             db = await openDb();
-            const tx = db.transaction(storeName, action === "get" ? "readonly" : "readwrite");
-            const store = tx.objectStore(storeName);
-            return new Promise((resolve) => {
-                let result = "";
-                let settled = false;
-                const finish = (value) => {
-                    if (settled) return;
-                    settled = true;
-                    try { db.close(); } catch (_) {}
-                    resolve(value);
-                };
-                tx.oncomplete = () => finish(result);
-                tx.onerror = () => finish("");
-                tx.onabort = () => finish("");
-                try {
-                    let req;
-                    if (action === "get") {
-                        req = store.get(String(key || ""));
-                        req.onsuccess = () => { result = req.result != null ? String(req.result) : ""; };
-                    } else if (action === "set") {
-                        req = store.put(String(value ?? ""), String(key || ""));
-                        req.onsuccess = () => { result = "ok"; };
-                    } else if (action === "delete") {
-                        req = store.delete(String(key || ""));
-                        req.onsuccess = () => { result = "ok"; };
-                    } else {
-                        req = store.clear();
-                        req.onsuccess = () => { result = "ok"; };
-                    }
-                    req.onerror = () => { result = ""; };
-                } catch (_) {
-                    finish("");
-                }
-            });
-        } catch {
+        } catch (error) {
             try { db?.close(); } catch (_) {}
-            return "";
+            return __tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_OPEN_FAILED", message: __tyrusWebErrorMessage(error) });
         }
+        let tx;
+        let store;
+        try {
+            tx = db.transaction(storeName, action === "get" ? "readonly" : "readwrite");
+            store = tx.objectStore(storeName);
+        } catch (error) {
+            try { db.close(); } catch (_) {}
+            return __tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_TRANSACTION_FAILED", message: __tyrusWebErrorMessage(error) });
+        }
+        return new Promise((resolve) => {
+            let result = "";
+            let settled = false;
+            const finish = (value) => {
+                if (settled) return;
+                settled = true;
+                try { db.close(); } catch (_) {}
+                resolve(value);
+            };
+            const transactionError = () => __tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_TRANSACTION_FAILED", message: __tyrusWebErrorMessage(tx.error || "The IndexedDB transaction failed.") });
+            tx.oncomplete = () => finish(__tyrusWebOk(result));
+            tx.onerror = () => finish(transactionError());
+            tx.onabort = () => finish(transactionError());
+            try {
+                let req;
+                if (action === "get") {
+                    req = store.get(String(key || ""));
+                    req.onsuccess = () => { result = req.result != null ? String(req.result) : ""; };
+                } else if (action === "set") {
+                    req = store.put(String(value ?? ""), String(key || ""));
+                    req.onsuccess = () => { result = "ok"; };
+                } else if (action === "delete") {
+                    req = store.delete(String(key || ""));
+                    req.onsuccess = () => { result = "ok"; };
+                } else {
+                    req = store.clear();
+                    req.onsuccess = () => { result = "ok"; };
+                }
+                req.onerror = () => finish(transactionError());
+            } catch (error) {
+                finish(__tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_TRANSACTION_FAILED", message: __tyrusWebErrorMessage(error) }));
+            }
+        });
     };
 }
 
@@ -6399,14 +6454,15 @@ export function isOnlineConnection() {
 }
 
 export async function createFontLoader(fontFamily, fontUrl) {
-    if (typeof document === "undefined" || !document.fonts || !fontFamily || !fontUrl) return false;
+    if (typeof document === "undefined" || !document.fonts) return __tyrusWebErr({ code: "ERR_WEB_FONT_UNSUPPORTED", message: "The browser Font Loading API is not supported." });
+    if (!fontFamily || !fontUrl) return __tyrusWebErr({ code: "ERR_WEB_FONT_INVALID_INPUT", message: "A font family and URL are required." });
     try {
         const font = new FontFace(String(fontFamily), `url(${fontUrl})`);
         const loaded = await font.load();
         document.fonts.add(loaded);
-        return true;
-    } catch {
-        return false;
+        return __tyrusWebOk(true);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_FONT_LOAD_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -6508,22 +6564,22 @@ export function createWorkerTaskQueue(workerUrl, concurrency) {
             if (disposed) return;
             activeTasks.delete(item);
             active--;
-            item.reject(error);
+            item.resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_TASK_FAILED", message: __tyrusWebErrorMessage(error) }));
             processQueue();
         }));
     };
     registerOwnedCleanup(() => {
         disposed = true;
-        const error = new Error("Worker task queue owner has been disposed");
-        for (const item of activeTasks) item.reject(error);
-        for (const item of queue) item.reject(error);
+        const error = __tyrusWebErr({ code: "ERR_WEB_WORKER_DISPOSED", message: "The worker queue owner has been disposed." });
+        for (const item of activeTasks) item.resolve(error);
+        for (const item of queue) item.resolve(error);
         activeTasks.clear();
         queue.length = 0;
     }, owner);
     return (taskPayload) => {
-        if (disposed || (owner && owner.disposed)) return Promise.reject(new Error("Worker task queue has been disposed"));
-        return new Promise((resolve, reject) => {
-            queue.push({ payload: String(taskPayload ?? ""), resolve, reject });
+        if (disposed || (owner && owner.disposed)) return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_WORKER_DISPOSED", message: "The worker queue owner has been disposed." }));
+        return new Promise((resolve) => {
+            queue.push({ payload: String(taskPayload ?? ""), resolve });
             processQueue();
         });
     };

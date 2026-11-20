@@ -748,18 +748,18 @@ Gestão de dados volumosos no cliente e suporte a aplicações operando sem cone
 
 - `localStorage` e `sessionStorage`: `getStorageItem`, `setStorageItem`, `removeStorageItem`, `clearStorage`, `getSessionItem`, `setSessionItem`, `removeSessionItem`, `clearSession`.
 - `document.cookie`: `getCookie`, `setCookie`, `removeCookie`.
-- `idbSet(key: string, value: string): Promise<boolean>`: Grava um par chave-valor no IndexedDB do navegador.
-- `idbGet(key: string): Promise<string>`: Lê um valor armazenado por chave no IndexedDB.
-- `idbDelete(key: string): Promise<boolean>`: Remove uma chave armazenada no IndexedDB.
-- `idbClear(): Promise<boolean>`: Limpa todos os dados armazenados no repositório IndexedDB.
+- `idbSet(key: string, value: string): Promise<Result<boolean, WebError>>`: Grava um par chave-valor no IndexedDB do navegador e retorna falhas de suporte ou transação como `Err(WebError)`.
+- `idbGet(key: string): Promise<Result<string, WebError>>`: Lê um valor armazenado por chave no IndexedDB e retorna falhas recuperáveis como `Err(WebError)`.
+- `idbDelete(key: string): Promise<Result<boolean, WebError>>`: Remove uma chave armazenada no IndexedDB e retorna falhas recuperáveis em `Err(WebError)`.
+- `idbClear(): Promise<Result<boolean, WebError>>`: Limpa todos os dados armazenados no repositório IndexedDB e retorna falhas recuperáveis em `Err(WebError)`.
 - `cachePut(cacheName: string, url: string, content: string): Promise<Result<boolean, WebError>>`: Armazena respostas na Cache Storage API (`caches.open`).
 - `cacheMatch(cacheName: string, url: string): Promise<Result<string, WebError>>`: Recupera conteúdo textual armazenado na Cache Storage API.
 - `cacheDelete(cacheName: string, url: string): Promise<Result<boolean, WebError>>`: Remove uma resposta específica do repositório Cache Storage.
 - `getStorageEstimate(): Promise<Result<StorageEstimate, WebError>>`: Consulta a cota total e o uso atual de armazenamento local (`navigator.storage.estimate()`) ou retorna erro estruturado.
 - `isStoragePersisted(): Promise<Result<boolean, WebError>>`: Verifica se o armazenamento persistente foi concedido (`navigator.storage.persisted()`) ou retorna erro estruturado.
 - `requestStoragePersistence(): Promise<Result<boolean, WebError>>`: Solicita permissão de armazenamento persistente para evitar liberação automática de cache (`navigator.storage.persist()`); `Ok(false)` significa que o navegador recusou o pedido.
-- `copyToClipboard(text: string): Promise<boolean>`: Grava texto na área de transferência via Async Clipboard API (`navigator.clipboard.writeText`).
-- `readFromClipboard(): Promise<string>`: Lê texto da área de transferência via Async Clipboard API (`navigator.clipboard.readText`).
+- `copyToClipboard(text: string): Promise<Result<boolean, WebError>>`: Grava texto na área de transferência via Async Clipboard API (`navigator.clipboard.writeText`) e retorna suporte ausente, contexto inseguro, permissão negada ou falha como `Err(WebError)`.
+- `readFromClipboard(): Promise<Result<string, WebError>>`: Lê texto da área de transferência via Async Clipboard API (`navigator.clipboard.readText`) e retorna suporte ausente, contexto inseguro, permissão negada ou falha como `Err(WebError)`.
 - `registerServiceWorker(scriptUrl: string): Promise<Result<void, WebError>>`: Registra um Service Worker para cache em segundo plano e funcionamento offline.
 - `unregisterServiceWorker(): Promise<Result<boolean, WebError>>`: Remove o Service Worker ativo.
 - `downloadFile(filename: string, content: string, mimeType?: string): void`: Dispara download instantâneo de arquivo no navegador gerado no cliente via Blob virtual.
@@ -785,8 +785,8 @@ Troca de mensagens assíncronas bidirecionais e processamento pesado fora da thr
 
 Captura e reprodução de fluxos multimídia e interação sonora:
 
-- `getUserMedia(video: boolean, audio: boolean): Promise<boolean>`: Solicita permissão para câmera e microfone, encerra todas as tracks obtidas antes de retornar e informa se um fluxo foi adquirido. O booleano não concede acesso ao fluxo de mídia.
-- `getDisplayMedia(): Promise<boolean>`: Abre o seletor de tela, encerra todas as tracks obtidas antes de retornar e informa se um fluxo foi adquirido. O booleano não concede acesso ao fluxo capturado.
+- `getUserMedia(video: boolean, audio: boolean): Promise<Result<boolean, WebError>>`: Solicita câmera e microfone, encerra as tracks obtidas antes de retornar, informa em `Ok` se um fluxo foi adquirido e retorna suporte, permissão ou falha como `Err(WebError)`. O booleano não concede acesso ao fluxo de mídia.
+- `getDisplayMedia(): Promise<Result<boolean, WebError>>`: Abre o seletor de tela, encerra as tracks obtidas antes de retornar, informa em `Ok` se um fluxo foi adquirido e retorna suporte, cancelamento ou falha como `Err(WebError)`. O booleano não concede acesso ao fluxo capturado.
 - `beep(freq?: f64, durationMs?: f64): void`: Sintetiza um sinal sonoro em frequência definida usando a Web Audio API diretamente.
 - `speak(text: string): void`: Converte texto em áudio vocal através da Web Speech Synthesis API (`window.speechSynthesis`).
 - `cancelSpeech(): void`: Interrompe qualquer reprodução de fala em andamento.
@@ -887,8 +887,8 @@ Primitivas de baixo nível e alta performance para aplicações web modernas, jo
 - `formatRelativeTime(value: f64, unit: string, locale?: string): string`: Formata tempos relativos (ex: `"há 2 dias"`, `"amanhã"`) via Intl.RelativeTimeFormat.
 - `getDevicePixelRatio(): f64`: Obtém a proporção de pixels físicos por pixel CSS da tela (`window.devicePixelRatio`).
 - `isTouchDevice(): boolean`: Identifica se o dispositivo possui suporte a toque na tela.
-- `idbGetAllKeys(): Promise<string[]>`: Recupera todas as chaves primárias armazenadas no repositório IndexedDB.
-- `idbCount(): Promise<i32>`: Retorna a contagem total de itens persistidos no IndexedDB.
+- `idbGetAllKeys(): Promise<Result<string[], WebError>>`: Recupera todas as chaves primárias armazenadas no repositório IndexedDB.
+- `idbCount(): Promise<Result<i32, WebError>>`: Retorna a contagem total de itens persistidos no IndexedDB.
 - `compressString(data: string, format?: string): Promise<Result<string, WebError>>`: Comprime strings usando streams nativas (CompressionStream) em formato gzip/deflate codificado em base64; APIs, formatos e falhas de operação retornam erro estruturado.
 - `decompressString(base64Data: string, format?: string): Promise<Result<string, WebError>>`: Descomprime dados em base64 com DecompressionStream; dados inválidos, APIs ou formatos sem suporte e falhas retornam erro estruturado.
 - `requestPointerLock(selector: string): Promise<Result<boolean, WebError>>`: Solicita captura exclusiva do ponteiro; API sem suporte, seletor inválido, alvo ausente e falta de ativação do usuário retornam `WebError` com código estável.
@@ -1004,7 +1004,7 @@ Conjunto massivo de primitivas revolucionárias de arquitetura, formulários, an
 - `createSortableList(containerSelector: string, onReorder: (from: i32, to: i32) => void): () => void`: Lista reordenável nativa por arrastar e soltar (drag and drop) com cálculo de índices e limpeza automática.
 - `createKeyframeAnimation(selector: string, keyframesJson: string, optionsJson?: string): (cmd: string) => void`: Controlador de animações WAAPI com comandos play, pause, reverse, finish e cancel.
 - `createPanZoom(containerSelector: string, optionsJson?: string): () => void`: Canvas infinito com suporte a translação interativa por arrasto e zoom por roda do mouse.
-- `createPeerConnection(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void): (action: string, payload?: string) => Promise<string>`: Conexão WebRTC P2P peer-to-peer de áudio, vídeo e canais de dados com negociação SDP e ICE.
+- `createPeerConnection(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void): (action: string, payload?: string) => Promise<Result<string, WebError>>`: Conexão WebRTC para ofertas, respostas, descrições remotas e candidatos ICE; configuração, payload, ação ou negociação inválida retornam `Err(WebError)`.
 - `getDeviceHeading(): f64`: Bússola magnética com leitura de orientação e rumo em graus de 0.0 a 360.0.
 - `calculateGeoDistance(lat1: f64, lon1: f64, lat2: f64, lon2: f64): f64`: Distância geodésica precisa em metros entre dois pares de coordenadas via fórmula de Haversine.
 - `createFileDropZone(selector: string, onFiles: (manifestJson: string) => void): () => void`: Área de soltar arquivos com manifestos detalhados de nomes, tamanhos e tipos MIME.
@@ -1035,8 +1035,8 @@ Conjunto de primitivas para experiências web de altíssimo desempenho, acessibi
 - `createVirtualList(containerSelector: string, totalCount: i32, itemHeight: i32, onRangeChange: (start: i32, end: i32) => void): () => void`: Virtualização de alta performance para listas extensas renderizando apenas os nós visíveis na janela de rolagem.
 - `createLazyImage(selector: string, placeholderUrl?: string): () => void`: Carregamento postergado de imagens visíveis no viewport com suporte a placeholder desfocado.
 - `createSkeleton(selector: string, animationType?: string): () => void`: Injeção de esqueletos de carregamento visual com animação shimmer ou pulse.
-- `runWorkerTask(workerScriptUrl: string, payloadJson: string): Promise<string>`: Execução pontual e assíncrona de computação em thread Web Worker isolada com retorno em JSON.
-- `createWorkerPool(workerScriptUrl: string, poolSize?: i32): (taskPayload: string) => Promise<string>`: Pool de múltiplos Web Workers com distribuição de tarefas em round-robin e balanceamento de carga.
+- `runWorkerTask(workerScriptUrl: string, payloadJson: string): Promise<Result<string, WebError>>`: Execução pontual e assíncrona de computação em thread Web Worker isolada com retorno em JSON.
+- `createWorkerPool(workerScriptUrl: string, poolSize?: i32): (taskPayload: string) => Promise<Result<string, WebError>>`: Pool de múltiplos Web Workers com distribuição de tarefas em round-robin e balanceamento de carga.
 - `createSpeechRecognizer(lang: string, onResult: (text: string, isFinal: bool) => void): (cmd: string) => void`: Reconhecimento de fala contínuo speech-to-text com comandos de start, stop e abort via Web Speech API.
 - `speakText(text: string, lang?: string, pitch?: f64, rate?: f64): void`: Síntese de voz falada text-to-speech com controle fino de tom e velocidade de reprodução.
 - `createSpatialAudio(audioSelector: string, x: f64, y: f64, z: f64): (newX: f64, newY: f64, newZ: f64) => void`: Posicionamento tridimensional de áudio espacializado em coordenadas cartesianas virtuais.
@@ -1046,7 +1046,7 @@ Conjunto de primitivas para experiências web de altíssimo desempenho, acessibi
 - `createWheelZoom(selector: string, onZoom: (factor: f64) => void): () => void`: Controle de zoom por roda do mouse com fator multiplicativo suavizado.
 - `createBroadcastChannel(channelName: string, onMessage: (msg: string) => void): (msg: string) => void`: Canal de transmissão e recepção de mensagens entre abas e janelas de mesma origem.
 - `createSharedWorker(scriptUrl: string, onMessage: (msg: string) => void): (msg: string) => void`: Comunicação com thread SharedWorker única compartilhada entre múltiplas abas do navegador.
-- `getBatteryStatus(): Promise<string>`: Informações sobre nível de bateria, status de carregamento e tempo restante em formato JSON.
+- `getBatteryStatus(): Promise<Result<string, WebError>>`: Informações sobre nível de bateria, status de carregamento e tempo restante em formato JSON; erros de suporte e leitura são estruturados.
 - `getEffectiveBandwidth(): f64`: Estimativa da largura de banda de downlink da conexão de rede em megabits por segundo (Mbps).
 - `getRoundTripTime(): i32`: Latência estimada de ida e volta (RTT) da conexão de rede em milissegundos.
 - `createA11yAnnouncer(): (message: string, politeness?: string) => void`: Região aria-live dedicada para anúncios dinâmicos a leitores de tela e tecnologias assistivas.
@@ -1063,22 +1063,22 @@ Conjunto avançado de primitivas para experiências multimídia, controle de flu
 
 - `createVirtualScrollWindow(totalCount: i32, itemHeight: i32, viewportHeight: i32, scrollTop: i32): string`: Cálculo funcional e rápido de janelas de rolagem virtual com offsets e limites em JSON.
 - `createMediaQueryList(query: string, onChange: (matches: bool) => void): () => void`: Observador reativo de consultas de mídia CSS com descarte automático de eventos.
-- `createEyeDropperPicker(): Promise<string>`: Pipeta digital nativa do navegador para captura de cor de qualquer pixel da tela em formato RGB hexadecimal.
+- `createEyeDropperPicker(): Promise<Result<string, WebError>>`: Pipeta digital nativa do navegador para captura de cor em formato RGB hexadecimal, com erros estruturados para suporte, contexto seguro, cancelamento e falhas.
 - `isEyeDropperAvailable(): bool`: Verificação nativa da disponibilidade da EyeDropper API no ambiente atual.
 - `createAudioVisualizer(audioSelector: string, canvasSelector: string, mode?: string): () => void`: Renderizador visual de espectro de áudio e frequências conectado em tempo real a canvas.
-- `captureElementScreenshot(selector: string): Promise<string>`: Captura de tela client-side de qualquer subárvore do DOM gerando imagem PNG data URL.
-- `keepScreenAwake(enable: bool): Promise<bool>`: Ativação ou liberação da Screen Wake Lock API mantendo a tela do dispositivo ligada durante reprodução ou interação.
+- `captureElementScreenshot(selector: string): Promise<Result<string, WebError>>`: Captura client-side de uma subárvore do DOM em PNG data URL, com erros estruturados de seletor, alvo, canvas e renderização.
+- `keepScreenAwake(enable: bool): Promise<Result<bool, WebError>>`: Ativa ou libera a Screen Wake Lock API e informa falhas de suporte, contexto seguro, solicitação ou liberação com `WebError`.
 - `isScreenWakeLockSupported(): bool`: Detecção de suporte nativo à Screen Wake Lock API.
 - `sendBeaconData(url: string, payload: string): bool`: Transmissão de telemetria assíncrona garantida no descarregamento da página via navigator.sendBeacon.
-- `createSystemNotification(title: string, body?: string, iconUrl?: string): Promise<bool>`: Notificação desktop integrada ao sistema operacional com resolução de permissões.
-- `createWebShareTarget(title: string, text?: string, url?: string): Promise<bool>`: Acionamento da folha nativa de compartilhamento de conteúdo com outros aplicativos.
+- `createSystemNotification(title: string, body?: string, iconUrl?: string): Promise<Result<bool, WebError>>`: Exibe uma notificação desktop e informa falhas de suporte, permissão, título inválido ou navegador com `WebError`.
+- `createWebShareTarget(title: string, text?: string, url?: string): Promise<Result<bool, WebError>>`: Abre o compartilhamento nativo e informa falhas de suporte, cancelamento ou navegador com `WebError`.
 - `isWebShareSupported(): bool`: Inspeção de disponibilidade da Web Share API nativa.
 - `setDocumentCssVariable(name: string, value: string, selector?: string): void`: Atribuição dinâmica de variáveis CSS personalizadas no elemento raiz ou nó específico.
 - `createDebounceDispatcher(delayMs: i32, onTrigger: (arg: string) => void): (arg: string) => void`: Limitador de frequência debounce com intervalo configurável para digitação e buscas.
 - `createThrottleDispatcher(intervalMs: i32, onTrigger: (arg: string) => void): (arg: string) => void`: Limitador de taxa throttle assegurando execução com cadência máxima estável.
 - `createWebSocketClient(url: string, onOpen: () => void, onMessage: (msg: string) => void, onClose: () => void): (msg: string) => void`: Cliente WebSocket nativo com ciclo de vida reativo e despachador de mensagens.
 - `isTouchScreenDevice(): bool`: Detecção de hardware touch físico em dispositivos móveis ou híbridos.
-- `createIndexedDbClient(dbName: string, storeName: string): (action: string, key?: string, value?: string) => Promise<string>`: Cliente chave-valor assíncrono; get retorna o valor ou string vazia, mutações bem-sucedidas retornam `ok`, ações inválidas e falhas retornam string vazia, e a conexão fecha quando a transação termina.
+- `createIndexedDbClient(dbName: string, storeName: string): (action: string, key?: string, value?: string) => Promise<Result<string, WebError>>`: Cliente chave-valor assíncrono; leituras e mutações bem-sucedidas retornam `Ok`, incluindo `Ok("")` quando não há valor, e configuração/ação inválida ou falhas do navegador retornam `Err(WebError)`.
 - `createPointerLock(selector: string, onMove: (dx: f64, dy: f64) => void): () => void`: Travamento do ponteiro do mouse para navegação 3D fluida e controle em tela cheia.
 - `isPointerLockActive(): bool`: Checagem do estado atual de captura do ponteiro do mouse.
 - `createIdleCallback(onIdle: (timeRemaining: f64) => void, timeoutMs?: i32): () => void`: Agendamento de computações secundárias durante períodos ociosos via requestIdleCallback.
@@ -1096,12 +1096,12 @@ Primitivas de nível industrial para observação contínua de renderização, f
 - `createFileDropReader(selector: string, onRead: (fileName: string, content: string) => void): () => void`: Manipulação direta de arrastar e soltar arquivos de texto no elemento DOM.
 - `createBeforeUnloadPrompt(message: string, isDirty: () => bool): () => void`: Interceptação de fechamento ou recarregamento da janela quando houver dados não salvos.
 - `isOnlineConnection(): bool`: Detecção instantânea do status de conexão ativa com a internet.
-- `createFontLoader(fontFamily: string, fontUrl: string): Promise<bool>`: Carregamento assíncrono e injeção dinâmica de fontes web no gerenciador de fontes do navegador.
+- `createFontLoader(fontFamily: string, fontUrl: string): Promise<Result<boolean, WebError>>`: Carrega e registra uma fonte web; suporte ausente, entrada inválida e falha de carregamento retornam `WebError`.
 - `isFontAvailable(fontFamily: string): bool`: Verificação imediata se uma família tipográfica está carregada e disponível para renderização.
 - `createCookieStore(cookieName: string): (action: string, value?: string, maxAgeSecs?: i32) => string`: Manipulador reativo de cookies com escopo e suporte a get, set, delete e has.
 - `createDomMutationWatcher(selector: string, onMutation: (mutatedCount: i32) => void): () => void`: Observador de mutações de filhos e atributos no nó DOM selecionado.
 - `getDeviceCpuCores(): i32`: Consulta `navigator.hardwareConcurrency` e retorna `0` quando o navegador não informa esse valor.
-- `createWorkerTaskQueue(workerUrl: string, concurrency?: i32): (taskPayload: string) => Promise<string>`: Fila de despacho paralelo com controle de concorrência e retorno assíncrono sobre Web Workers.
+- `createWorkerTaskQueue(workerUrl: string, concurrency?: i32): (taskPayload: string) => Promise<Result<string, WebError>>`: Fila de despacho paralelo com controle de concorrência e retorno assíncrono sobre Web Workers.
 - `createPageVisibilityTracker(onVisible: () => void, onHidden: () => void): () => void`: Rastreamento inteligente de visibilidade da aba com gatilhos de ativação e suspensão.
 - `createScreenOrientationLock(orientation: string): Promise<Result<boolean, WebError>>`: Bloqueia a orientação da tela em modo retrato ou paisagem e informa falhas recuperáveis com `WebError`.
 - `unlockScreenOrientationLock(): void`: Liberação da trava de orientação de tela retornando à rotação automática do dispositivo.
@@ -1248,7 +1248,7 @@ O inventário agora valida as assinaturas e os targets de todos os exports públ
 
 `idbSet`, `idbGet`, `idbDelete` e `idbClear` usavam `tyrus_storage_db/keyval`, enquanto `idbGetAllKeys` e `idbCount` consultavam `tyrus_store/kv`, impedindo que listagem e contagem vissem os dados gravados pelos demais helpers. Agora os seis usam a mesma abertura de banco e loja, fecham a conexão após conclusão, erro ou aborto da transação e retornam os fallbacks documentados quando IndexedDB não está disponível. `indexeddb_helpers_share_one_store_close_connections_and_fallback_when_unsupported` valida CRUD, chaves, contagem, limpeza, nome da loja, fechamento, erros, abortos e ausência de suporte. O cartão IndexedDB de `../tyrus-web/src/pages/DevicePage.tyr` demonstra CRUD, listagem e contagem, e o harness Chrome confirma os fluxos reais de gravação, leitura, remoção e limpeza.
 
-`createIndexedDbClient` agora rejeita ações desconhecidas antes de abrir o banco, fecha cada conexão quando a transação termina e retorna fallbacks consistentes em falhas de abertura, erro ou aborto. `configurable_indexeddb_client_closes_connections_and_handles_invalid_actions` cobre essas saídas e o CRUD da loja configurável.
+`createIndexedDbClient` agora rejeita ações desconhecidas antes de abrir o banco, fecha cada conexão quando a transação termina e retorna `Err(WebError)` em falhas de configuração, abertura, erro ou aborto; cache miss permanece `Ok("")`. `configurable_indexeddb_client_closes_connections_and_handles_invalid_actions` cobre os contratos de sucesso e erro, o fechamento e o CRUD da loja configurável.
 
 Os helpers de metadados do navegador não apresentam mais valores fictícios quando uma API está ausente: medidas numéricas desconhecidas usam zero, o tipo de rede usa `unknown`, as strings e listas desconhecidas ficam vazias e conectividade/visibilidade retornam `false`. `isLowPowerMode` foi documentado como um indicador baseado na preferência de movimento reduzido, sem alegar acesso ao modo de bateria do sistema.
 
@@ -1256,7 +1256,7 @@ Os utilitários textuais também foram endurecidos: Base64 converte bytes UTF-8 
 
 #### P2: As APIs do navegador precisam de semântica explícita para capacidades, permissões e falhas
 
-O catálogo inclui câmera, geolocalização, área de transferência, notificações, wake locks, sensores, workers, armazenamento e outros recursos do navegador, declarados agora em `crates/tyrus-core/src/web/builtins_*.rs` e `types_*.rs`. `cryptoDigest`, `cryptoHmacSha256`, `compressString`, `decompressString`, `requestPointerLock`, `playAudio` e `extractDominantColor` retornam falhas recuperáveis em `Result<WebError>`; ainda é necessário auditar as demais operações assíncronas que usam `Promise<T>` e a matriz de suporte por navegador para APIs sujeitas a permissões ou hardware.
+O catálogo inclui câmera, geolocalização, área de transferência, notificações, wake locks, sensores, workers, armazenamento e outros recursos do navegador, declarados agora em `crates/tyrus-core/src/web/builtins_*.rs` e `types_*.rs`. `cryptoDigest`, `cryptoHmacSha256`, `compressString`, `decompressString`, `requestPointerLock`, `playAudio`, `extractDominantColor`, `getBatteryStatus`, `createEyeDropperPicker`, `captureElementScreenshot`, `runWorkerTask`, `createWorkerPool` e `createWorkerTaskQueue` retornam falhas recuperáveis em `Result<WebError>`; `createIndexedDbClient` retorna `Promise<Result<string, WebError>>` pela ação produzida; `keepScreenAwake`, `createSystemNotification`, `createWebShareTarget`, `createPeerConnection` e `createFontLoader` também retornam falhas recuperáveis em `Result<WebError>`. A auditoria das Promises restantes foi concluída: `sleep` e `getDisplayRefreshRate` são utilitários que resolvem com sucesso ou fallback, enquanto `resource`, `transition` e `startTransition` propagam rejeições originadas pelo código do usuário. Falta apenas executar a matriz manual de suporte por navegador e dispositivo para APIs sujeitas a permissões ou hardware.
 
 Solução: mantenha os contratos `Result<WebError>` para operações recuperáveis, diferencie recurso não suportado, permissão negada e erro transitório, e torne explícitos os handles de limpeza/cancelamento de operações duradouras. Conclua uma matriz de suporte por navegador e automatize testes nos mecanismos compatíveis.
 
@@ -1330,11 +1330,11 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Cancelar automaticamente timers registrados enquanto um escopo está ativo, remover timers cancelados manualmente da lista de limpeza e liberar a propriedade de timeouts executados; validar descarte repetido e cancelamento explícito com teste focado.
 - [x] Registrar no proprietário ativo os disposers de `broadcastSubscribe`, observers, listeners de ciclo de vida e listeners de DOM; permitir descarte manual antecipado e repetido, validado por teste focado.
 - [x] Restaurar owner, limite de erros e Suspense nos handlers DOM renderizados; vincular listeners de eventos e `bind:*` ao descarte do owner e ignorar callbacks atrasados após descarte, com teste focado.
-- [x] Associar `createWebSocket`, `createWorker` e `createWorkerPool` ao proprietário ativo; encerrar conexões e workers, incluindo os ocupados, tornar inativo o sender de worker e rejeitar tarefas do pool no descarte ou quando nenhum worker puder ser criado, com teste focado.
+- [x] Associar `createWebSocket`, `createWorker` e `createWorkerPool` ao proprietário ativo; encerrar conexões e workers, incluindo os ocupados, tornar inativo o sender de worker e resolver tarefas do pool como `Err(WebError)` no descarte ou quando nenhum worker puder ser criado, com teste focado.
 - [x] Restaurar owner, limite de erros e contexto de suspense nos callbacks de mensagens de WebSocket, SSE e Worker, ignorar mensagens depois do descarte e associar `onCleanup` chamado nesses callbacks ao owner de criação, com teste focado.
 - [x] Encerrar as tracks retornadas por `getUserMedia` e `getDisplayMedia` antes de retornar o booleano de aquisição, evitando deixar câmera, microfone ou captura ativos sem entregar o fluxo ao chamador; documentar o contrato e cobrir os dois caminhos com teste de runtime.
 - [x] Vincular callbacks pendentes de `requestAnimationFrame` e `requestIdleCallback`, conexões `createEventSource`, animações `animateElement`, contextos `createSpatialAudio` e anúncios acessíveis ao owner; encerrar recursos ao descartar e liberar registros quando callbacks terminarem, com teste focado.
-- [x] Auditar e vincular `createBroadcastChannel`, `createSharedWorker`, `createWebSocketClient`, `runWorkerTask`, `createWorkerTaskQueue`, observers de interseção, redimensionamento e mutação e trackers de visibilidade ao owner ativo; encerrar recursos, rejeitar tarefas pendentes, restaurar contextos dos callbacks, ignorar eventos tardios e validar descarte manual e do owner com testes focados.
+- [x] Auditar e vincular `createBroadcastChannel`, `createSharedWorker`, `createWebSocketClient`, `runWorkerTask`, `createWorkerTaskQueue`, observers de interseção, redimensionamento e mutação e trackers de visibilidade ao owner ativo; encerrar recursos, resolver tarefas pendentes com `Err(WebError)`, restaurar contextos dos callbacks, ignorar eventos tardios e validar descarte manual e do owner com testes focados.
 - [x] Fazer `createLongPressListener` aceitar atraso zero, cancelar o temporizador em movimento e cancelamentos de toque/ponteiro, e remover listeners no descarte do owner; validar com teste focado do runtime.
 - [x] Fazer `createClickAwayListener` respeitar caminhos de evento compostos em Shadow DOM e resolver o alvo uma vez; validar cliques internos, externos e descarte.
 - [x] Fazer `createFocusTrapContainer` focar inicialmente um descendente, manter Tab/Shift+Tab dentro do contêiner, tratar a ausência de descendentes focáveis e restaurar foco e atributos temporários no descarte; validar com teste focado do runtime.
@@ -1428,7 +1428,8 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Cobrir metadados e detecção de capacidades do navegador para APIs presentes e ausentes; substituir valores inventados de tela, rede, memória, CPU, idioma e user agent por sentinelas de desconhecido e documentar que `isLowPowerMode` só reflete a preferência de movimento reduzido.
 - [x] Testar os estados conectados e ausentes de `isOnline` e `isOnlineConnection`, além dos metadados de tela, rede, idioma, foco, memória, CPU e capacidades, incluindo os sentinelas documentados.
 - [x] Testar utilitários textuais e de cor para Base64 UTF-8, escapes inválidos, decodificação de entidade em uma passagem, limite total de truncamento, acentos em slugs e validação estrita de cores hexadecimais.
-- [x] Testar `createIndexedDbClient` em CRUD, ações inválidas sem abrir conexão, falhas ao abrir/transacionar e fechamento das conexões em sucesso, erro e aborto.
+- [x] Testar `createIndexedDbClient` em CRUD, ações inválidas sem abrir conexão, falhas ao abrir/transacionar como `Err(WebError)` e fechamento das conexões em sucesso, erro e aborto.
+- [x] Migrar Wake Lock, notificações, Web Share e WebRTC de fallbacks ambíguos para `Promise<Result<..., WebError>>`, com códigos estáveis e testes de sucesso, cancelamento, payload inválido e ação inválida.
 - [x] Demonstrar `idbSet`, `idbGet`, `idbDelete`, `idbClear`, `idbGetAllKeys` e `idbCount` na página Device do exemplo e verificar no Chrome o round-trip, a listagem, a contagem, a remoção, a limpeza e o estado vazio.
 - [x] Corrigir o escopo de cookies para comparar nomes codificados literalmente, codificar valores, implementar a ação `has` como `"true"`/`"false"` e retornar fallbacks em valores malformados ou storage negado.
 - [x] Implementar medidor de microfone com amostras RMS, espectro conectado à entrada, parada explícita por ID e descarte de faixas e AudioContext; testar permissão negada, resposta após descarte, limites do FFT e idempotência, documentar nos três locales e demonstrar na página DOM de `../tyrus-web`.
@@ -1552,3 +1553,7 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 - [x] Documentar versão fixada, download seletivo, cache, licenças, catálogo, mapeamento automático de nomes, importação por árvore e limites do sanitizador nos três locales, atualizar o README e demonstrar `Minus` e `Plus` no scaffold web.
 
 - [x] Migrar `extractDominantColor` para `Promise<Result<string, WebError>>`, distinguir origem inválida, ausência de suporte, falha de decodificação e leitura bloqueada de pixels, cobrir sucesso e erros de canvas no runtime, validar a assinatura no type checker e sincronizar os três locales e o README.
+
+- [x] Migrar `getBatteryStatus`, `createEyeDropperPicker` e `captureElementScreenshot` para `Promise<Result<string, WebError>>`; preservar os dados de sucesso, classificar API/contexto/cancelamento/seletor/alvo/canvas/renderização, cobrir os fluxos de sucesso e falha no runtime, validar os tipos e documentar os códigos nos três locales e no README.
+
+- [x] Migrar `runWorkerTask`, `createWorkerPool` e `createWorkerTaskQueue` para `Promise<Result<string, WebError>>`, mapear suporte ausente, criação/execução, serialização, pool indisponível e descarte para códigos estáveis, preservar a limpeza por owner e atualizar testes, tipos e docs nos três locales.

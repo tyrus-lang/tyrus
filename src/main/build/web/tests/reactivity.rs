@@ -1424,7 +1424,7 @@ let resolvePoolDisposal;
 const poolDisposal = createRoot((disposeRoot) => {{
   const runTask = createWorkerPool("pool-worker.js", 2);
   const taskResults = [runTask("active-1"), runTask("active-2"), runTask("queued")]
-    .map((promise) => promise.then(() => "fulfilled", () => "rejected"));
+    .map((promise) => promise.then((result) => result.tag === 1 ? "error" : "fulfilled", () => "rejected"));
   resolvePoolDisposal = async () => {{
     disposeRoot();
     return Promise.all(taskResults);
@@ -1435,8 +1435,7 @@ const poolResults = await resolvePoolDisposal();
 poolDisposal();
 Worker.failCreation = true;
 const unavailablePool = createWorkerPool("unavailable-worker.js", 1);
-const unavailablePoolRejected = await unavailablePool("unavailable")
-  .then(() => false, () => true);
+const unavailablePoolResult = await unavailablePool("unavailable");
 console.log(JSON.stringify({{
   socketsClosed: sockets.every((socket) => socket.closed),
   workerTerminated: workerInstances[0].terminated,
@@ -1444,7 +1443,7 @@ console.log(JSON.stringify({{
   poolWorkersTerminated: workerInstances.slice(1).every((worker) => worker.terminated),
   poolWorkerCount: workerInstances.length - 1,
   poolTaskResults: poolResults,
-  unavailablePoolRejected
+  unavailablePoolErrorCode: unavailablePoolResult.error?.code
 }}));
 "##
     );
@@ -1462,7 +1461,7 @@ console.log(JSON.stringify({{
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r#"{"socketsClosed":true,"workerTerminated":true,"workerPostCountAfterDisposal":0,"poolWorkersTerminated":true,"poolWorkerCount":2,"poolTaskResults":["rejected","rejected","rejected"],"unavailablePoolRejected":true}"#
+        r#"{"socketsClosed":true,"workerTerminated":true,"workerPostCountAfterDisposal":0,"poolWorkersTerminated":true,"poolWorkerCount":2,"poolTaskResults":["error","error","error"],"unavailablePoolErrorCode":"ERR_WEB_WORKER_POOL_UNAVAILABLE"}"#
     );
 }
 
@@ -1568,7 +1567,7 @@ let queueRunner;
 const queueRoot = createRoot((disposeRoot) => {{
   queueRunner = createWorkerTaskQueue("queue-worker.js", 1);
   const results = [queueRunner("active"), queueRunner("queued")]
-    .map((promise) => promise.then(() => "fulfilled", () => "rejected"));
+    .map((promise) => promise.then((result) => result.tag === 1 ? "error" : "fulfilled", () => "rejected"));
   disposeQueue = async () => {{
     disposeRoot();
     return Promise.all(results);
@@ -1577,8 +1576,8 @@ const queueRoot = createRoot((disposeRoot) => {{
 }});
 const queueResults = await disposeQueue();
 queueRoot();
-const rejectedAfterQueueDispose = await queueRunner("late")
-  .then(() => false, () => true);
+const lateQueueResult = await queueRunner("late");
+const disposedQueueErrorCode = lateQueueResult.error?.code;
 console.log(JSON.stringify({{
   callbackBeforeDispose,
   callbackAfterLateEvent: callbackCount,
@@ -1598,7 +1597,7 @@ console.log(JSON.stringify({{
   sharedSendCountAfterDispose: sharedWorker.port.postCount,
   queueResults,
   queueWorkerTerminated: workers[0].terminated,
-  rejectedAfterQueueDispose
+  disposedQueueErrorCode
 }}));
 "##
     );
@@ -1616,7 +1615,7 @@ console.log(JSON.stringify({{
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r#"{"callbackBeforeDispose":1,"callbackAfterLateEvent":1,"callbackOwnerRestored":true,"cleanupCount":1,"socketClosed":true,"socketSendCountAfterDispose":0,"broadcastCallbacksBeforeDispose":1,"broadcastCallbackCount":1,"broadcastOwnerRestored":true,"broadcastClosed":true,"broadcastSendCountAfterDispose":0,"sharedCallbacksBeforeDispose":1,"sharedCallbackCount":1,"sharedOwnerRestored":true,"sharedPortClosed":true,"sharedSendCountAfterDispose":0,"queueResults":["rejected","rejected"],"queueWorkerTerminated":true,"rejectedAfterQueueDispose":true}"#
+        r#"{"callbackBeforeDispose":1,"callbackAfterLateEvent":1,"callbackOwnerRestored":true,"cleanupCount":1,"socketClosed":true,"socketSendCountAfterDispose":0,"broadcastCallbacksBeforeDispose":1,"broadcastCallbackCount":1,"broadcastOwnerRestored":true,"broadcastClosed":true,"broadcastSendCountAfterDispose":0,"sharedCallbacksBeforeDispose":1,"sharedCallbackCount":1,"sharedOwnerRestored":true,"sharedPortClosed":true,"sharedSendCountAfterDispose":0,"queueResults":["error","error"],"queueWorkerTerminated":true,"disposedQueueErrorCode":"ERR_WEB_WORKER_DISPOSED"}"#
     );
 }
 

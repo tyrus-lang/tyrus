@@ -28,4 +28,14 @@ Os helpers de imagem retornam falhas de decodificação, canvas, validação e l
 
 
 
+Os helpers de bateria, EyeDropper e captura de elementos retornam dentro de `Result` falhas de API ausente, contexto seguro, cancelamento, seletor, alvo ausente, canvas e operação. Seus códigos estáveis usam os prefixos `ERR_WEB_BATTERY_*`, `ERR_WEB_EYEDROPPER_*` e `ERR_WEB_SCREENSHOT_*`.
+
+
+As APIs de tarefas de worker retornam falhas dentro de `Result` com códigos estáveis para Workers sem suporte, falha na criação, erro do worker, resultado não serializável, pool indisponível e descarte do owner: `ERR_WEB_WORKER_UNSUPPORTED`, `ERR_WEB_WORKER_CREATE_FAILED`, `ERR_WEB_WORKER_TASK_FAILED`, `ERR_WEB_WORKER_RESULT_SERIALIZE`, `ERR_WEB_WORKER_POOL_UNAVAILABLE` e `ERR_WEB_WORKER_DISPOSED`.
+
+O cliente IndexedDB configurável retorna falhas de abertura, transação, API indisponível, configuração inválida e ação inválida dentro de `Result`, usando `ERR_WEB_INDEXEDDB_UNSUPPORTED`, `ERR_WEB_INDEXEDDB_INVALID_CONFIG`, `ERR_WEB_INDEXEDDB_INVALID_ACTION`, `ERR_WEB_INDEXEDDB_OPEN_FAILED` e `ERR_WEB_INDEXEDDB_TRANSACTION_FAILED`.
+
+O carregamento de fontes e as operações de notificação, compartilhamento, Screen Wake Lock e WebRTC retornam erros estáveis `ERR_WEB_FONT_*`, `ERR_WEB_NOTIFICATION_*`, `ERR_WEB_SHARE_*`, `ERR_WEB_WAKE_LOCK_*` e `ERR_WEB_WEBRTC_*` dentro de `Result` para permissão negada, cancelamento, API indisponível, entrada inválida e falhas da operação.
+
+
 <!-- @include: ../../../../.fragments/modules/web/types/weberror.md -->

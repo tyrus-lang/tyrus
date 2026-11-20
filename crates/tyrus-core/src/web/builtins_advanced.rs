@@ -188,7 +188,7 @@ pub(super) fn populate_web_builtins_advanced(map: &mut HashMap<String, ExportInf
             "createEyeDropperPicker".to_string(),
             ExportInfo {
                 target: CREATE_EYE_DROPPER_PICKER_TARGET.to_string(),
-                ty: clipboard_read_text_type(),
+                ty: promise_result_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

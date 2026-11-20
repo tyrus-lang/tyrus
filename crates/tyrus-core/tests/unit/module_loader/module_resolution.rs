@@ -96,15 +96,27 @@ fn native_modules_keep_distinct_battery_info_layouts() {
     fs::create_dir_all(&root).unwrap();
     fs::write(
         root.join("main.tyr"),
-        r#"
+        r##"
             import { BatteryInfo as OsBatteryInfo } from "tyrus:os";
-            import { BatteryInfo, StorageEstimate, WebError, cacheDelete, cacheMatch, cachePut, clearAppBadge, compressString, createScreenOrientationLock, cryptoDigest, cryptoHmacSha256, decompressString, extractDominantColor, getBattery, getDisplayMedia, getStorageEstimate, getUserMedia, idbClear, idbCount, idbDelete, idbGet, idbGetAllKeys, idbSet, isStoragePersisted, loadWasm, lockScreenOrientation, playAudio, requestFullscreen, requestPointerLock, requestStoragePersistence, setAppBadge, share } from "tyrus:web";
+            import { BatteryInfo, StorageEstimate, WebError, cacheDelete, cacheMatch, cachePut, captureElementScreenshot, clearAppBadge, compressString, createEyeDropperPicker, createFontLoader, createIndexedDbClient, createPeerConnection, createScreenOrientationLock, createSystemNotification, createWebShareTarget, createWorkerPool, createWorkerTaskQueue, cryptoDigest, cryptoHmacSha256, decompressString, extractDominantColor, getBattery, getBatteryStatus, getDisplayMedia, getStorageEstimate, getUserMedia, idbClear, idbCount, idbDelete, idbGet, idbGetAllKeys, idbSet, isStoragePersisted, keepScreenAwake, loadWasm, lockScreenOrientation, playAudio, requestFullscreen, requestPointerLock, requestStoragePersistence, runWorkerTask, setAppBadge, share } from "tyrus:web";
 
             interface MathWasm { fib: (n: i32) => i32; }
 
             const osBatteryTime = (value: OsBatteryInfo): u32 => value.timeToEmpty ?? 0;
             const webBatteryTime = (value: BatteryInfo): f64 => value.chargingTime;
             const readWebBattery: Promise<Result<BatteryInfo, WebError>> = getBattery();
+            const legacyBatteryStatus: Promise<Result<string, WebError>> = getBatteryStatus();
+            const eyeDropper: Promise<Result<string, WebError>> = createEyeDropperPicker();
+            const screenshot: Promise<Result<string, WebError>> = captureElementScreenshot("#target");
+            const workerTask: Promise<Result<string, WebError>> = runWorkerTask("worker.js", "{}");
+            const workerPoolTask: Promise<Result<string, WebError>> = createWorkerPool("worker.js", 2)("{}");
+            const workerQueueTask: Promise<Result<string, WebError>> = createWorkerTaskQueue("worker.js", 2)("{}");
+            const configurableIndexedDb: (action: string, key?: string, value?: string) => Promise<Result<string, WebError>> = createIndexedDbClient("db", "store");
+            const peerCommands: (action: string, payload?: string) => Promise<Result<string, WebError>> = createPeerConnection("{}", (candidate) => {}, (track) => {});
+            const screenWake: Promise<Result<boolean, WebError>> = keepScreenAwake(true);
+            const notification: Promise<Result<boolean, WebError>> = createSystemNotification("title");
+            const nativeShare: Promise<Result<boolean, WebError>> = createWebShareTarget("title");
+            const fontLoad: Promise<Result<boolean, WebError>> = createFontLoader("Tyrus Sans", "/fonts/tyrus.woff2");
             const fullscreenRequest: Promise<Result<void, WebError>> = requestFullscreen();
             const shareRequest: Promise<Result<void, WebError>> = share("title", "text", "https://example.test/");
             const badgeRequest: Promise<Result<void, WebError>> = setAppBadge(1);
@@ -134,7 +146,7 @@ fn native_modules_keep_distinct_battery_info_layouts() {
             const audioPlayback: Promise<Result<void, WebError>> = playAudio("/audio.ogg");
             const wasmModule: Promise<Result<MathWasm, WebError>> = loadWasm<MathWasm>("math");
             const wasmModuleWithImports: Promise<Result<MathWasm, WebError>> = loadWasm<MathWasm>("math", { env: {} });
-        "#,
+        "##,
     )
     .unwrap();
 

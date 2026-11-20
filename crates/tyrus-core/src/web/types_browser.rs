@@ -50,6 +50,14 @@ pub fn str_to_promise_result_str_type() -> Type {
     }
 }
 
+/// Helper for `() -> Promise<Result<string, WebError>>`.
+pub fn promise_result_str_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
+    }
+}
+
 /// The orientation lock function type: `(orientation: string) -> Promise<Result<bool, WebError>>`.
 pub fn orientation_lock_type() -> Type {
     Type::Function {
@@ -286,17 +294,6 @@ pub fn calculate_virtual_window_type() -> Type {
             Type::Optional(Box::new(Type::I32)),
         ],
         ret: Box::new(Type::Named("VirtualWindow".to_string())),
-    }
-}
-
-/// Helper for `(s1: string, s2: string) -> Promise<string>`.
-pub fn two_str_to_promise_str_type() -> Type {
-    Type::Function {
-        params: vec![Type::Str, Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
     }
 }
 
@@ -941,7 +938,7 @@ pub fn create_pan_zoom_type() -> Type {
     }
 }
 
-/// Helper for `(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void) -> (action: string, payload?: string) => Promise<string>`.
+/// Helper for `(configJson: string, onIceCandidate: (c: string) => void, onTrack: (t: string) => void) -> (action: string, payload?: string) => Promise<Result<string, WebError>>`.
 pub fn create_peer_connection_type() -> Type {
     Type::Function {
         params: vec![
@@ -957,10 +954,7 @@ pub fn create_peer_connection_type() -> Type {
         ],
         ret: Box::new(Type::Function {
             params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
-            ret: Box::new(Type::Apply {
-                name: "Promise".to_string(),
-                args: vec![Type::Str],
-            }),
+            ret: Box::new(promise_result_web_error_type(Type::Str)),
         }),
     }
 }
@@ -1124,16 +1118,13 @@ pub fn create_lazy_image_type() -> Type {
     }
 }
 
-/// Helper for `(workerScriptUrl: string, poolSize?: i32) -> (taskPayload: string) => Promise<string>`.
+/// Helper for `(workerScriptUrl: string, poolSize?: i32) -> (taskPayload: string) => Promise<Result<string, WebError>>`.
 pub fn create_worker_pool_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Optional(Box::new(Type::I32))],
         ret: Box::new(Type::Function {
             params: vec![Type::Str],
-            ret: Box::new(Type::Apply {
-                name: "Promise".to_string(),
-                args: vec![Type::Str],
-            }),
+            ret: Box::new(promise_result_web_error_type(Type::Str)),
         }),
     }
 }
@@ -1207,15 +1198,9 @@ pub fn create_broadcast_channel_type() -> Type {
     }
 }
 
-/// Helper for `() -> Promise<string>`.
+/// Helper for `() -> Promise<Result<string, WebError>>`.
 pub fn get_battery_status_type() -> Type {
-    Type::Function {
-        params: Vec::new(),
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Str],
-        }),
-    }
+    promise_result_str_type()
 }
 
 /// Helper for `() -> i32`.
@@ -1273,18 +1258,15 @@ pub fn str_str_opt_str_to_void_closure_type() -> Type {
     }
 }
 
-/// Helper for `(bool) -> Promise<bool>`.
+/// Helper for `(bool) -> Promise<Result<bool, WebError>>`.
 pub fn bool_to_promise_bool_type() -> Type {
     Type::Function {
         params: vec![Type::Bool],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
-/// Helper for `(string, string?, string?) -> Promise<bool>`.
+/// Helper for `(string, string?, string?) -> Promise<Result<bool, WebError>>`.
 pub fn system_notification_type() -> Type {
     Type::Function {
         params: vec![
@@ -1292,10 +1274,7 @@ pub fn system_notification_type() -> Type {
             Type::Optional(Box::new(Type::Str)),
             Type::Optional(Box::new(Type::Str)),
         ],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
     }
 }
 
@@ -1349,7 +1328,7 @@ pub fn create_websocket_client_type() -> Type {
     }
 }
 
-/// Helper for `(string, string) -> (action: string, key?: string, value?: string) => Promise<string>`.
+/// Helper for `(string, string) -> (action: string, key?: string, value?: string) => Promise<Result<string, WebError>>`.
 pub fn create_idb_client_type() -> Type {
     Type::Function {
         params: vec![Type::Str, Type::Str],
@@ -1359,10 +1338,7 @@ pub fn create_idb_client_type() -> Type {
                 Type::Optional(Box::new(Type::Str)),
                 Type::Optional(Box::new(Type::Str)),
             ],
-            ret: Box::new(Type::Apply {
-                name: "Promise".to_string(),
-                args: vec![Type::Str],
-            }),
+            ret: Box::new(promise_result_web_error_type(Type::Str)),
         }),
     }
 }

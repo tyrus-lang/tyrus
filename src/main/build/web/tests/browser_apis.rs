@@ -919,6 +919,8 @@ const hmac = await cryptoHmacSha256("key", "message");
 const uuid = cryptoRandomUUID();
 const fontAvailable = isFontAvailable("Tyrus Sans");
 const fontLoaded = await createFontLoader("Tyrus Sans", "/fonts/tyrus.woff2");
+FontFace.prototype.load = async () => {{ throw new Error("font load failed"); }};
+const fontLoadFailed = await createFontLoader("Tyrus Sans", "/fonts/invalid.woff2");
 const orientationLocked = await lockScreenOrientation("landscape-primary");
 window.isSecureContext = false;
 const insecureOrientationLock = await lockScreenOrientation("portrait-primary");
@@ -927,7 +929,7 @@ unlockScreenOrientation();
 unlockScreenOrientationLock();
 secureErase(".sensitive");
 console.log(JSON.stringify({{
-  position, positionError, hmac, uuid, hmacCalls: hmacCalls.length, fontAvailable, fontLoaded, fontsAdded,
+  position, positionError, hmac, uuid, hmacCalls: hmacCalls.length, fontAvailable, fontLoaded, fontLoadFailed, fontsAdded,
   pictureInPictureSupported: isPictureInPictureSupported(), pictureInPictureActive: isPictureInPictureActive(),
   wakeLockSupported: isScreenWakeLockSupported(), webShareSupported: isWebShareSupported(),
   eyeDropperAvailable: isEyeDropperAvailable(), orientation: getScreenOrientation(), orientationLocked, insecureOrientationLock,
@@ -964,7 +966,12 @@ console.log(JSON.stringify({{
     assert_eq!(actual["uuid"], "123e4567-e89b-42d3-a456-426614174000");
     assert_eq!(actual["hmacCalls"], 2);
     assert_eq!(actual["fontAvailable"], true);
-    assert_eq!(actual["fontLoaded"], true);
+    assert_eq!(actual["fontLoaded"]["tag"], 0);
+    assert_eq!(actual["fontLoaded"]["value"], true);
+    assert_eq!(
+        actual["fontLoadFailed"]["error"]["code"],
+        "ERR_WEB_FONT_LOAD_FAILED"
+    );
     assert_eq!(actual["fontsAdded"], serde_json::json!(["Tyrus Sans"]));
     assert_eq!(actual["pictureInPictureSupported"], true);
     assert_eq!(actual["pictureInPictureActive"], true);
@@ -1621,6 +1628,7 @@ const requestFrame = (callback) => {{ const id = nextId++; frames.set(id, callba
 const cancelFrame = (id) => frames.delete(id);
 const runFrame = (id, time) => {{ const callback = frames.get(id); if (callback) {{ frames.delete(id); callback(time); }} }};
 const window = {{ location: {{ hash: "", pathname: "/", protocol: "http:" }}, requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame }};
+const EyeDropperFixture = window.EyeDropper;
 const performance = {{ now: () => 0 }};
 {WEB_RUNTIME_PREAMBLE}
 let springValue;
@@ -1725,6 +1733,7 @@ const requestFrame = (callback) => {{ const id = nextFrame++; frames.set(id, cal
 const cancelFrame = (id) => frames.delete(id);
 const notificationEvents = [];
 class Notification {{ static permission = "default"; static async requestPermission() {{ notificationEvents.push("request"); Notification.permission = "granted"; return "granted"; }} constructor(title, options) {{ notificationEvents.push([title, options.body, options.icon]); }} }}
+let eyeDropperMode = "success";
 class Recognition {{ constructor() {{ this.commands = []; }} start() {{ this.commands.push("start"); }} stop() {{ this.commands.push("stop"); }} abort() {{ this.commands.push("abort"); }} }}
 let recognition;
 class SpeechRecognition {{ constructor() {{ recognition = new Recognition(); return recognition; }} }}
@@ -1732,12 +1741,25 @@ let resolveDetection;
 class BarcodeDetector {{ detect() {{ return new Promise((resolve) => {{ resolveDetection = resolve; }}); }} }}
 const video = {{ readyState: 2 }};
 const document = {{ querySelector(selector) {{ return selector === "#video" ? video : null; }}, location: {{ href: "https://example.test" }} }};
-const navigator = {{ async share(data) {{ this.shared = data; if (this.rejectShare) throw new Error("cancelled"); }} }};
-const window = {{ location: {{ hash: "", pathname: "/", protocol: "https:" }}, EyeDropper: class {{ async open() {{ return {{ sRGBHex: "#1a2b3c" }}; }} }}, Notification, SpeechRecognition, BarcodeDetector, requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame }};
+const navigator = {{ async share(data) {{ this.shared = data; if (this.rejectShare) throw Object.assign(new Error("cancelled"), {{ name: "AbortError" }}); }} }};
+const window = {{ location: {{ hash: "", pathname: "/", protocol: "https:" }}, EyeDropper: class {{ async open() {{ if (eyeDropperMode === "abort") throw Object.assign(new Error("cancelled"), {{ name: "AbortError" }}); return {{ sRGBHex: "#1a2b3c" }}; }} }}, Notification, SpeechRecognition, BarcodeDetector, requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame }};
+const EyeDropperFixture = window.EyeDropper;
 const performance = {{ now: () => 0 }};
 {WEB_RUNTIME_PREAMBLE}
 const eyeColor = await createEyeDropperPicker();
+eyeDropperMode = "abort";
+const cancelledEyeDropper = await createEyeDropperPicker();
+eyeDropperMode = "success";
+window.isSecureContext = false;
+const insecureEyeDropper = await createEyeDropperPicker();
+window.isSecureContext = true;
+window.EyeDropper = undefined;
+const unsupportedEyeDropper = await createEyeDropperPicker();
+window.EyeDropper = EyeDropperFixture;
 const notificationSent = await createSystemNotification("Build finished", "Ready", "/icon.png");
+Notification.permission = "denied";
+const deniedSystemNotification = await createSystemNotification("Blocked", "No permission");
+Notification.permission = "granted";
 const shareSent = await createWebShareTarget("Release", "Version 1", "https://example.test/release");
 navigator.rejectShare = true;
 const shareCancelled = await createWebShareTarget("Release", "Version 1", "https://example.test/release");
@@ -1757,7 +1779,7 @@ disposeScanner();
 resolveDetection([{{ rawValue: "late-code" }}]);
 await Promise.resolve(); await Promise.resolve();
 console.log(JSON.stringify({{
-  eyeColor, notificationSent, notificationEvents, shareSent, shareCancelled, shared: navigator.shared,
+  eyeColor, cancelledEyeDropper, insecureEyeDropper, unsupportedEyeDropper, notificationSent, deniedSystemNotification, notificationEvents, shareSent, shareCancelled, shared: navigator.shared,
   recognized, speechWasDetached, speechCommands: recognition.commands, detected,
   barcodeFramesAfterDispose: frames.size, notificationGranted: Notification.permission
 }}));
@@ -1777,14 +1799,36 @@ console.log(JSON.stringify({{
     );
     let actual: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("runtime test should return JSON");
-    assert_eq!(actual["eyeColor"], "#1a2b3c");
-    assert_eq!(actual["notificationSent"], true);
+    assert_eq!(actual["eyeColor"]["tag"], 0);
+    assert_eq!(actual["eyeColor"]["value"], "#1a2b3c");
+    assert_eq!(
+        actual["cancelledEyeDropper"]["error"]["code"],
+        "ERR_WEB_EYEDROPPER_ABORTED"
+    );
+    assert_eq!(
+        actual["insecureEyeDropper"]["error"]["code"],
+        "ERR_WEB_EYEDROPPER_SECURE_CONTEXT"
+    );
+    assert_eq!(
+        actual["unsupportedEyeDropper"]["error"]["code"],
+        "ERR_WEB_EYEDROPPER_UNSUPPORTED"
+    );
+    assert_eq!(actual["notificationSent"]["tag"], 0);
+    assert_eq!(actual["notificationSent"]["value"], true);
+    assert_eq!(
+        actual["deniedSystemNotification"]["error"]["code"],
+        "ERR_WEB_NOTIFICATION_PERMISSION_DENIED"
+    );
     assert_eq!(actual["notificationEvents"][0], "request");
     assert_eq!(actual["notificationEvents"][1][0], "Build finished");
     assert_eq!(actual["notificationEvents"][1][1], "Ready");
     assert_eq!(actual["notificationEvents"][1][2], "/icon.png");
-    assert_eq!(actual["shareSent"], true);
-    assert_eq!(actual["shareCancelled"], false);
+    assert_eq!(actual["shareSent"]["tag"], 0);
+    assert_eq!(actual["shareSent"]["value"], true);
+    assert_eq!(
+        actual["shareCancelled"]["error"]["code"],
+        "ERR_WEB_SHARE_ABORTED"
+    );
     assert_eq!(actual["shared"]["url"], "https://example.test/release");
     assert_eq!(actual["recognized"], serde_json::json!([["hello", true]]));
     assert_eq!(actual["speechWasDetached"], true);
@@ -2022,7 +2066,7 @@ const document = {{ activeElement: last, head: {{ appendChild(link) {{ links.pus
 const hoverListeners = new Map();
 const hoverTarget = {{ addEventListener(event, callback) {{ if (!hoverListeners.has(event)) hoverListeners.set(event, new Set()); hoverListeners.get(event).add(callback); }}, removeEventListener(event, callback) {{ hoverListeners.get(event)?.delete(callback); }} }};
 let worker;
-class Worker {{ constructor(url) {{ this.url = url; worker = this; }} postMessage(data) {{ this.sent = data; }} terminate() {{ this.terminated = true; }} }}
+class Worker {{ constructor(url) {{ if (url === "/bad-worker.js") throw new Error("worker creation failed"); this.url = url; worker = this; }} postMessage(data) {{ this.sent = data; }} terminate() {{ this.terminated = true; }} }}
 const windowListeners = new Map();
 const window = {{ location: {{ hash: "#top", pathname: "/", search: "?q=tyrus", protocol: "https:" }}, setTimeout: browserSetTimeout, clearTimeout: browserClearTimeout, addEventListener(event, callback) {{ if (!windowListeners.has(event)) windowListeners.set(event, new Set()); windowListeners.get(event).add(callback); }}, removeEventListener(event, callback) {{ windowListeners.get(event)?.delete(callback); }} }};
 {WEB_RUNTIME_PREAMBLE}
@@ -2046,12 +2090,13 @@ prefetchDispose();
 const workerResultPromise = runWorkerTask("/worker.js", JSON.stringify({{ task: 1 }}));
 worker.onmessage({{ data: {{ answer: 42 }} }});
 const workerResult = await workerResultPromise;
+const failedWorkerResult = await runWorkerTask("/bad-worker.js", "{{}}");
 const routeLocation = useLocation();
 const routeParams = useParams();
 console.log(JSON.stringify({{
   visibleResult, viewportObserverDisconnected, focusPrevented, focusWrapped,
   prefetchHref: links[0].href, prefetchRel: links[0].rel, prefetchListenersReleased: Array.from(hoverListeners.values()).every((set) => set.size === 0),
-  workerResult, workerSent: worker.sent, workerTerminated: worker.terminated,
+  workerResult, failedWorkerResult, workerSent: worker.sent, workerTerminated: worker.terminated,
   routePath: routeLocation.pathname(), routeSearch: routeLocation.search(), routeHash: routeLocation.hash(),
   routeParamsType: typeof routeParams, routeParamsValue: routeParams()
 }}));
@@ -2078,7 +2123,12 @@ console.log(JSON.stringify({{
     assert_eq!(actual["prefetchHref"], "/chunks/page.js");
     assert_eq!(actual["prefetchRel"], "prefetch");
     assert_eq!(actual["prefetchListenersReleased"], true);
-    assert_eq!(actual["workerResult"], "{\"answer\":42}");
+    assert_eq!(actual["workerResult"]["tag"], 0);
+    assert_eq!(actual["workerResult"]["value"], "{\"answer\":42}");
+    assert_eq!(
+        actual["failedWorkerResult"]["error"]["code"],
+        "ERR_WEB_WORKER_CREATE_FAILED"
+    );
     assert_eq!(actual["workerSent"], "{\"task\":1}");
     assert_eq!(actual["workerTerminated"], true);
     assert_eq!(actual["routePath"], "/");
@@ -2189,12 +2239,16 @@ const tracks = [];
 const controller = createPeerConnection(JSON.stringify({{ iceServers: [] }}), (candidate) => candidates.push(JSON.parse(candidate)), (kind) => tracks.push(kind));
 connection.onicecandidate({{ candidate: {{ candidate: "candidate:1", sdpMid: "0" }} }});
 connection.ontrack({{ track: {{ kind: "video" }} }});
-const offer = JSON.parse(await controller("createoffer"));
-const answer = JSON.parse(await controller("createanswer"));
+const offerResult = await controller("createoffer");
+const answerResult = await controller("createanswer");
+const offer = JSON.parse(offerResult.value);
+const answer = JSON.parse(answerResult.value);
 const remoteResult = await controller("setremote", JSON.stringify({{ type: "answer", sdp: "remote-sdp" }}));
 const iceResult = await controller("addice", JSON.stringify({{ candidate: "candidate:2" }}));
 const closeResult = await controller("close");
-console.log(JSON.stringify({{ config: connection.config, local: connection.local, remote: connection.remote, candidate: connection.candidate, candidates, tracks, offer, answer, remoteResult, iceResult, closeResult, closed: connection.closed }}));
+const invalidAction = await controller("unknown");
+const invalidPayload = await controller("setremote", "{{");
+console.log(JSON.stringify({{ config: connection.config, local: connection.local, remote: connection.remote, candidate: connection.candidate, candidates, tracks, offer, answer, remoteResult, iceResult, closeResult, invalidAction, invalidPayload, closed: connection.closed }}));
 "##
     );
     child
@@ -2219,8 +2273,18 @@ console.log(JSON.stringify({{ config: connection.config, local: connection.local
     assert_eq!(actual["candidate"]["candidate"], "candidate:2");
     assert_eq!(actual["candidates"][0]["sdpMid"], "0");
     assert_eq!(actual["tracks"], serde_json::json!(["video"]));
-    assert_eq!(actual["remoteResult"], "ok");
-    assert_eq!(actual["iceResult"], "ok");
-    assert_eq!(actual["closeResult"], "closed");
+    assert_eq!(actual["remoteResult"]["tag"], 0);
+    assert_eq!(actual["remoteResult"]["value"], "ok");
+    assert_eq!(actual["iceResult"]["tag"], 0);
+    assert_eq!(actual["iceResult"]["value"], "ok");
+    assert_eq!(actual["closeResult"]["value"], "closed");
+    assert_eq!(
+        actual["invalidAction"]["error"]["code"],
+        "ERR_WEB_WEBRTC_INVALID_ACTION"
+    );
+    assert_eq!(
+        actual["invalidPayload"]["error"]["code"],
+        "ERR_WEB_WEBRTC_INVALID_PAYLOAD"
+    );
     assert_eq!(actual["closed"], true);
 }
