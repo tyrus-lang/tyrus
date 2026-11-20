@@ -17,5 +17,7 @@ pub(super) use super::{
 mod browser_apis;
 #[path = "tests/bundling.rs"]
 mod bundling;
+#[path = "tests/bundling_emitter.rs"]
+mod bundling_emitter;
 #[path = "tests/reactivity.rs"]
 mod reactivity;
