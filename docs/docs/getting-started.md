@@ -12,7 +12,7 @@ Install Tyrus with the command for your operating system, then create a project 
 ### macOS, Linux, and WSL
 
 ```sh
-curl -fsSL https://tyruslang.org/install.sh | sh
+curl -fsSL https://tyruslang.org/install.sh | bash
 ```
 
 ### Windows PowerShell

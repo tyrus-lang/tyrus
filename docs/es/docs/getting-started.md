@@ -12,7 +12,7 @@ Instala Tyrus con el comando correspondiente a tu sistema operativo y crea un pr
 ### macOS, Linux y WSL
 
 ```sh
-curl -fsSL https://tyruslang.org/install.sh | sh
+curl -fsSL https://tyruslang.org/install.sh | bash
 ```
 
 ### Windows PowerShell
