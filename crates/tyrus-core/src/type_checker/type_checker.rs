@@ -3590,7 +3590,7 @@ impl TypeChecker {
                 );
                 continue;
             }
-            match crate::module_loader::native_module_exporting(&name) {
+            match crate::module_loader::native_interface_module(&name) {
                 Some(module) => self.error_at_with_help(
                     "E0412",
                     format!("cannot find type `{name}` in this scope"),

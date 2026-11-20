@@ -1827,6 +1827,6 @@ impl TypeChecker {
         if self.interfaces.contains_key(name) || self.enums.contains_key(name) {
             return None;
         }
-        crate::module_loader::native_module_exporting(name).map(|module| (name.clone(), module))
+        crate::module_loader::native_interface_module(name).map(|module| (name.clone(), module))
     }
 }
