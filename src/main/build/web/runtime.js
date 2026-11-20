@@ -2501,16 +2501,17 @@ export function removeElement(selector) {
 }
 
 export async function cryptoDigest(algorithm, data) {
-    if (typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
-        try {
-            const enc = new TextEncoder();
-            const buf = await crypto.subtle.digest(String(algorithm || "SHA-256"), enc.encode(String(data || "")));
-            return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
-        } catch (e) {
-            return "";
-        }
+    if (typeof crypto === "undefined" || !crypto.subtle || typeof crypto.subtle.digest !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_CRYPTO_UNSUPPORTED", message: "Web Crypto digest is not supported in this browser context." });
     }
-    return "";
+    try {
+        const enc = new TextEncoder();
+        const buf = await crypto.subtle.digest(String(algorithm || "SHA-256"), enc.encode(String(data || "")));
+        const digest = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+        return __tyrusWebOk(digest);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_CRYPTO_DIGEST_FAILED", message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export function cryptoRandomBytes(length) {
@@ -2599,57 +2600,82 @@ export async function idbCount() {
 }
 
 export async function compressString(data, format) {
-    if (typeof CompressionStream !== "undefined") {
-        try {
-            const enc = new TextEncoder();
-            const cs = new CompressionStream((format && String(format)) || "gzip");
-            const writer = cs.writable.getWriter();
-            writer.write(enc.encode(String(data || "")));
-            writer.close();
-            const buf = await new Response(cs.readable).arrayBuffer();
-            const bytes = new Uint8Array(buf);
-            let binary = "";
-            for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-            return btoa(binary);
-        } catch (e) {
-            return "";
-        }
+    if (typeof CompressionStream === "undefined") {
+        return __tyrusWebErr({ code: "ERR_WEB_COMPRESSION_UNSUPPORTED", message: "CompressionStream is not supported by this browser." });
     }
-    return "";
+    const normalizedFormat = (format && String(format)) || "gzip";
+    if (!["gzip", "deflate", "deflate-raw"].includes(normalizedFormat)) {
+        return __tyrusWebErr({ code: "ERR_WEB_COMPRESSION_FORMAT_UNSUPPORTED", message: `Compression format '${normalizedFormat}' is not supported.` });
+    }
+    try {
+        const enc = new TextEncoder();
+        const stream = new CompressionStream(normalizedFormat);
+        const writer = stream.writable.getWriter();
+        const write = writer.write(enc.encode(String(data || "")));
+        const close = writer.close();
+        const output = new Response(stream.readable).arrayBuffer();
+        await Promise.all([write, close]);
+        const bytes = new Uint8Array(await output);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        return __tyrusWebOk(btoa(binary));
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_COMPRESSION_FAILED", message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export async function decompressString(base64Data, format) {
-    if (typeof DecompressionStream !== "undefined" && base64Data) {
-        try {
-            const binary = atob(String(base64Data));
-            const bytes = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-            const ds = new DecompressionStream((format && String(format)) || "gzip");
-            const writer = ds.writable.getWriter();
-            writer.write(bytes);
-            writer.close();
-            return await new Response(ds.readable).text();
-        } catch (e) {
-            return "";
-        }
+    if (typeof DecompressionStream === "undefined") {
+        return __tyrusWebErr({ code: "ERR_WEB_DECOMPRESSION_UNSUPPORTED", message: "DecompressionStream is not supported by this browser." });
     }
-    return "";
+    const normalizedFormat = (format && String(format)) || "gzip";
+    if (!["gzip", "deflate", "deflate-raw"].includes(normalizedFormat)) {
+        return __tyrusWebErr({ code: "ERR_WEB_DECOMPRESSION_FORMAT_UNSUPPORTED", message: `Decompression format '${normalizedFormat}' is not supported.` });
+    }
+    try {
+        const binary = atob(String(base64Data || ""));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        const stream = new DecompressionStream(normalizedFormat);
+        const writer = stream.writable.getWriter();
+        const write = writer.write(bytes);
+        const close = writer.close();
+        const output = new Response(stream.readable).text();
+        await Promise.all([write, close]);
+        return __tyrusWebOk(await output);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_DECOMPRESSION_INVALID_DATA", message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export async function requestPointerLock(selector) {
-    if (typeof document !== "undefined" && selector) {
-        const el = document.querySelector(selector);
-        if (el && typeof el.requestPointerLock === "function") {
-            try {
-                const res = el.requestPointerLock();
-                if (res instanceof Promise) await res;
-                return true;
-            } catch (e) {
-                return false;
-            }
-        }
+    if (typeof document === "undefined") {
+        return __tyrusWebErr({ code: "ERR_WEB_POINTER_LOCK_UNSUPPORTED", message: "Pointer Lock requires a browser document." });
     }
-    return false;
+    if (!selector) {
+        return __tyrusWebErr({ code: "ERR_WEB_POINTER_LOCK_INVALID_SELECTOR", message: "A non-empty selector is required for Pointer Lock." });
+    }
+    let element;
+    try {
+        element = document.querySelector(String(selector));
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_POINTER_LOCK_INVALID_SELECTOR", message: __tyrusWebErrorMessage(error) });
+    }
+    if (!element) {
+        return __tyrusWebErr({ code: "ERR_WEB_POINTER_LOCK_TARGET_NOT_FOUND", message: `No element matches selector '${String(selector)}'.` });
+    }
+    if (typeof element.requestPointerLock !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_POINTER_LOCK_UNSUPPORTED", message: "Pointer Lock is not supported by this browser or element." });
+    }
+    try {
+        await element.requestPointerLock();
+        return __tyrusWebOk(true);
+    } catch (error) {
+        const code = __tyrusWebErrorName(error) === "NotAllowedError"
+            ? "ERR_WEB_POINTER_LOCK_DENIED"
+            : "ERR_WEB_POINTER_LOCK_REQUEST_FAILED";
+        return __tyrusWebErr({ code, message: __tyrusWebErrorMessage(error) });
+    }
 }
 
 export function exitPointerLock() {
@@ -2710,25 +2736,36 @@ export async function sleep(ms) {
 }
 
 export async function playAudio(url) {
-    if (typeof Audio !== "undefined" && url) {
-        let audio;
-        try {
-            audio = new Audio(String(url));
-            __tyrus_active_audio_elements.add(audio);
-            const dispose = registerOwnedCleanup(() => {
-                try { audio.pause(); audio.currentTime = 0; } catch (_) {}
-                __tyrus_active_audio_elements.delete(audio);
-                __tyrus_audio_element_disposers.delete(audio);
-            });
-            __tyrus_audio_element_disposers.set(audio, dispose);
-            audio.onended = () => dispose();
-            await audio.play();
-        } catch (e) {
-            if (audio) {
-                const dispose = __tyrus_audio_element_disposers.get(audio);
-                if (dispose) dispose();
-            }
+    if (typeof Audio === "undefined") {
+        return __tyrusWebErr({ code: "ERR_WEB_AUDIO_UNSUPPORTED", message: "The HTML Audio API is not supported by this browser." });
+    }
+    if (!url) {
+        return __tyrusWebErr({ code: "ERR_WEB_AUDIO_INVALID_URL", message: "A non-empty audio URL is required." });
+    }
+    let audio;
+    try {
+        audio = new Audio(String(url));
+        __tyrus_active_audio_elements.add(audio);
+        const dispose = registerOwnedCleanup(() => {
+            try { audio.pause(); audio.currentTime = 0; } catch (_) {}
+            __tyrus_active_audio_elements.delete(audio);
+            __tyrus_audio_element_disposers.delete(audio);
+        });
+        __tyrus_audio_element_disposers.set(audio, dispose);
+        audio.onended = () => dispose();
+        await audio.play();
+        return __tyrusWebOk(undefined);
+    } catch (error) {
+        if (audio) {
+            const dispose = __tyrus_audio_element_disposers.get(audio);
+            if (dispose) dispose();
         }
+        const code = __tyrusWebErrorName(error) === "NotAllowedError"
+            ? "ERR_WEB_AUDIO_PLAYBACK_DENIED"
+            : __tyrusWebErrorName(error) === "NotSupportedError"
+                ? "ERR_WEB_AUDIO_FORMAT_UNSUPPORTED"
+                : "ERR_WEB_AUDIO_PLAYBACK_FAILED";
+        return __tyrusWebErr({ code, message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -4162,7 +4199,9 @@ export function isLowPowerMode() {
 }
 
 export async function cryptoHmacSha256(key, message) {
-    if (typeof window === "undefined" || !window.crypto || !window.crypto.subtle) return "";
+    if (typeof window === "undefined" || !window.crypto || !window.crypto.subtle || typeof window.crypto.subtle.importKey !== "function" || typeof window.crypto.subtle.sign !== "function") {
+        return __tyrusWebErr({ code: "ERR_WEB_CRYPTO_UNSUPPORTED", message: "Web Crypto HMAC is not supported in this browser context." });
+    }
     try {
         const enc = new TextEncoder();
         const keyData = enc.encode(String(key));
@@ -4175,11 +4214,12 @@ export async function cryptoHmacSha256(key, message) {
             ["sign"]
         );
         const signature = await window.crypto.subtle.sign("HMAC", cryptoKey, msgData);
-        return Array.from(new Uint8Array(signature))
+        const digest = Array.from(new Uint8Array(signature))
             .map(b => b.toString(16).padStart(2, "0"))
             .join("");
-    } catch (e) {
-        return "";
+        return __tyrusWebOk(digest);
+    } catch (error) {
+        return __tyrusWebErr({ code: "ERR_WEB_CRYPTO_HMAC_FAILED", message: __tyrusWebErrorMessage(error) });
     }
 }
 
@@ -5474,38 +5514,42 @@ export function createBarcodeScanner(videoSelector, onDetected) {
 }
 
 export async function extractDominantColor(dataUrl) {
-    if (typeof document === "undefined" || typeof Image === "undefined") return "#000000";
-    return new Promise((resolve) => {
-        let img;
-        try { img = new Image(); } catch (_) { resolve("#000000"); return; }
-        img.onload = () => {
-            try {
-                const canvas = document.createElement("canvas");
-                canvas.width = 10;
-                canvas.height = 10;
-                const ctx = canvas.getContext("2d");
-                if (!ctx) { resolve("#000000"); return; }
-                ctx.drawImage(img, 0, 0, 10, 10);
-                const data = ctx.getImageData(0, 0, 10, 10).data;
-                if (!data.length) { resolve("#000000"); return; }
-                let r = 0, g = 0, b = 0;
-                for (let i = 0; i < data.length; i += 4) {
-                    r += data[i];
-                    g += data[i + 1];
-                    b += data[i + 2];
-                }
-                const count = data.length / 4;
-                const hex = "#" + [r / count, g / count, b / count]
-                    .map(v => Math.round(v).toString(16).padStart(2, "0"))
-                    .join("");
-                resolve(hex);
-            } catch (_) {
-                resolve("#000000");
-            }
-        };
-        img.onerror = () => resolve("#000000");
-        try { img.src = dataUrl; } catch (_) { resolve("#000000"); }
-    });
+    if (typeof dataUrl !== "string" || dataUrl.length === 0) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_INVALID_SOURCE", "A non-empty image data URL is required.");
+    }
+    const decoded = await __tyrusWebDecodeImage(dataUrl);
+    if (decoded.tag === 1) return decoded;
+    const image = decoded.value;
+    const width = Number(image.naturalWidth || image.width);
+    const height = Number(image.naturalHeight || image.height);
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width > __tyrusWebImageMaxDimension || height > __tyrusWebImageMaxDimension || width * height > __tyrusWebImageMaxPixels) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_DIMENSIONS_INVALID", "The decoded image dimensions exceed the supported pixel limits.");
+    }
+    const created = __tyrusWebCreateImageCanvas(10, 10);
+    if (created.tag === 1) return created;
+    const { context } = created.value;
+    try {
+        context.drawImage(image, 0, 0, 10, 10);
+        const pixels = context.getImageData(0, 0, 10, 10).data;
+        if (!pixels.length || pixels.length % 4 !== 0) {
+            return __tyrusWebImageError("ERR_WEB_IMAGE_READ_FAILED", "The browser returned no readable image pixels.");
+        }
+        let red = 0;
+        let green = 0;
+        let blue = 0;
+        for (let index = 0; index < pixels.length; index += 4) {
+            red += pixels[index];
+            green += pixels[index + 1];
+            blue += pixels[index + 2];
+        }
+        const pixelCount = pixels.length / 4;
+        const hex = "#" + [red / pixelCount, green / pixelCount, blue / pixelCount]
+            .map((value) => Math.round(value).toString(16).padStart(2, "0"))
+            .join("");
+        return __tyrusWebOk(hex);
+    } catch (error) {
+        return __tyrusWebImageError("ERR_WEB_IMAGE_READ_FAILED", __tyrusWebErrorMessage(error));
+    }
 }
 
 export function createGamepad(gamepadIndex) {

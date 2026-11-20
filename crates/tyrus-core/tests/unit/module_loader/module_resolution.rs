@@ -98,7 +98,7 @@ fn native_modules_keep_distinct_battery_info_layouts() {
         root.join("main.tyr"),
         r#"
             import { BatteryInfo as OsBatteryInfo } from "tyrus:os";
-            import { BatteryInfo, StorageEstimate, WebError, cacheDelete, cacheMatch, cachePut, clearAppBadge, createScreenOrientationLock, getBattery, getDisplayMedia, getStorageEstimate, getUserMedia, idbClear, idbCount, idbDelete, idbGet, idbGetAllKeys, idbSet, isStoragePersisted, loadWasm, lockScreenOrientation, requestFullscreen, requestStoragePersistence, setAppBadge, share } from "tyrus:web";
+            import { BatteryInfo, StorageEstimate, WebError, cacheDelete, cacheMatch, cachePut, clearAppBadge, compressString, createScreenOrientationLock, cryptoDigest, cryptoHmacSha256, decompressString, extractDominantColor, getBattery, getDisplayMedia, getStorageEstimate, getUserMedia, idbClear, idbCount, idbDelete, idbGet, idbGetAllKeys, idbSet, isStoragePersisted, loadWasm, lockScreenOrientation, playAudio, requestFullscreen, requestPointerLock, requestStoragePersistence, setAppBadge, share } from "tyrus:web";
 
             interface MathWasm { fib: (n: i32) => i32; }
 
@@ -125,6 +125,13 @@ fn native_modules_keep_distinct_battery_info_layouts() {
             const storagePersistence: Promise<Result<boolean, WebError>> = requestStoragePersistence();
             const orientationLock: Promise<Result<boolean, WebError>> = lockScreenOrientation("landscape-primary");
             const orientationController: Promise<Result<boolean, WebError>> = createScreenOrientationLock("portrait-primary");
+            const digest: Promise<Result<string, WebError>> = cryptoDigest("SHA-256", "data");
+            const hmac: Promise<Result<string, WebError>> = cryptoHmacSha256("key", "message");
+            const dominantColor: Promise<Result<string, WebError>> = extractDominantColor("data:image/png;base64,...");
+            const compressed: Promise<Result<string, WebError>> = compressString("data", "gzip");
+            const decompressed: Promise<Result<string, WebError>> = decompressString("data", "gzip");
+            const pointerLock: Promise<Result<boolean, WebError>> = requestPointerLock(".canvas");
+            const audioPlayback: Promise<Result<void, WebError>> = playAudio("/audio.ogg");
             const wasmModule: Promise<Result<MathWasm, WebError>> = loadWasm<MathWasm>("math");
             const wasmModuleWithImports: Promise<Result<MathWasm, WebError>> = loadWasm<MathWasm>("math", { env: {} });
         "#,

@@ -84,7 +84,7 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             "cryptoDigest".to_string(),
             ExportInfo {
                 target: CRYPTO_DIGEST_TARGET.to_string(),
-                ty: two_str_to_promise_str_type(),
+                ty: two_str_to_promise_result_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -209,7 +209,7 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             "compressString".to_string(),
             ExportInfo {
                 target: COMPRESS_STRING_TARGET.to_string(),
-                ty: str_opt_str_to_promise_str_type(),
+                ty: str_opt_str_to_promise_result_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -222,7 +222,7 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             "decompressString".to_string(),
             ExportInfo {
                 target: DECOMPRESS_STRING_TARGET.to_string(),
-                ty: str_opt_str_to_promise_str_type(),
+                ty: str_opt_str_to_promise_result_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -235,7 +235,7 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             "requestPointerLock".to_string(),
             ExportInfo {
                 target: REQUEST_POINTER_LOCK_TARGET.to_string(),
-                ty: str_to_promise_bool_type(),
+                ty: str_to_promise_result_bool_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -352,7 +352,7 @@ pub(super) fn populate_web_builtins_utils(map: &mut HashMap<String, ExportInfo>)
             "playAudio".to_string(),
             ExportInfo {
                 target: PLAY_AUDIO_TARGET.to_string(),
-                ty: str_to_promise_void_type(),
+                ty: str_to_promise_result_void_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

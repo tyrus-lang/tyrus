@@ -517,7 +517,7 @@ const main = (): void => {
 
 ## 7. Requisições HTTP Frontend
 
-Requisições assíncronas no navegador utilizam métodos HTTP tipados nativos (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`), sem dependência de bibliotecas de terceiros. `fetchJson` e `postJson` retornam `Promise<Result<T, WebError>>` e tratam falhas recuperáveis com `onfail`:
+Requisições assíncronas no navegador utilizam métodos HTTP tipados nativos (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`), sem dependência de bibliotecas de terceiros. Todos os helpers de requisição retornam `Promise<Result<T, WebError>>` e tratam falhas recuperáveis com `onfail`:
 
 ```tyrus
 import { deleteJson, fetchJson, fetchText, onMount, patchJson, postJson, putJson, signal } from "tyrus:web";
@@ -536,7 +536,9 @@ export const PostsView = () => {
         const data: Post[] = await fetchJson<Post[]>("/api/posts") onfail {
             return;
         };
-        const doc: string = await fetchText("/robots.txt");
+        const doc: string = await fetchText("/robots.txt") onfail {
+            return;
+        };
         setPosts(data);
         setRawDoc(doc);
     });
@@ -878,7 +880,7 @@ Primitivas de baixo nível e alta performance para aplicações web modernas, jo
 - `getElementStyle(selector: string, property: string): string`: Retorna o valor computado de uma propriedade de estilo CSS do elemento.
 - `insertHtml(selector: string, position: string, html: string): void`: Insere código HTML em posições relativas (`"beforebegin"`, `"afterbegin"`, `"beforeend"`, `"afterend"`).
 - `removeElement(selector: string): void`: Remove o elemento correspondente diretamente da árvore do DOM.
-- `cryptoDigest(algorithm: string, data: string): Promise<string>`: Gera hash criptográfico (ex: `"SHA-256"`, `"SHA-512"`) em formato hexadecimal via Web Crypto API.
+- `cryptoDigest(algorithm: string, data: string): Promise<Result<string, WebError>>`: Gera hash criptográfico (ex: `"SHA-256"`, `"SHA-512"`) em formato hexadecimal via Web Crypto API; contextos sem suporte e falhas retornam erro estruturado.
 - `cryptoRandomBytes(length: i32): string`: Produz sequência de bytes aleatórios criptograficamente seguros em string hexadecimal.
 - `formatNumber(value: f64, locale?: string, currency?: string): string`: Formata valores numéricos e monetários com localização via Intl.NumberFormat.
 - `formatDateTime(epochMs: f64, locale?: string, dateStyle?: string): string`: Formata timestamps em data e hora localizadas via Intl.DateTimeFormat.
@@ -887,9 +889,9 @@ Primitivas de baixo nível e alta performance para aplicações web modernas, jo
 - `isTouchDevice(): boolean`: Identifica se o dispositivo possui suporte a toque na tela.
 - `idbGetAllKeys(): Promise<string[]>`: Recupera todas as chaves primárias armazenadas no repositório IndexedDB.
 - `idbCount(): Promise<i32>`: Retorna a contagem total de itens persistidos no IndexedDB.
-- `compressString(data: string, format?: string): Promise<string>`: Comprime strings usando streams nativas (CompressionStream) em formato gzip/deflate codificado em base64.
-- `decompressString(base64Data: string, format?: string): Promise<string>`: Descomprime dados em base64 com DecompressionStream retornando o texto original.
-- `requestPointerLock(selector: string): Promise<boolean>`: Solicita captura e travamento exclusivo do ponteiro do mouse (Pointer Lock API).
+- `compressString(data: string, format?: string): Promise<Result<string, WebError>>`: Comprime strings usando streams nativas (CompressionStream) em formato gzip/deflate codificado em base64; APIs, formatos e falhas de operação retornam erro estruturado.
+- `decompressString(base64Data: string, format?: string): Promise<Result<string, WebError>>`: Descomprime dados em base64 com DecompressionStream; dados inválidos, APIs ou formatos sem suporte e falhas retornam erro estruturado.
+- `requestPointerLock(selector: string): Promise<Result<boolean, WebError>>`: Solicita captura exclusiva do ponteiro; API sem suporte, seletor inválido, alvo ausente e falta de ativação do usuário retornam `WebError` com código estável.
 - `exitPointerLock(): void`: Libera o travamento do ponteiro do mouse.
 - `isPointerLocked(): boolean`: Verifica se o ponteiro do mouse está travado em algum elemento.
 - `getGamepadCount(): i32`: Retorna o número de controles/gamepads conectados ao navegador.
@@ -903,7 +905,7 @@ Recursos essenciais para aplicações ricas que precisam inspecionar compatibili
 - `decodeUriComponent(val: string): string`: Decodifica uma cadeia de caracteres previamente codificada como componente de URI.
 - `getReferrer(): string`: Obtém a URL do documento de referência (`document.referrer`) que direcionou o usuário à página.
 - `sleep(ms: i32): Promise<void>`: Pausa a execução assíncrona por um período de tempo em milissegundos via Promise.
-- `playAudio(url: string): Promise<void>`: Reproduz um arquivo de áudio diretamente a partir de sua URL através da API de Áudio HTML.
+- `playAudio(url: string): Promise<Result<void, WebError>>`: Reproduz um arquivo de áudio pela URL; suporte ausente, URL inválida, autoplay negado, formato incompatível e falhas de reprodução retornam `WebError` com código estável.
 - `scrollToTop(): void`: Desloca suavemente a janela do navegador até o topo absoluto (`scrollY: 0`).
 - `scrollToBottom(): void`: Desloca suavemente a janela do navegador até o rodapé da página.
 - `setDocumentFavicon(url: string): void`: Define ou atualiza dinamicamente o ícone de atalho (`favicon`) do documento no cabeçalho.
@@ -984,7 +986,7 @@ Recursos avançados exclusivos do Tyrus Web para diferenciação e experiências
 - `createCanvasRecorder(canvasSelector: string, mimeType?: string): (action: string) => Promise<Result<string, WebError>>`: Gravação direta de renderizações em canvas para arquivo de vídeo via fluxo MediaRecorder.
 - `createAdaptiveRate(baseIntervalMs: i32, onTick: () => void): () => void`: Usa 2,5 vezes o intervalo base quando a bateria está abaixo de 20% e não está carregando; o descarte cancela timers pendentes e impede que uma consulta de bateria em andamento os recrie.
 - `isLowPowerMode(): boolean`: Detecta se o dispositivo está em modo de economia de energia através das preferências de movimento e status de energia.
-- `cryptoHmacSha256(key: string, message: string): Promise<string>`: Geração de assinatura criptográfica HMAC SHA-256 via Web Crypto Subtle API.
+- `cryptoHmacSha256(key: string, message: string): Promise<Result<string, WebError>>`: Geração de assinatura HMAC SHA-256 via Web Crypto API; capacidade ausente e falhas de assinatura retornam `WebError`.
 - `secureErase(selector: string): void`: Limpeza e sobreposição de memória para campos de formulários sensíveis prevenindo extrações indevidas.
 - `computeMetrics(numbersJson: string): string`: Calcula métricas estatísticas, ignora valores não finitos e usa nearest-rank para p95/p99; entrada inválida ou vazia retorna `{}`.
 - `createSyncedStore(key: string, initialJson: string, onSync: (data: string) => void): (data: string) => void`: Inicializa com o valor persistido ou `initialJson`, sincroniza atualizações via BroadcastChannel com o evento `storage` como alternativa e libera os listeners e canais associados ao owner no descarte.
@@ -1016,6 +1018,7 @@ Conjunto massivo de primitivas revolucionárias de arquitetura, formulários, an
 - `getDisplayRefreshRate(): Promise<i32>`: Mede a taxa de atualização do monitor por amostragem de quadros e retorna `60` quando o navegador não fornece `requestAnimationFrame`.
 - `resizeImage(dataUrl: string, maxW: i32, maxH: i32, quality?: f64): Promise<Result<string, WebError>>`: Redimensionamento de imagens no cliente via canvas preservando proporção de aspecto.
 - `cropImage(dataUrl: string, x: i32, y: i32, w: i32, h: i32): Promise<Result<string, WebError>>`: Recorte retangular de imagem no lado do cliente gerando PNG data URL.
+- `extractDominantColor(dataUrl: string): Promise<Result<string, WebError>>`: Extrai a cor RGB dominante de uma imagem e retorna erros estáveis para origem inválida, decodificação ou leitura de pixels bloqueada pelo navegador.
 - `getVisualViewportHeight(): f64`: Altura exata da viewport visual considerando teclado virtual aberto em navegadores móveis.
 - `isVirtualKeyboardOpen(): boolean`: Detecção imediata de exibição de teclado virtual móvel na tela.
 - `observeElementSize(selector: string, onResize: (w: f64, h: f64) => void): () => void`: Observador reativo de dimensões do elemento via ResizeObserver com função de descarte.
@@ -1038,7 +1041,6 @@ Conjunto de primitivas para experiências web de altíssimo desempenho, acessibi
 - `speakText(text: string, lang?: string, pitch?: f64, rate?: f64): void`: Síntese de voz falada text-to-speech com controle fino de tom e velocidade de reprodução.
 - `createSpatialAudio(audioSelector: string, x: f64, y: f64, z: f64): (newX: f64, newY: f64, newZ: f64) => void`: Posicionamento tridimensional de áudio espacializado em coordenadas cartesianas virtuais.
 - `createBarcodeScanner(videoSelector: string, onDetected: (code: string) => void): () => void`: Leitor automático e contínuo de QR codes e códigos de barras em transmissões de vídeo.
-- `extractDominantColor(dataUrl: string): Promise<string>`: Análise de pixels em canvas para extração da cor RGB dominante em formato hexadecimal.
 - `createGamepad(gamepadIndex?: i32): () => string`: Leitura contínua dos eixos analógicos e botões de gamepads conectados via Gamepad API.
 - `vibrateDevicePattern(patternCsv: string): bool`: Vibração tátil com padrões rítmicos complexos em dispositivos móveis compatíveis.
 - `createWheelZoom(selector: string, onZoom: (factor: f64) => void): () => void`: Controle de zoom por roda do mouse com fator multiplicativo suavizado.
@@ -1254,7 +1256,7 @@ Os utilitários textuais também foram endurecidos: Base64 converte bytes UTF-8 
 
 #### P2: As APIs do navegador precisam de semântica explícita para capacidades, permissões e falhas
 
-O catálogo inclui câmera, geolocalização, área de transferência, notificações, wake locks, sensores, workers, armazenamento e outros recursos do navegador, declarados agora em `crates/tyrus-core/src/web/builtins_*.rs` e `types_*.rs`. As operações recuperáveis mais usadas retornam `Result` com `WebError`, mas a superfície ainda precisa de uma matriz de suporte por navegador e uma auditoria contínua das operações assíncronas restantes que usam `Promise<T>`.
+O catálogo inclui câmera, geolocalização, área de transferência, notificações, wake locks, sensores, workers, armazenamento e outros recursos do navegador, declarados agora em `crates/tyrus-core/src/web/builtins_*.rs` e `types_*.rs`. `cryptoDigest`, `cryptoHmacSha256`, `compressString`, `decompressString`, `requestPointerLock`, `playAudio` e `extractDominantColor` retornam falhas recuperáveis em `Result<WebError>`; ainda é necessário auditar as demais operações assíncronas que usam `Promise<T>` e a matriz de suporte por navegador para APIs sujeitas a permissões ou hardware.
 
 Solução: mantenha os contratos `Result<WebError>` para operações recuperáveis, diferencie recurso não suportado, permissão negada e erro transitório, e torne explícitos os handles de limpeza/cancelamento de operações duradouras. Conclua uma matriz de suporte por navegador e automatize testes nos mecanismos compatíveis.
 
@@ -1418,7 +1420,10 @@ Os itens `[x]` abaixo representam trabalho implementado e verificado. Nesta cont
 - [x] Adicionar um teste de inventário que percorre todas as funções públicas de `tyrus:web` e verifica assinatura tipada e target exportado pelo runtime; concluir a cobertura comportamental das funções públicas e registrar separadamente os limites das APIs que exigem permissões e hardware.
 - [x] Cobrir comportamentalmente utilitários públicos de URL/rota, DOM, formatação, criptografia e capacidades do dispositivo em um teste de runtime; fazer `matchRoute` tratar escapes percentuais malformados como ausência de correspondência e documentar o contrato nos três locales.
 - [x] Cobrir os helpers `idbSet`, `idbGet`, `idbDelete`, `idbClear`, `idbGetAllKeys` e `idbCount` com teste de runtime para uso da mesma loja, encerramento das conexões, CRUD, chaves, contagem e fallbacks sem IndexedDB.
-- [x] Cobrir `compressString` e `decompressString` com teste de round-trip gzip, payload inválido e formato não suportado, validando os fallbacks documentados.
+- [x] Migrar `cryptoDigest`, `compressString` e `decompressString` para `Promise<Result<string, WebError>>`, distinguir API/formato sem suporte de dados inválidos e falhas, documentar códigos estáveis nos três locales e testar sucesso, round-trip, payload inválido e formato não suportado.
+- [x] Migrar `requestPointerLock` para `Promise<Result<boolean, WebError>>`, distinguir suporte ausente, seletor inválido, alvo ausente e ativação negada, documentar códigos estáveis nos três locales e cobrir sucesso e falhas com teste de runtime e de tipo.
+- [x] Migrar `playAudio` para `Promise<Result<void, WebError>>`, distinguir suporte ausente, URL inválida, autoplay negado, formato incompatível e falhas de reprodução, preservar o cleanup do owner e `stopAllAudio`, e cobrir sucesso, falha e tipagem nos testes e na documentação trilíngue.
+- [x] Migrar `cryptoHmacSha256` para `Promise<Result<string, WebError>>`, retornar código estável quando Web Crypto estiver ausente ou a assinatura falhar, documentar a assinatura e os códigos nos três locales e testar o vetor HMAC conhecido, ausência da API e tipagem.
 - [x] Cobrir localStorage, sessionStorage, stores persistentes, cookies codificados, Cache Storage e cota com testes comportamentais para CRUD, nomes especiais, escapes inválidos, falhas de quota e APIs ausentes.
 - [x] Cobrir metadados e detecção de capacidades do navegador para APIs presentes e ausentes; substituir valores inventados de tela, rede, memória, CPU, idioma e user agent por sentinelas de desconhecido e documentar que `isLowPowerMode` só reflete a preferência de movimento reduzido.
 - [x] Testar os estados conectados e ausentes de `isOnline` e `isOnlineConnection`, além dos metadados de tela, rede, idioma, foco, memória, CPU e capacidades, incluindo os sentinelas documentados.
@@ -1545,3 +1550,5 @@ Estas propostas devem aproveitar o compilador, o sistema de tipos, o runtime nat
 - [x] Manter os avisos ISC e MIT do Lucide e do Feather na distribuição do Tyrus sem copiá-los para o scaffold gerado nem para o `dist` de cada aplicação; cobrir a ausência do arquivo de licença no teste do scaffold.
 - [x] Cobrir sem requests de rede cache offline íntegro e corrompido, classificação de falhas temporárias e permanentes, slug inexistente, import alias, deduplicação por bundle/chunk, rejeição de SVG hostil, ausência de arquivos de licença no scaffold e preservação de SVGs na minificação; o build incremental continua usando o mesmo pipeline testado pelo build normal e pelos testes de ciclo de vida do watcher.
 - [x] Documentar versão fixada, download seletivo, cache, licenças, catálogo, mapeamento automático de nomes, importação por árvore e limites do sanitizador nos três locales, atualizar o README e demonstrar `Minus` e `Plus` no scaffold web.
+
+- [x] Migrar `extractDominantColor` para `Promise<Result<string, WebError>>`, distinguir origem inválida, ausência de suporte, falha de decodificação e leitura bloqueada de pixels, cobrir sucesso e erros de canvas no runtime, validar a assinatura no type checker e sincronizar os três locales e o README.

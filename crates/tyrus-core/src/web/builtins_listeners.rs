@@ -201,7 +201,7 @@ pub(super) fn populate_web_builtins_listeners(map: &mut HashMap<String, ExportIn
             "cryptoHmacSha256".to_string(),
             ExportInfo {
                 target: CRYPTO_HMAC_SHA256_TARGET.to_string(),
-                ty: two_str_to_promise_str_type(),
+                ty: two_str_to_promise_result_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
@@ -773,7 +773,7 @@ pub(super) fn populate_web_builtins_listeners(map: &mut HashMap<String, ExportIn
             "extractDominantColor".to_string(),
             ExportInfo {
                 target: EXTRACT_DOMINANT_COLOR_TARGET.to_string(),
-                ty: str_opt_str_to_promise_str_type(),
+                ty: str_to_promise_result_str_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

@@ -260,10 +260,10 @@ Browser metadata helpers report values from the available browser APIs. When an 
 | `createSignal` | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Canonical alias for signal state constructor. |
 | `createEffect` | `(fn: () => void) => void` | Canonical alias for effect reactive runner. |
 | `createMemo` | `<T>(fn: () => T) => Signal<T>` | Canonical alias for computed derived signal. |
-| `fetchText` | `(url: string) => Promise<string>` | Performs an HTTP GET request and resolves with the response text. |
-| `putJson` | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP PUT request with JSON payload. |
-| `patchJson` | `<T>(url: string, body: unknown) => Promise<T>` | Performs an HTTP PATCH request with JSON payload. |
-| `deleteJson` | `<T>(url: string) => Promise<T>` | Performs an HTTP DELETE request and parses JSON response. |
+| `fetchText` | `(url: string, signal?: unknown) => Promise<Result<string, WebError>>` | Performs an HTTP GET request and resolves with response text or a structured request error. |
+| `putJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Performs an HTTP PUT request with JSON payload. |
+| `patchJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Performs an HTTP PATCH request with JSON payload. |
+| `deleteJson` | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Performs an HTTP DELETE request and parses JSON response. |
 | `base64Encode` | `(raw: string) => string` | Encodes a string's UTF-8 bytes as Base64; returns an empty string if encoding is unavailable or fails. |
 | `base64Decode` | `(encoded: string) => string` | Decodes Base64 bytes as UTF-8; returns an empty string for invalid input or unavailable decoding APIs. |
 | `encodeUri` | `(str: string) => string` | Encodes URI component replacing special characters with hex escapes. |
@@ -320,7 +320,7 @@ Storage Manager operations and screen orientation locks distinguish unsupported 
 | `getElementStyle` | `(selector: string, property: string) => string` | Retrieves computed CSS style property value from the matched element. |
 | `insertHtml` | `(selector: string, position: string, html: string) => void` | Inserts HTML markup adjacent to the element matching selector. |
 | `removeElement` | `(selector: string) => void` | Removes the element matching selector from the DOM tree. |
-| `cryptoDigest` | `(algorithm: string, data: string) => Promise<string>` | Computes cryptographic digest hash in hex via Web Crypto API. |
+| `cryptoDigest` | `(algorithm: string, data: string) => Promise<Result<string, WebError>>` | Computes a cryptographic digest in hexadecimal via Web Crypto API; unsupported contexts and digest failures return structured errors. |
 | `cryptoRandomBytes` | `(length: i32) => string` | Generates cryptographically secure random bytes as hex string. |
 | `formatNumber` | `(value: f64, locale?: string, currency?: string) => string` | Formats a numeric value with internationalization rules via Intl.NumberFormat. |
 | `formatDateTime` | `(epochMs: f64, locale?: string, dateStyle?: string) => string` | Formats a timestamp into localized date and time representation. |
@@ -329,9 +329,9 @@ Storage Manager operations and screen orientation locks distinguish unsupported 
 | `isTouchDevice` | `() => boolean` | Detects whether the device hardware supports touchscreen interactions. |
 | `idbGetAllKeys` | `() => Promise<Result<string[], WebError>>` | Retrieves all keys from the shared `tyrus_storage_db/keyval` store or returns a structured error. |
 | `idbCount` | `() => Promise<Result<i32, WebError>>` | Counts records in the shared `tyrus_storage_db/keyval` store or returns a structured error. |
-| `compressString` | `(data: string, format?: string) => Promise<string>` | Compresses text using CompressionStream and returns base64; unsupported formats or failures return an empty string. |
-| `decompressString` | `(base64Data: string, format?: string) => Promise<string>` | Decompresses base64 text using DecompressionStream; invalid data, unsupported formats, or failures return an empty string. |
-| `requestPointerLock` | `(selector: string) => Promise<boolean>` | Requests pointer capture lock for mouse interaction in gaming/canvas. |
+| `compressString` | `(data: string, format?: string) => Promise<Result<string, WebError>>` | Compresses text using CompressionStream and returns base64; unsupported APIs, formats, and operation failures return structured errors. |
+| `decompressString` | `(base64Data: string, format?: string) => Promise<Result<string, WebError>>` | Decompresses base64 text using DecompressionStream; invalid data, unsupported APIs or formats, and operation failures return structured errors. |
+| `requestPointerLock` | `(selector: string) => Promise<Result<boolean, WebError>>` | Requests pointer capture lock for mouse interaction; unsupported APIs, invalid selectors, missing elements, or denied user activation return structured errors. |
 | `exitPointerLock` | `() => void` | Releases active pointer capture lock. |
 | `isPointerLocked` | `() => boolean` | Checks whether pointer lock is currently active on any element. |
 | `getGamepadCount` | `() => i32` | Returns count of currently connected hardware gamepads. |
@@ -340,7 +340,7 @@ Storage Manager operations and screen orientation locks distinguish unsupported 
 | `decodeUriComponent` | `(val: string) => string` | Decodes a previously encoded URI component back to its original characters. |
 | `getReferrer` | `() => string` | Returns the URL of the document that linked to the current page. |
 | `sleep` | `(ms: i32) => Promise<void>` | Pauses async execution for the specified number of milliseconds. |
-| `playAudio` | `(url: string) => Promise<void>` | Plays an audio resource directly from a URL via the HTML Audio API; `stopAllAudio` and owner disposal stop playback started by this helper. |
+| `playAudio` | `(url: string) => Promise<Result<void, WebError>>` | Plays an audio resource directly from a URL via the HTML Audio API; unsupported playback, denied autoplay, invalid URLs, and playback failures return structured errors. `stopAllAudio` and owner disposal stop playback started by this helper. |
 | `scrollToTop` | `() => void` | Smoothly scrolls the window to the very top (scrollY: 0). |
 | `scrollToBottom` | `() => void` | Smoothly scrolls the window to the very bottom of the document body. |
 | `setDocumentFavicon` | `(url: string) => void` | Updates or creates the document icon link in the page head. |
@@ -406,7 +406,7 @@ Storage Manager operations and screen orientation locks distinguish unsupported 
 | `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<Result<string, WebError>>` | Records HTML5 canvas animation directly into a video stream, returns a download blob URL, and reports setup, state, recording, and encoding failures. The owner stops active tracks on disposal. |
 | `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Uses 2.5 times the base interval when the battery is below 20% and is not charging; disposal cancels pending work, including an in-flight battery lookup. |
 | `isLowPowerMode` | `() => boolean` | Reports the reduced-motion media preference as a hint; it does not detect battery or operating-system power mode. |
-| `cryptoHmacSha256` | `(key: string, message: string) => Promise<string>` | Generates SHA-256 HMAC authentication digest hex string via Web Crypto API. |
+| `cryptoHmacSha256` | `(key: string, message: string) => Promise<Result<string, WebError>>` | Generates a SHA-256 HMAC authentication digest in hexadecimal via Web Crypto API; unsupported contexts and signing failures return structured errors. |
 | `secureErase` | `(selector: string) => void` | Clears and zeroes sensitive form inputs and passwords from memory and DOM tree. |
 | `computeMetrics` | `(numbersJson: string) => string` | Computes statistical metrics (mean, stdDev, min, max, median, p95, p99) in JSON format, ignores non-finite values, and uses nearest-rank percentiles. Invalid or empty input returns `{}`. |
 | `createSyncedStore` | `(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void` | Initializes from the stored value or `initialJson`, then synchronizes updates through BroadcastChannel with the `storage` event as a fallback; owned listeners and channels are released on disposal. |
@@ -450,7 +450,7 @@ Storage Manager operations and screen orientation locks distinguish unsupported 
 | `speakText` | `(text: string, lang?: string, pitch?: f64, rate?: f64) => void` | Synthesizes voice speech from text string using Web Speech SpeechSynthesis API. |
 | `createSpatialAudio` | `(audioSelector: string, x: f64, y: f64, z: f64) => (newX: f64, newY: f64, newZ: f64) => void` | Configures 3D spatialized audio panner positioning sound sources in virtual space. |
 | `createBarcodeScanner` | `(videoSelector: string, onDetected: (code: string) => void) => () => void` | Continuously scans QR codes and barcodes from video stream using BarcodeDetector API; ignores detection results that arrive after disposal. |
-| `extractDominantColor` | `(dataUrl: string) => Promise<string>` | Samples pixel data from image data URL and extracts dominant RGB hex color code. |
+| `extractDominantColor` | `(dataUrl: string) => Promise<Result<string, WebError>>` | Samples pixel data from image data URL and extracts dominant RGB hex color code. |
 | `createGamepad` | `(gamepadIndex?: i32) => () => string` | Polls connected hardware gamepad axis positions and button press states as JSON. |
 | `vibrateDevicePattern` | `(patternCsv: string) => boolean` | Triggers complex multi-pulse vibration pattern on supported mobile devices. |
 | `createWheelZoom` | `(selector: string, onZoom: (factor: f64) => void) => () => void` | Captures wheel events on target element calculating smoothed zoom delta factor. |
@@ -549,7 +549,7 @@ Each rendered function component belongs to the owner of the DOM branch that cre
 
 IndexedDB helpers use `ERR_WEB_INDEXEDDB_UNSUPPORTED`, `ERR_WEB_INDEXEDDB_OPEN_FAILED`, and `ERR_WEB_INDEXEDDB_TRANSACTION_FAILED`; a cache miss still resolves successfully with an empty string, and open/transaction failures never masquerade as empty data or a successful write. Camera and microphone capture uses `ERR_WEB_MEDIA_UNSUPPORTED`, `ERR_WEB_MEDIA_SECURE_CONTEXT`, `ERR_WEB_MEDIA_PERMISSION_DENIED`, `ERR_WEB_MEDIA_ABORTED`, and `ERR_WEB_MEDIA_REQUEST_FAILED`; display capture uses the corresponding `ERR_WEB_DISPLAY_CAPTURE_*` codes. Both capture APIs require a secure context and user activation; display capture additionally requires a fresh user choice for each request.
 
-`resizeImage` and `cropImage` return `Promise<Result<string, WebError>>`; image decoding and canvas failures no longer return the original source as if the transformation succeeded. They use `ERR_WEB_IMAGE_CANVAS_UNSUPPORTED`, `ERR_WEB_IMAGE_DECODE_FAILED`, `ERR_WEB_IMAGE_DIMENSIONS_INVALID`, `ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS`, `ERR_WEB_IMAGE_CANVAS_CONTEXT_UNAVAILABLE`, `ERR_WEB_IMAGE_CANVAS_FAILED`, `ERR_WEB_IMAGE_TRANSFORM_FAILED`, and `ERR_WEB_IMAGE_ENCODE_FAILED`. Transform dimensions are limited to 16,384 pixels per side and 64 megapixels to bound browser memory use. Crop coordinates must stay inside the decoded image.
+`resizeImage`, `cropImage`, and `extractDominantColor` return `Promise<Result<string, WebError>>`; image decoding and canvas failures no longer return the original source as if the transformation succeeded. They use `ERR_WEB_IMAGE_CANVAS_UNSUPPORTED`, `ERR_WEB_IMAGE_DECODE_FAILED`, `ERR_WEB_IMAGE_DIMENSIONS_INVALID`, `ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS`, `ERR_WEB_IMAGE_CANVAS_CONTEXT_UNAVAILABLE`, `ERR_WEB_IMAGE_CANVAS_FAILED`, `ERR_WEB_IMAGE_TRANSFORM_FAILED`, `ERR_WEB_IMAGE_ENCODE_FAILED`, `ERR_WEB_IMAGE_INVALID_SOURCE`, and `ERR_WEB_IMAGE_READ_FAILED`. Transform dimensions are limited to 16,384 pixels per side and 64 megapixels to bound browser memory use. Crop coordinates must stay inside the decoded image.
 
 ```tyrus
 import { cropImage, WebError } from "tyrus:web";

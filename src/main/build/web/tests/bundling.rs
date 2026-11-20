@@ -71,20 +71,30 @@ const target = {{
 }};
 globalThis.document = {{
   pointerLockElement: null,
-  querySelector(selector) {{ return selector === "#target" ? target : null; }},
+  querySelector(selector) {{ if (selector === "[") throw new SyntaxError("Invalid selector"); return selector === "#target" ? target : null; }},
   exitPointerLock() {{ this.pointerLockElement = null; }}
 }};
 globalThis.window = {{
   location: {{ href: "https://example.test/" }},
   devicePixelRatio: 2,
+  crypto: globalThis.crypto,
   getComputedStyle() {{ return {{ getPropertyValue(name) {{ return styleValues.get(name) || ""; }} }}; }}
 }};
 Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: {{ maxTouchPoints: 2, getGamepads() {{ return [{{}}, null, {{}}]; }} }} }});
 Object.defineProperty(globalThis, "CSS", {{ configurable: true, value: {{ supports(query) {{ return query === "selector(.card > .title)"; }} }} }});
 {WEB_RUNTIME_PREAMBLE}
-const digest = await cryptoDigest("SHA-256", "abc");
-const compressedText = await compressString("compression round trip ✓", "gzip");
-const decompressedText = await decompressString(compressedText, "gzip");
+const digestResult = await cryptoDigest("SHA-256", "abc");
+const invalidDigestResult = await cryptoDigest("NOT-AN-ALGORITHM", "abc");
+const hmacResult = await cryptoHmacSha256("key", "The quick brown fox jumps over the lazy dog");
+window.crypto = undefined;
+const unavailableHmac = await cryptoHmacSha256("key", "message");
+window.crypto = globalThis.crypto;
+const compressedResult = await compressString("compression round trip ✓", "gzip");
+const decompressedResult = await decompressString(compressedResult.value, "gzip");
+const compressionStream = globalThis.CompressionStream;
+globalThis.CompressionStream = undefined;
+const unavailableCompression = await compressString("data", "gzip");
+globalThis.CompressionStream = compressionStream;
 const routeMatch = JSON.parse(matchRoute("/users/:id", "/users/a%2Fb"));
 const result = {{
   url: buildUrl("/items?old=1", '{{"q":"a b","old":"2"}}'),
@@ -96,10 +106,18 @@ const result = {{
   formattedCurrency: formatNumber(1234.5, "en-US", "USD"),
   relativeTime: formatRelativeTime(-1, "day", "en-US"),
   formattedDateExists: formatDateTime(0, "en-US", "short").length > 0,
-  digest,
-  compressionRoundTrip: decompressedText,
-  invalidCompressedData: await decompressString("not-base64", "gzip"),
-  unsupportedCompressionFormat: await compressString("data", "unsupported"),
+  digest: digestResult.value,
+  digestSuccessTag: digestResult.tag,
+  invalidDigestCode: invalidDigestResult.error.code,
+  hmac: hmacResult.value,
+  hmacSuccessTag: hmacResult.tag,
+  unavailableHmacCode: unavailableHmac.error.code,
+  compressionRoundTrip: decompressedResult.value,
+  compressionSuccessTag: compressedResult.tag,
+  invalidCompressedData: (await decompressString("not-base64", "gzip")).error.code,
+  unsupportedCompressionFormat: (await compressString("data", "unsupported")).error.code,
+  unavailableCompression: unavailableCompression.error.code,
+  unsupportedDecompressionFormat: (await decompressString("data", "unsupported")).error.code,
   randomBytesLength: cryptoRandomBytes(4).length,
   unicodeBase64: base64Encode("Tyrus ✓"),
   unicodeBase64RoundTrip: base64Decode(base64Encode("Tyrus ✓")),
@@ -125,9 +143,14 @@ result.encodedUri = encodeUriComponent("a b/");
 result.decodedUri = decodeUriComponent("a%20b");
 result.invalidDecodedUri = decodeUriComponent("%E0%A4%A");
 const pointerLockGranted = await requestPointerLock("#target");
-result.pointerLockGranted = pointerLockGranted && isPointerLocked();
+result.pointerLockRequestTag = pointerLockGranted.tag;
+result.pointerLockGranted = pointerLockGranted.tag === 0 && pointerLockGranted.value && isPointerLocked();
 exitPointerLock();
 result.pointerLockReleased = !isPointerLocked();
+result.pointerLockMissingTarget = (await requestPointerLock("#missing")).error.code;
+result.pointerLockInvalidSelector = (await requestPointerLock("[")).error.code;
+target.requestPointerLock = () => Promise.reject(Object.assign(new Error("User activation is required."), {{ name: "NotAllowedError" }}));
+result.pointerLockDenied = (await requestPointerLock("#target")).error.code;
 scrollToElement("#target", "instant");
 result.scrollBehavior = target.scrollOptions.behavior;
 performanceMark("tyrus-web-conformance-start");
@@ -155,7 +178,7 @@ console.log(JSON.stringify(result));
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"url":"/items?old=2&q=a+b","invalidUrlInput":"/items","routeMatch":{"id":"a/b"},"routeMismatch":null,"malformedRouteEscape":null,"formattedNumber":"1,234.5","formattedCurrency":"$1,234.50","relativeTime":"yesterday","formattedDateExists":true,"digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","compressionRoundTrip":"compression round trip ✓","invalidCompressedData":"","unsupportedCompressionFormat":"","randomBytesLength":8,"unicodeBase64":"VHlydXMg4pyT","unicodeBase64RoundTrip":"Tyrus ✓","invalidBase64":"","singlePassEntityDecode":"&lt;","truncateWithShortLimit":"..","truncateWithLongSuffix":"**","truncateWithZeroLimit":"","accentedSlug":"creme-brulee-sao-paulo","malformedHex":["rgb(0, 0, 0)",false,"#000000"],"styleValue":"rebeccapurple","styleMapValues":["grid","8px"],"insertedHtml":["beforeend","<span>safe fixture</span>"],"devicePixelRatio":2,"touchDevice":true,"gamepadCount":2,"selectorSupported":true,"encodedUri":"a%20b%2F","decodedUri":"a b","invalidDecodedUri":"%E0%A4%A","pointerLockGranted":true,"pointerLockReleased":true,"scrollBehavior":"instant","performanceMeasureWorks":true,"removed":true}"##
+        r##"{"url":"/items?old=2&q=a+b","invalidUrlInput":"/items","routeMatch":{"id":"a/b"},"routeMismatch":null,"malformedRouteEscape":null,"formattedNumber":"1,234.5","formattedCurrency":"$1,234.50","relativeTime":"yesterday","formattedDateExists":true,"digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","digestSuccessTag":0,"invalidDigestCode":"ERR_WEB_CRYPTO_DIGEST_FAILED","hmac":"f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8","hmacSuccessTag":0,"unavailableHmacCode":"ERR_WEB_CRYPTO_UNSUPPORTED","compressionRoundTrip":"compression round trip ✓","compressionSuccessTag":0,"invalidCompressedData":"ERR_WEB_DECOMPRESSION_INVALID_DATA","unsupportedCompressionFormat":"ERR_WEB_COMPRESSION_FORMAT_UNSUPPORTED","unavailableCompression":"ERR_WEB_COMPRESSION_UNSUPPORTED","unsupportedDecompressionFormat":"ERR_WEB_DECOMPRESSION_FORMAT_UNSUPPORTED","randomBytesLength":8,"unicodeBase64":"VHlydXMg4pyT","unicodeBase64RoundTrip":"Tyrus ✓","invalidBase64":"","singlePassEntityDecode":"&lt;","truncateWithShortLimit":"..","truncateWithLongSuffix":"**","truncateWithZeroLimit":"","accentedSlug":"creme-brulee-sao-paulo","malformedHex":["rgb(0, 0, 0)",false,"#000000"],"styleValue":"rebeccapurple","styleMapValues":["grid","8px"],"insertedHtml":["beforeend","<span>safe fixture</span>"],"devicePixelRatio":2,"touchDevice":true,"gamepadCount":2,"selectorSupported":true,"encodedUri":"a%20b%2F","decodedUri":"a b","invalidDecodedUri":"%E0%A4%A","pointerLockRequestTag":0,"pointerLockGranted":true,"pointerLockReleased":true,"pointerLockMissingTarget":"ERR_WEB_POINTER_LOCK_TARGET_NOT_FOUND","pointerLockInvalidSelector":"ERR_WEB_POINTER_LOCK_INVALID_SELECTOR","pointerLockDenied":"ERR_WEB_POINTER_LOCK_DENIED","scrollBehavior":"instant","performanceMeasureWorks":true,"removed":true}"##
     );
 }
 
@@ -308,6 +331,7 @@ const invalidCrop = await cropImage("image:source", 0, 0, -1, 10);
 const outOfBoundsCrop = await cropImage("image:source", 390, 0, 20, 10);
 const failedCrop = await cropImage("error:crop", 0, 0, 10, 10);
 const dominant = await extractDominantColor("image:source");
+const invalidDominant = await extractDominantColor("");
 failPixelRead = true;
 const taintedDominant = await extractDominantColor("image:tainted");
 failPixelRead = false;
@@ -319,7 +343,8 @@ globalThis.document = undefined;
 const missingCanvas = canvasToDataUrl("#canvas", "image/png");
 const fallbackMeasure = measureText("abcd", "12px serif");
 const missingImage = await resizeImage("unchanged", 20, 20, 0.5);
-console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, resized, invalidResize, oversizedResize, excessiveAreaResize, failedResize, encodeFailure, cropped, invalidCrop, outOfBoundsCrop, failedCrop, dominant, taintedDominant, screenshot, missingScreenshot, resizeDraw, cropDraw, canvasCount: canvases.length, missingCanvas, fallbackMeasure, missingImage }}));
+const missingDominant = await extractDominantColor("image:source");
+console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, resized, invalidResize, oversizedResize, excessiveAreaResize, failedResize, encodeFailure, cropped, invalidCrop, outOfBoundsCrop, failedCrop, dominant, invalidDominant, taintedDominant, screenshot, missingScreenshot, resizeDraw, cropDraw, canvasCount: canvases.length, missingCanvas, fallbackMeasure, missingImage, missingDominant }}));
 "##
     );
     child
@@ -336,7 +361,7 @@ console.log(JSON.stringify({{ measuredText, canvasData, taintedCanvas, photo, re
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"measuredText":48,"canvasData":"existing-canvas:image/webp","taintedCanvas":"","photo":"image/png:640x480:default","resized":{"tag":0,"value":"image/jpeg:200x100:1"},"invalidResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"oversizedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"excessiveAreaResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"failedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"encodeFailure":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_ENCODE_FAILED","message":"tainted image canvas"}},"cropped":{"tag":0,"value":"image/png:50x40:default"},"invalidCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Crop coordinates must be non-negative integers and dimensions must be positive integers."}},"outOfBoundsCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS","message":"The crop rectangle extends beyond the decoded image."}},"failedCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"dominant":"#6496c8","taintedDominant":"#000000","screenshot":"image/png:121x80:default","missingScreenshot":"","resizeDraw":["image:source",0,0,200,100],"cropDraw":["image:source",10,20,50,40,0,0,50,40],"canvasCount":8,"missingCanvas":"","fallbackMeasure":32,"missingImage":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CANVAS_UNSUPPORTED","message":"Image processing requires browser image and canvas support."}}}"##
+        r##"{"measuredText":48,"canvasData":"existing-canvas:image/webp","taintedCanvas":"","photo":"image/png:640x480:default","resized":{"tag":0,"value":"image/jpeg:200x100:1"},"invalidResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"oversizedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"excessiveAreaResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Resize bounds must be positive integers within the supported pixel limits."}},"failedResize":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"encodeFailure":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_ENCODE_FAILED","message":"tainted image canvas"}},"cropped":{"tag":0,"value":"image/png:50x40:default"},"invalidCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DIMENSIONS_INVALID","message":"Crop coordinates must be non-negative integers and dimensions must be positive integers."}},"outOfBoundsCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS","message":"The crop rectangle extends beyond the decoded image."}},"failedCrop":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_DECODE_FAILED","message":"The image source could not be decoded."}},"dominant":{"tag":0,"value":"#6496c8"},"invalidDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_INVALID_SOURCE","message":"A non-empty image data URL is required."}},"taintedDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_READ_FAILED","message":"tainted pixels"}},"screenshot":"image/png:121x80:default","missingScreenshot":"","resizeDraw":["image:source",0,0,200,100],"cropDraw":["image:source",10,20,50,40,0,0,50,40],"canvasCount":8,"missingCanvas":"","fallbackMeasure":32,"missingImage":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CANVAS_UNSUPPORTED","message":"Image processing requires browser image and canvas support."}},"missingDominant":{"tag":1,"error":{"code":"ERR_WEB_IMAGE_CANVAS_UNSUPPORTED","message":"Image processing requires browser image and canvas support."}}}"##
     );
 }
 
@@ -844,7 +869,7 @@ class AudioContextFixture {{
   createGain() {{ const gain = {{ gain: {{ setValueAtTime(value) {{ stats.gains.push(value); }}, exponentialRampToValueAtTime() {{}} }}, connect() {{}} }}; return gain; }}
   createAnalyser() {{ stats.analyzers++; return {{ fftSize: 2048, frequencyBinCount: 1024, connect() {{}}, getByteFrequencyData(buffer) {{ buffer.fill(5); }} }}; }}
 }}
-class AudioFixture {{ constructor(src) {{ this.src = src; this.currentTime = 9; audioInstances.push(this); }} async play() {{ if (this.src.includes("blocked")) throw new Error("autoplay denied"); this.played = true; }} pause() {{ stats.paused++; this.currentTime = 0; }} }}
+class AudioFixture {{ constructor(src) {{ this.src = src; this.currentTime = 9; audioInstances.push(this); }} async play() {{ if (this.src.includes("blocked")) throw Object.assign(new Error("autoplay denied"), {{ name: "NotAllowedError" }}); this.played = true; }} pause() {{ stats.paused++; this.currentTime = 0; }} }}
 globalThis.Audio = AudioFixture;
 globalThis.window = {{ location: {{ href: "https://example.test/", pathname: "/", hash: "" }}, AudioContext: AudioContextFixture }};
 globalThis.document = {{ querySelectorAll() {{ return []; }} }};
@@ -854,11 +879,15 @@ createSound(330, 100, "triangle");
 playTone(523, 50, "square");
 const setFrequency = createAudioOscillator(220, "sawtooth");
 setFrequency(330);
-await playAudio("/tone.ogg");
-await playAudio("/blocked.ogg");
+const successfulPlayback = await playAudio("/tone.ogg");
+const deniedPlayback = await playAudio("/blocked.ogg");
 const disposeAudioOwner = createRoot((dispose) => {{ playAudio("/owner.ogg"); return dispose; }});
 disposeAudioOwner();
 await Promise.resolve();
+const AudioConstructor = globalThis.Audio;
+globalThis.Audio = undefined;
+const unavailableAudio = await playAudio("/unsupported.ogg");
+globalThis.Audio = AudioConstructor;
 const beforeStop = {{ contexts: stats.contexts, starts: stats.starts, stops: stats.stops, analyzers: stats.analyzers, resumes: stats.resumes, frequencies: stats.frequencies.slice(), gains: stats.gains.slice(), activeOscillators: __tyrus_active_audio_oscillators.size, activeAudioElements: __tyrus_active_audio_elements.size }};
 stopAllAudio();
 const afterStop = {{ stops: stats.stops, paused: stats.paused, activeOscillators: __tyrus_active_audio_oscillators.size, activeAudioElements: __tyrus_active_audio_elements.size, audioCurrentTimes: audioInstances.map((audio) => audio.currentTime) }};
@@ -866,7 +895,7 @@ __tyrus_audio_ctx.state = "closed";
 playTone(660, 100, "sine");
 const contextRecreated = stats.contexts;
 stopAllAudio();
-console.log(JSON.stringify({{ beforeStop, afterStop, contextRecreated, analyzersAfterRecreate: stats.analyzers, stopsAfterRecreate: stats.stops }}));
+console.log(JSON.stringify({{ successfulPlaybackTag: successfulPlayback.tag, deniedPlaybackCode: deniedPlayback.error.code, unavailableAudioCode: unavailableAudio.error.code, beforeStop, afterStop, contextRecreated, analyzersAfterRecreate: stats.analyzers, stopsAfterRecreate: stats.stops }}));
 "##
     );
     child
@@ -883,7 +912,7 @@ console.log(JSON.stringify({{ beforeStop, afterStop, contextRecreated, analyzers
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"beforeStop":{"contexts":1,"starts":4,"stops":3,"analyzers":1,"resumes":1,"frequencies":[330,523,220,330],"gains":[0.1,0.2,0.1,0.1],"activeOscillators":1,"activeAudioElements":1},"afterStop":{"stops":4,"paused":3,"activeOscillators":0,"activeAudioElements":0,"audioCurrentTimes":[0,0,0]},"contextRecreated":2,"analyzersAfterRecreate":2,"stopsAfterRecreate":5}"##
+        r##"{"successfulPlaybackTag":0,"deniedPlaybackCode":"ERR_WEB_AUDIO_PLAYBACK_DENIED","unavailableAudioCode":"ERR_WEB_AUDIO_UNSUPPORTED","beforeStop":{"contexts":1,"starts":4,"stops":3,"analyzers":1,"resumes":1,"frequencies":[330,523,220,330],"gains":[0.1,0.2,0.1,0.1],"activeOscillators":1,"activeAudioElements":1},"afterStop":{"stops":4,"paused":3,"activeOscillators":0,"activeAudioElements":0,"audioCurrentTimes":[0,0,0]},"contextRecreated":2,"analyzersAfterRecreate":2,"stopsAfterRecreate":5}"##
     );
 }
 

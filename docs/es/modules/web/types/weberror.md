@@ -18,6 +18,14 @@ Los helpers del portapapeles devuelven errores dentro de `Result` con códigos e
 
 `loadWasm` devuelve fallos de carga dentro de `Result` con códigos estables, incluidos `ERR_WEB_WASM_INVALID_URL`, `ERR_WEB_WASM_UNSUPPORTED`, `ERR_WEB_WASM_HTTP_ERROR`, `ERR_WEB_WASM_ABORTED`, `ERR_WEB_WASM_FETCH_FAILED` y `ERR_WEB_WASM_INSTANTIATION_FAILED`.
 
+Los helpers de resumen y HMAC devuelven errores dentro de `Result` con los códigos estables `ERR_WEB_CRYPTO_UNSUPPORTED`, `ERR_WEB_CRYPTO_DIGEST_FAILED` y `ERR_WEB_CRYPTO_HMAC_FAILED`. Los helpers de compresión usan `ERR_WEB_COMPRESSION_UNSUPPORTED`, `ERR_WEB_COMPRESSION_FORMAT_UNSUPPORTED`, `ERR_WEB_COMPRESSION_FAILED`, `ERR_WEB_DECOMPRESSION_UNSUPPORTED`, `ERR_WEB_DECOMPRESSION_FORMAT_UNSUPPORTED` y `ERR_WEB_DECOMPRESSION_INVALID_DATA`.
+
+`requestPointerLock` devuelve errores estables para API no compatibles, selectores no válidos, destinos ausentes y solicitudes denegadas: `ERR_WEB_POINTER_LOCK_UNSUPPORTED`, `ERR_WEB_POINTER_LOCK_INVALID_SELECTOR`, `ERR_WEB_POINTER_LOCK_TARGET_NOT_FOUND` y `ERR_WEB_POINTER_LOCK_DENIED` (otros fallos usan `ERR_WEB_POINTER_LOCK_REQUEST_FAILED`).
+
+`playAudio` devuelve errores estables para audio no compatible, URL no válidas, autoplay denegado, formatos multimedia no compatibles y fallos de reproducción: `ERR_WEB_AUDIO_UNSUPPORTED`, `ERR_WEB_AUDIO_INVALID_URL`, `ERR_WEB_AUDIO_PLAYBACK_DENIED`, `ERR_WEB_AUDIO_FORMAT_UNSUPPORTED` y `ERR_WEB_AUDIO_PLAYBACK_FAILED`.
+
+Los helpers de imagen devuelven fallos de decodificación, canvas, validación y lectura de píxeles dentro de `Result`; `extractDominantColor` usa `ERR_WEB_IMAGE_INVALID_SOURCE` y `ERR_WEB_IMAGE_READ_FAILED`, además de los códigos de transformación documentados en la página del ciclo de vida.
+
 
 
 <!-- @include: ../../../../.fragments/modules/web/types/weberror.md -->

@@ -34,14 +34,19 @@ pub fn get_screen_orientation_type() -> Type {
     }
 }
 
-/// The `lockScreenOrientation` function type: `(orientation: string) -> Promise<Result<bool, WebError>>`.
-pub fn str_to_promise_bool_type() -> Type {
+/// Helper for `(selector: string) -> Promise<Result<bool, WebError>>`.
+pub fn str_to_promise_result_bool_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Bool],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Bool)),
+    }
+}
+
+/// Helper for `(data: string) -> Promise<Result<string, WebError>>`.
+pub fn str_to_promise_result_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
     }
 }
 
@@ -295,6 +300,14 @@ pub fn two_str_to_promise_str_type() -> Type {
     }
 }
 
+/// Helper for `(first: string, second: string) -> Promise<Result<string, WebError>>`.
+pub fn two_str_to_promise_result_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Str],
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
+    }
+}
+
 /// Helper for `(n: i32) -> string`.
 pub fn i32_to_str_type() -> Type {
     Type::Function {
@@ -356,6 +369,14 @@ pub fn str_opt_str_to_promise_str_type() -> Type {
     }
 }
 
+/// Helper for `(data: string, format?: string) -> Promise<Result<string, WebError>>`.
+pub fn str_opt_str_to_promise_result_str_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str, Type::Optional(Box::new(Type::Str))],
+        ret: Box::new(promise_result_web_error_type(Type::Str)),
+    }
+}
+
 /// Helper for `(selector: string, behavior?: string) -> void`.
 pub fn str_opt_str_to_void_type() -> Type {
     Type::Function {
@@ -375,14 +396,11 @@ pub fn i32_to_promise_void_type() -> Type {
     }
 }
 
-/// Helper for `(url: string) -> Promise<void>`.
-pub fn str_to_promise_void_type() -> Type {
+/// Helper for `(url: string) -> Promise<Result<void, WebError>>`.
+pub fn str_to_promise_result_void_type() -> Type {
     Type::Function {
         params: vec![Type::Str],
-        ret: Box::new(Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Void],
-        }),
+        ret: Box::new(promise_result_web_error_type(Type::Void)),
     }
 }
 

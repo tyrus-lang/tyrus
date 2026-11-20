@@ -260,10 +260,10 @@ Os utilitários de metadados retornam valores das APIs disponíveis no navegador
 | `createSignal` | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Alias canonico para criacao de sinal de estado. |
 | `createEffect` | `(fn: () => void) => void` | Alias canonico para execucao de efeito reativo. |
 | `createMemo` | `<T>(fn: () => T) => Signal<T>` | Alias canonico para sinal computado derivado. |
-| `fetchText` | `(url: string) => Promise<string>` | Executa requisicao HTTP GET e retorna o texto da resposta. |
-| `putJson` | `<T>(url: string, body: unknown) => Promise<T>` | Executa requisicao HTTP PUT com payload JSON. |
-| `patchJson` | `<T>(url: string, body: unknown) => Promise<T>` | Executa requisicao HTTP PATCH com payload JSON. |
-| `deleteJson` | `<T>(url: string) => Promise<T>` | Executa requisicao HTTP DELETE e analisa a resposta JSON. |
+| `fetchText` | `(url: string, signal?: unknown) => Promise<Result<string, WebError>>` | Executa requisicao HTTP GET e retorna o texto ou um erro estruturado. |
+| `putJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Executa requisicao HTTP PUT com payload JSON. |
+| `patchJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Executa requisicao HTTP PATCH com payload JSON. |
+| `deleteJson` | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Executa requisicao HTTP DELETE e analisa a resposta JSON. |
 | `base64Encode` | `(raw: string) => string` | Codifica os bytes UTF-8 de uma string em Base64; retorna string vazia se a codificação não estiver disponível ou falhar. |
 | `base64Decode` | `(encoded: string) => string` | Decodifica bytes Base64 como UTF-8; retorna string vazia para entrada inválida ou APIs de decodificação indisponíveis. |
 | `encodeUri` | `(str: string) => string` | Codifica componente de URI substituindo caracteres especiais por escapes hex. |
@@ -320,7 +320,7 @@ As operações de Storage Manager e o bloqueio da orientação da tela diferenci
 | `getElementStyle` | `(selector: string, property: string) => string` | Obtem valor computado de propriedade de estilo CSS do elemento correspondente. |
 | `insertHtml` | `(selector: string, position: string, html: string) => void` | Insere marcacao HTML adjacente ao elemento correspondente ao seletor. |
 | `removeElement` | `(selector: string) => void` | Remove o elemento correspondente ao seletor da arvore DOM. |
-| `cryptoDigest` | `(algorithm: string, data: string) => Promise<string>` | Calcula hash criptografico em hexadecimal via Web Crypto API. |
+| `cryptoDigest` | `(algorithm: string, data: string) => Promise<Result<string, WebError>>` | Calcula um digest criptográfico em hexadecimal via Web Crypto API; contextos sem suporte e falhas retornam erros estruturados. |
 | `cryptoRandomBytes` | `(length: i32) => string` | Gera bytes aleatorios criptograficamente seguros em string hexadecimal. |
 | `formatNumber` | `(value: f64, locale?: string, currency?: string) => string` | Formata valor numerico com regras de internacionalizacao via Intl.NumberFormat. |
 | `formatDateTime` | `(epochMs: f64, locale?: string, dateStyle?: string) => string` | Formata timestamp em representacao localizada de data e hora. |
@@ -329,9 +329,9 @@ As operações de Storage Manager e o bloqueio da orientação da tela diferenci
 | `isTouchDevice` | `() => boolean` | Detecta se o dispositivo suporta interacoes de toque em tela. |
 | `idbGetAllKeys` | `() => Promise<Result<string[], WebError>>` | Recupera todas as chaves da loja compartilhada `tyrus_storage_db/keyval` ou retorna um erro estruturado. |
 | `idbCount` | `() => Promise<Result<i32, WebError>>` | Conta os registros na loja compartilhada `tyrus_storage_db/keyval` ou retorna um erro estruturado. |
-| `compressString` | `(data: string, format?: string) => Promise<string>` | Comprime texto com CompressionStream e retorna base64; formatos não suportados ou falhas retornam uma string vazia. |
-| `decompressString` | `(base64Data: string, format?: string) => Promise<string>` | Descomprime texto base64 com DecompressionStream; dados inválidos, formatos não suportados ou falhas retornam uma string vazia. |
-| `requestPointerLock` | `(selector: string) => Promise<boolean>` | Solicita bloqueio de captura de ponteiro para interacoes de mouse. |
+| `compressString` | `(data: string, format?: string) => Promise<Result<string, WebError>>` | Comprime texto com CompressionStream e retorna base64; APIs e formatos sem suporte e falhas retornam erros estruturados. |
+| `decompressString` | `(base64Data: string, format?: string) => Promise<Result<string, WebError>>` | Descomprime texto base64 com DecompressionStream; dados inválidos, APIs ou formatos sem suporte e falhas retornam erros estruturados. |
+| `requestPointerLock` | `(selector: string) => Promise<Result<boolean, WebError>>` | Solicita o bloqueio de captura do ponteiro; API sem suporte, seletor inválido, elemento ausente ou falta de ativação do usuário retornam erros estruturados. |
 | `exitPointerLock` | `() => void` | Libera bloqueio de captura de ponteiro ativo. |
 | `isPointerLocked` | `() => boolean` | Verifica se o bloqueio de ponteiro esta ativo em algum elemento. |
 | `getGamepadCount` | `() => i32` | Retorna contagem de gamepads fisicos atualmente conectados. |
@@ -340,7 +340,7 @@ As operações de Storage Manager e o bloqueio da orientação da tela diferenci
 | `decodeUriComponent` | `(val: string) => string` | Decodifica um componente de URI previamente codificado de volta aos caracteres originais. |
 | `getReferrer` | `() => string` | Retorna a URL do documento de origem que direcionou a pagina atual. |
 | `sleep` | `(ms: i32) => Promise<void>` | Pausa a execucao assincrona pela quantidade especificada de milissegundos. |
-| `playAudio` | `(url: string) => Promise<void>` | Reproduz um recurso de áudio diretamente de uma URL via API de Áudio HTML; `stopAllAudio` e o descarte do owner encerram a reprodução iniciada por essa função. |
+| `playAudio` | `(url: string) => Promise<Result<void, WebError>>` | Reproduz um recurso de áudio diretamente de uma URL via API de Áudio HTML; suporte ausente, autoplay negado, URLs inválidas e falhas de reprodução retornam erros estruturados. `stopAllAudio` e o descarte do owner encerram a reprodução iniciada por essa função. |
 | `scrollToTop` | `() => void` | Rola suavemente a janela ate o topo absoluto (scrollY: 0). |
 | `scrollToBottom` | `() => void` | Rola suavemente a janela ate o final do corpo do documento. |
 | `setDocumentFavicon` | `(url: string) => void` | Atualiza ou cria o link do icone (favicon) no cabecalho da pagina. |
@@ -406,7 +406,7 @@ As operações de Storage Manager e o bloqueio da orientação da tela diferenci
 | `createCanvasRecorder` | `(canvasSelector: string, mimeType?: string) => (action: string) => Promise<Result<string, WebError>>` | Grava animação de canvas HTML5 em fluxo de vídeo, retorna uma URL blob de download e informa falhas de configuração, estado, gravação e codificação. O owner encerra as tracks ativas ao ser descartado. |
 | `createAdaptiveRate` | `(baseIntervalMs: i32, onTick: () => void) => () => void` | Usa 2,5 vezes o intervalo base quando a bateria está abaixo de 20% e não está carregando; o descarte cancela o trabalho pendente, inclusive uma consulta de bateria em andamento. |
 | `isLowPowerMode` | `() => boolean` | Usa a preferência de movimento reduzido como indicação; não detecta bateria nem modo de energia do sistema operacional. |
-| `cryptoHmacSha256` | `(key: string, message: string) => Promise<string>` | Gera resumo de autenticacao HMAC SHA-256 em hexadecimal via Web Crypto API. |
+| `cryptoHmacSha256` | `(key: string, message: string) => Promise<Result<string, WebError>>` | Gera uma assinatura HMAC SHA-256 em hexadecimal via Web Crypto API; contextos sem suporte e falhas de assinatura retornam erros estruturados. |
 | `secureErase` | `(selector: string) => void` | Limpa e zera entradas sensiveis de formularios e senhas da memoria e arvore DOM. |
 | `computeMetrics` | `(numbersJson: string) => string` | Calcula métricas estatísticas (média, desvio padrão, mínimo, máximo, mediana, p95, p99) em JSON, ignora valores não finitos e usa percentis pelo método nearest-rank. Entradas inválidas ou vazias retornam `{}`. |
 | `createSyncedStore` | `(key: string, initialJson: string, onSync: (data: string) => void) => (data: string) => void` | Inicializa com o valor persistido ou `initialJson`, sincroniza atualizações via BroadcastChannel com o evento `storage` como alternativa e libera os listeners e canais associados ao owner no descarte. |
@@ -450,7 +450,7 @@ As operações de Storage Manager e o bloqueio da orientação da tela diferenci
 | `speakText` | `(text: string, lang?: string, pitch?: f64, rate?: f64) => void` | Sintetiza voz falada a partir de texto usando a API Web Speech SpeechSynthesis. |
 | `createSpatialAudio` | `(audioSelector: string, x: f64, y: f64, z: f64) => (newX: f64, newY: f64, newZ: f64) => void` | Configura panner de audio 3D espacializado posicionando fontes sonoras no espaco virtual. |
 | `createBarcodeScanner` | `(videoSelector: string, onDetected: (code: string) => void) => () => void` | Escaneia continuamente códigos QR e de barras do stream de vídeo via BarcodeDetector API; ignora resultados de detecção recebidos após o descarte. |
-| `extractDominantColor` | `(dataUrl: string) => Promise<string>` | Amostra dados de pixels de data URL de imagem e extrai codigo hex da cor RGB dominante. |
+| `extractDominantColor` | `(dataUrl: string) => Promise<Result<string, WebError>>` | Amostra dados de pixels de data URL de imagem e extrai codigo hex da cor RGB dominante. |
 | `createGamepad` | `(gamepadIndex?: i32) => () => string` | Consulta posicoes de eixos e botoes de gamepad conectado como string JSON. |
 | `vibrateDevicePattern` | `(patternCsv: string) => boolean` | Dispara padrao complexo de pulsos de vibracao em dispositivos moveis compativeis. |
 | `createWheelZoom` | `(selector: string, onZoom: (factor: f64) => void) => () => void` | Captura eventos de rolagem da roda do mouse calculando fator de zoom suavizado. |
@@ -549,7 +549,7 @@ Cada componente funcional renderizado pertence ao owner do ramo de DOM que o cri
 
 Os helpers IndexedDB usam `ERR_WEB_INDEXEDDB_UNSUPPORTED`, `ERR_WEB_INDEXEDDB_OPEN_FAILED` e `ERR_WEB_INDEXEDDB_TRANSACTION_FAILED`; cache miss ainda resulta com sucesso em uma string vazia, e falhas de abertura/transação não se passam por dado vazio ou gravação bem-sucedida. A captura de câmera e microfone usa `ERR_WEB_MEDIA_UNSUPPORTED`, `ERR_WEB_MEDIA_SECURE_CONTEXT`, `ERR_WEB_MEDIA_PERMISSION_DENIED`, `ERR_WEB_MEDIA_ABORTED` e `ERR_WEB_MEDIA_REQUEST_FAILED`; a captura de tela usa os códigos correspondentes com prefixo `ERR_WEB_DISPLAY_CAPTURE_`. Ambas exigem contexto seguro e ativação do usuário; a captura de tela também exige uma nova escolha do usuário em cada solicitação.
 
-`resizeImage` e `cropImage` retornam `Promise<Result<string, WebError>>`; falhas ao decodificar a imagem ou usar o canvas não retornam mais a origem como se a transformação tivesse sido bem-sucedida. Elas usam `ERR_WEB_IMAGE_CANVAS_UNSUPPORTED`, `ERR_WEB_IMAGE_DECODE_FAILED`, `ERR_WEB_IMAGE_DIMENSIONS_INVALID`, `ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS`, `ERR_WEB_IMAGE_CANVAS_CONTEXT_UNAVAILABLE`, `ERR_WEB_IMAGE_CANVAS_FAILED`, `ERR_WEB_IMAGE_TRANSFORM_FAILED` e `ERR_WEB_IMAGE_ENCODE_FAILED`. As dimensões da transformação são limitadas a 16.384 pixels por lado e 64 megapixels para limitar o uso de memória do navegador. As coordenadas do recorte devem permanecer dentro da imagem decodificada.
+`resizeImage`, `cropImage` e `extractDominantColor` retornam `Promise<Result<string, WebError>>`; falhas ao decodificar a imagem ou usar o canvas não retornam mais a origem como se a transformação tivesse sido bem-sucedida. Elas usam `ERR_WEB_IMAGE_CANVAS_UNSUPPORTED`, `ERR_WEB_IMAGE_DECODE_FAILED`, `ERR_WEB_IMAGE_DIMENSIONS_INVALID`, `ERR_WEB_IMAGE_CROP_OUT_OF_BOUNDS`, `ERR_WEB_IMAGE_CANVAS_CONTEXT_UNAVAILABLE`, `ERR_WEB_IMAGE_CANVAS_FAILED`, `ERR_WEB_IMAGE_TRANSFORM_FAILED`, `ERR_WEB_IMAGE_ENCODE_FAILED`, `ERR_WEB_IMAGE_INVALID_SOURCE` e `ERR_WEB_IMAGE_READ_FAILED`. As dimensões da transformação são limitadas a 16.384 pixels por lado e 64 megapixels para limitar o uso de memória do navegador. As coordenadas do recorte devem permanecer dentro da imagem decodificada.
 
 ```tyrus
 import { cropImage, WebError } from "tyrus:web";
