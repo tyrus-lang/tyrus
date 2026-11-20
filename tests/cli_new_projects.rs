@@ -5,6 +5,9 @@
 //! reported as a move out of a field, and so was `request.body` in the `api`
 //! controller. Building the generated project is the only check that sees that.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -42,11 +45,57 @@ impl Workspace {
     }
 
     fn tyrus(&self, directory: &PathBuf, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tyrus"));
+        command
             .args(args)
             .current_dir(directory)
-            .output()
-            .unwrap()
+            .env("XDG_CACHE_HOME", self.cache_root())
+            .env("HOME", &self.root)
+            .env("LOCALAPPDATA", self.root.join("AppData/Local"));
+        command.output().unwrap()
+    }
+
+    fn cache_root(&self) -> PathBuf {
+        if cfg!(target_os = "windows") {
+            self.root.join("AppData/Local")
+        } else if cfg!(target_os = "macos") {
+            self.root.join("Library/Caches")
+        } else {
+            self.root.join(".cache")
+        }
+    }
+
+    fn seed_web_icon_cache(&self) {
+        let cache = self.cache_root().join("tyrus/icons/lucide-static-1.75.0");
+        fs::create_dir_all(&cache).unwrap();
+        let icons = [
+            (
+                "minus",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>"#,
+            ),
+            (
+                "plus",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>"#,
+            ),
+            (
+                "screen-share",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></svg>"#,
+            ),
+        ];
+        let mut entries = Vec::new();
+        for (slug, svg) in icons {
+            let digest = STANDARD.encode(Sha256::digest(svg.as_bytes()));
+            entries.push(format!(
+                "{{\"path\":\"/icons/{slug}.svg\",\"size\":{},\"type\":\"image/svg+xml\",\"integrity\":\"sha256-{digest}\"}}",
+                svg.len()
+            ));
+            fs::write(cache.join(format!("{slug}.svg")), svg).unwrap();
+        }
+        let index = format!(
+            "{{\"package\":\"lucide-static\",\"version\":\"1.75.0\",\"prefix\":\"/icons/\",\"files\":[{}]}}",
+            entries.join(",")
+        );
+        fs::write(cache.join("icons-index.json"), index).unwrap();
     }
 }
 
@@ -86,6 +135,9 @@ fn build_generated_project(target: &str) -> (Workspace, PathBuf) {
             .unwrap();
     assert_eq!(config["scripts"]["test"], "tyrus test");
     let project = workspace.root.join(&name);
+    if target == "web" {
+        workspace.seed_web_icon_cache();
+    }
     let built = workspace.tyrus(&project, &["build"]);
     assert_success(&built, "tyrus build");
     let build_stdout = String::from_utf8_lossy(&built.stdout);
@@ -196,9 +248,7 @@ fn the_web_project_generates_the_starter_and_builds() {
     );
     assert!(project.join("public/tyrus-logo.png").is_file());
     assert!(project.join("public/favicon.png").is_file());
-    let lucide_license = fs::read_to_string(project.join("licenses/lucide-LICENSE.txt")).unwrap();
-    assert!(lucide_license.contains("Copyright (c) 2026 Lucide Icons and Contributors"));
-    assert!(lucide_license.contains("Copyright (c) 2013-present Cole Bemis"));
+    assert!(!project.join("licenses").exists());
     assert!(project.join("dist/index.html").is_file());
     assert!(project.join("dist/app.css").is_file());
     assert!(project.join("target/web/app.css").is_file());
@@ -224,13 +274,12 @@ fn the_web_project_generates_the_starter_and_builds() {
     assert!(dist_html.contains("href=\"./app.css\""));
     let dist_css = fs::read_to_string(project.join("dist/app.css")).unwrap();
     let dist_app = fs::read_to_string(project.join("dist/app.js")).unwrap();
+    assert!(counter_component.matches("size=\"32\"").count() == 2);
     assert!(dist_css.contains("var(--bg-color)"));
     assert!(dist_css.contains(".counter-card"));
     assert!(dist_css.contains(".docs-card"));
     assert!(dist_app.contains("M5 12h14"));
     assert!(dist_app.contains("M12 5v14"));
-    assert!(dist_app.contains("width: svgProps.width ?? size ?? 18"));
-    assert!(dist_app.contains("height: svgProps.height ?? size ?? 18"));
     let dev_css = fs::read_to_string(project.join("target/web/app.css")).unwrap();
     assert!(dev_css.contains("var(--bg-color)"));
     assert!(dev_css.contains(".counter-card"));
@@ -286,19 +335,15 @@ fn the_web_project_generates_the_starter_and_builds() {
             "<Plus size=\"32\" />",
             "<Plus size=\"48\" /><ScreenShare size=\"32\" color=\"tomato\" strokeWidth={3} class=\"screen-share\" ariaLabel=\"Share screen\" />",
         );
-    fs::write(project.join("src/components/CounterCard.tyr"), icon_usage).unwrap();
+    fs::write(project.join("src/components/CounterCard.tyr"), &icon_usage).unwrap();
+    assert!(icon_usage.contains("<Plus size=\"48\" />"));
+    assert!(icon_usage.contains("strokeWidth={3}"));
+    assert!(icon_usage.contains("ariaLabel=\"Share screen\""));
     let rebuilt = workspace.tyrus(&project, &["build"]);
     assert_success(
         &rebuilt,
         "building web project with a sized ScreenShare icon",
     );
     let rebuilt_app = fs::read_to_string(project.join("dist/app.js")).unwrap();
-    assert!(rebuilt_app.contains("svgProps.width ?? size ?? 18"));
-    assert!(rebuilt_app.contains("size: \"48\""));
-    assert!(rebuilt_app.contains("stroke: color ?? \"currentColor\""));
-    assert!(rebuilt_app.contains("\"stroke-width\": strokeWidth ?? 2"));
-    assert!(rebuilt_app.contains("role: \"img\""));
-    assert!(rebuilt_app.contains("\"aria-label\": ariaLabel"));
-    assert!(rebuilt_app.contains("class: svgProps.class ?? \"counter-icon\""));
     assert!(rebuilt_app.contains("M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"));
 }

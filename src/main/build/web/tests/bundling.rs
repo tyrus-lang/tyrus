@@ -1151,6 +1151,7 @@ let transactionCount = 0;
 let closeCount = 0;
 let nextFailure = "";
 let failOpen = false;
+let conflictUpgrade = false;
 const request = () => ({{ result: undefined, error: new Error("forced failure") }});
 function dispatch(tx, req, action) {{
   queueMicrotask(() => {{
@@ -1166,7 +1167,7 @@ function dispatch(tx, req, action) {{
   }});
 }}
 const mockIndexedDB = {{
-  open(name) {{
+  open(name, requestedVersion) {{
     openCount++;
     const req = request();
     queueMicrotask(() => {{
@@ -1176,6 +1177,7 @@ const mockIndexedDB = {{
       if (!database) {{
         const stores = new Map();
         database = {{
+          version: 0,
           objectStoreNames: {{ contains(storeName) {{ return stores.has(storeName); }} }},
           createObjectStore(storeName) {{ stores.set(storeName, new Map()); }},
           transaction(storeName, mode) {{
@@ -1197,8 +1199,20 @@ const mockIndexedDB = {{
         }};
         databases.set(name, database);
       }}
+      const version = requestedVersion ?? (isNew ? 1 : database.version);
+      if (conflictUpgrade && requestedVersion !== undefined) {{
+        conflictUpgrade = false;
+        database.version = requestedVersion;
+        database.createObjectStore("profiles");
+        req.error.name = "VersionError";
+        req.onerror?.();
+        return;
+      }}
+      if (version < database.version) {{ req.error.name = "VersionError"; req.onerror?.(); return; }}
+      const needsUpgrade = version > database.version;
+      database.version = version;
       req.result = database;
-      if (isNew) req.onupgradeneeded?.();
+      if (needsUpgrade) req.onupgradeneeded?.();
       req.onsuccess?.();
     }});
     return req;
@@ -1209,6 +1223,12 @@ globalThis.document = {{}};
 Object.defineProperty(globalThis, "indexedDB", {{ configurable: true, value: mockIndexedDB }});
 {WEB_RUNTIME_PREAMBLE}
 const client = createIndexedDbClient("profile_db", "profiles");
+const legacyStoreInit = await createIndexedDbClient("legacy_db", "legacy")("set", "key", "value");
+const upgradedStoreWrite = await createIndexedDbClient("legacy_db", "profiles")("set", "ada", "Ada Lovelace");
+const upgradedStoreRead = await createIndexedDbClient("legacy_db", "profiles")("get", "ada");
+await createIndexedDbClient("concurrent_db", "legacy")("set", "key", "value");
+conflictUpgrade = true;
+const concurrentUpgradeRead = await createIndexedDbClient("concurrent_db", "profiles")("get", "missing");
 const setResult = await client("set", "ada", "Ada Lovelace");
 const readResult = await client("get", "ada");
 const missingResult = await client("get", "missing");
@@ -1226,10 +1246,10 @@ nextFailure = "abort";
 const transactionAbort = await client("set", "failed", "value");
 failOpen = true;
 const openError = await client("get", "ada");
-const everySuccessfulOpenClosed = closeCount === transactionCount;
+const everySuccessfulOpenClosed = closeCount === transactionCount + 2;
 Object.defineProperty(globalThis, "indexedDB", {{ configurable: true, value: undefined }});
 const unsupported = await createIndexedDbClient("db", "store")("get", "key");
-console.log(JSON.stringify({{ setResult, readResult, missingResult, deleteResult, readAfterDelete, clearResult, readAfterClear, invalidAction, invalidActionDidNotOpen, transactionError, transactionAbort, openError, everySuccessfulOpenClosed, openCount, transactionCount, closeCount, unsupported }}));
+console.log(JSON.stringify({{ legacyStoreInit, upgradedStoreWrite, upgradedStoreRead, concurrentUpgradeRead, setResult, readResult, missingResult, deleteResult, readAfterDelete, clearResult, readAfterClear, invalidAction, invalidActionDidNotOpen, transactionError, transactionAbort, openError, everySuccessfulOpenClosed, openCount, transactionCount, closeCount, unsupported }}));
 "##
     );
     child
@@ -1246,7 +1266,7 @@ console.log(JSON.stringify({{ setResult, readResult, missingResult, deleteResult
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r##"{"setResult":{"tag":0,"value":"ok"},"readResult":{"tag":0,"value":"Ada Lovelace"},"missingResult":{"tag":0,"value":""},"deleteResult":{"tag":0,"value":"ok"},"readAfterDelete":{"tag":0,"value":""},"clearResult":{"tag":0,"value":"ok"},"readAfterClear":{"tag":0,"value":""},"invalidAction":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_INVALID_ACTION","message":"The IndexedDB action must be get, set, delete, or clear."}},"invalidActionDidNotOpen":true,"transactionError":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_TRANSACTION_FAILED","message":"The IndexedDB transaction failed."}},"transactionAbort":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_TRANSACTION_FAILED","message":"The IndexedDB transaction failed."}},"openError":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_OPEN_FAILED","message":"forced failure"}},"everySuccessfulOpenClosed":true,"openCount":11,"transactionCount":10,"closeCount":10,"unsupported":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_UNSUPPORTED","message":"IndexedDB is not supported by this browser."}}}"##
+        r##"{"legacyStoreInit":{"tag":0,"value":"ok"},"upgradedStoreWrite":{"tag":0,"value":"ok"},"upgradedStoreRead":{"tag":0,"value":"Ada Lovelace"},"concurrentUpgradeRead":{"tag":0,"value":""},"setResult":{"tag":0,"value":"ok"},"readResult":{"tag":0,"value":"Ada Lovelace"},"missingResult":{"tag":0,"value":""},"deleteResult":{"tag":0,"value":"ok"},"readAfterDelete":{"tag":0,"value":""},"clearResult":{"tag":0,"value":"ok"},"readAfterClear":{"tag":0,"value":""},"invalidAction":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_INVALID_ACTION","message":"The IndexedDB action must be get, set, delete, or clear."}},"invalidActionDidNotOpen":true,"transactionError":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_TRANSACTION_FAILED","message":"The IndexedDB transaction failed."}},"transactionAbort":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_TRANSACTION_FAILED","message":"The IndexedDB transaction failed."}},"openError":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_OPEN_FAILED","message":"forced failure"}},"everySuccessfulOpenClosed":true,"openCount":19,"transactionCount":15,"closeCount":17,"unsupported":{"tag":1,"error":{"code":"ERR_WEB_INDEXEDDB_UNSUPPORTED","message":"IndexedDB is not supported by this browser."}}}"##
     );
 }
 

@@ -6197,17 +6197,29 @@ export function createIndexedDbClient(dbName, storeName) {
     if (typeof dbName !== "string" || !dbName.trim() || typeof storeName !== "string" || !storeName.trim()) {
         return async () => __tyrusWebErr({ code: "ERR_WEB_INDEXEDDB_INVALID_CONFIG", message: "Database and object store names must be non-empty strings." });
     }
-    const openDb = () => new Promise((resolve, reject) => {
-        const req = indexedDB.open(dbName, 1);
+    const openDatabase = (version) => new Promise((resolve, reject) => {
+        const req = version === undefined ? indexedDB.open(dbName) : indexedDB.open(dbName, version);
         req.onupgradeneeded = () => {
             const db = req.result;
-            if (!db.objectStoreNames.contains(storeName)) {
-                db.createObjectStore(storeName);
-            }
+            if (!db.objectStoreNames.contains(storeName)) db.createObjectStore(storeName);
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
     });
+    const openDb = async () => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const db = await openDatabase();
+            if (db.objectStoreNames.contains(storeName)) return db;
+            const nextVersion = db.version + 1;
+            db.close();
+            try {
+                return await openDatabase(nextVersion);
+            } catch (error) {
+                if (error?.name !== "VersionError" || attempt === 2) throw error;
+            }
+        }
+        throw new Error("The IndexedDB object store could not be created after concurrent upgrades.");
+    };
 
     return async (action, key, value) => {
         if (!["get", "set", "delete", "clear"].includes(action)) {

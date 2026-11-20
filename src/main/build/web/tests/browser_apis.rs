@@ -962,7 +962,8 @@ console.log(JSON.stringify({{
         actual["positionError"]["error"]["code"],
         "ERR_WEB_GEOLOCATION_PERMISSION_DENIED"
     );
-    assert_eq!(actual["hmac"], "0aff");
+    assert_eq!(actual["hmac"]["tag"], 0);
+    assert_eq!(actual["hmac"]["value"], "0aff");
     assert_eq!(actual["uuid"], "123e4567-e89b-42d3-a456-426614174000");
     assert_eq!(actual["hmacCalls"], 2);
     assert_eq!(actual["fontAvailable"], true);

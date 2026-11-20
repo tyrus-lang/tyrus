@@ -445,7 +445,7 @@ fn web_target_scaffold_uses_tailwind_button_colors_only_when_enabled() {
     assert!(tailwind_component.contains("bg-emerald-600/70 text-white hover:bg-emerald-500/80"));
     assert!(!tailwind_css.contains("background: rgba(148, 163, 184, 0.16)"));
     let stylesheet = fs::read_to_string(tailwind_root.join("style.css")).unwrap();
-    assert!(stylesheet.contains("--bg-color: #0f172a;"));
+    assert!(stylesheet.contains("--bg-color: #080f1d;"));
     assert!(stylesheet.contains(".app-root {"));
 
     let plain_root = root.join("plain");
@@ -456,8 +456,10 @@ fn web_target_scaffold_uses_tailwind_button_colors_only_when_enabled() {
     let plain_css = fs::read_to_string(plain_root.join("src/components/CounterCard.css")).unwrap();
     assert!(!plain_component.contains("bg-rose-600"));
     assert!(!plain_component.contains("bg-emerald-600"));
-    assert!(plain_css.contains("background: rgba(148, 163, 184, 0.16)"));
-    assert!(plain_css.contains("background: rgba(148, 163, 184, 0.28)"));
+    assert!(plain_css.contains("background: rgba(225, 29, 72, 0.2)"));
+    assert!(plain_css.contains("background: rgba(5, 150, 105, 0.2)"));
+    assert!(plain_css.contains("background: rgba(225, 29, 72, 0.34)"));
+    assert!(plain_css.contains("background: rgba(5, 150, 105, 0.34)"));
     assert!(plain_root.join("src/components/HomeBrand.tyr").is_file());
     assert!(plain_root.join("src/components/DocsCard.tyr").is_file());
     assert!(!plain_root.join("src/pages/home.tyr").exists());
