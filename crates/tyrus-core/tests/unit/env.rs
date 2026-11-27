@@ -1,6 +1,48 @@
 use super::*;
 use crate::ast::ExprKind;
 
+fn project_config(source: &str) -> crate::project::ProjectConfig {
+    serde_json::from_str(source).expect("valid project config")
+}
+
+#[test]
+fn env_schema_is_optional_without_an_env_file_configuration() {
+    let root = std::env::temp_dir().join(format!("tyrus-env-optional-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    for config_json in [
+        r#"{"project":{"name":"app","version":"0.1.0"}}"#,
+        r#"{"project":{"name":"app","version":"0.1.0"},"security":{}}"#,
+        r#"{"project":{"name":"app","version":"0.1.0"},"security":{"envFile":""}}"#,
+        r#"{"project":{"name":"app","version":"0.1.0"},"security":{"envFile":"   "}}"#,
+    ] {
+        let config = project_config(config_json);
+        assert!(
+            crate::env::load_env_schema(&root, &config)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn configured_missing_env_file_remains_an_error() {
+    let root = std::env::temp_dir().join(format!("tyrus-env-required-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let config = project_config(
+        r#"{"project":{"name":"app","version":"0.1.0"},"security":{"envFile":".env"}}"#,
+    );
+
+    let error = crate::env::load_env_schema(&root, &config).unwrap_err();
+    assert!(error.contains("configured in tyrus.json (security.envFile)"));
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn parse_ok(source: &str) -> Vec<EnvVarDecl> {
     let (vars, diagnostics) = parse_env_source(source);
     assert!(

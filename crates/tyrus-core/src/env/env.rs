@@ -73,6 +73,7 @@ pub fn load_env_schema(
         .security
         .as_ref()
         .and_then(|security| security.env_file.as_deref())
+        .filter(|env_file| !env_file.trim().is_empty())
     else {
         return Ok(None);
     };

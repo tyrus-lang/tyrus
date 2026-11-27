@@ -8,6 +8,7 @@ pub use tyrus_core::env;
 pub use tyrus_core::lexer;
 pub use tyrus_core::module_loader;
 pub use tyrus_core::parser;
+pub use tyrus_core::project;
 pub use tyrus_core::span;
 pub use tyrus_core::task;
 pub use tyrus_core::type_checker;
