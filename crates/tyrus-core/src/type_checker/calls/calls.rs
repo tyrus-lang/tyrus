@@ -144,12 +144,22 @@ impl TypeChecker {
                 );
                 return ValueType::Error;
             }
+            let mut substitutions = HashMap::default();
+            for (parameter, explicit) in type_params.iter().zip(type_args) {
+                substitutions.insert(parameter.name.clone(), explicit.clone());
+            }
             let actuals = args
                 .iter()
                 .enumerate()
                 .map(|(index, arg)| {
+                    let expected_param = params
+                        .get(index)
+                        .map(|p| substitute_generics(p, &substitutions));
                     if matches!(arg.kind(), ExprKind::ArrowFn { .. }) {
-                        self.check_expr_with_expected(arg, params.get(index))
+                        let expected = expected_param
+                            .as_ref()
+                            .filter(|ty| !contains_unresolved_generic(ty));
+                        self.check_expr_with_expected(arg, expected)
                     } else {
                         self.check_expr(arg)
                     }
@@ -164,10 +174,6 @@ impl TypeChecker {
                         | crate::simd::DIV_TARGET
                 )
             );
-            let mut substitutions = HashMap::default();
-            for (parameter, explicit) in type_params.iter().zip(type_args) {
-                substitutions.insert(parameter.name.clone(), explicit.clone());
-            }
             for (expected, actual) in params.iter().zip(&actuals) {
                 infer_generic_types(expected, actual, &mut substitutions);
             }
@@ -177,6 +183,15 @@ impl TypeChecker {
                 .is_some_and(|target| target == crate::db::QUERY_TARGET);
             if is_db_query {
                 substitutions.entry("T".to_string()).or_insert(Type::Void);
+            }
+            let is_load_wasm = callee == "loadWasm"
+                || self.import_targets.get(callee).is_some_and(|target| {
+                    target == "loadWasm" || target == crate::web::LOAD_WASM_TARGET
+                });
+            if is_load_wasm {
+                substitutions
+                    .entry("T".to_string())
+                    .or_insert(Type::Unknown);
             }
             for parameter in &type_params {
                 if !substitutions.contains_key(&parameter.name) {
@@ -421,6 +436,29 @@ impl TypeChecker {
             }
             let return_type = substitute_generics(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
+        }
+
+        if let ValueType::Known(Type::Apply {
+            name,
+            args: resource_types,
+        }) = &callee_ty
+            && name == "__TyrusWebResource"
+            && resource_types.len() == 1
+        {
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "resource accessor `{callee}` expects no arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Known(resource_types[0].clone());
         }
 
         let ValueType::Known(Type::Function {
@@ -1026,6 +1064,73 @@ impl TypeChecker {
             },
             _ => object_ty,
         };
+        if let ValueType::Known(Type::Apply {
+            name,
+            args: resource_types,
+        }) = &object_ty
+            && name == "__TyrusWebResource"
+            && resource_types.len() == 1
+        {
+            match method {
+                "refetch" if args.is_empty() => return ValueType::Known(Type::Void),
+                "refetch" => self.error(
+                    "E0061",
+                    format!(
+                        "`refetch` expects no arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                ),
+                "mutate" if args.len() == 1 => {
+                    let actual = self.check_expr_as(&args[0], &resource_types[0]);
+                    self.require_assignable(&resource_types[0], &actual, "resource value", "E0308");
+                    return ValueType::Known(Type::Void);
+                }
+                "mutate" => self.error(
+                    "E0061",
+                    format!(
+                        "`mutate` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                ),
+                _ => {}
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        if let ValueType::Known(Type::Apply {
+            name,
+            args: task_types,
+        }) = &object_ty
+            && name == "__TyrusWebTask"
+            && task_types.len() == 2
+        {
+            match method {
+                "run" | "cancel" if args.is_empty() => return ValueType::Known(Type::Void),
+                "run" | "cancel" => self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` expects no arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                ),
+                _ => {}
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        if matches!(object_ty, ValueType::Unknown) {
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Unknown;
+        }
         if let ValueType::Known(receiver_ty) = &object_ty {
             let matching_extensions = self
                 .extension_methods
@@ -1722,6 +1827,6 @@ impl TypeChecker {
         if self.interfaces.contains_key(name) || self.enums.contains_key(name) {
             return None;
         }
-        crate::module_loader::native_module_exporting(name).map(|module| (name.clone(), module))
+        crate::module_loader::native_interface_module(name).map(|module| (name.clone(), module))
     }
 }

@@ -5,7 +5,10 @@
 
 use super::*;
 use crate::statements::ErrorSubtypeStorage;
-use tyrus_core::ast::{Expr, ExprKind, OnFailHandler, Stmt, StmtKind};
+use tyrus_core::ast::{
+    Expr, ExprKind, JsxAttributeValue, JsxChild, JsxElement, JsxFragment, OnFailHandler, Stmt,
+    StmtKind,
+};
 use tyrus_core::async_shapes::{
     async_expression_children, async_prefix_requires_storage, collect_await_expressions,
     collect_prefixes_before_await, expression_contains_await_span, first_await_expression,
@@ -118,6 +121,7 @@ impl<'ctx> Codegen<'ctx> {
             module,
             builder: context.create_builder(),
             vars: vec![HashMap::default()],
+            resource_vars: vec![HashMap::default()],
             var_concrete_types: vec![HashMap::default()],
             non_zero_vars: vec![HashSet::default()],
             narrowed_paths: vec![HashSet::default()],
@@ -274,6 +278,7 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn push_scope(&mut self) {
         self.vars.push(HashMap::default());
+        self.resource_vars.push(HashMap::default());
         self.var_concrete_types.push(HashMap::default());
         self.non_zero_vars.push(HashSet::default());
         self.narrowed_paths.push(HashSet::default());
@@ -306,6 +311,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
         self.vars.pop();
+        self.resource_vars.pop();
         let depth = self.vars.len();
         self.catch_error_subtypes
             .retain(|storage| storage.scope_depth <= depth);
@@ -325,6 +331,23 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(scope) = self.vars.last_mut() {
             scope.insert(name.to_string(), (ptr, ty));
         }
+        if let Some(scope) = self.resource_vars.last_mut() {
+            scope.insert(name.to_string(), false);
+        }
+    }
+
+    pub(super) fn store_resource_var(&mut self, name: &str) {
+        if let Some(scope) = self.resource_vars.last_mut() {
+            scope.insert(name.to_string(), true);
+        }
+    }
+
+    pub(super) fn is_resource_var(&self, name: &str) -> bool {
+        self.resource_vars
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+            .unwrap_or(false)
     }
 
     pub(super) fn mark_owned_closure(&mut self, name: &str) {
@@ -2906,7 +2929,13 @@ impl<'ctx> Codegen<'ctx> {
             None => ty.clone(),
         };
         match &substituted {
-            Type::Named(name) if name == "ObjectId" => Type::Str,
+            Type::Named(name)
+                if name == "ObjectId"
+                    || name == "SafeHtml"
+                    || name == tyrus_core::builtin_interfaces::WEB_SAFE_HTML_TYPE =>
+            {
+                Type::Str
+            }
             Type::Named(name) if self.enums.contains_key(name) => {
                 let enum_info = &self.enums[name];
                 if enum_info.is_algebraic {
@@ -3014,8 +3043,8 @@ impl<'ctx> Codegen<'ctx> {
             None => self.context.void_type().fn_type(&params, false),
         };
 
-        // Rust's wasm32 and Windows C ABIs pass `TyrusString` indirectly, while
-        // LLVM lowers the generated `{ptr, i64}` value as a direct argument.
+        // Rust's wasm32 C ABI passes `TyrusString` indirectly, while LLVM
+        // lowers the generated `{ptr, i64}` value as two scalar arguments.
         // Keep that target-specific convention at this one boundary: callers
         // use the ordinary generated-code signature and a private thunk spills
         // direct string arguments (and receives string results through sret)
@@ -3027,10 +3056,8 @@ impl<'ctx> Codegen<'ctx> {
         let returns_string = return_type.is_some_and(
             |kind| matches!(kind, BasicTypeEnum::StructType(value) if value == string_type),
         );
-        if (self.target == CompileTarget::Wasm || cfg!(windows))
-            && (has_string_parameter || returns_string)
-        {
-            return self.declare_indirect_string_abi_thunk(
+        if self.target == CompileTarget::Wasm && (has_string_parameter || returns_string) {
+            return self.declare_wasm_string_abi_thunk(
                 name,
                 function_type,
                 params.as_slice(),
@@ -3061,10 +3088,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        let symbol =
-            runtime_heap_symbol(name, cfg!(windows) && self.target == CompileTarget::Native);
-
-        if let Some(function) = self.module.get_function(symbol) {
+        if let Some(function) = self.module.get_function(name) {
             debug_assert_eq!(
                 function.get_type(),
                 function_type,
@@ -3074,7 +3098,7 @@ impl<'ctx> Codegen<'ctx> {
             return function;
         }
 
-        let function = self.module.add_function(symbol, function_type, None);
+        let function = self.module.add_function(name, function_type, None);
         self.describe_allocator(name, function);
         self.describe_abort(name, function);
         self.describe_pure_runtime(name, function);
@@ -3156,7 +3180,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn declare_indirect_string_abi_thunk(
+    fn declare_wasm_string_abi_thunk(
         &self,
         name: &str,
         generated_type: FunctionType<'ctx>,
@@ -3164,11 +3188,7 @@ impl<'ctx> Codegen<'ctx> {
         generated_return: Option<BasicTypeEnum<'ctx>>,
         string_type: StructType<'ctx>,
     ) -> FunctionValue<'ctx> {
-        let thunk_name = if self.target == CompileTarget::Wasm {
-            format!("__tyrus_wasm_string_abi_{name}")
-        } else {
-            format!("__tyrus_windows_string_abi_{name}")
-        };
+        let thunk_name = format!("__tyrus_wasm_string_abi_{name}");
         if let Some(thunk) = self.module.get_function(&thunk_name) {
             debug_assert_eq!(
                 thunk.get_type(),
@@ -3905,14 +3925,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub fn jit_and_run(self, program: &Program) -> Result<String, String> {
-        let trace = |phase: &str| {
-            if cfg!(windows) && std::env::var_os("TYRUS_JIT_TRACE").is_some() {
-                eprintln!("JIT trace: {phase}");
-            }
-        };
-        trace("codegen");
         let module = self.codegen_and_verify(program)?;
-        trace("optimization");
 
         // Run mem2reg (promote alloca to SSA registers) and instcombine before
         // passing to MCJIT. Without these passes, MCJIT crashed with SIGSEGV on
@@ -3922,7 +3935,6 @@ impl<'ctx> Codegen<'ctx> {
         // they are cheap and the failure they avoided was a hard crash, not
         // because the crash is known to still be there.
         Self::optimize_module(&module);
-        trace("execution engine");
 
         use inkwell::OptimizationLevel;
 
@@ -3933,7 +3945,6 @@ impl<'ctx> Codegen<'ctx> {
                 format!("error[jit]: {msg}")
             })?;
 
-        trace("static constructors");
         engine.run_static_constructors();
 
         for item in &program.items {
@@ -3942,19 +3953,16 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        trace("main lookup");
         let main_addr = engine
             .get_function_address("main")
             .map_err(|_| "error[jit]: main not found".to_string())?;
 
-        trace("main execution");
         let result = capture_stdout(|| unsafe {
             let main_fn: unsafe extern "C" fn() -> i32 =
                 std::mem::transmute::<usize, unsafe extern "C" fn() -> i32>(main_addr);
             main_fn();
         })?;
 
-        trace("complete");
         Ok(result)
     }
 
@@ -5480,27 +5488,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_call(shutdown, &[], "").unwrap();
     }
 
-    pub(super) fn emit_jit_trace_stage(&mut self, stage: u32) {
-        if cfg!(windows) && self.target == CompileTarget::Native {
-            let trace = self.declare_libc_fn(
-                "tyrus_runtime_jit_trace_stage",
-                &[self.context.i32_type().into()],
-                None,
-            );
-            self.builder
-                .build_call(
-                    trace,
-                    &[self
-                        .context
-                        .i32_type()
-                        .const_int(stage.into(), false)
-                        .into()],
-                    "",
-                )
-                .unwrap();
-        }
-    }
-
     fn remember_main_continuation(&mut self) {
         let main = self.module.get_function("main");
         if let Some(block) = self.builder.get_insert_block()
@@ -5688,44 +5675,6 @@ impl<'ctx> Codegen<'ctx> {
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
         }
-    }
-}
-
-fn runtime_heap_symbol(name: &str, use_runtime_heap: bool) -> &str {
-    if use_runtime_heap {
-        match name {
-            "malloc" => "tyrus_runtime_heap_malloc",
-            "calloc" => "tyrus_runtime_heap_calloc",
-            "free" => "tyrus_runtime_heap_free",
-            _ => name,
-        }
-    } else {
-        name
-    }
-}
-
-#[cfg(test)]
-mod runtime_heap_symbol_tests {
-    use super::runtime_heap_symbol;
-
-    #[test]
-    fn windows_native_heap_calls_use_the_runtime_allocator() {
-        assert_eq!(
-            runtime_heap_symbol("malloc", true),
-            "tyrus_runtime_heap_malloc"
-        );
-        assert_eq!(runtime_heap_symbol("free", true), "tyrus_runtime_heap_free");
-        assert_eq!(
-            runtime_heap_symbol("calloc", true),
-            "tyrus_runtime_heap_calloc"
-        );
-    }
-
-    #[test]
-    fn non_heap_and_non_windows_calls_keep_their_original_symbols() {
-        assert_eq!(runtime_heap_symbol("malloc", false), "malloc");
-        assert_eq!(runtime_heap_symbol("calloc", false), "calloc");
-        assert_eq!(runtime_heap_symbol("free", false), "free");
     }
 }
 
@@ -6280,6 +6229,12 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         }
         ExprKind::If { cond, .. } => assign_async_expression_ids(cond, outer_index, next),
         ExprKind::Loop { .. } => {}
+        ExprKind::JsxElement(elem) => {
+            assign_async_ids_jsx_element(elem, outer_index, next);
+        }
+        ExprKind::JsxFragment(frag) => {
+            assign_async_ids_jsx_fragment(frag, outer_index, next);
+        }
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
@@ -6294,6 +6249,33 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         | ExprKind::Topic
         | ExprKind::Borrow { .. }
         | ExprKind::Is { .. } => {}
+    }
+}
+
+fn assign_async_ids_jsx_element(elem: &mut JsxElement, outer_index: usize, next: &mut usize) {
+    for attr in &mut elem.attributes {
+        if let Some(JsxAttributeValue::Expr(val)) = &mut attr.value {
+            assign_async_expression_ids(val, outer_index, next);
+        }
+    }
+    for child in &mut elem.children {
+        match child {
+            JsxChild::Element(e) => assign_async_ids_jsx_element(e, outer_index, next),
+            JsxChild::Fragment(f) => assign_async_ids_jsx_fragment(f, outer_index, next),
+            JsxChild::Expr(val) => assign_async_expression_ids(val, outer_index, next),
+            JsxChild::Text(_) => {}
+        }
+    }
+}
+
+fn assign_async_ids_jsx_fragment(frag: &mut JsxFragment, outer_index: usize, next: &mut usize) {
+    for child in &mut frag.children {
+        match child {
+            JsxChild::Element(e) => assign_async_ids_jsx_element(e, outer_index, next),
+            JsxChild::Fragment(f) => assign_async_ids_jsx_fragment(f, outer_index, next),
+            JsxChild::Expr(val) => assign_async_expression_ids(val, outer_index, next),
+            JsxChild::Text(_) => {}
+        }
     }
 }
 
@@ -7691,7 +7673,12 @@ fn async_ref_counted_native_handle(ty: &Type) -> bool {
 fn async_frame_ownable_shape(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Named(_) | Type::Object(_) | Type::Result { .. } | Type::Union(_) | Type::Tuple(_)
+        Type::Named(_)
+            | Type::Object(_)
+            | Type::Array(_)
+            | Type::Result { .. }
+            | Type::Union(_)
+            | Type::Tuple(_)
     )
 }
 
@@ -7802,13 +7789,7 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
             }
         }
 
-        if cfg!(windows) && std::env::var_os("TYRUS_JIT_TRACE").is_some() {
-            eprintln!("JIT trace: capture ready");
-        }
         run();
-        if cfg!(windows) && std::env::var_os("TYRUS_JIT_TRACE").is_some() {
-            eprintln!("JIT trace: generated main returned");
-        }
 
         unsafe { libc::fflush(std::ptr::null_mut()) };
     }

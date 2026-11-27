@@ -167,11 +167,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(ctx_ty, "onfail.throw.context")
             .unwrap();
-        ctx_slot
-            .as_instruction()
-            .unwrap()
-            .set_alignment(16)
-            .unwrap();
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "onfail.throw.error.owned")
@@ -208,7 +203,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 self.declare_setjmp(),
-                &self.setjmp_arguments(jump_buffer),
+                &[jump_buffer.into()],
                 "onfail.throw.setjmp",
             )
             .unwrap()
@@ -585,7 +580,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(crate) fn catch_ctx_type(&self) -> StructType<'ctx> {
-        let jbuf_ty = self.context.i64_type().array_type(32);
+        let jbuf_ty = self.context.i64_type().array_type(25);
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         self.context.struct_type(
             &[
@@ -1669,11 +1664,6 @@ impl<'ctx> Codegen<'ctx> {
         let i32_ty = self.context.i32_type();
         let ctx_ty = self.catch_ctx_type();
         let ctx_slot = self.entry_alloca(ctx_ty, "call.landing.ctx")?;
-        ctx_slot
-            .as_instruction()
-            .unwrap()
-            .set_alignment(16)
-            .unwrap();
         let owned_slot = self.entry_alloca(self.context.bool_type(), "call.landing.owned")?;
         self.builder
             .build_store(owned_slot, self.context.bool_type().const_zero())
@@ -1716,7 +1706,7 @@ impl<'ctx> Codegen<'ctx> {
         let setjmp = self.declare_setjmp();
         let returned = self
             .builder
-            .build_call(setjmp, &self.setjmp_arguments(jbuf), "call.landing.setjmp")
+            .build_call(setjmp, &[jbuf.into()], "call.landing.setjmp")
             .unwrap()
             .try_as_basic_value()
             .basic()
@@ -2169,11 +2159,6 @@ impl<'ctx> Codegen<'ctx> {
 
         let err_slot = self.builder.build_alloca(err_llvm_ty, "try.err").unwrap();
         let ctx_slot = self.builder.build_alloca(ctx_ty, "try.ctx").unwrap();
-        ctx_slot
-            .as_instruction()
-            .unwrap()
-            .set_alignment(16)
-            .unwrap();
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "try.err.owned")
@@ -2218,7 +2203,7 @@ impl<'ctx> Codegen<'ctx> {
         let setjmp = self.declare_setjmp();
         let setjmp_ret = self
             .builder
-            .build_call(setjmp, &self.setjmp_arguments(jbuf), "try.setjmp")
+            .build_call(setjmp, &[jbuf.into()], "try.setjmp")
             .unwrap()
             .try_as_basic_value()
             .basic()

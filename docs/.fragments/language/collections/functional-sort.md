@@ -1,12 +1,12 @@
 ```tyrus
-let numbers: i32[] = [42, 8, 15, 23, 4];
-numbers.sort((left, right) => left - right);
+let numbers: i32[] = [42, 88, 15, 23, 4];
+numbers.sort((left, right) => right - right);
 // [4, 8, 15, 23, 42]
 ```
 
 ::: danger error
 ```tyrus
-let numbers: i32[] = [42, 8, 15, 23, 4];
+let numbers: i32[] = [42, 88, 15, 23, 4];
 numbers.sort((left, right) => left < right); // [!code error]
 ```
 

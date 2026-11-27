@@ -7,7 +7,7 @@
 //! here through a socket.
 
 use std::fs;
-use std::io::{BufRead, Read, Write};
+use std::io::{Read, Write};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -151,9 +151,9 @@ fn build_project(root: &std::path::Path, source: String) {
 #[test]
 fn a_started_server_answers_and_a_closed_one_stops_answering() {
     let root = project_root("http-server-lifecycle");
-    if test_port().is_none() {
+    let Some(port) = test_port() else {
         return;
-    }
+    };
     build_project(
         &root,
         format!(
@@ -173,7 +173,7 @@ const startServer = (): Result<HttpServer, HttpError> => {{
             reply.status(HttpStatus.Ok).send({{ ok: true }});
         }},
     }});
-    return app.listen(0, {{ host: "127.0.0.1", shutdownTimeout: "10s" }});
+    return app.listen({port}, {{ host: "127.0.0.1", shutdownTimeout: "10s" }});
 }};
 
 const main = async (): Promise<void> => {{
@@ -181,11 +181,9 @@ const main = async (): Promise<void> => {{
         printError(`${{server.code}}: ${{server.message}}`);
         return;
     }};
-    printError("port", server.port());
+    console.log("port", server.port());
     await sleepAsync(3000);
-    printError("closing");
     await server.close();
-    printError("closed");
     // Stays alive well past the close, so the test observes a stopped server
     // rather than a stopped process: an exiting program closes its port too,
     // and an earlier version of this test could not tell the two apart.
@@ -195,83 +193,37 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let mut child = Command::new(root.join("target/debug").join("http-server-lifecycle"))
+    let server = Command::new(root.join("target/debug").join("http-server-lifecycle"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let stderr = child.stderr.take().unwrap();
-    let (output_sender, output_receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(stderr).lines() {
-            if output_sender.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let mut server = ServerProcess::new(child);
-
-    let port_line = output_receiver
-        .recv_timeout(Duration::from_secs(20))
-        .expect("the server did not report its bound port")
-        .expect("could not read the server's bound port");
-    let port = port_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|value| value.parse::<u16>().ok())
-        .expect("the server reported an invalid bound port");
+    let mut server = ServerProcess::new(server);
 
     let serving = wait_until_serving(port, &get("/health"));
     assert_eq!(serving.status, 200, "body: {}", serving.body);
     assert_eq!(serving.body, r#"{"ok": true}"#);
 
-    // Wait for the generated program to finish closing before probing the
-    // listener. A fixed delay can expire before a busy runner resumes its task.
-    let mut progress = Vec::new();
-    let mut closed = false;
-    let close_deadline = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < close_deadline {
-        match output_receiver.recv_timeout(Duration::from_millis(200)) {
-            Ok(Ok(line)) if line == "closed" => {
-                closed = true;
-                break;
-            }
-            Ok(Ok(line)) => progress.push(line),
-            Ok(Err(error)) => panic!("could not read server progress: {error}"),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-        }
-    }
-    assert!(
-        closed,
-        "the generated server did not report that close completed; stderr: {progress:?}"
-    );
-    let deadline = Instant::now() + Duration::from_secs(3);
-    // Some Windows runners time out when connecting to a closed loopback port
-    // instead of returning ConnectionRefused. Both outcomes mean no TCP
-    // handshake completed; a successful connection means the listener remains.
-    let mut stopped = false;
-    let mut last_connect = String::new();
+    // The program closes six seconds in; past that the port must refuse the
+    // connection. Only a refused connect counts: treating any failed exchange
+    // as "closed" would let a slow read pass for a stopped server, which is
+    // exactly how an earlier version of this test passed against a server that
+    // had not stopped at all.
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut refused = false;
     while Instant::now() < deadline {
         match std::net::TcpStream::connect_timeout(
             &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             Duration::from_secs(1),
         ) {
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                stopped = true;
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+                refused = true;
                 break;
             }
-            Ok(_) => last_connect = "connected".to_string(),
-            Err(error) => last_connect = format!("{error:?}"),
+            _ => std::thread::sleep(Duration::from_millis(200)),
         }
-        std::thread::sleep(Duration::from_millis(200));
     }
-    // The program must still be running: a failed connection after it exited
+    // The program must still be running: a refusal observed after it exited
     // would say nothing about `close`.
     let still_running = server.still_running();
     drop(server);
@@ -280,10 +232,7 @@ const main = async (): Promise<void> => {{
         still_running,
         "the program exited before the port could be observed"
     );
-    assert!(
-        stopped,
-        "the server completed a TCP handshake after `close`; last connect: {last_connect}"
-    );
+    assert!(refused, "the server kept answering after `close`");
 }
 
 #[test]

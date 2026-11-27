@@ -23,6 +23,12 @@ Los arms usan directamente `pattern => body`. Para una única expresión devuelt
 
 Los patrones soportados incluyen matches de literal, wildcard `_`, bindings de captura, arms con guard, destructuring de objeto con match de campo literal y patrones de array.
 
+## Patrones Alternativos
+
+Separa alternativas con `|` para compartir un arm entre patrones literales, de rango, estructurales o de variantes unitarias. Por ahora, las alternativas no pueden declarar bindings; el checker emite `E0658` cuando alguna declara uno.
+
+<!-- @include: ../../.fragments/language/pattern-matching/or-patterns.md -->
+
 ## Patrones de Array
 
 Los patrones de array desestructuran valores `Array<T>` y `readonly Array<T>`. `[]` coincide solo con un array vacío, `[first, second]` coincide exactamente con dos elementos y `[head, ...tail]` coincide con uno o más elementos. Los bindings de elementos tienen tipo `T`; `tail` es un nuevo `Array<T>` con propiedad de los elementos restantes, equivalente a `values.slice(1)`, y no una vista prestada. Un patrón de array permite como máximo un patrón de resto, debe ser final y debe ser un binding o `_`. Los elementos literales deben ser asignables a `T`. Los patrones de array anidados y la exhaustividad por longitud aún no están disponibles porque los arrays ordinarios no llevan la longitud en el tipo.

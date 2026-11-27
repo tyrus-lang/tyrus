@@ -2199,7 +2199,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
-            Type::Named(name) if name == "ObjectId" => true,
+            Type::Named(name) if matches!(name.as_str(), "ObjectId" | "VNode" | "WebError") => true,
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             Type::Named(name)
                 if matches!(

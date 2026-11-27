@@ -336,11 +336,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(context_type, "async.sync.try.context")
             .unwrap();
-        context_slot
-            .as_instruction()
-            .unwrap()
-            .set_alignment(16)
-            .unwrap();
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "async.sync.try.error.owned")
@@ -378,7 +373,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 self.declare_setjmp(),
-                &self.setjmp_arguments(jump_buffer),
+                &[jump_buffer.into()],
                 "async.sync.try.setjmp",
             )
             .unwrap()
@@ -548,11 +543,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(context_type, "async.try.context")
             .unwrap();
-        context_slot
-            .as_instruction()
-            .unwrap()
-            .set_alignment(16)
-            .unwrap();
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "async.try.error.owned")
@@ -590,7 +580,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 self.declare_setjmp(),
-                &self.setjmp_arguments(jump_buffer),
+                &[jump_buffer.into()],
                 "async.try.setjmp",
             )
             .unwrap()

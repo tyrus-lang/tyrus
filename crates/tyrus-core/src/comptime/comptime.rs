@@ -2207,6 +2207,8 @@ fn visit_expr_children(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => {}
     }
 }

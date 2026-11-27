@@ -82,7 +82,7 @@ impl BorrowProject {
             "run failed: {}",
             String::from_utf8_lossy(&run.stderr)
         );
-        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n")
+        String::from_utf8_lossy(&run.stdout).into_owned()
     }
 }
 

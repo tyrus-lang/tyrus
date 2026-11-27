@@ -240,7 +240,10 @@ impl BorrowChecker {
                     self.maybe_move(src, ty);
                 }
                 self.move_out_of_field(value, ty);
-                let declare_ty = inferred_type.as_ref().unwrap_or(ty);
+                let declare_ty = inferred_type
+                    .as_ref()
+                    .or_else(|| self.resolved_bindings.get(name))
+                    .unwrap_or(ty);
                 self.declare_with_active_borrow(
                     name,
                     *mutable,
@@ -445,9 +448,33 @@ impl BorrowChecker {
                 bindings,
                 value,
             } => {
+                let is_reactive_binding = match &value.kind {
+                    ExprKind::FnCall { callee, .. } => {
+                        callee == "signal"
+                            || callee == "__tyrus_web_signal_new"
+                            || callee == "createStore"
+                            || callee == "__tyrus_web_create_store"
+                            || matches!(
+                                crate::module_loader::original_global_name(callee),
+                                "signal" | "__tyrus_web_signal_new" | "createStore"
+                            )
+                    }
+                    _ => false,
+                };
+                if is_reactive_binding && let Some(first) = bindings.first() {
+                    self.reactive_bindings.insert(first.name.clone());
+                }
                 self.check_expr_read(value);
                 for binding in bindings {
-                    self.declare(&binding.name, *mutable, binding.ty.clone());
+                    let ty = if matches!(binding.ty, Type::Infer) {
+                        self.resolved_bindings
+                            .get(&binding.name)
+                            .cloned()
+                            .unwrap_or_else(|| binding.ty.clone())
+                    } else {
+                        binding.ty.clone()
+                    };
+                    self.declare(&binding.name, *mutable, ty);
                 }
             }
             StmtKind::ObjectDestructure {
@@ -457,7 +484,15 @@ impl BorrowChecker {
             } => {
                 self.check_expr_read(value);
                 for binding in bindings {
-                    self.declare(&binding.name, *mutable, binding.ty.clone());
+                    let ty = if matches!(binding.ty, Type::Infer) {
+                        self.resolved_bindings
+                            .get(&binding.name)
+                            .cloned()
+                            .unwrap_or_else(|| binding.ty.clone())
+                    } else {
+                        binding.ty.clone()
+                    };
+                    self.declare(&binding.name, *mutable, ty);
                 }
             }
             StmtKind::Expr(expr) => {

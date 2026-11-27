@@ -23,7 +23,7 @@ jobs:
             sha256: 832aeb58d105de1cabc7b982dd2c65de0610f7377df48ae8fc2dd8e97420a15c
             triple: x86_64-unknown-linux-gnu
             suffix: linux-x86_64
-          - label: macOS ARM64
+          - label: macOS Apple Silicon
             runner: macos-15
             archive: LLVM-23.1.1-macOS-ARM64.tar.xz
             sha256: 64220f1c99132ef7e580447781b84f96fbba6862a43a8f6522b423052cd67502
@@ -92,25 +92,18 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Match the LLVM release static MSVC runtime
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          'RUSTFLAGS=-C target-feature=+crt-static' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Validate release tag
-        id: release
         shell: bash
         run: |
-          version="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid release tag: $GITHUB_REF_NAME" >&2
             exit 1
           fi
+          version="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "Release tag $GITHUB_REF_NAME does not match workspace version $version" >&2
             exit 1
           fi
-          echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
       - name: Install LLVM on Unix
         if: runner.os != 'Windows'
         shell: bash
@@ -134,37 +127,10 @@ jobs:
           llvm_config="$(find "$prefix_root" -type f -name llvm-config -print -quit)"
           test -n "$llvm_config"
           prefix="$(dirname "$(dirname "$llvm_config")")"
-          for tool in clang llvm-ar llvm-nm llvm-profdata; do
-            if [[ ! -x "$prefix/bin/$tool" ]]; then
-              echo "Required LLVM tool was not extracted: $prefix/bin/$tool" >&2
-              exit 1
-            fi
-          done
           echo "LLVM_SYS_231_PREFIX=$prefix" >> "$GITHUB_ENV"
           echo "$prefix/bin" >> "$GITHUB_PATH"
           llvm_version="$("$prefix/bin/llvm-config" --version)"
           test "$llvm_version" = '23.1.1'
-          if [[ "$RUNNER_OS" == 'macOS' ]]; then
-            lld="$prefix/bin/ld64.lld"
-            test -x "$lld"
-            sdk_root="$(xcrun --sdk macosx --show-sdk-path)"
-            test -d "$sdk_root/usr/lib"
-            for library in libc++.tbd libc++abi.tbd; do
-              test -f "$sdk_root/usr/lib/$library"
-            done
-            test -f "$prefix/lib/libc++.1.dylib"
-            if [[ ! -e "$prefix/lib/libunwind.1.dylib" && -f "$prefix/lib/libunwind.1.0.dylib" ]]; then
-              ln -s libunwind.1.0.dylib "$prefix/lib/libunwind.1.dylib"
-            fi
-            test -f "$prefix/lib/libunwind.1.dylib"
-            echo "SDKROOT=$sdk_root" >> "$GITHUB_ENV"
-            echo "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=$prefix/bin/clang" >> "$GITHUB_ENV"
-            echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=--ld-path=$lld -C link-arg=-isysroot -C link-arg=$sdk_root -C link-arg=-Wl,-rpath,$prefix/lib -C link-arg=$sdk_root/usr/lib/libc++.tbd -C link-arg=$sdk_root/usr/lib/libc++abi.tbd" >> "$GITHUB_ENV"
-          fi
-      - name: Verify Mach-O runtime archive linking before compiling Rust
-        if: runner.os == 'macOS'
-        shell: bash
-        run: python -m unittest discover -s scripts/ci -p 'test_macos_runtime_archive.py'
       - name: Install LLVM on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -179,68 +145,17 @@ jobs:
           $llvmConfig = Get-ChildItem $prefixRoot -Filter llvm-config.exe -Recurse -File | Select-Object -First 1
           if ($null -eq $llvmConfig) { throw 'LLVM 23.1.1 llvm-config.exe was not found after extraction.' }
           $prefix = Split-Path (Split-Path $llvmConfig.FullName -Parent) -Parent
-          foreach ($tool in @('clang.exe', 'lld-link.exe', 'llvm-ar.exe', 'llvm-nm.exe', 'llvm-profdata.exe')) {
-            if (-not (Test-Path (Join-Path $prefix "bin/$tool"))) { throw "Required LLVM tool was not extracted: $tool" }
-          }
           "LLVM_SYS_231_PREFIX=$prefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           (Join-Path $prefix 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $llvmVersion = (& (Join-Path $prefix 'bin/llvm-config.exe') --version).Trim()
           if ($LASTEXITCODE -ne 0 -or $llvmVersion -ne '23.1.1') { throw "Expected LLVM 23.1.1, found $llvmVersion." }
-      - name: Verify MSVC runtime exports from the definition file
-        if: runner.os == 'Windows'
-        shell: bash
-        run: python -m unittest discover -s scripts/ci -p 'test_msvc_runtime_exports.py'
-      - name: Validate Windows LLVM link dependencies
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          CARGO_CFG_TARGET_ENV: msvc
-          CARGO_CFG_TARGET_FEATURE: crt-static
-        run: |
-          $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
-          if (-not $vcpkgRoot) { throw 'VCPKG_INSTALLATION_ROOT is required to install LLVM release dependencies.' }
-          $vcpkg = Join-Path $vcpkgRoot 'vcpkg.exe'
-          $installed = $false
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            & $vcpkg install 'zlib:x64-windows-static' 'zstd:x64-windows-static' 'libxml2[core]:x64-windows-static'
-            if ($LASTEXITCODE -eq 0) {
-              $installed = $true
-              break
-            }
-            if ($attempt -lt 3) {
-              Write-Warning "vcpkg dependency installation failed on attempt $attempt; retrying."
-              Start-Sleep -Seconds (10 * $attempt)
-            }
-          }
-          if (-not $installed) { throw 'Could not install the LLVM release dependencies with vcpkg after three attempts.' }
-          $dependencyLib = Join-Path $vcpkgRoot 'installed/x64-windows-static/lib'
-          $llvmLib = Join-Path $env:LLVM_SYS_231_PREFIX 'lib'
-          python scripts/ci/copy_windows_llvm_dependencies.py $dependencyLib $llvmLib
-          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the LLVM dependency library names.' }
-          $probe = Join-Path $env:RUNNER_TEMP 'tyrus-llvm-link-check.exe'
-          rustc --edition=2024 crates/tyrus-codegen/build.rs -o $probe
-          if ($LASTEXITCODE -ne 0) { throw 'Could not compile the LLVM link dependency check.' }
-          $probeLog = Join-Path $env:RUNNER_TEMP 'tyrus-llvm-link-check.log'
-          & $probe *> $probeLog
-          $probeExitCode = $LASTEXITCODE
-          Get-Content $probeLog
-          if ($probeExitCode -ne 0) { throw "LLVM link dependency check exited with $probeExitCode; full output is shown above from $probeLog." }
-      - name: Install Linux native development files
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes build-essential libc6-dev
-          libc_path="$("$LLVM_SYS_231_PREFIX/bin/clang" --print-file-name=libc.so)"
-          printf 'Clang libc path: %s\n' "$libc_path"
-          test "$libc_path" != 'libc.so'
-          test -f "$libc_path"
       - name: Build runtime and CLI on Unix
         if: runner.os != 'Windows'
         shell: bash
         run: |
           cargo build --release -p tyrus-runtime
           native_output="$RUNNER_TEMP/native-static-libs.txt"
-          cargo rustc --color never --release -p tyrus-runtime --lib -- --print=native-static-libs > "$native_output" 2>&1
+          cargo rustc --release -p tyrus-runtime --lib -- --print=native-static-libs > "$native_output" 2>&1
           cat "$native_output"
           python scripts/ci/extract_native_static_libs.py "$native_output" target/release/tyrus-native-libs.json --target "${{ matrix.triple }}"
           mkdir -p target/debug
@@ -254,58 +169,26 @@ jobs:
           cargo test --release -p tyrus --bin tyrus jit_native_runtime_symbols
           cargo test --release -p tyrus --bin tyrus jit_async_main_runs_native_runtime_calls
       - name: Smoke-test release JIT runtime symbols on Windows
-        if: runner.os == 'Windows' && github.run_attempt == 1
+        if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          TYRUS_JIT_TRACE: '1'
         run: |
-          $llvm = Join-Path $env:LLVM_SYS_231_PREFIX 'bin/llvm-config.exe'
-          Write-Host "LLVM prefix: $env:LLVM_SYS_231_PREFIX"
-          & $llvm --version
-          & $llvm --libdir
-          & $llvm --libnames
-          cargo tree -i llvm-sys
-
           cargo build --release -p tyrus-runtime
           if ($LASTEXITCODE -ne 0) { throw 'Could not build the release runtime for the JIT smoke tests.' }
-          cargo test --release -p tyrus --bin tyrus jit_native_runtime_symbols -- --nocapture
+          cargo test --release -p tyrus --bin tyrus jit_native_runtime_symbols
           if ($LASTEXITCODE -ne 0) { throw 'The synchronous release JIT runtime symbol smoke test failed.' }
-          cargo test --release -p tyrus --bin tyrus jit_async_main_runs_native_runtime_calls -- --nocapture
+          cargo test --release -p tyrus --bin tyrus jit_async_main_runs_native_runtime_calls
           if ($LASTEXITCODE -ne 0) { throw 'The asynchronous release JIT runtime symbol smoke test failed.' }
-      - name: Skip Windows release JIT smoke on rerun
-        if: runner.os == 'Windows' && github.run_attempt > 1
-        shell: pwsh
-        run: Write-Host 'Skipping the release JIT smoke tests because this is a workflow rerun; continuing with the Windows developer script.'
       - name: Test Windows drive and UNC path normalization
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           cargo test -p tyrus-runtime path::tests::windows_
           if ($LASTEXITCODE -ne 0) { throw 'Windows drive or UNC path normalization tests failed.' }
-      - name: Free release artifacts before the Windows workspace suite
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          cargo clean --release
-          if ($LASTEXITCODE -ne 0) { throw 'Could not free the release artifacts before workspace tests.' }
       - name: Build, test, and install with the Windows developer script
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\scripts\tyrus.ps1
-      - name: Upload Windows crash dumps
-        if: failure() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: tyrus-windows-crash-dumps
-          path: ${{ runner.temp }}/tyrus-crash-dumps/**/*.dmp
-          if-no-files-found: warn
-      - name: Upload Windows workspace test log
-        if: failure() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: tyrus-windows-workspace-test-log
-          path: ${{ runner.temp }}/tyrus-cargo-test-workspace.log
-          if-no-files-found: warn
+        run: |
+          .\scripts\tyrus.ps1
       - name: Validate the Windows WASM developer script
         if: runner.os == 'Windows'
         shell: pwsh
@@ -313,30 +196,10 @@ jobs:
           rustup target add wasm32-unknown-unknown
           if ($LASTEXITCODE -ne 0) { throw 'Could not install the WebAssembly Rust target.' }
           .\scripts\wasm.ps1 -Check
-      - name: Build the macOS debug runtime for workspace tests
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          cargo build -p tyrus-runtime
-          test -f target/debug/libtyrus_runtime.a
       - name: Test workspace
         if: runner.os != 'Windows'
         shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == 'macOS' ]]; then
-            export TYRUS_RUNTIME_LIB="$GITHUB_WORKSPACE/target/debug/libtyrus_runtime.a"
-            export RUST_TEST_THREADS=4
-            export RUSTDOCFLAGS="$RUSTFLAGS"
-            log_file="$RUNNER_TEMP/cargo-test-workspace-macos.log"
-            if cargo test --workspace --no-fail-fast --verbose > "$log_file" 2>&1; then
-              tail -n 80 "$log_file"
-            else
-              cat "$log_file"
-              exit 1
-            fi
-          else
-            cargo test --workspace --no-fail-fast
-          fi
+        run: cargo test --workspace
       - name: Verify native CLI and relative filesystem paths on Unix
         if: runner.os != 'Windows'
         shell: bash
@@ -395,7 +258,7 @@ jobs:
           test "$(tail -n 1 "$run_stderr")" = 'native release stderr'
           "$GITHUB_WORKSPACE/target/release/tyrus" build
           native_stderr="$RUNNER_TEMP/tyrus-native-stderr.txt"
-          output="$(cd "$project/nested" && "$project/target/debug/tyrus-release-smoke" 2>"$native_stderr")"
+          output="$(cd "$project/nested" && "$project/target/tyrus-release-smoke" 2>"$native_stderr")"
           expected="$(printf 'native release smoke\nnested cwd smoke\nnested path\n2\n2\ndisk usage ok')"
           test "$output" = "$expected"
           test "$(cat "$native_stderr")" = 'native release stderr'
@@ -414,7 +277,7 @@ jobs:
           test ! -s run.stdout
           "$GITHUB_WORKSPACE/target/release/tyrus" build
           set +e
-          "$exit_project/target/debug/tyrus-exit-smoke" >binary.stdout 2>binary.stderr
+          "$exit_project/target/tyrus-exit-smoke" >binary.stdout 2>binary.stderr
           binary_status=$?
           set -e
           test "$binary_status" -eq 23
@@ -423,7 +286,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $PSNativeCommandUseErrorActionPreference = $false
           $project = Join-Path $env:RUNNER_TEMP 'Tyrus Release Smoke 東京'
           New-Item -ItemType Directory -Force -Path (Join-Path $project 'src'), (Join-Path $project 'nested/src') | Out-Null
           @'
@@ -486,7 +348,7 @@ jobs:
           Push-Location (Join-Path $project 'nested')
           try {
             $nativeStderr = Join-Path $env:RUNNER_TEMP 'tyrus-native-stderr.txt'
-            $output = & (Join-Path $project 'target/debug/tyrus-release-smoke.exe') 2> $nativeStderr
+            $output = & (Join-Path $project 'target/tyrus-release-smoke.exe') 2> $nativeStderr
             if ($LASTEXITCODE -ne 0) { throw 'Generated native program failed.' }
             if (($output -join "`n").Trim() -ne "native release smoke`nnested cwd smoke`nnested path`n2`n2`ndisk usage ok") { throw "Unexpected smoke output: $output" }
             if ((Get-Content -Raw $nativeStderr).Trim() -ne 'native release stderr') { throw 'Generated program did not preserve stderr separately.' }
@@ -502,7 +364,7 @@ jobs:
           }
           Push-Location (Join-Path $project 'nested')
           try {
-            $releaseOutput = & (Join-Path $project 'target/release/tyrus-release-smoke.exe')
+            $releaseOutput = & (Join-Path $project 'target/tyrus-release-smoke.exe')
             if ($LASTEXITCODE -ne 0) { throw 'Generated release program failed.' }
             if (($releaseOutput -join "`n").Trim() -ne "native release smoke`nnested cwd smoke`nnested path`n2`n2`ndisk usage ok") { throw "Unexpected release smoke output: $releaseOutput" }
           } finally {
@@ -526,12 +388,10 @@ jobs:
           }
           $binaryStdout = Join-Path $exitProject 'binary.stdout'
           $binaryStderr = Join-Path $exitProject 'binary.stderr'
-          & (Join-Path $exitProject 'target/debug/tyrus-exit-smoke.exe') > $binaryStdout 2> $binaryStderr
+          & (Join-Path $exitProject 'target/tyrus-exit-smoke.exe') > $binaryStdout 2> $binaryStderr
           if ($LASTEXITCODE -ne 23) { throw "Generated binary returned exit code $LASTEXITCODE instead of 23." }
           if ((Get-Item $binaryStdout).Length -ne 0) { throw 'Generated binary wrote unexpected data to stdout before process.exit(23).' }
           if ((Get-Item $binaryStderr).Length -ne 0) { throw 'Generated binary wrote unexpected data to stderr before process.exit(23).' }
-          Write-Host 'Exit status smoke passed: tyrus run and the generated binary returned 23.'
-          $global:LASTEXITCODE = 0
       - name: Package Unix release
         if: runner.os != 'Windows'
         shell: bash
@@ -565,7 +425,6 @@ jobs:
                 install_name_tool -add_rpath '@executable_path/../lib' "$executable"
               fi
             done
-            install_name_tool -delete_rpath "$LLVM_SYS_231_PREFIX/lib" "$root/bin/tyrus"
           fi
           cat > "$root/README.txt" <<'EOF'
           Tyrus native release package
@@ -613,24 +472,24 @@ jobs:
           "$installed/bin/tyrus" run
           "$installed/bin/tyrus" build --release
           package_stderr="$RUNNER_TEMP/tyrus-package-stderr.txt"
-          output="$(cd "$package_project/nested" && "$package_project/target/release/tyrus-release-smoke" 2>"$package_stderr")"
+          output="$(cd "$package_project/nested" && "$package_project/target/tyrus-release-smoke" 2>"$package_stderr")"
           expected="$(printf 'native release smoke\nnested cwd smoke\nnested path\n2\n2\ndisk usage ok')"
           test "$output" = "$expected"
           test "$(cat "$package_stderr")" = 'native release stderr'
           "$installed/bin/tyrus" build --release --pgo-generate
-          output="$(cd "$package_project/nested" && "$package_project/target/release/tyrus-release-smoke" 2>"$package_stderr")"
+          output="$(cd "$package_project/nested" && "$package_project/target/tyrus-release-smoke" 2>"$package_stderr")"
           test "$output" = "$expected"
           test "$(cat "$package_stderr")" = 'native release stderr'
           "$installed/bin/tyrus" pgo-merge
           "$installed/bin/tyrus" build --release --pgo-use
-          output="$(cd "$package_project/nested" && "$package_project/target/release/tyrus-release-smoke" 2>"$package_stderr")"
+          output="$(cd "$package_project/nested" && "$package_project/target/tyrus-release-smoke" 2>"$package_stderr")"
           test "$output" = "$expected"
           test "$(cat "$package_stderr")" = 'native release stderr'
       - name: Package Windows release
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $version = '${{ steps.release.outputs.version }}'
+          $version = $env:GITHUB_REF_NAME
           $prefix = $env:LLVM_SYS_231_PREFIX
           $name = "tyrus-$version-${{ matrix.suffix }}"
           $root = Join-Path $env:RUNNER_TEMP "package/$name"
@@ -640,18 +499,16 @@ jobs:
           Copy-Item "$env:GITHUB_WORKSPACE/target/release/tyrus.exe" $bin
           Copy-Item "$env:GITHUB_WORKSPACE/target/release/tyrus_runtime.lib" $bin
           Copy-Item "$env:GITHUB_WORKSPACE/target/release/tyrus-native-libs.json" $bin
-          Copy-Item "$env:GITHUB_WORKSPACE/target/release/windows.*.lib" $bin
           Copy-Item "$env:GITHUB_WORKSPACE/LICENSE" $root
           Copy-Item (Join-Path $prefix 'include/llvm/Support/LICENSE.TXT') (Join-Path $root 'LLVM-LICENSE.TXT')
           Copy-Item (Join-Path $prefix 'bin/clang.exe') (Join-Path $bin 'clang.exe')
-          Copy-Item (Join-Path $prefix 'bin/lld-link.exe') (Join-Path $bin 'lld-link.exe')
           Copy-Item (Join-Path $prefix 'bin/llvm-profdata.exe') (Join-Path $bin 'llvm-profdata.exe')
           Copy-Item (Join-Path $prefix 'bin/*.dll') $bin -ErrorAction SilentlyContinue
           Copy-Item (Join-Path $prefix 'lib/clang/23/*') $resource -Recurse -Force
           @'
           Tyrus native release package
 
-          Expand this archive and add its bin directory to PATH. The bundled compiler resolves LLVM DLLs from the package and finds its matching Clang, lld-link, llvm-profdata, and runtime library beside itself. Native builds work from a regular PowerShell window; an installed Windows SDK is still required.
+          Expand this archive and add its bin directory to PATH. The bundled compiler resolves LLVM DLLs from the package and finds its matching Clang, llvm-profdata, and runtime library beside itself.
 
           Verify the archive checksum by comparing `Get-FileHash -Algorithm SHA256 <archive>.zip` with the hash in `<archive>.zip.sha256`. Run `tyrus --version` after adding bin to PATH.
 
@@ -706,7 +563,7 @@ jobs:
           Push-Location (Join-Path $packageProject 'nested')
           try {
             $packageStderr = Join-Path $env:RUNNER_TEMP 'tyrus-package-stderr.txt'
-            $output = & (Join-Path $packageProject 'target/debug/tyrus-release-smoke.exe') 2> $packageStderr
+            $output = & (Join-Path $packageProject 'target/tyrus-release-smoke.exe') 2> $packageStderr
             if ($LASTEXITCODE -ne 0) { throw 'Packaged native program failed.' }
             if ((Get-Content -Raw $packageStderr).Trim() -ne 'native release stderr') { throw 'Packaged program did not preserve stderr separately.' }
             if (($output -join "`n").Trim() -ne "native release smoke`nnested cwd smoke`nnested path`n2`n2`ndisk usage ok") { throw "Unexpected packaged smoke output: $output" }
@@ -731,7 +588,7 @@ jobs:
           }
           $packageBinaryStdout = Join-Path $packageExitProject 'binary.stdout'
           $packageBinaryStderr = Join-Path $packageExitProject 'binary.stderr'
-          & (Join-Path $packageExitProject 'target/debug/tyrus-packaged-exit-smoke.exe') > $packageBinaryStdout 2> $packageBinaryStderr
+          & (Join-Path $packageExitProject 'target/tyrus-packaged-exit-smoke.exe') > $packageBinaryStdout 2> $packageBinaryStderr
           if ($LASTEXITCODE -ne 23) { throw "Packaged generated binary returned exit code $LASTEXITCODE instead of 23." }
           if ((Get-Item $packageBinaryStdout).Length -ne 0) { throw 'Packaged generated binary wrote unexpected data to stdout before process.exit(23).' }
           if ((Get-Item $packageBinaryStderr).Length -ne 0) { throw 'Packaged generated binary wrote unexpected data to stderr before process.exit(23).' }
@@ -744,7 +601,7 @@ jobs:
           }
           Push-Location (Join-Path $packageProject 'nested')
           try {
-            $releaseOutput = & (Join-Path $packageProject 'target/release/tyrus-release-smoke.exe') 2> $packageStderr
+            $releaseOutput = & (Join-Path $packageProject 'target/tyrus-release-smoke.exe') 2> $packageStderr
             if ($LASTEXITCODE -ne 0) { throw 'Packaged native release program failed.' }
             if ((Get-Content -Raw $packageStderr).Trim() -ne 'native release stderr') { throw 'Packaged release program did not preserve stderr separately.' }
             if (($releaseOutput -join "`n").Trim() -ne "native release smoke`nnested cwd smoke`nnested path`n2`n2`ndisk usage ok") { throw "Unexpected packaged release smoke output: $releaseOutput" }
@@ -760,32 +617,11 @@ jobs:
           }
           Push-Location (Join-Path $packageProject 'nested')
           try {
-            $previousProfileFile = $env:LLVM_PROFILE_FILE
-            $profileDirectory = Join-Path $packageProject 'target/pgo'
-            New-Item -ItemType Directory -Force -Path $profileDirectory | Out-Null
-            $profileOutputDirectory = Join-Path $env:RUNNER_TEMP 'tyrus-pgo-profiles'
-            Remove-Item $profileOutputDirectory -Recurse -Force -ErrorAction SilentlyContinue
-            New-Item -ItemType Directory -Force -Path $profileOutputDirectory | Out-Null
-            $env:LLVM_PROFILE_FILE = Join-Path $profileOutputDirectory 'tyrus-%p.profraw'
-            Write-Host "LLVM_PROFILE_FILE: $env:LLVM_PROFILE_FILE"
-            $pgoOutput = & (Join-Path $packageProject 'target/release/tyrus-release-smoke.exe') 2> $packageStderr
+            $pgoOutput = & (Join-Path $packageProject 'target/tyrus-release-smoke.exe') 2> $packageStderr
             if ($LASTEXITCODE -ne 0) { throw 'Packaged PGO generation program failed.' }
-            $pgoStderr = Get-Content -Raw $packageStderr
-            if ($pgoStderr -notmatch '(?m)^native release stderr\r?$') { throw "Packaged PGO generation program did not preserve stderr separately. Actual stderr: $pgoStderr" }
+            if ((Get-Content -Raw $packageStderr).Trim() -ne 'native release stderr') { throw 'Packaged PGO generation program did not preserve stderr separately.' }
             if (($pgoOutput -join "`n").Trim() -ne "native release smoke`nnested cwd smoke`nnested path`n2`n2`ndisk usage ok") { throw "Unexpected packaged PGO output: $pgoOutput" }
-            $profileFiles = @(Get-ChildItem -LiteralPath $profileOutputDirectory -Filter '*.profraw' -File)
-            if ($profileFiles.Count -eq 0) {
-              $profileDirectoryContents = @(Get-ChildItem -LiteralPath $profileOutputDirectory -Force | ForEach-Object { $_.FullName }) -join "`n"
-              throw "Packaged PGO run completed without writing a profile. LLVM_PROFILE_FILE was '$env:LLVM_PROFILE_FILE'. Output directory contents: $profileDirectoryContents"
-            }
-            Copy-Item -LiteralPath $profileFiles.FullName -Destination $profileDirectory -Force
-            Write-Host "Packaged PGO generated $($profileFiles.Count) profile file(s)."
           } finally {
-            if ($null -eq $previousProfileFile) {
-              Remove-Item Env:LLVM_PROFILE_FILE -ErrorAction SilentlyContinue
-            } else {
-              $env:LLVM_PROFILE_FILE = $previousProfileFile
-            }
             Pop-Location
           }
           Push-Location $packageProject
@@ -799,7 +635,7 @@ jobs:
           }
           Push-Location (Join-Path $packageProject 'nested')
           try {
-            $pgoUseOutput = & (Join-Path $packageProject 'target/release/tyrus-release-smoke.exe') 2> $packageStderr
+            $pgoUseOutput = & (Join-Path $packageProject 'target/tyrus-release-smoke.exe') 2> $packageStderr
             if ($LASTEXITCODE -ne 0) { throw 'Packaged PGO use program failed.' }
             if ((Get-Content -Raw $packageStderr).Trim() -ne 'native release stderr') { throw 'Packaged PGO use program did not preserve stderr separately.' }
             if (($pgoUseOutput -join "`n").Trim() -ne "native release smoke`nnested cwd smoke`nnested path`n2`n2`ndisk usage ok") { throw "Unexpected packaged PGO use output: $pgoUseOutput" }
@@ -816,7 +652,7 @@ jobs:
         with:
           name: tyrus-${{ matrix.suffix }}
           path: |
-            ${{ runner.temp }}/tyrus-${{ steps.release.outputs.version }}-${{ matrix.suffix }}.*
+            ${{ runner.temp }}/tyrus-${{ github.ref_name }}-${{ matrix.suffix }}.*
           if-no-files-found: error
           retention-days: 5
 

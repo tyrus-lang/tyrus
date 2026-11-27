@@ -7,9 +7,9 @@ description: Funciones hiperbólicas exportadas por tyrus:math.
 
 | Función | Firma | Descripción |
 |---------|-------|-------------|
-| [`sinh`](#sinh) | `(x: f64) => f64` | Seno hiperbólico |
-| [`cosh`](#cosh) | `(x: f64) => f64` | Coseno hiperbólico |
-| [`tanh`](#tanh) | `(x: f64) => f64` | Tangente hiperbólica |
+| [`sinh`](#sinh) `(x: f64) => f64` | Seno hiperbólico |
+| [`cosh`](#cosh) `(x: f64) => f64` | Coseno hiperbólico |
+| [`tanh`](#tanh) `(x: f64) => f64` | Tangente hiperbólica |
 
 #### `sinh()`
 

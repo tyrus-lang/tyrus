@@ -526,6 +526,21 @@ fn expr_uses_framework(expr: &Expr) -> bool {
                 || else_block.as_deref().is_some_and(stmts_use_framework)
         }
         ExprKind::Loop { body } => stmts_use_framework(body),
+        ExprKind::JsxElement(elem) => {
+            elem.attributes.iter().any(|attr| {
+                attr.value.as_ref().is_some_and(|val| match val {
+                    crate::ast::JsxAttributeValue::Expr(expr) => expr_uses_framework(expr),
+                    crate::ast::JsxAttributeValue::Str(_) => false,
+                })
+            }) || elem.children.iter().any(|child| match child {
+                crate::ast::JsxChild::Expr(expr) => expr_uses_framework(expr),
+                _ => false,
+            })
+        }
+        ExprKind::JsxFragment(frag) => frag.children.iter().any(|child| match child {
+            crate::ast::JsxChild::Expr(expr) => expr_uses_framework(expr),
+            _ => false,
+        }),
     }
 }
 

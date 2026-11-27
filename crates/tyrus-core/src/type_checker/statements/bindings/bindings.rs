@@ -139,6 +139,11 @@ impl TypeChecker {
                                 ty: resolved.clone(),
                             });
                         }
+                        self.resolved_bindings.push(ResolvedBinding {
+                            name: binding.name.clone(),
+                            span: statement.span,
+                            ty: resolved.clone(),
+                        });
                         self.declare(
                             &binding.name,
                             Symbol {
@@ -176,6 +181,11 @@ impl TypeChecker {
                                 );
                                 binding_type
                             };
+                            self.resolved_bindings.push(ResolvedBinding {
+                                name: binding.name.clone(),
+                                span: statement.span,
+                                ty: resolved.clone(),
+                            });
                             self.declare(
                                 &binding.name,
                                 Symbol {
@@ -254,6 +264,11 @@ impl TypeChecker {
                             };
                             self.contextual_parameters.push(InferredParameter {
                                 name: binding.name.clone(),
+                                ty: resolved.clone(),
+                            });
+                            self.resolved_bindings.push(ResolvedBinding {
+                                name: binding.name.clone(),
+                                span: statement.span,
                                 ty: resolved.clone(),
                             });
                             self.declare(
@@ -376,6 +391,11 @@ impl TypeChecker {
                             };
                             self.contextual_parameters.push(InferredParameter {
                                 name: binding.name.clone(),
+                                ty: resolved.clone(),
+                            });
+                            self.resolved_bindings.push(ResolvedBinding {
+                                name: binding.name.clone(),
+                                span: statement.span,
                                 ty: resolved.clone(),
                             });
                             self.declare(

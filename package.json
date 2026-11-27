@@ -6,6 +6,7 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
+    "web:browser:test": "node scripts/web-browser-tests.mjs",
     "docs:dev": "vitepress dev docs --host",
     "docs:build": "vitepress build docs && node docs/scripts/postbuild.js",
     "docs:build:versions": "node scripts/build-docs.mjs",

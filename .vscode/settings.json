@@ -1,0 +1,14 @@
+{
+  "rust-analyzer.cargo.extraEnv": {
+    "LLVM_SYS_231_PREFIX": "/home/titenq/opt/LLVM-23.1.1-Linux-X64"
+  },
+  "rust-analyzer.check.extraEnv": {
+    "LLVM_SYS_231_PREFIX": "/home/titenq/opt/LLVM-23.1.1-Linux-X64"
+  },
+  "rust-analyzer.server.extraEnv": {
+    "LLVM_SYS_231_PREFIX": "/home/titenq/opt/LLVM-23.1.1-Linux-X64"
+  },
+  "rust-analyzer.runnables.extraEnv": {
+    "LLVM_SYS_231_PREFIX": "/home/titenq/opt/LLVM-23.1.1-Linux-X64"
+  }
+}

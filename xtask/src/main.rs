@@ -865,8 +865,8 @@ mod tests {
         for (path, desired) in artifacts().unwrap() {
             let current = fs::read_to_string(&path).unwrap_or_default();
             assert_eq!(
-                current.replace("\r\n", "\n"),
-                desired.replace("\r\n", "\n"),
+                current,
+                desired,
                 "{} drifted from tyrus_core::keywords; run `cargo run -p xtask`",
                 path.display()
             );

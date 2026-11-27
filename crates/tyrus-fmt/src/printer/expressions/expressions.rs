@@ -386,7 +386,156 @@ impl Printer {
                 self.newline();
                 self.push("}");
             }
+            ExprKind::JsxElement(elem) => self.print_jsx_element(elem),
+            ExprKind::JsxFragment(frag) => self.print_jsx_fragment(frag),
         }
+    }
+
+    pub(super) fn print_jsx_element(&mut self, elem: &JsxElement) {
+        self.push("<");
+        self.push(&elem.tag);
+        let inline_attributes_len = elem
+            .attributes
+            .iter()
+            .map(jsx_attribute_inline_len)
+            .sum::<usize>()
+            + elem.attributes.len()
+            + if elem.children.is_empty() { 3 } else { 1 };
+        let multiline_attributes = self.config.jsx_attributes_per_line
+            && !elem.attributes.is_empty()
+            && self.will_exceed_width(inline_attributes_len);
+        if multiline_attributes {
+            self.indent += 1;
+            for attr in &elem.attributes {
+                self.newline();
+                self.print_jsx_attribute(attr);
+            }
+            self.indent -= 1;
+            self.newline();
+        } else {
+            for attr in &elem.attributes {
+                self.push(" ");
+                self.print_jsx_attribute(attr);
+            }
+        }
+        if elem.children.is_empty() {
+            self.push(if multiline_attributes { "/>" } else { " />" });
+            return;
+        }
+        self.push(">");
+        let multiline = multiline_attributes || jsx_element_is_multiline(elem);
+        if multiline {
+            self.indent += 1;
+            for child in &elem.children {
+                match child {
+                    JsxChild::Element(e) => {
+                        self.newline();
+                        self.print_jsx_element(e);
+                    }
+                    JsxChild::Fragment(f) => {
+                        self.newline();
+                        self.print_jsx_fragment(f);
+                    }
+                    JsxChild::Expr(e) => {
+                        self.newline();
+                        self.push("{");
+                        self.print_expr(e);
+                        self.push("}");
+                    }
+                    JsxChild::Text(t) => {
+                        let trimmed = t.trim();
+                        if !trimmed.is_empty() {
+                            self.newline();
+                            self.push(trimmed);
+                        }
+                    }
+                }
+            }
+            self.indent -= 1;
+            self.newline();
+        } else {
+            for child in &elem.children {
+                match child {
+                    JsxChild::Element(e) => self.print_jsx_element(e),
+                    JsxChild::Fragment(f) => self.print_jsx_fragment(f),
+                    JsxChild::Expr(e) => {
+                        self.push("{");
+                        self.print_expr(e);
+                        self.push("}");
+                    }
+                    JsxChild::Text(t) => self.push(t),
+                }
+            }
+        }
+        self.push("</");
+        self.push(&elem.tag);
+        self.push(">");
+    }
+
+    fn print_jsx_attribute(&mut self, attr: &JsxAttribute) {
+        self.push(&attr.name);
+        match &attr.value {
+            Some(JsxAttributeValue::Str(value)) => {
+                self.push("=\"");
+                self.push(value);
+                self.push("\"");
+            }
+            Some(JsxAttributeValue::Expr(expr)) => {
+                self.push("={");
+                self.print_expr(expr);
+                self.push("}");
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn print_jsx_fragment(&mut self, frag: &JsxFragment) {
+        self.push("<>");
+        let multiline = jsx_fragment_is_multiline(frag);
+        if multiline {
+            self.indent += 1;
+            for child in &frag.children {
+                match child {
+                    JsxChild::Element(e) => {
+                        self.newline();
+                        self.print_jsx_element(e);
+                    }
+                    JsxChild::Fragment(f) => {
+                        self.newline();
+                        self.print_jsx_fragment(f);
+                    }
+                    JsxChild::Expr(e) => {
+                        self.newline();
+                        self.push("{");
+                        self.print_expr(e);
+                        self.push("}");
+                    }
+                    JsxChild::Text(t) => {
+                        let trimmed = t.trim();
+                        if !trimmed.is_empty() {
+                            self.newline();
+                            self.push(trimmed);
+                        }
+                    }
+                }
+            }
+            self.indent -= 1;
+            self.newline();
+        } else {
+            for child in &frag.children {
+                match child {
+                    JsxChild::Element(e) => self.print_jsx_element(e),
+                    JsxChild::Fragment(f) => self.print_jsx_fragment(f),
+                    JsxChild::Expr(e) => {
+                        self.push("{");
+                        self.print_expr(e);
+                        self.push("}");
+                    }
+                    JsxChild::Text(t) => self.push(t),
+                }
+            }
+        }
+        self.push("</>");
     }
 
     pub(super) fn print_char_literal_after_space(&mut self, ty: &Type, value: &Expr) -> bool {
@@ -647,4 +796,13 @@ impl Printer {
             }
         )
     }
+}
+
+fn jsx_attribute_inline_len(attr: &JsxAttribute) -> usize {
+    attr.name.len()
+        + match &attr.value {
+            Some(JsxAttributeValue::Str(value)) => 3 + value.len(),
+            Some(JsxAttributeValue::Expr(expr)) => 3 + expr_inline_len(expr),
+            None => 0,
+        }
 }

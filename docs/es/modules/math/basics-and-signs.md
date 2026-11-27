@@ -7,10 +7,10 @@ description: Funciones matemáticas básicas exportadas por tyrus:math.
 
 | Función | Firma | Descripción |
 |---------|-------|-------------|
-| [`abs`](#abs) | `(x: f64) => f64` | Valor absoluto |
-| [`sign`](#sign) | `(x: f64) => f64` | Signo (`1`, `-1` o `0`) |
-| [`sqrt`](#sqrt) | `(x: f64) => f64` | Raíz cuadrada |
-| [`cbrt`](#cbrt) | `(x: f64) => f64` | Raíz cúbica |
+| [`abs`](#abs) `(x: f64) => f64` | Valor absoluto |
+| [`sign`](#sign) `(x: f64) => f64` | Signo (`1`, `-1` o `0`) |
+| [`sqrt`](#sqrt) `(x: f64) => f64` | Raíz cuadrada |
+| [`cbrt`](#cbrt) `(x: f64) => f64` | Raíz cúbica |
 
 #### `abs()`
 

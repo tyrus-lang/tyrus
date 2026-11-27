@@ -8,55 +8,6 @@ fn dprintf_symbol() -> &'static str {
     "tyrus_dprintf"
 }
 
-fn heap_free_call() -> &'static str {
-    if cfg!(windows) {
-        "call void @tyrus_runtime_heap_free("
-    } else {
-        "call void @free("
-    }
-}
-
-fn heap_alloc_call() -> &'static str {
-    if cfg!(windows) {
-        "call ptr @tyrus_runtime_heap_malloc("
-    } else {
-        "call ptr @malloc("
-    }
-}
-
-fn string_release_call() -> &'static str {
-    "call void @tyrus_string_release_buffer("
-}
-
-fn native_abi_call(name: &str) -> String {
-    if cfg!(windows) {
-        format!("@__tyrus_windows_string_abi_{name}(")
-    } else {
-        format!("@{name}(")
-    }
-}
-
-fn write_captured_stdout(bytes: &[u8]) {
-    let mut offset = 0;
-    while offset < bytes.len() {
-        #[cfg(windows)]
-        let written = unsafe {
-            libc::write(
-                1,
-                bytes[offset..].as_ptr().cast(),
-                (bytes.len() - offset)
-                    .try_into()
-                    .expect("test output fits in u32"),
-            )
-        };
-        #[cfg(not(windows))]
-        let written =
-            unsafe { libc::write(1, bytes[offset..].as_ptr().cast(), bytes.len() - offset) };
-        assert!(written > 0, "stdout write failed: {written}");
-        offset += written as usize;
-    }
-}
-
 #[path = "codegen/array_tests/array_tests.rs"]
 mod array_tests;
 #[path = "codegen/async_tests/async_tests.rs"]
@@ -117,15 +68,43 @@ fn emits_custom_validator_calls_for_interface_fields() {
     assert!(ir.contains("@atLeast"));
 }
 
+#[test]
+fn start_transition_can_return_its_promise_from_a_tyrus_function() {
+    let ir = compile_module_to_ir(
+        r#"
+            import { startTransition } from "tyrus:web";
+            const update = (): void => {};
+            const schedule = (): Promise<void> => startTransition(update);
+            function main(): void {}
+        "#,
+        "web_transition_promise_return",
+    );
+
+    assert!(ir.contains("define ptr "));
+    assert!(ir.contains("ret ptr null"));
+}
+
+#[test]
+fn web_resource_mutate_is_accepted_by_native_codegen_stubs() {
+    let ir = compile_module_to_ir(
+        r#"
+            import { resource } from "tyrus:web";
+            const main = (): void => {
+                const [profile] = resource<string>(async (): Promise<string> => "remote");
+                const update = (): void => profile.mutate("local");
+                update();
+            };
+        "#,
+        "web_resource_mutate",
+    );
+    assert!(!ir.is_empty());
+}
+
 fn compile_error(source: &str) -> String {
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-codegen-error-{}", std::process::id()));
     compile(&program, "codegen_error", output.to_str().unwrap(), false).unwrap_err()
-}
-
-fn read_ir(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
-    std::fs::read_to_string(path).map(|ir| ir.replace("\r\n", "\n"))
 }
 
 fn compile_to_ir(source: &str, label: &str) -> String {
@@ -135,7 +114,7 @@ fn compile_to_ir(source: &str, label: &str) -> String {
         .unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-{label}-{}", std::process::id()));
     compile(&program, label, output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(&output);
     ir
@@ -149,7 +128,7 @@ fn compile_module_to_ir(source: &str, label: &str) -> String {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-{label}-{}", std::process::id()));
     compile(&program, label, output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(&output);
     let _ = std::fs::remove_dir_all(root);
@@ -241,14 +220,6 @@ fn emits_automatic_debug_for_decimal_fields() {
     assert!(
         ir.contains("tyrus_decimal_to_string"),
         "toString must format decimal fields through the runtime:\n{ir}"
-    );
-    assert!(
-        ir.contains(if cfg!(windows) {
-            "@tyrus_decimal_to_string(ptr, ptr, i32)"
-        } else {
-            "@tyrus_decimal_to_string(ptr, i32)"
-        }),
-        "decimal formatting must pass the coefficient by pointer for a stable C ABI:\n{ir}"
     );
 }
 
@@ -519,7 +490,7 @@ fn declaration_only_program_emits_a_no_op_main() {
     )
     .unwrap();
 
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("define i32 @main()"), "{ir}");
     assert!(ir.contains("ret i32 0"), "{ir}");
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -573,7 +544,7 @@ fn emits_net_ip_address_parser_with_optional_owned_object_result() {
         std::process::id()
     ));
     compile(&program, "net_ip_address", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_net_parse_ip_address"), "{ir}");
     assert!(ir.contains("@tyrus_net_parse_socket_address"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -609,7 +580,7 @@ fn emits_net_tcp_stream_connect_read_write_and_close() {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-codegen-net-tcp-{}", std::process::id()));
     compile(&program, "net_tcp", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_net_tcp_connect"), "{ir}");
     assert!(ir.contains("@tyrus_net_tcp_stream_read"), "{ir}");
     assert!(ir.contains("@tyrus_net_tcp_stream_write"), "{ir}");
@@ -655,7 +626,7 @@ fn emits_net_tcp_listener_accept_and_close() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_net_tcp_listen"), "{ir}");
     assert!(ir.contains("@tyrus_net_tcp_listener_accept"), "{ir}");
     assert!(ir.contains("@tyrus_net_tcp_listener_local_address"), "{ir}");
@@ -705,7 +676,7 @@ fn emits_net_udp_and_capability_gated_probe_calls() {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-codegen-net-udp-{}", std::process::id()));
     compile(&program, "net_udp", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     for symbol in [
         "@tyrus_net_udp_bind",
         "@tyrus_net_udp_send_to",
@@ -756,7 +727,7 @@ fn emits_behavior_methods_and_shorthand_bindings() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__tyrus_at___tyrus_module_0_UserMethods_isAdult_0"));
     assert!(ir.contains("@__tyrus_module_0_ageText"));
 }
@@ -781,7 +752,7 @@ fn folds_constant_decimal_addition_without_a_runtime_call() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(!ir.contains("tyrus_decimal_add"));
     assert!(ir.contains("i128 3, i32 -1"));
     assert!(ir.contains("tyrus_decimal_print"));
@@ -814,7 +785,7 @@ fn comptime_calls_are_materialized_and_runtime_uses_keep_the_function() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert_eq!(ir.matches("@__tyrus_module_0_double(").count(), 2, "{ir}");
     assert!(ir.contains("i32 42"), "{ir}");
     std::fs::remove_dir_all(root).unwrap();
@@ -845,7 +816,7 @@ fn structured_comptime_result_reaches_codegen_as_an_ordinary_literal() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert_eq!(ir.matches("@__tyrus_module_0_build(").count(), 1, "{ir}");
     assert!(ir.contains("i32 20") && ir.contains("i32 22"), "{ir}");
     std::fs::remove_dir_all(root).unwrap();
@@ -872,7 +843,7 @@ fn folds_nested_constant_decimal_arithmetic_with_precedence_and_parentheses() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(!ir.contains("tyrus_decimal_add"));
     assert!(!ir.contains("tyrus_decimal_mul"));
     assert!(!ir.contains("tyrus_decimal_sub"));
@@ -906,7 +877,7 @@ fn keeps_non_constant_decimal_arithmetic_in_the_runtime() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_decimal_add"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -930,7 +901,7 @@ fn emits_decimal_min_and_max_constants() {
         .parse_program()
         .unwrap();
     compile(&program, "decimal_bounds", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("9999999999999999999999999999999999"));
     assert!(ir.contains("tyrus_decimal_print"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -953,7 +924,7 @@ fn converts_integers_to_decimal_without_a_float_intermediate() {
         .parse_program()
         .unwrap();
     compile(&program, "decimal_cast", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("store { i128, i32 } { i128 12, i32 0 }"));
     assert!(ir.contains("tyrus_decimal_print"));
     assert!(!ir.contains("sitofp"));
@@ -980,7 +951,7 @@ fn converts_integral_decimal_to_an_integer_without_float_parsing() {
         .parse_program()
         .unwrap();
     compile(&program, "decimal_to_int", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_decimal_to_i128"));
     assert!(!ir.contains("fptosi"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -1004,7 +975,7 @@ fn parses_decimal_text_to_an_optional_decimal_without_float_parsing() {
         .parse_program()
         .unwrap();
     compile(&program, "parse_decimal", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_parse_decimal"));
     assert!(ir.contains("tyrus_decimal_print"));
     assert!(!ir.contains("tyrus_parse_f64"));
@@ -1063,7 +1034,7 @@ fn normalizes_trailing_zeroes_before_validating_decimal_literal_precision() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("i128 1"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1090,7 +1061,7 @@ fn folds_constant_decimal_division_without_a_runtime_call() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(!ir.contains("tyrus_decimal_div"));
     assert!(ir.contains("tyrus_decimal_print"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -1112,7 +1083,7 @@ fn folds_constant_decimal_power_without_a_runtime_call() {
         .parse_program()
         .unwrap();
     compile(&program, "decimal_power", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(!ir.contains("tyrus_decimal_pow"));
     assert!(ir.contains("tyrus_decimal_print"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -1139,7 +1110,7 @@ fn folds_constant_decimal_comparisons_without_a_runtime_call() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(!ir.contains("tyrus_decimal_compare"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1171,7 +1142,7 @@ fn types_extension_method_calls_so_boolean_results_print_as_booleans() {
     let output =
         std::env::temp_dir().join(format!("tyrus-codegen-ext-bool-{}", std::process::id()));
     compile(&program, "ext_bool", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("select i1") && ir.contains("@bool.true"),
         "boolean extension method result is not printed through the boolean renderer"
@@ -1217,7 +1188,7 @@ fn emits_shorthand_bindings_declared_in_an_imported_module() {
         std::process::id()
     ));
     compile(&program, "module_binding", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("__tyrus_module_") && ir.contains("ageText"),
         "module-declared shorthand binding did not reach codegen"
@@ -1289,7 +1260,7 @@ fn emits_inherited_behavior_methods_for_every_effective_target() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__tyrus_at___tyrus_module_0_AccountRules_isAdult_0"));
     assert!(ir.contains("__tyrus_at___tyrus_module_0_PremiumAccountRules_hasPriority_0"));
     assert!(ir.contains("__tyrus_at___tyrus_module_0_NumericRules_isPositive_0"));
@@ -1342,7 +1313,7 @@ fn emits_plain_date_temporal_calls() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_temporal_plain_date_from"));
     assert!(ir.contains("tyrus_temporal_plain_date_to_string"));
     assert!(ir.contains("tyrus_temporal_plain_date_equals"));
@@ -1363,20 +1334,12 @@ fn emits_plain_date_temporal_calls() {
     assert!(ir.contains("tyrus_temporal_duration_total"));
     assert!(ir.contains("tyrus_temporal_plain_date_add_duration"));
     assert!(ir.contains("tyrus_temporal_plain_time_add_duration"));
-    let string_param = if cfg!(windows) { "ptr" } else { "{ ptr, i64 }" };
-    assert!(ir.contains(&format!(
-        "declare void @tyrus_temporal_plain_date_from_result({string_param}, ptr)"
-    )));
-    assert!(ir.contains(&format!(
-        "declare void @tyrus_temporal_plain_time_from_result({string_param}, ptr)"
-    )));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_from_result({ ptr, i64 }, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_time_from_result({ ptr, i64 }, ptr)"));
     assert!(ir.contains("declare void @tyrus_temporal_duration_from_fields(ptr, ptr)"));
-    let duration_total_string = if cfg!(windows) {
-        "declare void @tyrus_temporal_duration_total_result(ptr, ptr, ptr)"
-    } else {
-        "declare void @tyrus_temporal_duration_total_result(ptr, { ptr, i64 }, ptr)"
-    };
-    assert!(ir.contains(duration_total_string));
+    assert!(
+        ir.contains("declare void @tyrus_temporal_duration_total_result(ptr, { ptr, i64 }, ptr)")
+    );
     assert!(
         ir.contains("declare void @tyrus_temporal_plain_date_add_duration_result(ptr, ptr, ptr)")
     );
@@ -1488,7 +1451,7 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-crypto-abi-{}", std::process::id()));
     compile(&program, "crypto_abi", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.matches("call void @tyrus_crypto_digest_stream_free(")
             .count()
@@ -1535,7 +1498,7 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
     assert!(ir.contains("crypto.argon2.hash.options.secret"));
     assert!(ir.contains("crypto.argon2.verify.options.secret"));
     assert!(ir.contains("async.payload.drop.copy.array.data"));
-    assert!(ir.contains(heap_free_call()));
+    assert!(ir.contains("call void @free("));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
@@ -1581,7 +1544,7 @@ fn encoding_hex_emits_runtime_symbols_and_owns_buffers() {
     assert!(ir.contains("tyrus_encoding_hex_encode"), "{ir}");
     assert!(ir.contains("tyrus_encoding_hex_decode"), "{ir}");
     assert!(
-        ir.matches(heap_free_call()).count() >= 2,
+        ir.matches("call void @free(").count() >= 2,
         "hex encode string and decode bytes must release their runtime buffers:\n{ir}"
     );
 }
@@ -1603,11 +1566,13 @@ fn encoding_base_codecs_emit_runtime_symbols_and_own_buffers() {
     assert!(ir.contains("tyrus_encoding_base64url_decode"), "{ir}");
     assert!(ir.contains("tyrus_encoding_base32_encode"), "{ir}");
     assert!(
-        ir.matches(heap_free_call()).count() >= 1,
+        ir.matches("call void @free(").count() >= 1,
         "decoded bytes must release their runtime buffer:\n{ir}"
     );
     assert!(
-        ir.matches(string_release_call()).count() >= 2,
+        ir.matches("call void @tyrus_string_release_buffer(")
+            .count()
+            >= 2,
         "encoded base strings must release their runtime buffers:\n{ir}"
     );
 }
@@ -1638,7 +1603,9 @@ fn encoding_radix_emits_runtime_symbols_and_guards_errors() {
     assert!(!ir.contains("tyrus_encoding_take_error"), "{ir}");
     assert!(!ir.contains("tyrus_encoding_clear_error"), "{ir}");
     assert!(
-        ir.matches(string_release_call()).count() >= 1,
+        ir.matches("call void @tyrus_string_release_buffer(")
+            .count()
+            >= 1,
         "the formatted radix string must release its runtime buffer:\n{ir}"
     );
 }
@@ -1744,7 +1711,7 @@ fn emits_utf16_encoding_abi_for_aliased_namespaces() {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-encoding-abi-{}", std::process::id()));
     compile(&program, "encoding_abi", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     for symbol in [
         "tyrus_encoding_utf16_encode",
         "tyrus_encoding_utf16_encode_le",
@@ -1846,7 +1813,7 @@ function cryptoString(result: Result<string, CryptoError>): string {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-jwt-abi-{}", std::process::id()));
     compile(&program, "jwt_abi", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     for symbol in [
         "tyrus_crypto_jwt_sign_result",
         "tyrus_crypto_jwt_verify_result",
@@ -1893,9 +1860,9 @@ function cryptoBytes(result: Result<u8[], CryptoError>): u8[] {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-crypto-global-{}", std::process::id()));
     compile(&program, "crypto_global", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.drop.copy.array.data"));
-    assert!(ir.contains(heap_free_call()));
+    assert!(ir.contains("call void @free("));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
@@ -1932,7 +1899,7 @@ fn automatically_drops_digest_streams_and_disarms_explicit_dispose() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.matches("@tyrus_crypto_digest_stream_free").count() >= 3);
     assert!(ir.contains("%native.cleanup = load ptr"));
     assert!(ir.contains("store ptr null, ptr %stream"));
@@ -1992,7 +1959,7 @@ fn chained_comparison_evaluates_a_shared_middle_term_exactly_once() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let call_count = ir.matches("call i32 @obterValor(").count();
     assert_eq!(
         call_count, 1,
@@ -2025,7 +1992,7 @@ fn chained_comparison_short_circuits_with_conditional_branches() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("chaincmp.next"),
         "expected a chaincmp.next block:\n{ir}"
@@ -2061,23 +2028,13 @@ fn template_format_specifiers_call_the_precision_and_padded_runtime_helpers() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains(&format!(
-            "call {{ ptr, i64 }} {}",
-            native_abi_call("tyrus_format_f64_precision")
-        )),
+        ir.contains("call { ptr, i64 } @tyrus_format_f64_precision("),
         "expected a call to tyrus_format_f64_precision:\n{ir}"
     );
     assert!(
-        ir.contains(&format!(
-            "call {{ ptr, i64 }} {}",
-            native_abi_call(if cfg!(windows) {
-                "tyrus_format_i128_padded_indirect"
-            } else {
-                "tyrus_format_i128_padded"
-            })
-        )),
+        ir.contains("call { ptr, i64 } @tyrus_format_i128_padded("),
         "expected a call to tyrus_format_i128_padded:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -2096,13 +2053,13 @@ fn range_in_emits_a_bounds_check_with_no_allocation() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-in-range-{}", std::process::id()));
     compile(&program, "in_range", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("range.ge") && ir.contains("range.end_ok"),
         "expected the range bounds-check instructions:\n{ir}"
     );
     assert!(
-        !ir.contains(heap_alloc_call()),
+        !ir.contains("@malloc("),
         "a Range membership check must not allocate:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -2121,7 +2078,7 @@ fn range_contains_method_reuses_the_same_bounds_check_as_in() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-range-contains-{}", std::process::id()));
     compile(&program, "range_contains", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("range.ge") && ir.contains("range.end_ok"),
         "expected the shared range bounds-check instructions:\n{ir}"
@@ -2142,7 +2099,7 @@ fn not_in_negates_the_membership_check_like_a_plain_not() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-not-in-{}", std::process::id()));
     compile(&program, "not_in", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("call i64 @tyrus_array_index_of("),
         "expected `not in` to still dispatch through the array membership check:\n{ir}"
@@ -2171,7 +2128,7 @@ fn structural_in_over_an_object_compares_field_names_by_length_and_bytes() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-in-object-{}", std::process::id()));
     compile(&program, "in_object", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("call i32 @memcmp("),
         "expected the structural field-name comparison:\n{ir}"
@@ -2182,6 +2139,24 @@ fn structural_in_over_an_object_compares_field_names_by_length_and_bytes() {
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn match_or_patterns_codegen_as_combined_conditions() {
+    let ir = compile_to_ir(
+        r#"function main(): void {
+            const status: i32 = 404;
+            match (status) {
+                400 | 404 => { console.log("client error"); }
+                _ => { console.log("other"); }
+            }
+        }"#,
+        "match-or-pattern",
+    );
+    assert!(
+        ir.contains("or i1"),
+        "expected combined alternative tests:\n{ir}"
+    );
 }
 
 #[test]
@@ -2207,7 +2182,7 @@ fn closed_range_match_pattern_emits_signed_bounds_check() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("icmp sge") && ir.contains("icmp slt"),
         "expected a signed `>=` and `<` bounds check for `80..90`:\n{ir}"
@@ -2294,7 +2269,7 @@ fn optional_none_match_pattern_tests_the_box_and_unboxes_the_binding() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("match.none.0"),
         "expected optional None check:\n{ir}"
@@ -2335,7 +2310,7 @@ fn inclusive_range_match_pattern_emits_a_le_upper_bound() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("icmp sle"),
         "expected an inclusive `<=` upper bound for `90..=100`:\n{ir}"
@@ -2367,7 +2342,7 @@ fn open_ended_range_match_patterns_emit_exactly_one_bound_check() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("icmp uge") && ir.contains("icmp ult"),
         "expected unsigned bounds checks for a `u8` subject:\n{ir}"
@@ -2397,7 +2372,7 @@ fn slice_via_index_syntax_emits_the_same_slice_call_as_calling_slice_by_hand() {
         let program = Parser::new(tokens).parse_program().unwrap();
         let output = std::env::temp_dir().join(format!("tyrus-slice-{tag}-{}", std::process::id()));
         compile(&program, "slice_ir", output.to_str().unwrap(), false).unwrap();
-        let ir = read_ir(output.with_extension("ll")).unwrap();
+        let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
         let _ = std::fs::remove_file(output.with_extension("ll"));
         let _ = std::fs::remove_file(output);
         ir.lines()
@@ -2429,7 +2404,7 @@ fn split_at_emits_two_slice_calls_and_a_runtime_bounds_check() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-split-at-{}", std::process::id()));
     compile(&program, "split_at_ir", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let slice_calls = ir.matches("call i32 @tyrus_array_slice(").count();
     assert!(
         slice_calls >= 2,
@@ -2461,9 +2436,9 @@ fn split_at_registers_its_tuple_result_as_owned() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains(heap_free_call()),
+        ir.contains("call void @free("),
         "expected the discarded splitAt result to be released:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -2490,7 +2465,7 @@ fn binding_a_chained_allocating_method_call_frees_the_original_before_the_clone(
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let drops = ir
         .matches("call void @tyrus_array_drop_string_contents(")
         .count();
@@ -2534,7 +2509,7 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("@tyrus_string_share"),
         "expected the destructured string element to get its own reference:\n{ir}"
@@ -2569,7 +2544,7 @@ fn object_literal_registers_a_boxed_optional_field_as_owned() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("native.cleanup.field"),
         "expected the object's Fields release plan to extract and release the boxed field:\n{ir}"
@@ -2622,7 +2597,7 @@ fn an_object_field_read_from_a_binding_is_cloned_rather_than_aliased() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("object.field.owned"),
         "expected the field read from a binding to be cloned:\n{ir}"
@@ -2661,9 +2636,10 @@ fn synchronous_owned_field_assignment_promotes_the_root_binding() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert_eq!(
-        ir.matches(string_release_call()).count(),
+        ir.matches("call void @tyrus_string_release_buffer(")
+            .count(),
         2,
         "expected releases for the replaced field and its owned replacement at scope exit:\n{ir}"
     );
@@ -2698,7 +2674,7 @@ fn object_update_registers_a_boxed_optional_field_as_owned() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("native.cleanup.field"),
         "expected the update's own Fields release plan to extract and release the boxed field:\n{ir}"
@@ -2758,7 +2734,7 @@ fn object_update_with_an_already_allocating_optional_override_leaves_the_general
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("native.cleanup.field") && ir.contains("native.cleanup.box.inner"),
         "expected the override to be released through Fields, recursing into ReleasePlan::Box:\n{ir}"
@@ -2794,7 +2770,7 @@ fn replaces_repeated_owned_await_bindings_before_the_next_loop_iteration() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.local.initialized"));
     assert!(ir.contains("async.local.drop"));
     assert!(ir.contains("async.payload.drop.string"));
@@ -2821,7 +2797,7 @@ fn emits_ordered_aggregate_error_binding_for_promise_any() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-aggregate-error-{}", std::process::id()));
     compile(&program, "aggregate_error", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_promise_any"));
     assert!(ir.contains("tyrus_promise_clone_aggregate_error"));
     assert!(ir.contains("tyrus_drop_async_aggregate_error"));
@@ -2855,7 +2831,7 @@ fn persists_and_drops_recursive_owned_locals_across_awaits() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.users"));
     assert!(ir.contains("tyrus_array_clone_owned"));
     assert!(ir.contains("tyrus_array_drop_owned_contents"));
@@ -2893,7 +2869,7 @@ fn lowers_copy_awaits_inside_initializers_arguments_and_returns() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.await.value"));
     assert!(ir.contains("async.continuation.value"));
     assert!(ir.contains("async.state.3"));
@@ -2931,7 +2907,7 @@ fn lowers_multiple_copy_awaits_in_one_linear_expression() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.state.4"));
     assert!(ir.matches("async.frame.await.value").count() >= 4);
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -2970,7 +2946,7 @@ fn preserves_short_circuit_and_ternary_guards_around_await() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.expression.guard.schedule"));
     assert!(ir.contains("async.expression.guard.bypass"));
     assert!(ir.contains("async.expression.guard.after"));
@@ -3010,7 +2986,7 @@ fn lowers_repeated_awaits_in_a_while_condition_with_break_and_continue_targets()
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.while.body"));
     assert!(ir.contains("async.while.schedule"));
     assert!(ir.contains("async.while.after"));
@@ -3051,7 +3027,7 @@ fn lowers_repeated_awaits_in_a_do_while_condition_after_the_first_body() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.do_while.body"));
     assert!(ir.contains("async.do_while.schedule"));
     assert!(ir.contains("async.do_while.after"));
@@ -3085,7 +3061,7 @@ fn lowers_repeated_awaits_in_a_for_condition_with_ordered_update() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-for-await-{}", std::process::id()));
     compile(&program, "async_for_await", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.for.body"));
     assert!(ir.contains("async.for.update"));
     assert!(ir.contains("async.for.schedule"));
@@ -3130,7 +3106,7 @@ fn lowers_a_direct_await_inside_the_selected_if_branch() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
     assert!(ir.contains("async.if.after"));
@@ -3172,7 +3148,7 @@ fn lowers_multiple_awaits_inside_the_selected_if_branch() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("i32 2"));
     assert!(ir.contains("async.if.after"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3217,7 +3193,7 @@ fn lowers_a_repeated_await_inside_a_while_body() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.while_body.condition"));
     assert!(ir.contains("async.while_body.selected"));
     assert!(ir.contains("async.while_body.after"));
@@ -3255,7 +3231,7 @@ fn lowers_a_repeated_await_inside_a_do_while_body() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.do_while_body.selected"));
     assert!(ir.contains("async.do_while_body.condition"));
     assert!(ir.contains("async.do_while_body.after"));
@@ -3295,7 +3271,7 @@ fn lowers_a_repeated_await_inside_a_for_body() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.for_body.selected"));
     assert!(ir.contains("async.for_body.update"));
     assert!(ir.contains("async.for_body.condition"));
@@ -3333,7 +3309,7 @@ fn lowers_a_repeated_await_inside_a_for_of_body() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.for_of.condition"));
     assert!(ir.contains("async.for_of.selected"));
     assert!(ir.contains("async.for_of.update"));
@@ -3373,7 +3349,7 @@ fn emits_the_complete_native_promise_library_surface() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-promise-library-{}", std::process::id()));
     compile(&program, "promise_library", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     for symbol in [
         "tyrus_promise_resolve",
         "tyrus_promise_reject",
@@ -3405,7 +3381,7 @@ fn emits_nonblocking_tasks_sleep_as_an_awaitable_promise() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-tasks-sleep-{}", std::process::id()));
     compile(&program, "tasks_sleep", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call ptr @tyrus_task_sleep_async(i64 1)"));
     assert!(ir.contains("tyrus_async_task_await"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3430,7 +3406,7 @@ fn emits_public_cooperative_task_cancellation() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-tasks-cancel-{}", std::process::id()));
     compile(&program, "tasks_cancel", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call i32 @tyrus_task_cancel"));
     assert!(ir.contains("async.error.message.clone"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3478,7 +3454,7 @@ function cryptoString(result: Result<string, CryptoError>): string {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-jwt-async-frame-{}", std::process::id()));
     compile(&program, "jwt_async_frame", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_crypto_jwt_sign_result"));
     assert!(ir.contains("async.frame.local.token"));
     assert!(
@@ -3550,7 +3526,7 @@ function cryptoString(result: Result<string, CryptoError>): string {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_crypto_jwt_verify_result"));
     assert!(ir.contains("async.payload.string.clone"));
     assert!(
@@ -3593,7 +3569,7 @@ fn stores_and_mutates_copy_object_locals_across_awaits() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.cursor"));
     assert!(ir.contains("%row = getelementptr"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3639,7 +3615,7 @@ fn deeply_replaces_owned_object_locals_across_awaits() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.snapshot"));
     assert!(ir.contains("async.drop.snapshot.slot"));
     assert!(ir.contains("async.payload.label.slot"));
@@ -3655,7 +3631,7 @@ fn accepts_native_promise_bindings_during_codegen() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-promise-binding-{}", std::process::id()));
     compile(&program, "promise_binding", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_promise_resolve"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -3688,7 +3664,7 @@ fn emits_context_typed_numeric_literals() {
     let output = std::env::temp_dir().join(format!("tyrus-typed-numeric-{}", std::process::id()));
     compile(&program, "typed_numeric", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("add i64"));
     assert!(ir.contains("fadd float"));
     std::fs::remove_file(ir_path).unwrap();
@@ -3737,7 +3713,7 @@ fn omits_absent_optional_fields_when_printing_a_struct() {
     let output = std::env::temp_dir().join(format!("tyrus-opt-print-{}", std::process::id()));
     compile(&program, "opt_print", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("obj.field.print"));
     assert!(ir.contains("obj.printed"));
     std::fs::remove_file(ir_path).unwrap();
@@ -3763,7 +3739,7 @@ fn console_log_prints_multiple_arguments_on_one_line() {
     compile(&program, "console_log", output.to_str().unwrap(), false).unwrap();
 
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("print.arg.space"),
         "expected a separator between console.log arguments"
@@ -3794,12 +3770,8 @@ fn console_error_and_warn_write_to_stderr() {
     compile(&program, "console_stderr", output.to_str().unwrap(), false).unwrap();
 
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
-    if cfg!(windows) {
-        assert!(ir.contains("call i32 (i32, ptr, ...) @tyrus_dprintf(i32 1"));
-    } else {
-        assert!(ir.contains("declare i32 @printf(ptr, ...)"));
-    }
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("declare i32 @printf(ptr, ...)"));
     assert!(ir.contains(&format!("declare i32 @{}(i32, ptr, ...)", dprintf_symbol())));
     assert!(
         ir.contains(&format!(
@@ -3825,7 +3797,7 @@ fn console_warn_and_error_wrap_the_whole_line_in_one_color_check_each() {
     compile(&program, "console_color", output.to_str().unwrap(), false).unwrap();
 
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert_eq!(
         ir.matches("tyrus_console_stderr_color_enabled").count(),
         3,
@@ -3871,7 +3843,7 @@ fn console_log_print_and_print_raw_never_check_color() {
     .unwrap();
 
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         !ir.contains("tyrus_console_stderr_color_enabled"),
         "console.log/print/printRaw must never check or apply color"
@@ -3900,7 +3872,7 @@ fn print_error_and_print_warn_write_to_stderr_like_console_error_and_warn() {
     .unwrap();
 
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains(&format!("declare i32 @{}(i32, ptr, ...)", dprintf_symbol())),
         "printError/printWarn must target stderr through dprintf like console.error/warn"
@@ -3960,7 +3932,7 @@ fn print_and_console_log_emit_the_same_shape_of_ir() {
         compile(&program, "print_alias", output.to_str().unwrap(), false)
             .unwrap_or_else(|error| panic!("`{callee}` case must compile: {error}"));
         let ir_path = output.with_extension("ll");
-        let ir = read_ir(&ir_path).unwrap();
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
         assert!(
             ir.contains("print.arg.space"),
             "`{callee}` expected a separator between arguments"
@@ -3981,7 +3953,7 @@ fn print_raw_omits_the_trailing_newline() {
     let output = std::env::temp_dir().join(format!("tyrus-print-raw-{}", std::process::id()));
     compile(&program, "print_raw", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("no newline"));
     assert!(
         !ir.contains("print.newline"),
@@ -4004,14 +3976,9 @@ fn only_print_raw_and_print_cr_flush_stdout() {
     let output = std::env::temp_dir().join(format!("tyrus-print-flush-{}", std::process::id()));
     compile(&program, "print_flush", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
-    let flush_call = if cfg!(windows) {
-        "call i32 @tyrus_stdio_flush(i32 1)"
-    } else {
-        "call i32 @fflush(ptr null)"
-    };
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert_eq!(
-        ir.matches(flush_call).count(),
+        ir.matches("call i32 @fflush(ptr null)").count(),
         2,
         "expected exactly one fflush for printRaw and one for printCR, none for print"
     );
@@ -4026,7 +3993,7 @@ fn print_cr_clears_the_line_only_when_stdout_is_a_terminal() {
     let output = std::env::temp_dir().join(format!("tyrus-print-cr-{}", std::process::id()));
     compile(&program, "print_cr", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert_eq!(
         ir.matches("tyrus_stdout_is_terminal").count(),
         3,
@@ -4063,7 +4030,7 @@ fn a_non_literal_argument_still_flushes_the_literal_run_around_it() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains(r#"c"a\00""#),
         "expected the leading \"a\" run on its own"
@@ -4092,17 +4059,12 @@ fn print_writes_to_stdout_and_print_raw_shares_the_same_printf_declaration() {
     let output = std::env::temp_dir().join(format!("tyrus-print-stdout-{}", std::process::id()));
     compile(&program, "print_stdout", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
-    if cfg!(windows) {
-        assert!(ir.contains("call i32 (i32, ptr, ...) @tyrus_dprintf(i32 1"));
-        assert!(!ir.contains("call i32 (i32, ptr, ...) @tyrus_dprintf(i32 2"));
-    } else {
-        assert!(ir.contains("declare i32 @printf(ptr, ...)"));
-        assert!(
-            !ir.contains(&format!("@{}", dprintf_symbol())),
-            "print/printRaw must never route through stderr's dprintf"
-        );
-    }
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+    assert!(
+        !ir.contains(&format!("@{}", dprintf_symbol())),
+        "print/printRaw must never route through stderr's dprintf"
+    );
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -4119,7 +4081,7 @@ fn print_and_console_log_each_take_the_stdout_lock_exactly_once() {
     let output = std::env::temp_dir().join(format!("tyrus-print-lock-{}", std::process::id()));
     compile(&program, "print_lock", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert_eq!(
         ir.matches("tyrus_stdout_lock_begin").count(),
         3,
@@ -4153,7 +4115,7 @@ fn a_union_typed_argument_falls_back_to_the_unlocked_print_path() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         !ir.contains("tyrus_stdout_lock_begin"),
         "a union-typed argument must keep the unlocked fallback path"
@@ -4187,7 +4149,7 @@ fn a_throwing_argument_is_evaluated_before_the_stdout_lock_is_taken() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     let risky_call = ir
         .find("call i32 @risky()")
         .expect("expected a call to `risky`");
@@ -4263,7 +4225,7 @@ fn emits_full_numeric_type_set_constants_and_conversions() {
     let output = std::env::temp_dir().join(format!("tyrus-full-numeric-{}", std::process::id()));
     compile(&program, "full_numeric", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("i128"));
     assert!(ir.contains("3000000000000000000000"));
     assert!(ir.contains("uitofp"));
@@ -4297,7 +4259,7 @@ fn emits_narrow_integer_types_at_their_own_width() {
     let output = std::env::temp_dir().join(format!("tyrus-narrow-int-{}", std::process::id()));
     compile(&program, "narrow_int", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("alloca i8"), "expected an 8-bit slot");
     assert!(ir.contains("alloca i16"), "expected a 16-bit slot");
     assert!(ir.contains("sext i8"), "expected i8 printed with its sign");
@@ -4334,7 +4296,7 @@ fn emits_narrow_and_unsigned_maximums_without_a_bogus_range_check() {
     let output = std::env::temp_dir().join(format!("tyrus-narrow-max-{}", std::process::id()));
     compile(&program, "narrow_max", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         !ir.contains("cast.range.error"),
         "a constant assigned to its own type must not be range-checked"
@@ -4368,7 +4330,7 @@ fn emits_enum_members_as_native_constants() {
     let output = std::env::temp_dir().join(format!("tyrus-enum-{}", std::process::id()));
     compile(&program, "enum_lowering", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("i32 2"));
     assert!(ir.contains("404"));
     assert!(ir.contains("admin"));
@@ -4395,7 +4357,7 @@ fn emits_tuple_print_and_index_assignment() {
     let output = std::env::temp_dir().join(format!("tyrus-tuple-ops-{}", std::process::id()));
     compile(&program, "tuple_ops", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("tuple_index_target"));
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -4425,7 +4387,7 @@ fn emits_runtime_calls_for_dynamic_map() {
     let output = std::env::temp_dir().join(format!("tyrus-map-ops-{}", std::process::id()));
     compile(&program, "map_ops", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
         "tyrus_map_new",
         "tyrus_map_insert",
@@ -4469,7 +4431,7 @@ fn emits_lazy_map_get_or_insert_control_flow() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("tyrus_map_has"));
     assert!(ir.contains("map.get_or_insert.hit"));
     assert!(ir.contains("map.get_or_insert.miss"));
@@ -4494,7 +4456,7 @@ fn emits_conditional_throw_for_assertions() {
     let output = std::env::temp_dir().join(format!("tyrus-assert-{}", std::process::id()));
     compile(&program, "assert_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("assert.fail"),
         "assert must branch to a fail block"
@@ -4534,7 +4496,7 @@ fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
     let output = std::env::temp_dir().join(format!("tyrus-closure-drop-{}", std::process::id()));
     compile(&program, "closure_drop", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("@tyrus_string_share"),
         "an owned capture must be cloned into the environment, not aliased"
@@ -4575,7 +4537,7 @@ fn reference_counts_a_returned_closure_bound_to_a_name() {
         let output = std::env::temp_dir().join(format!("tyrus-{name}-{}", std::process::id()));
         compile(&program, name, output.to_str().unwrap(), false).unwrap();
         let ir_path = output.with_extension("ll");
-        let ir = read_ir(&ir_path).unwrap();
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
         std::fs::remove_file(ir_path).unwrap();
         ir
     };
@@ -4623,7 +4585,7 @@ fn emits_runtime_calls_for_set_and_map_collections() {
     let output = std::env::temp_dir().join(format!("tyrus-collections-{}", std::process::id()));
     compile(&program, "collections", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
         "tyrus_set_new",
         "tyrus_set_add",
@@ -4658,7 +4620,7 @@ fn emits_const_assertions_as_zero_cost_values() {
     let output = std::env::temp_dir().join(format!("tyrus-const-assert-{}", std::process::id()));
     compile(&program, "const_assert", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("ready"));
     assert!(!ir.contains("__tyrus_print_const"));
     std::fs::remove_file(ir_path).unwrap();
@@ -4705,7 +4667,7 @@ fn emits_tagged_union_discriminant_narrowing() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("union.tag.matches"));
     assert!(ir.contains("union.payload"));
     assert!(ir.contains("{ i8, [4 x i64] }"));
@@ -4743,7 +4705,7 @@ fn emits_equality_for_a_non_union_object_field_without_narrowing() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("no cookies"));
     assert!(!ir.contains("union.tag.matches"));
     std::fs::remove_file(ir_path).unwrap();
@@ -4777,7 +4739,7 @@ fn emits_object_literal_return_as_tagged_union() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("union.value"));
     assert!(ir.contains("union.payload"));
     std::fs::remove_file(ir_path).unwrap();
@@ -4812,7 +4774,7 @@ fn emits_result_return_propagation_and_match() {
         .unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-result-codegen-{}", std::process::id()));
     compile(&program, "result_codegen", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("result.success"));
     assert!(ir.contains("result.tag"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -4846,7 +4808,7 @@ fn emits_non_copy_result_payload_storage() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("result.tag"));
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -4896,7 +4858,7 @@ fn emits_transparent_primitive_borrows() {
     let output = std::env::temp_dir().join(format!("tyrus-borrow-{}", std::process::id()));
     compile(&program, "borrow", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("define i32 @increment(i32"));
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -4925,7 +4887,7 @@ fn emits_optional_object_fields_and_object_updates() {
     let output = std::env::temp_dir().join(format!("tyrus-object-test-{}", std::process::id()));
     compile(&program, "object_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("insertvalue"));
     assert!(ir.contains("Amazing Grace"));
     std::fs::remove_file(ir_path).unwrap();
@@ -4997,7 +4959,7 @@ fn emits_readonly_non_copy_function_arguments_without_consuming_callers() {
     let output = std::env::temp_dir().join(format!("tyrus-readonly-call-{}", std::process::id()));
     compile(&program, "readonly_call", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("call void @greet"));
     assert!(ir.contains("call void @showUser"));
     std::fs::remove_file(ir_path).unwrap();
@@ -5019,7 +4981,7 @@ fn emits_for_of_over_a_tuple_without_allocating() {
     let output = std::env::temp_dir().join(format!("tyrus-tuple-forof-{}", std::process::id()));
     compile(&program, "tuple_forof", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("forof_tuple"));
     assert!(ir.contains("forof.cond"));
     std::fs::remove_file(ir_path).unwrap();
@@ -5054,7 +5016,7 @@ fn emits_in_place_field_mutation() {
     let output = std::env::temp_dir().join(format!("tyrus-field-assign-{}", std::process::id()));
     compile(&program, "field_assign", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("getelementptr"));
     assert!(ir.contains("store"));
     std::fs::remove_file(ir_path).unwrap();
@@ -5085,7 +5047,7 @@ fn emits_typescript_style_tuples() {
     let output = std::env::temp_dir().join(format!("tyrus-tuple-{}", std::process::id()));
     compile(&program, "tuple_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("define double @lengthSquared({ double, double }"));
     assert!(ir.contains("extractvalue { double, double }"));
     std::fs::remove_file(ir_path).unwrap();
@@ -5109,7 +5071,7 @@ fn emits_indirect_call_for_arrow_function_value() {
     let output = std::env::temp_dir().join(format!("tyrus-arrow-test-{}", std::process::id()));
     compile(&program, "arrow_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("__tyrus_arrow_0"));
     assert!(ir.contains("closure_environment"));
     assert!(ir.contains("call i32 %"));
@@ -5136,7 +5098,7 @@ fn monomorphizes_explicit_and_inferred_generic_calls() {
     let output = std::env::temp_dir().join(format!("tyrus-generics-test-{}", std::process::id()));
     compile(&program, "generics_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@identity.__tyrus_generic.i32"));
     assert!(ir.contains("@identity.__tyrus_generic.string"));
     assert_eq!(
@@ -5168,7 +5130,7 @@ fn emits_modulo_and_exponentiation_for_integers_and_floats() {
     let output = std::env::temp_dir().join(format!("tyrus-operators-test-{}", std::process::id()));
     compile(&program, "operators_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("srem i32"));
     assert!(ir.contains("frem double"));
     assert!(ir.contains("@__tyrus_pow_i32"));
@@ -5203,7 +5165,7 @@ fn emits_modulo_and_power_assignments() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@__tyrus_pow_i32"));
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -5238,7 +5200,7 @@ fn emits_short_circuit_logical_assignments() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("logical.assign"));
     assert!(ir.contains("logical.continue"));
     assert!(ir.contains("is_null"));
@@ -5266,7 +5228,7 @@ fn emits_lazy_logical_and_nullish_expressions() {
     let output = std::env::temp_dir().join(format!("tyrus-lazy-operators-{}", std::process::id()));
     compile(&program, "lazy_operators", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.matches("logical.right").count() >= 2);
     assert!(ir.matches("logical.merge").count() >= 2);
@@ -5289,7 +5251,7 @@ fn runtime_safety_aborts_route_through_runtime_panic() {
     let output = std::env::temp_dir().join(format!("tyrus-runtime-panic-{}", std::process::id()));
     compile(&program, "runtime_panic", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_panic"),
         "safety abort should call the runtime panic helper, got:\n{ir}"
@@ -5313,7 +5275,7 @@ fn lowers_optional_unwrap_ast_to_runtime_guard() {
     let output = std::env::temp_dir().join(format!("tyrus-guarded-unwrap-{}", std::process::id()));
     compile(&program, "guarded_unwrap", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("unwrap.failure:"));
     assert!(ir.contains("unwrap.present:"));
@@ -5338,7 +5300,7 @@ fn emits_lazy_optional_method_calls() {
     let output = std::env::temp_dir().join(format!("tyrus-optional-method-{}", std::process::id()));
     compile(&program, "optional_method", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("optional.absent:"));
     assert!(ir.contains("optional.present:"));
@@ -5383,7 +5345,7 @@ fn emits_a_three_way_read_for_an_optional_request_field() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("http.json.optional.present"));
     assert!(ir.contains("http.json.optional.absent"));
     assert!(ir.contains("http.json.optional.invalid"));
@@ -5446,15 +5408,10 @@ fn releases_each_owned_map_callback_result_after_cloning_it_into_the_output() {
         .and_then(|block| block.split("br label %array.map.condition").next())
         .expect("map code generation must emit its callback body");
     let push = map_body
-        .find(&format!(
-            "call i64 {}",
-            native_abi_call("tyrus_array_push_owned_string")
-        ))
-        .unwrap_or_else(|| {
-            panic!("map code generation must append the cloned callback result\n{map_body}")
-        });
+        .find("call i64 @tyrus_array_push_owned_string")
+        .expect("map code generation must append the cloned callback result");
     assert!(
-        map_body[push..].contains(string_release_call()),
+        map_body[push..].contains("call void @tyrus_string_release_buffer("),
         "the owned callback result must be released after its clone is appended\n{map_body}"
     );
 }
@@ -5477,7 +5434,7 @@ fn preserves_the_environment_of_a_stored_callback() {
     let output = std::env::temp_dir().join(format!("tyrus-stored-callback-{}", std::process::id()));
     compile(&program, "stored_callback", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("closure_environment"));
     assert!(
         ir.contains("tyrus_closure_release"),
@@ -5504,7 +5461,7 @@ fn non_escaping_callback_uses_stack_environment_without_malloc() {
     let output = std::env::temp_dir().join(format!("tyrus-non-escaping-{}", std::process::id()));
     compile(&program, "non_escaping", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         !ir.contains("closure_environment"),
         "non-escaping callback must not use the heap closure environment label"
@@ -5530,7 +5487,7 @@ fn a_confined_closure_captures_by_reference() {
     "#;
     let ir = compile_to_ir(source, "confined-closure");
     assert!(ir.contains("closure_env_stack"));
-    assert!(!ir.contains(heap_alloc_call().trim_end_matches('(')));
+    assert!(!ir.contains("call ptr @malloc"));
     assert!(!ir.contains("tyrus_closure_release"));
     assert!(ir.contains("alloca { ptr }"));
     assert!(ir.contains("capture_ptr"));
@@ -5580,9 +5537,9 @@ fn escaping_closure_heap_allocates_non_copy_capture() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains(heap_alloc_call()),
+        ir.contains("call ptr @malloc"),
         "escaping closure must heap-allocate its environment"
     );
     assert!(
@@ -5617,7 +5574,7 @@ fn emits_else_if_chain() {
 
     let output = std::env::temp_dir().join(format!("tyrus-else-if-{}", std::process::id()));
     compile(&program, "else_if", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("br label"),
         "expected at least one branch in LLVM IR"
@@ -5641,7 +5598,7 @@ fn emits_unary_minus() {
 
     let output = std::env::temp_dir().join(format!("tyrus-unary-minus-{}", std::process::id()));
     compile(&program, "unary_minus", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("sub i64 0"),
         "expected i64 negation via `sub i64 0, %val`"
@@ -5661,7 +5618,7 @@ fn emits_div_by_zero_check() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-div-zero-{}", std::process::id()));
     compile(&program, "div_zero", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("integer division by zero"),
         "expected div-by-zero check for `/`"
@@ -5693,7 +5650,7 @@ fn emits_runtime_validator_check_for_decorated_object_fields() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-validator-field-{}", std::process::id()));
     compile(&program, "validator_field", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.failure"));
     assert!(ir.contains("call void @tyrus_validation_issue_add"));
     assert!(ir.contains("c\"pageSize\""));
@@ -5731,20 +5688,13 @@ fn emits_named_validator_call_for_decorated_object_updates() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.matches("call void @tyrus_validation_issues_begin")
             .count()
             >= 2
     );
-    assert!(
-        ir.matches(&format!(
-            "call void {}",
-            native_abi_call("tyrus_validation_issue_add")
-        ))
-        .count()
-            >= 2
-    );
+    assert!(ir.matches("call void @tyrus_validation_issue_add").count() >= 2);
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -5764,7 +5714,7 @@ fn emits_runtime_validator_check_for_decorated_parameters() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-validator-param-{}", std::process::id()));
     compile(&program, "validator_param", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("define void @tyrus_validate_param_divide_b_i32"));
     assert!(ir.contains("call void @tyrus_validate_param_divide_b_i32"));
     assert!(ir.contains("validator.failure"));
@@ -5798,7 +5748,7 @@ fn emits_normalized_runtime_validator_checks() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(!ir.contains("`@min(1)` failed for `pageSize`"));
     assert!(ir.contains("`@min(5)` failed for `pageSize`"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -5856,7 +5806,7 @@ fn emits_runtime_validator_check_for_port_decorator() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-validator-port-{}", std::process::id()));
     compile(&program, "validator_port", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.port"));
     assert!(ir.contains(
         "tyrus validation error: `@port()` failed for `p`: value must be a registered port between 1024 and 49151"
@@ -5913,7 +5863,7 @@ fn emits_runtime_validator_check_for_extended_numeric_decorators() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.equal"));
     assert!(ir.contains("validator.bool"));
     assert!(ir.contains("validator.power_of_two"));
@@ -5944,7 +5894,7 @@ fn validator_failure_throws_structured_validation_error() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-validator-throw-{}", std::process::id()));
     compile(&program, "validator_throw", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("validator.failure"),
         "expected a validator failure block"
@@ -5989,7 +5939,7 @@ fn caught_validation_error_releases_aggregated_issues() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call void @tyrus_validation_issues_free"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6020,15 +5970,19 @@ fn validation_failure_releases_owned_temporaries_before_longjmp() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let failure_blocks = ir
         .split("\n\n")
         .filter(|block| block.starts_with("validation.collection.failure"))
         .collect::<Vec<_>>();
     assert!(
         failure_blocks.iter().any(|block| {
-            block.contains(heap_free_call()) || block.contains(string_release_call())
-        }) && ir.matches(string_release_call()).count() >= 4,
+            block.contains("call void @free(")
+                || block.contains("call void @tyrus_string_release_buffer(")
+        }) && ir
+            .matches("call void @tyrus_string_release_buffer(")
+            .count()
+            >= 4,
         "object and parameter validation failures must release their owned temporaries:\n{ir}"
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -6054,7 +6008,7 @@ fn optional_argument_box_is_released_when_validation_rejects_before_the_call() {
     assert!(
         failure_blocks
             .iter()
-            .any(|block| block.contains(heap_free_call())),
+            .any(|block| block.contains("call void @free(")),
         "pre-call validation failure must release the caller-owned optional box:\n{ir}"
     );
 }
@@ -6082,7 +6036,7 @@ fn returning_validation_issues_clones_before_releasing_the_catch_binding() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let clone_at = ir
         .find("call i32 @tyrus_array_clone_owned")
         .expect("the returned issue array should be deeply cloned");
@@ -6133,7 +6087,7 @@ fn validation_error_cleanup_covers_return_break_and_continue() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.matches("call void @tyrus_validation_issues_free")
             .count()
@@ -6167,7 +6121,7 @@ fn rethrow_transfers_validation_issue_ownership_to_outer_catch() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert_eq!(
         ir.matches("call void @tyrus_validation_issues_free")
             .count(),
@@ -6196,7 +6150,7 @@ fn emits_runtime_validator_check_for_regex_decorator() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-validator-regex-{}", std::process::id()));
     compile(&program, "validator_regex", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_string_matches_regex"));
     assert!(ir.contains("validator.regex"));
     assert!(ir.contains("(?i)^[a-z0-9-]+$"));
@@ -6250,7 +6204,7 @@ fn emits_runtime_validator_check_for_membership_decorators() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.in_string"));
     assert!(ir.contains("validator.in_integer"));
     assert!(ir.contains("validator.in_bool"));
@@ -6290,7 +6244,7 @@ fn emits_runtime_validator_check_for_optional_presence_decorators() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.required"));
     assert!(ir.contains(
         "tyrus validation error: `@notNull()` failed for `token`: value must not be null"
@@ -6309,7 +6263,7 @@ fn emits_overflow_check_for_add_in_debug() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-overflow-add-{}", std::process::id()));
     compile(&program, "overflow_add", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("overflow.error"),
         "expected overflow check for `+` in debug mode"
@@ -6328,7 +6282,7 @@ fn emits_overflow_check_for_sub_in_debug() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-overflow-sub-{}", std::process::id()));
     compile(&program, "overflow_sub", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("overflow.error"),
         "expected overflow check for `-` in debug mode"
@@ -6349,7 +6303,7 @@ fn emits_narrowing_cast_range_check_in_debug() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-narrow-cast-{}", std::process::id()));
     compile(&program, "narrow_cast", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("cast.range.error"),
         "expected range check for narrowing cast in debug mode"
@@ -6370,7 +6324,7 @@ fn keeps_overflow_and_range_checks_in_release() {
     let output =
         std::env::temp_dir().join(format!("tyrus-overflow-release-{}", std::process::id()));
     compile(&program, "overflow_release", output.to_str().unwrap(), true).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("overflow.error"),
         "release must keep the signed overflow check"
@@ -6396,7 +6350,7 @@ fn emits_destructured_object_parameter() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-destructure-obj-{}", std::process::id()));
     compile(&program, "destructure_obj", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("getX"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6413,7 +6367,7 @@ fn emits_tagged_union_struct_type() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-union-struct-{}", std::process::id()));
     compile(&program, "union_example", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("{ i8, [2 x i64] }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6431,7 +6385,7 @@ fn emits_runtime_typeof_on_union_var() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-union-typeof-{}", std::process::id()));
     compile(&program, "union_typeof", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains(r#"c"i32""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6452,7 +6406,7 @@ fn emits_runtime_narrowing_with_typeof() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-union-narrow-{}", std::process::id()));
     compile(&program, "union_narrow", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call i32 @memcmp"));
     assert!(ir.contains("then:"));
     assert!(ir.contains("merge:"));
@@ -6473,7 +6427,7 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-union-u128-{}", std::process::id()));
     compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("{ i8, [1 x i128] }"));
     assert!(ir.contains(r#"c"u128""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -6507,7 +6461,7 @@ fn persists_a_copy_union_binding_across_another_await() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.result"));
     assert!(ir.contains("async.state.2"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -6529,7 +6483,7 @@ fn try_catch_emits_setjmp_and_context() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-try-catch-{}", std::process::id()));
     compile(&program, "try_catch", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("_setjmp"), "expected _setjmp call in IR");
     assert!(
         ir.contains("tyrus.catch.top"),
@@ -6556,7 +6510,7 @@ fn try_catch_finally_emits_after_block() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-try-finally-{}", std::process::id()));
     compile(&program, "try_finally", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("try.after"), "expected after block in IR");
     assert!(ir.contains("try.merge"), "expected merge block in IR");
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -6598,7 +6552,7 @@ fn finally_runs_for_early_return_and_rethrow_paths() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("return cleanup"));
     assert!(ir.contains("throw cleanup"));
     assert!(ir.contains("throw.longjmp"));
@@ -6673,7 +6627,7 @@ fn compile_with_env_to_ir(name: &str, env_source: &str, source: &str) -> String 
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     std::fs::remove_file(ir_path).unwrap();
     ir
 }
@@ -6688,17 +6642,17 @@ fn env_startup_runs_before_user_code_in_generated_main() {
             console.log(port);
         "#,
     );
-    let init_call = format!("call void {}", native_abi_call("tyrus_env_init"));
-    let init = ir.find(&init_call).expect("env init call");
-    let require_call = format!("call void {}", native_abi_call("tyrus_env_require"));
-    let require = ir.find(&require_call).expect("env require call");
+    let init = ir.find("call void @tyrus_env_init").expect("env init call");
+    let require = ir
+        .find("call void @tyrus_env_require")
+        .expect("env require call");
     let user_read = ir
         .find("call i64 @tyrus_env_get_u64")
         .expect("typed getter");
     assert!(init < require);
     assert!(require < user_read);
     assert!(ir.contains("tyrus_panic_validation"));
-    assert_eq!(ir.matches(&require_call).count(), 2);
+    assert_eq!(ir.matches("call void @tyrus_env_require").count(), 2);
 }
 
 #[test]
@@ -6743,7 +6697,7 @@ fn sealed_env_startup_uses_binary_relative_runtime_loader() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     std::fs::remove_file(ir_path).unwrap();
     assert!(ir.contains("call void @tyrus_env_init_sealed"));
     assert!(ir.contains("sealed-app"));
@@ -6763,10 +6717,7 @@ fn env_destructuring_reads_each_variable_through_getters() {
         "#,
     );
     assert!(ir.contains("call i64 @tyrus_env_get_u64"));
-    assert!(ir.contains(&format!(
-        "call {{ ptr, i64 }} {}",
-        native_abi_call("tyrus_env_get_str")
-    )));
+    assert!(ir.contains("call { ptr, i64 } @tyrus_env_get_str"));
 }
 
 #[test]
@@ -6782,7 +6733,7 @@ fn pipeline_desugars_to_nested_calls() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-pipe-{}", std::process::id()));
     compile(&program, "pipe", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert_eq!(ir.matches("call i64 @double").count(), 2);
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6800,7 +6751,7 @@ fn topic_pipeline_lowers_to_explicit_topic_expression() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-topic-pipe-{}", std::process::id()));
     compile(&program, "topic_pipe", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert_eq!(ir.matches("call i64 @add").count(), 2);
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6829,20 +6780,11 @@ fn cli_prompts_lower_to_runtime_calls() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-cli-{}", std::process::id()));
     compile(&program, "cli", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
-    assert!(ir.contains(&format!(
-        "call {{ ptr, i64 }} {}",
-        native_abi_call("__tyrus_cli_input")
-    )));
-    assert!(ir.contains(&format!(
-        "call {{ ptr, i64 }} {}",
-        native_abi_call("__tyrus_cli_password")
-    )));
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("call { ptr, i64 } @__tyrus_cli_input"));
+    assert!(ir.contains("call { ptr, i64 } @__tyrus_cli_password"));
     assert!(ir.contains("call i1 @__tyrus_cli_confirm"));
-    assert!(ir.contains(&format!(
-        "call {{ ptr, i64 }} {}",
-        native_abi_call("__tyrus_cli_select")
-    )));
+    assert!(ir.contains("call { ptr, i64 } @__tyrus_cli_select"));
     // multiselect returns via a void call taking an out-parameter.
     assert!(ir.contains("call void @__tyrus_cli_multiselect"));
     assert!(ir.contains("call double @__tyrus_cli_number"));
@@ -6863,15 +6805,8 @@ fn style_text_lowers_to_tyrus_style_with_compile_time_ansi() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-styletext-{}", std::process::id()));
     compile(&program, "styletext", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
-    assert_eq!(
-        ir.matches(&format!(
-            "call {{ ptr, i64 }} {}",
-            native_abi_call("tyrus_style")
-        ))
-        .count(),
-        2
-    );
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("call { ptr, i64 } @tyrus_style").count(), 2);
     assert!(ir.contains("1B") || ir.contains("\\1B") || ir.contains("[1m"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6889,15 +6824,8 @@ fn figlet_lowers_to_runtime_call_with_compile_time_font() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-figlet-{}", std::process::id()));
     compile(&program, "figlet", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
-    assert_eq!(
-        ir.matches(&format!(
-            "call {{ ptr, i64 }} {}",
-            native_abi_call("tyrus_figlet")
-        ))
-        .count(),
-        2
-    );
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("call { ptr, i64 } @tyrus_figlet").count(), 2);
     assert!(ir.contains("standard"));
     assert!(ir.contains("slant"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -6914,7 +6842,7 @@ fn lowers_optional_field_access_to_a_null_guarded_read() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-opt-field-{}", std::process::id()));
     compile(&program, "opt_field", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("optional.field.is_null"));
     assert!(ir.contains("optional.field.absent"));
     assert!(ir.contains("optional.field.present"));
@@ -6938,7 +6866,7 @@ fn terminates_the_outer_merge_block_of_a_top_level_else_if() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-else-if-{}", std::process::id()));
     compile(&program, "else_if", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("ret i32 0"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6981,7 +6909,7 @@ fn infers_an_omitted_return_type_from_the_function_body() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-inferred-ret-{}", std::process::id()));
     compile(&program, "inferred_ret", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("define i32 @add"));
     assert!(ir.contains("define i32 @sign"));
     assert!(ir.contains("define void @announce"));
@@ -7004,7 +6932,7 @@ fn infers_a_return_type_that_depends_on_a_later_inferred_function() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-chained-ret-{}", std::process::id()));
     compile(&program, "chained_ret", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("define i32 @outer"));
     assert!(ir.contains("define i32 @inner"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -7022,7 +6950,7 @@ fn lowers_a_never_returning_function_to_a_void_signature() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-never-fn-{}", std::process::id()));
     compile(&program, "never_fn", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("define void @fail"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -7041,7 +6969,7 @@ fn switch_coerces_case_literals_to_the_subject_width() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-switch-i64-{}", std::process::id()));
     compile(&program, "switch_i64", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("switch i64"));
     assert!(ir.contains("i64 1, label"));
     assert!(ir.contains("i64 2, label"));
@@ -7172,7 +7100,7 @@ fn lowers_multiple_direct_awaits_inside_switch_to_resumable_cases() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-switch-{}", std::process::id()));
     compile(&program, "async_switch", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.switch.case.0"));
     assert!(ir.contains("async.switch.end"));
     assert!(ir.contains("async.frame.local.__tyrus_async_switch_subject_"));
@@ -7199,7 +7127,7 @@ fn produces_empty_optionals_as_null_pointers() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-empty-opt-{}", std::process::id()));
     compile(&program, "empty_opt", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("ret ptr null"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -7218,7 +7146,7 @@ fn lowers_explicit_none_returns_and_initializers_to_empty_optionals() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-explicit-none-{}", std::process::id()));
     compile(&program, "explicit_none", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("@absent = global ptr null")
             && ir.contains("store ptr null, ptr @absent")
@@ -7245,7 +7173,7 @@ fn materializes_a_named_function_passed_as_an_argument() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-fnvalue-{}", std::process::id()));
     compile(&program, "fn_value", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@__tyrus_fnval_double"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -7267,7 +7195,7 @@ fn lowers_optional_conditions_and_logical_statements() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-optcond-{}", std::process::id()));
     compile(&program, "opt_cond", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("optional.is_present"));
     assert!(ir.contains("logical.stmt.right"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -7285,7 +7213,7 @@ fn lowers_for_of_with_destructuring() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-forof-destr-{}", std::process::id()));
     compile(&program, "forof_destr", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("forof"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -7318,7 +7246,7 @@ fn parse_builtins_use_the_runtime_entry_point_for_the_annotated_width() {
     let output = std::env::temp_dir().join(format!("tyrus-parse-width-{}", std::process::id()));
     compile(&program, "parse_width", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
         "tyrus_parse_i32",
         "tyrus_parse_u32",
@@ -7345,7 +7273,7 @@ fn a_plain_cast_checks_the_bounds_of_both_types() {
     let output = std::env::temp_dir().join(format!("tyrus-sign-cast-{}", std::process::id()));
     compile(&program, "sign_cast", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("cast.range.error"),
         "a same-width cast that changes signedness must be checked"
@@ -7363,7 +7291,7 @@ fn a_plain_cast_checks_the_bounds_of_both_types() {
     let output = std::env::temp_dir().join(format!("tyrus-widen-cast-{}", std::process::id()));
     compile(&program, "widen_cast", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         !ir.contains("cast.range.error"),
         "a cast that always fits must not pay for a check"
@@ -7396,7 +7324,7 @@ fn an_optional_cast_range_checks_instead_of_truncating() {
     let output = std::env::temp_dir().join(format!("tyrus-optional-cast-{}", std::process::id()));
     compile(&program, "optional_cast", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
         "cast.present",
         "cast.absent",
@@ -7457,7 +7385,7 @@ fn validators_on_an_optional_target_guard_on_presence() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.present"), "missing presence guard");
     assert!(ir.contains("validator.absent"), "missing absent branch");
     assert!(ir.contains("validator.payload"), "missing payload load");
@@ -7481,7 +7409,7 @@ fn lowers_await_of_a_promise_held_in_a_local() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-deferred-{}", std::process::id()));
     compile(&program, "async_deferred", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_async_task_await"));
     assert!(ir.contains("async.await.binding.payload"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -7504,7 +7432,7 @@ fn boxes_an_awaited_payload_into_an_optional_binding() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-optional-{}", std::process::id()));
     compile(&program, "async_optional", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("optional_storage"),
         "awaited payload was stored without boxing it into the optional"
@@ -7605,7 +7533,7 @@ fn lowers_an_await_binding_inside_a_try_block() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert_eq!(ir.matches("call void @tyrus_async_task_await").count(), 2);
     assert!(ir.contains("async.try.recovered"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -7652,7 +7580,7 @@ fn lowers_awaits_in_a_catch_when_the_try_does_not_suspend() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.try.setjmp"));
     assert!(ir.contains("async.try.catch.entry"));
     assert!(ir.contains("async.catch.0.state.0"));
@@ -7696,7 +7624,7 @@ fn lowers_awaits_in_catch_after_a_suspending_if_try_body() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-if-catch-{}", std::process::id()));
     compile(&program, "async_if_catch", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.if.after"));
     assert!(ir.contains("async.catch.0.state.0"));
     assert!(ir.contains("async.catch.0.state.1"));
@@ -7735,7 +7663,7 @@ fn lowers_await_inside_both_if_branches_within_a_try_body() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-try-if-{}", std::process::id()));
     compile(&program, "async_try_if", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.after"));
     assert!(ir.contains("async.await.fulfilled"));
@@ -7775,7 +7703,7 @@ fn lowers_await_in_both_branches_of_an_if() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-if-both-{}", std::process::id()));
     compile(&program, "async_if_both", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
     assert!(ir.contains("async.if.after"));
@@ -7821,7 +7749,7 @@ fn lowers_await_in_an_if_condition() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.condition.payload"));
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
@@ -7862,7 +7790,7 @@ fn lowers_a_suspending_if_nested_in_a_while_with_loop_transfers() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.control.condition"));
     assert!(ir.contains("async.control.after"));
     assert!(ir.contains("async.if.selected"));
@@ -7919,7 +7847,7 @@ fn lowers_await_through_recursively_nested_control_flow() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.recursive.while.condition"));
     assert!(ir.contains("async.recursive.if.selected"));
     assert!(ir.contains("async.recursive.try.after"));
@@ -7961,7 +7889,7 @@ fn lowers_suspending_finally_through_recursive_control_flow() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.recursive.finally.entry"));
     assert!(ir.contains("async.switch.finally.completion.return"));
     assert!(ir.contains("async.finally.state"));
@@ -7984,7 +7912,7 @@ fn an_uncaught_throw_prints_only_the_message_it_was_given() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-uncaught-{}", std::process::id()));
     compile(&program, "uncaught_throw", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("uncaught exception: %.*s"),
         "the abort line must bound the message by its recorded length"
@@ -8023,7 +7951,7 @@ fn lowers_an_await_nested_in_a_loop_condition() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.condition.payload"));
     assert!(ir.contains("async.while.body"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -8046,7 +7974,7 @@ fn partition_sorted_by_and_avg_by_results_are_released_at_scope_exit() {
         "#,
         "functional-array-owned-results",
     );
-    let free_calls = ir.matches(heap_free_call()).count();
+    let free_calls = ir.matches("call void @free(").count();
     assert!(
         free_calls >= 6,
         "expected input arrays, both partition arrays, sortedBy, and avgBy to be released, found {free_calls} frees:\n{ir}"
@@ -8197,7 +8125,7 @@ fn emits_f128_literals_as_fp128_values() {
     let output = std::env::temp_dir().join(format!("tyrus-f128-literal-{}", std::process::id()));
     compile(&program, "f128_literal", output.to_str().unwrap(), false).unwrap();
     assert!(
-        read_ir(output.with_extension("ll"))
+        std::fs::read_to_string(output.with_extension("ll"))
             .unwrap()
             .contains("store fp128 1.000000e-01"),
         "f128 literal was not emitted as an fp128 value"
@@ -8241,7 +8169,7 @@ fn a_concatenation_chain_allocates_once() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-concat-chain-{}", std::process::id()));
     compile(&program, "concat_chain", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
 
     let main = ir
         .split("define i32 @main(")
@@ -8276,7 +8204,7 @@ fn a_two_operand_concatenation_is_unchanged() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-concat-pair-{}", std::process::id()));
     compile(&program, "concat_pair", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
 
     let main = ir
         .split("define i32 @main(")
@@ -8323,7 +8251,7 @@ fn no_stack_slot_is_allocated_inside_a_loop() {
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-loop-alloca-out-{}", std::process::id()));
     compile(&program, "loop_alloca", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
 
     let main = ir
         .split("define i32 @main(")
@@ -8360,7 +8288,9 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
                 let marker = format!("capture-{id}\n");
                 let captured = crate::core::capture_stdout(|| {
                     std::thread::sleep(std::time::Duration::from_millis(20));
-                    write_captured_stdout(marker.as_bytes());
+                    unsafe {
+                        libc::write(1, marker.as_ptr().cast(), marker.len());
+                    }
                 })
                 .expect("capture must succeed");
                 assert!(
@@ -8515,7 +8445,7 @@ fn emitted_ir(name: &str, source: &str) -> String {
         .parse_program()
         .unwrap();
     compile(&program, name, output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let _ = std::fs::remove_file(output.with_extension("ll"));
     ir
 }
@@ -8719,11 +8649,11 @@ fn a_global_const_table_needs_no_run_time_construction() {
         .expect("a main definition");
     let main_body = main_body.split("\n}").next().expect("a closing brace");
     assert!(
-        !main_body.contains("@malloc") && !main_body.contains("@tyrus_runtime_heap_alloc"),
+        !main_body.contains("@malloc"),
         "expected no run-time construction of the table:\n{main_body}"
     );
     assert!(
-        !main_body.contains("@free") && !main_body.contains("@tyrus_runtime_heap_free"),
+        !main_body.contains("@free"),
         "expected nothing to release a table that was never allocated:\n{main_body}"
     );
 }
@@ -8955,7 +8885,7 @@ fn an_array_literal_takes_its_own_reference_to_a_named_string_element() {
         })
         .unwrap_or_else(|| panic!("no `makeArr` in:\n{ir}"));
     assert!(
-        body.contains("tyrus_string_share"),
+        body.contains("@tyrus_string_share"),
         "the literal must take its own reference to `v`: {body}"
     );
 }
@@ -9045,9 +8975,9 @@ fn matching_a_union_compares_its_tag() {
 #[test]
 fn a_capture_larger_than_the_pipe_buffer_completes() {
     let chunk = "x".repeat(1024) + "\n";
-    let captured = crate::core::capture_stdout(|| {
+    let captured = crate::core::capture_stdout(|| unsafe {
         for _ in 0..128 {
-            write_captured_stdout(chunk.as_bytes());
+            libc::write(1, chunk.as_ptr().cast(), chunk.len());
         }
     })
     .expect("capture must succeed");
@@ -9065,9 +8995,9 @@ fn a_panic_inside_a_capture_still_restores_stdout() {
     });
     assert!(panicked.is_err(), "the panic must propagate");
 
-    let after = crate::core::capture_stdout(|| {
+    let after = crate::core::capture_stdout(|| unsafe {
         let text = "still here\n";
-        write_captured_stdout(text.as_bytes());
+        libc::write(1, text.as_ptr().cast(), text.len());
     })
     .expect("capture must succeed");
     assert!(
@@ -9360,7 +9290,7 @@ fn uncaught_native_errors_print_their_code_or_message() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     assert!(
         ir.contains("tyrus_os_trash_result"),
@@ -9548,11 +9478,7 @@ fn emits_child_process_result_and_lifecycle_through_the_native_abi() {
         assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
     }
     assert!(
-        ir.contains(if cfg!(windows) {
-            "declare void @tyrus_process_exec_result(ptr, ptr, ptr)"
-        } else {
-            "declare void @tyrus_process_exec_result({ ptr, i64 }, ptr, ptr)"
-        }),
+        ir.contains("declare void @tyrus_process_exec_result({ ptr, i64 }, ptr, ptr)"),
         "process arguments must cross the native ABI by pointer:\n{ir}"
     );
 }

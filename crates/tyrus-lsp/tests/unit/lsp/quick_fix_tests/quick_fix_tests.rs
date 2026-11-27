@@ -1263,7 +1263,6 @@ pub(super) fn a_protected_import_offers_to_unprotect_the_declaration() {
     let root = std::env::temp_dir().join(format!("tyrus-lsp-protect-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("auth")).unwrap();
-    let root = root.canonicalize().unwrap();
     let declaring = root.join("auth/token.tyr");
     let declaring_source = "export protect const verify = (id: i32): i32 => id + 1;\n";
     std::fs::write(&declaring, declaring_source).unwrap();

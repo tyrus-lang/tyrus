@@ -20,6 +20,16 @@ impl BorrowChecker {
         let ExprKind::FieldAccess { object, field } = value.kind() else {
             return;
         };
+        if let ExprKind::Ident(name) = object.kind()
+            && self.lookup(name).is_some_and(|binding| {
+                matches!(
+                    binding.ty,
+                    Type::Apply { ref name, .. } if matches!(name.as_str(), "__TyrusWebResource" | "__TyrusWebTask")
+                )
+            })
+        {
+            return;
+        }
         let field_type = field_move_path(value).and_then(|(root, path)| {
             self.lookup(&root)
                 .map(|var| var.ty.clone())
@@ -182,6 +192,9 @@ impl BorrowChecker {
     }
 
     pub(super) fn maybe_move(&mut self, src: &str, _target_ty: &Type) {
+        if self.reactive_bindings.contains(src) {
+            return;
+        }
         if self.is_captured_by_pending_finalizer(src) {
             self.error(format!(
                 "error: cannot move `{src}` because it is captured by a pending finalizer"

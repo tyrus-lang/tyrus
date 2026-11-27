@@ -109,6 +109,8 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
         ExprKind::If { cond, .. } => collect_await_expressions(cond, awaits),
         ExprKind::Loop { .. }
         | ExprKind::ArrowFn { .. }
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -188,6 +190,8 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
         ExprKind::If { cond, .. } => vec![cond],
         ExprKind::Loop { .. }
         | ExprKind::ArrowFn { .. }
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -333,6 +337,7 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
         ExprKind::If { cond, .. } => first_await_expression(cond),
         ExprKind::Loop { .. } => None,
         ExprKind::ArrowFn { .. } => None,
+        ExprKind::JsxElement(_) | ExprKind::JsxFragment(_) => None,
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)

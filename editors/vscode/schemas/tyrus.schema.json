@@ -31,10 +31,28 @@
         },
         "target": {
           "type": "string",
-          "enum": ["script", "cli", "api"],
+          "enum": ["script", "cli", "api", "web"],
           "description": "The project template scaffolded by `tyrus new`. This is informational and reserved for target-aware tooling."
         }
       }
+    },
+    "css": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "CSS processing options for web projects.",
+      "properties": {
+        "tailwind": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true for a web project, Tyrus prepares the official standalone Tailwind CLI and processes the web CSS during builds."
+        }
+      }
+    },
+    "tailwind": {
+      "type": "boolean",
+      "default": false,
+      "deprecationMessage": "Use css.tailwind instead. This top-level key remains for projects created by older Tyrus versions.",
+      "description": "Legacy Tailwind CSS option. New projects should use css.tailwind."
     },
     "build": {
       "type": "object",

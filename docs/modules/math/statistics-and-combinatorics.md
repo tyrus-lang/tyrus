@@ -7,15 +7,15 @@ description: Statistical and combinatorial math functions exported by tyrus:math
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| [`mean`](#mean) | `(values: f64[]) => f64` | Arithmetic mean; `0.0` for empty array |
-| [`median`](#median) | `(values: f64[]) => f64` | Median; `0.0` for empty array |
-| [`mode`](#mode) | `(values: f64[]) => f64` | Most frequent value; `0.0` for empty array |
-| [`variance`](#variance) | `(values: f64[]) => f64` | Population variance; `0.0` for empty array |
-| [`stdDev`](#stddev) | `(values: f64[]) => f64` | Population standard deviation; `0.0` for empty array |
-| [`percentile`](#percentile) | `(p: f64, values: f64[]) => f64` | `p`-th percentile (0-100) with linear interpolation; `0.0` for empty array |
-| [`factorial`](#factorial) | `(n: u128) => u128` | `n!` |
-| [`permutation`](#permutation) | `(n: u128, k: u128) => u128` | `n! / (n - k)!` |
-| [`combination`](#combination) | `(n: u128, k: u128) => u128` | `n! / (k! * (n - k)!)` |
+| [`mean`](#mean) `(values: f64[]) => f64` | Arithmetic mean; `0.0` for empty array |
+| [`median`](#median) `(values: f64[]) => f64` | Median; `0.0` for empty array |
+| [`mode`](#mode) `(values: f64[]) => f64` | Most frequent value; `0.0` for empty array |
+| [`variance`](#variance) `(values: f64[]) => f64` | Population variance; `0.0` for empty array |
+| [`stdDev`](#stddev) `(values: f64[]) => f64` | Population standard deviation; `0.0` for empty array |
+| [`percentile`](#percentile) `(p: f64, values: f64[]) => f64` | `p`-th percentile (0-100) with linear interpolation; `0.0` for empty array |
+| [`factorial`](#factorial) `(n: u128) => u128` | `n!` |
+| [`permutation`](#permutation) `(n: u128, k: u128) => u128` | `n! / (n - k)!` |
+| [`combination`](#combination) `(n: u128, k: u128) => u128` | `n! / (k! * (n - k)!)` |
 
 #### `mean()`
 

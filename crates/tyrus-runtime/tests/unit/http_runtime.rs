@@ -808,7 +808,7 @@ unsafe extern "C" fn delayed_health_handler(
         let promise_address = promise as usize;
         let response_address = response as usize;
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(std::time::Duration::from_millis(10));
             let response = response_address as *mut HttpResponse;
             let promise = promise_address as *mut TyrusPromise;
             {
@@ -2915,7 +2915,7 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
     let router = tyrus_http_router_new();
     let slow = TyrusString::literal("/slow");
     let fast = TyrusString::literal("/fast");
-    let options = server_options(2_000, -1);
+    let options = server_options(40, -1);
     unsafe {
         assert_eq!(crate::http::apply_server_options(&*router, &options), 0);
         assert_eq!(

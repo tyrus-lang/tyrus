@@ -1,7 +1,5 @@
 #[path = "src/platform/llvm_tool_path.rs"]
 mod llvm_tool_path;
-#[path = "build_support/runtime_exports.rs"]
-mod runtime_exports;
 
 /// The profile directories the staticlib could be in, in search order.
 ///
@@ -126,7 +124,7 @@ fn llvm_tool(name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-fn runtime_abi_symbols(archive: &std::path::Path) -> Result<Vec<String>, String> {
+fn runtime_abi_symbols(objects: &[std::path::PathBuf]) -> Result<Vec<String>, String> {
     let nm = llvm_tool("llvm-nm")
         .or_else(|| llvm_tool("nm"))
         .ok_or_else(|| {
@@ -134,7 +132,7 @@ fn runtime_abi_symbols(archive: &std::path::Path) -> Result<Vec<String>, String>
         })?;
     let output = std::process::Command::new(&nm)
         .args(["--extern-only", "--defined-only", "--format=posix"])
-        .arg(archive)
+        .args(objects)
         .output()
         .map_err(|error| {
             format!(
@@ -148,21 +146,30 @@ fn runtime_abi_symbols(archive: &std::path::Path) -> Result<Vec<String>, String>
             nm.display()
         ));
     }
-    let symbols = runtime_exports::parse_symbols(&String::from_utf8_lossy(&output.stdout));
+    let mut symbols = std::collections::BTreeSet::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.trim_start_matches('_').starts_with("tyrus_") {
+            symbols.insert(symbol.to_string());
+        }
+    }
     if symbols.is_empty() {
         return Err("no exported `tyrus_*` runtime symbols were found for the JIT".to_string());
     }
-    Ok(symbols)
+    Ok(symbols.into_iter().collect())
 }
 
 fn write_runtime_exports(
     out_dir: &std::path::Path,
-    symbols: &[String],
+    objects: &[std::path::PathBuf],
 ) -> Result<Option<std::path::PathBuf>, String> {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os != "linux" && target_os != "macos" && !target_is_msvc() {
         return Ok(None);
     }
+    let symbols = runtime_abi_symbols(objects)?;
     let (file_name, contents) = if target_is_msvc() {
         let entries = symbols.join("\n");
         ("runtime_exports.def", format!("EXPORTS\n{entries}\n"))
@@ -182,91 +189,54 @@ fn write_runtime_exports(
     Ok(Some(path))
 }
 
-fn emit_runtime_link_args(symbols: &[String], out_dir: &std::path::Path) {
-    // The `tyrus` bin test harness receives `-bins` arguments. `-tests` also
-    // reaches integration test binaries that do not link the runtime rlib.
+fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::Path) {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_is_msvc() {
-        if let Some(exports) = write_runtime_exports(out_dir, symbols)
+        println!("cargo:rustc-link-arg-bins=/FORCE:MULTIPLE");
+        println!("cargo:rustc-link-arg-tests=/FORCE:MULTIPLE");
+        if let Some(exports) = write_runtime_exports(out_dir, objects)
             .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
         {
             println!("cargo:rustc-link-arg-bins=/DEF:{}", exports.display());
+            println!("cargo:rustc-link-arg-tests=/DEF:{}", exports.display());
         }
     } else if target_os == "macos" {
-        // Retain the C ABI from Cargo's rlibs without importing staticlib allocator shims.
-        for symbol in symbols {
-            println!("cargo:rustc-link-arg-bins=-Wl,-u,{symbol}");
-        }
-        if let Some(exports) = write_runtime_exports(out_dir, symbols)
+        println!("cargo:rustc-link-arg-bins=-Wl,-multiply_defined,suppress");
+        println!("cargo:rustc-link-arg-tests=-Wl,-multiply_defined,suppress");
+        if let Some(exports) = write_runtime_exports(out_dir, objects)
             .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
         {
-            println!("cargo:rustc-link-arg-bins=-Xlinker");
-            println!("cargo:rustc-link-arg-bins=-exported_symbols_list");
-            println!("cargo:rustc-link-arg-bins=-Xlinker");
-            println!("cargo:rustc-link-arg-bins={}", exports.display());
+            for target in ["bins", "tests"] {
+                println!("cargo:rustc-link-arg-{target}=-Xlinker");
+                println!("cargo:rustc-link-arg-{target}=-exported_symbols_list");
+                println!("cargo:rustc-link-arg-{target}=-Xlinker");
+                println!("cargo:rustc-link-arg-{target}={}", exports.display());
+            }
         }
     } else {
         println!("cargo:rustc-link-arg-bins=-Wl,--allow-multiple-definition");
+        println!("cargo:rustc-link-arg-tests=-Wl,--allow-multiple-definition");
         if target_os == "linux" {
-            if let Some(exports) = write_runtime_exports(out_dir, symbols)
+            if let Some(exports) = write_runtime_exports(out_dir, objects)
                 .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
             {
-                println!("cargo:rustc-link-arg-bins=-Xlinker");
-                println!("cargo:rustc-link-arg-bins=--dynamic-list");
-                println!("cargo:rustc-link-arg-bins=-Xlinker");
-                println!("cargo:rustc-link-arg-bins={}", exports.display());
+                for target in ["bins", "tests"] {
+                    println!("cargo:rustc-link-arg-{target}=-Xlinker");
+                    println!("cargo:rustc-link-arg-{target}=--dynamic-list");
+                    println!("cargo:rustc-link-arg-{target}=-Xlinker");
+                    println!("cargo:rustc-link-arg-{target}={}", exports.display());
+                }
             }
         } else if target_os == "windows" {
             println!("cargo:rustc-link-arg-bins=-Wl,--export-all-symbols");
+            println!("cargo:rustc-link-arg-tests=-Wl,--export-all-symbols");
         }
     }
 }
 
-fn macos_runtime_native_link_args() -> Vec<String> {
-    let Some(manifest) = staticlib_roots()
-        .into_iter()
-        .map(|root| root.join("tyrus-native-libs.json"))
-        .find(|path| path.is_file())
-    else {
-        panic!(
-            "macOS JIT runtime objects require tyrus-native-libs.json; build the runtime native link manifest before the CLI"
-        );
-    };
-    println!("cargo:rerun-if-changed={}", manifest.display());
-    let contents = std::fs::read_to_string(&manifest)
-        .unwrap_or_else(|error| panic!("could not read {}: {error}", manifest.display()));
-    let value: serde_json::Value = serde_json::from_str(&contents)
-        .unwrap_or_else(|error| panic!("invalid {}: {error}", manifest.display()));
-    let target = std::env::var("TARGET").expect("Cargo must provide the compilation target");
-    assert_eq!(
-        value["target"].as_str(),
-        Some(target.as_str()),
-        "native link manifest target does not match the Cargo target"
-    );
-    value["arguments"]
-        .as_array()
-        .expect("native link manifest must contain an arguments array")
-        .iter()
-        .map(|argument| {
-            argument
-                .as_str()
-                .expect("native link arguments must be strings")
-                .to_string()
-        })
-        .collect()
-}
-
 fn main() {
-    println!("cargo:rerun-if-changed=build_support/runtime_exports.rs");
     let target = std::env::var("TARGET").expect("Cargo must provide the compilation target");
     println!("cargo:rustc-env=TYRUS_TARGET_TRIPLE={target}");
-    let target_features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
-    if target_features
-        .split(',')
-        .any(|feature| feature == "crt-static")
-    {
-        println!("cargo:rustc-env=TYRUS_STATIC_CRT=1");
-    }
 
     // Watching the runtime's *sources*, not only the staticlib built from them.
     //
@@ -282,47 +252,15 @@ fn main() {
 
     // The JIT engines resolve runtime calls through host-process symbol lookup,
     // but the tyrus-runtime C ABI functions (tyrus_*) are not referenced by
-    // Rust code, so the linker may discard them from the rlib. Inspect the
-    // staticlib members to export the C ABI. Mach-O retains those symbols as
-    // undefined roots and loads archive members lazily to avoid duplicate dependencies.
+    // Rust code, so the linker may discard them from the rlib. Extract every
+    // object from the runtime staticlib and link it directly, then export the
+    // C ABI symbols using the host linker's platform-specific export mechanism.
     if let Some(ref staticlib) = find_staticlib() {
         // Belt and braces with the source watch above: this catches a
         // staticlib that changed without its sources changing, such as a
         // rebuild under different flags.
         println!("cargo:rerun-if-changed={}", staticlib.display());
         let out_dir = std::env::var("OUT_DIR").unwrap();
-        let symbols = runtime_abi_symbols(staticlib)
-            .unwrap_or_else(|error| panic!("failed to inspect JIT runtime symbols: {error}"));
-        emit_runtime_link_args(&symbols, std::path::Path::new(&out_dir));
-        if target_is_msvc() || std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-            if !target_is_msvc() {
-                for argument in macos_runtime_native_link_args() {
-                    println!("cargo:rustc-link-arg-bins={argument}");
-                }
-                println!("cargo:rerun-if-env-changed=SDKROOT");
-                let sdk_root = std::env::var_os("SDKROOT").map(std::path::PathBuf::from).or_else(|| {
-                    let output = std::process::Command::new("xcrun")
-                        .args(["--sdk", "macosx", "--show-sdk-path"])
-                        .output()
-                        .ok()?;
-                    output.status.success().then(|| {
-                        std::path::PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
-                    })
-                }).expect("macOS runtime linking requires the macOS SDK to select system C++ libraries");
-                for library in ["libc++.tbd", "libc++abi.tbd"] {
-                    let path = sdk_root.join("usr/lib").join(library);
-                    assert!(
-                        path.is_file(),
-                        "missing macOS SDK C++ library {}",
-                        path.display()
-                    );
-                    println!("cargo:rustc-link-arg-bins={}", path.display());
-                }
-            }
-            println!("cargo:warning=retained JIT runtime symbols from Cargo runtime rlibs");
-            record_toolchain_clang();
-            return;
-        }
         let extract_dir = std::path::Path::new(&out_dir).join("runtime_objects");
         // Emptied first, because `ar x` unpacks over whatever is already here
         // rather than replacing it. Object file names carry a per-compilation
@@ -374,8 +312,10 @@ fn main() {
                 .filter(|p| p.extension().is_some_and(|e| e == "o" || e == "obj"))
                 .collect();
             entries.sort();
+            emit_runtime_link_args(&entries, std::path::Path::new(&out_dir));
             for o in &entries {
                 println!("cargo:rustc-link-arg-bins={}", o.display());
+                println!("cargo:rustc-link-arg-tests={}", o.display());
                 o_count += 1;
             }
             println!("cargo:warning=linked {o_count} runtime objects for JIT symbol resolution");

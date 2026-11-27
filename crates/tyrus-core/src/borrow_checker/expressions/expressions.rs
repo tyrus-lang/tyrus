@@ -45,6 +45,17 @@ impl BorrowChecker {
                     object: object.clone(),
                     field: field.clone(),
                 });
+                if let ExprKind::Ident(name) = object.as_ref().kind()
+                    && self.lookup(name).is_some_and(|binding| {
+                        matches!(
+                            binding.ty,
+                            Type::Apply { ref name, .. } if matches!(name.as_str(), "__TyrusWebResource" | "__TyrusWebTask")
+                        )
+                    })
+                {
+                    self.check_binding_state(name);
+                    return;
+                }
                 if let Some((root, path)) = field_move_path(&read)
                     && let Some(var) = self.lookup(&root)
                 {
@@ -241,7 +252,12 @@ impl BorrowChecker {
                         self.error(format!("error: use of moved value: `{callee}`"));
                     } else if var.availability == Availability::Dropped {
                         self.error(format!("error: use of dropped value: `{callee}`"));
-                    } else if !matches!(var.ty, Type::Function { .. } | Type::Throws { .. }) {
+                    } else if !matches!(var.ty, Type::Function { .. } | Type::Throws { .. })
+                        && !matches!(
+                            var.ty,
+                            Type::Apply { ref name, .. } if matches!(name.as_str(), "__TyrusWebResource" | "__TyrusWebTask")
+                        )
+                    {
                         self.error(format!("error: `{callee}` is not callable"));
                     }
                 }
@@ -472,6 +488,9 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
+                        if self.reactive_bindings.contains(name) {
+                            continue;
+                        }
                         if let Some(v) = self.lookup(name) {
                             if v.availability != Availability::Available
                                 || !v.moved_fields.is_empty()
@@ -492,6 +511,9 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
+                        if self.reactive_bindings.contains(name) {
+                            continue;
+                        }
                         if !ty.is_copy() {
                             self.declare(name, false, ty.clone());
                         }
@@ -540,6 +562,9 @@ impl BorrowChecker {
 
                 if is_escaping {
                     for (name, ty) in &captures {
+                        if self.reactive_bindings.contains(name) {
+                            continue;
+                        }
                         if !ty.is_copy() {
                             if self.is_captured_by_pending_finalizer(name) {
                                 self.error(format!(
@@ -579,6 +604,52 @@ impl BorrowChecker {
             ExprKind::Range { start, end, .. } => {
                 self.check_expr_read(start);
                 self.check_expr_read(end);
+            }
+
+            ExprKind::JsxElement(elem) => {
+                if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    let ident_expr = Expr::synthetic(ExprKind::Ident(elem.tag.clone()));
+                    self.check_expr_read(&ident_expr);
+                }
+                for attr in &elem.attributes {
+                    if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &attr.value {
+                        self.check_expr_read(expr);
+                    }
+                }
+                for child in &elem.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.check_expr_read(&child_expr);
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.check_expr_read(&child_expr);
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.check_expr_read(expr),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
+            ExprKind::JsxFragment(frag) => {
+                for child in &frag.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.check_expr_read(&child_expr);
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.check_expr_read(&child_expr);
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.check_expr_read(expr),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
             }
 
             ExprKind::StrLit(_)

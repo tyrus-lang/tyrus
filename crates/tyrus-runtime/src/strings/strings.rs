@@ -97,15 +97,6 @@ pub extern "C" fn tyrus_format_i128(value: i128) -> TyrusString {
     alloc_string(value.format_into(&mut buffer))
 }
 
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_format_i128_indirect(value: *const i128) -> TyrusString {
-    let Some(value) = (unsafe { value.as_ref() }) else {
-        return TyrusString::null();
-    };
-    tyrus_format_i128(*value)
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_format_f64_precision(value: f64, precision: u32) -> TyrusString {
     alloc_string(&format!("{value:.*}", precision as usize))
@@ -116,33 +107,9 @@ pub extern "C" fn tyrus_format_i128_padded(value: i128, width: u32) -> TyrusStri
     alloc_string(&format!("{value:0width$}", width = width as usize))
 }
 
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_format_i128_padded_indirect(
-    value: *const i128,
-    width: u32,
-) -> TyrusString {
-    let Some(value) = (unsafe { value.as_ref() }) else {
-        return TyrusString::null();
-    };
-    tyrus_format_i128_padded(*value, width)
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_format_u128_padded(value: u128, width: u32) -> TyrusString {
     alloc_string(&format!("{value:0width$}", width = width as usize))
-}
-
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_format_u128_padded_indirect(
-    value: *const u128,
-    width: u32,
-) -> TyrusString {
-    let Some(value) = (unsafe { value.as_ref() }) else {
-        return TyrusString::null();
-    };
-    tyrus_format_u128_padded(*value, width)
 }
 
 #[unsafe(no_mangle)]
@@ -160,15 +127,6 @@ pub extern "C" fn tyrus_char_is_valid(value: u32) -> bool {
 pub extern "C" fn tyrus_format_u128(value: u128) -> TyrusString {
     let mut buffer = NumBuffer::<u128>::new();
     alloc_string(value.format_into(&mut buffer))
-}
-
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_format_u128_indirect(value: *const u128) -> TyrusString {
-    let Some(value) = (unsafe { value.as_ref() }) else {
-        return TyrusString::null();
-    };
-    tyrus_format_u128(*value)
 }
 
 unsafe extern "C" {
@@ -337,21 +295,10 @@ pub unsafe extern "C" fn tyrus_string_char_code_at(s: TyrusString, index: i64) -
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_string_includes(s: TyrusString, search: TyrusString) -> i64 {
-    let trace = cfg!(windows) && std::env::var_os("TYRUS_JIT_TRACE").is_some();
-    if trace {
-        eprintln!("JIT trace: string.includes entered");
-    }
     let (Ok(text), Ok(search)) = (text(&s), text(&search)) else {
-        if trace {
-            eprintln!("JIT trace: string.includes received an invalid string");
-        }
         return 0;
     };
-    let found = text.contains(search);
-    if trace {
-        eprintln!("JIT trace: string.includes returned {found}");
-    }
-    i64::from(found)
+    i64::from(text.contains(search))
 }
 
 #[unsafe(no_mangle)]

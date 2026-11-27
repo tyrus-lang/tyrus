@@ -167,13 +167,6 @@ pub(super) fn cmd_test(dir: &Path, args: &[String]) {
     }
 
     let mut environment: Vec<(&str, String)> = Vec::new();
-    environment.push((
-        "TYRUS_TEST_ROOT",
-        dir.canonicalize()
-            .unwrap_or_else(|_| dir.to_path_buf())
-            .to_string_lossy()
-            .into_owned(),
-    ));
 
     let jobs = effective_jobs(entries.len());
     if jobs > 1 {
@@ -202,8 +195,7 @@ pub(super) fn cmd_test(dir: &Path, args: &[String]) {
             .strip_prefix(dir)
             .unwrap_or(entry)
             .display()
-            .to_string()
-            .replace('\\', "/");
+            .to_string();
         let binary = build_test_entry(dir, entry);
         environment.retain(|(name, _)| *name != "TYRUS_TEST_SOURCE");
         let source = entry.canonicalize().unwrap_or_else(|_| entry.clone());
@@ -323,8 +315,7 @@ pub(super) fn run_test_files_in_parallel(dir: &Path, entries: &[PathBuf], jobs: 
             .strip_prefix(dir)
             .unwrap_or(entry)
             .display()
-            .to_string()
-            .replace('\\', "/");
+            .to_string();
         println!("\n{display}");
         let Some(run) = run.into_inner().unwrap() else {
             eprintln!("error: `{display}` was never run");
@@ -406,6 +397,7 @@ pub(super) fn build_test_entry(dir: &Path, entry: &Path) -> PathBuf {
         codegen::CompileTarget::Native,
         false,
         compile::PgoMode::Off,
+        false,
     )
 }
 

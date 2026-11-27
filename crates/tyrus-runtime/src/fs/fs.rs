@@ -1881,16 +1881,15 @@ fn glob_to_regex(pattern: &str) -> Result<regex::Regex, regex::Error> {
 }
 
 fn split_glob_pattern(pattern: &str) -> (String, String) {
-    let normalized = pattern.replace('\\', "/");
-    let Some(slash) = normalized.rfind('/') else {
+    let Some(slash) = pattern.rfind('/') else {
         return (".".to_string(), pattern.to_string());
     };
     let base_dir = if slash == 0 {
         "/".to_string()
     } else {
-        normalized[..slash].to_string()
+        pattern[..slash].to_string()
     };
-    (base_dir, normalized[slash + 1..].to_string())
+    (base_dir, pattern[slash + 1..].to_string())
 }
 
 fn glob_pattern_segments(pattern: &str) -> (std::path::PathBuf, Vec<&str>) {

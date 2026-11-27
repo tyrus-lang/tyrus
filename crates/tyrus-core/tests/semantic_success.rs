@@ -2,6 +2,25 @@ use tyrus_core::parser::Parser;
 use tyrus_core::type_checker::{CheckSeverity, TypeChecker};
 
 #[test]
+fn sanitized_and_escaped_html_values_flow_to_raw_html_safely() {
+    let analysis = tyrus_core::analysis::analyze_standalone_source(
+        r#"
+            import { SafeHtml, escapeHtmlToSafeHtml, sanitizeHtml, unsafeRawHtml } from "tyrus:web";
+            const sanitized: SafeHtml = sanitizeHtml("<strong>safe</strong>");
+            const escaped: SafeHtml = escapeHtmlToSafeHtml("<script>alert(1)</script>");
+            const sanitizedNode = unsafeRawHtml(sanitized);
+            const escapedNode = unsafeRawHtml(escaped);
+        "#,
+    );
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
 fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
     assert_well_typed(
         r#"
@@ -14,6 +33,22 @@ fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
             }
             const boxed: Boxed<Inner> = { label: "okay", value: { n: 1 } };
             console.log(boxed.value.n);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_callbacks_with_matching_union_return_types() {
+    assert_well_typed(
+        r#"
+            interface HttpResponse {
+                statusCode: i32;
+            }
+            type PreHandler = (request: string) => HttpResponse | true;
+            function guard(request: string): HttpResponse | true {
+                return true;
+            }
+            const handlers: PreHandler[] = [guard];
         "#,
     );
 }
@@ -40,6 +75,38 @@ fn preserves_native_handle_types_in_result_match_bindings() {
                     Err(error) => { console.error(error.code); }
                 }
             }
+        "#,
+    );
+}
+
+#[test]
+fn preserves_interface_function_members_in_result_match_bindings() {
+    assert_well_typed(
+        r#"
+            interface MathModule {
+                fib: (n: i32) => i32;
+            }
+            function calculate(result: Result<MathModule, string>): i32 {
+                let value: i32 = 0;
+                match (result) {
+                    Ok(wasm) => { value = wasm.fib(10); }
+                    Err(_) => { return value; }
+                }
+                return value;
+            }
+        "#,
+    );
+}
+
+#[test]
+fn accepts_transition_promises_from_global_and_local_dispatchers() {
+    assert_well_typed(
+        r#"
+            import { startTransition, transition } from "tyrus:web";
+            const update = (): void => {};
+            const [isPending, runLocal] = transition();
+            const runGlobal = (): Promise<void> => startTransition(update);
+            const runScoped = (): Promise<void> => runLocal(update);
         "#,
     );
 }
@@ -1224,6 +1291,18 @@ fn accepts_contextually_typed_callbacks_and_functional_array_methods() {
             const flat: i32[] = nested.flat();
             const expanded: i32[] = values.flatMap(value => [value, value]);
             const chained: i32[] = values.map(transform).filter(value => value > 2);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_callbacks_that_ignore_trailing_parameters() {
+    assert_well_typed(
+        r#"
+            const ignoresValue: (value: i32) => void = (): void => {};
+            const acceptsOptionalValue: (value: i32?) => void = (value: i32?) => {};
+            const acceptsAbortSignal: (signal: unknown) => Promise<string> =
+                (): Promise<string> => Promise.resolve("done");
         "#,
     );
 }
@@ -3453,6 +3532,22 @@ fn accepts_algebraic_enum_with_mixed_variants() {
 }
 
 #[test]
+fn accepts_match_or_patterns_without_bindings() {
+    assert_well_typed(
+        r#"
+            const classify = (status: i32): string => {
+                match (status) {
+                    400 | 404 => { return "client error"; }
+                    500..=599 | 429 => { return "server error"; }
+                    _ => { return "other"; }
+                }
+            };
+            const message: string = classify(404);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_match_on_algebraic_enum_with_exhaustive_patterns() {
     assert_well_typed(
         r#"
@@ -3637,4 +3732,121 @@ fn accepts_an_array_of_objects_with_a_unit_enum_field_across_an_await() {
             };
         "#,
     );
+}
+
+#[test]
+fn accepts_jsx_element_and_fragment_with_vnode() {
+    let source = r##"
+        import { mount, VNode } from "tyrus:web";
+
+        const Card = (): VNode => {
+            return (
+                <main class="app-container">
+                    <h1>Demo</h1>
+                    <p>Text</p>
+                </main>
+            );
+        };
+
+        const unmount = mount("#app", <Card />);
+        unmount();
+    "##;
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    for name in ["mount", "VNode"] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:web", name)
+            .expect("web export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:web", name) {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "unexpected diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn accepts_resource_accessor_value_and_state_properties() {
+    let source = r#"
+        import { Resource, resource } from "tyrus:web";
+
+        async function loadProfile(): Promise<string> {
+            return "Ada";
+        }
+
+        const [profile, refetch] = resource((signal: unknown): Promise<string> => loadProfile(), "Loading");
+        const typedProfile: Resource<string> = profile;
+        const currentStatus: string = profile.status;
+        const isLoading: boolean = profile.loading;
+        const requestError: unknown? = profile.error;
+        const currentValue: string = profile();
+        profile.refetch();
+        profile.cancel();
+        profile.mutate(currentValue);
+        refetch();
+        print(currentStatus);
+        print(isLoading);
+    "#;
+    let analysis = tyrus_core::analysis::analyze_standalone_source(source);
+    let errors = analysis
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn accepts_typed_task_handles_and_the_create_task_contract() {
+    let source = r#"
+        import { Match, Switch, Task, TaskHandle, createTask, fetchJson, WebError } from "tyrus:web";
+
+        function load(signal: unknown): Promise<Result<string, WebError>> {
+            return fetchJson<string>("/message", signal);
+        }
+
+        const task: TaskHandle<string, WebError> = createTask(load, "latest");
+        const status: string = task.status;
+        const pending: boolean = task.pending;
+        const value: string? = task.value;
+        const error: WebError? = task.error;
+        const exception: unknown? = task.exception;
+        task.run();
+        task.cancel();
+        const TaskPanel = () => (
+            <Task task={task}>
+                <Switch fallback={<p>Idle</p>}>
+                    <Match when={task.status === "pending"}><p>Working</p></Match>
+                    <Match when={task.status === "success"}><p>{task.value?.length}</p></Match>
+                    <Match when={task.status === "failure"}><p>{task.error?.message}</p></Match>
+                    <Match when={task.status === "cancelled"}><p>Cancelled</p></Match>
+                </Switch>
+            </Task>
+        );
+        print(status);
+        print(pending);
+    "#;
+    let analysis = tyrus_core::analysis::analyze_standalone_source(source);
+    let errors = analysis
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected diagnostics: {errors:#?}");
 }

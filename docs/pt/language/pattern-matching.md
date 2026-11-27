@@ -23,6 +23,12 @@ Arms usam diretamente `pattern => body`. Para uma única expressão retornada, u
 
 Padrões suportados incluem matches de literal, wildcard `_`, bindings de captura, arms com guard, destructuring de objeto com match de campo literal e padrões de array.
 
+## Padrões Alternativos
+
+Separe alternativas com `|` para usar o mesmo arm com padrões literais, de faixa, estruturais ou de variantes unitárias. Por enquanto, alternativas não podem declarar bindings; o checker emite `E0658` quando uma delas declara um.
+
+<!-- @include: ../../.fragments/language/pattern-matching/or-patterns.md -->
+
 ## Padrões de Array
 
 Padrões de array desestruturam valores `Array<T>` e `readonly Array<T>`. `[]` corresponde somente a um array vazio, `[first, second]` corresponde exatamente a dois elementos e `[head, ...tail]` corresponde a um ou mais elementos. Bindings de elementos têm tipo `T`; `tail` é um novo `Array<T>` com posse dos elementos restantes, equivalente a `values.slice(1)`, e não uma view emprestada. Um padrão de array permite no máximo um padrão de resto, ele deve estar no fim e deve ser um binding ou `_`. Elementos literais devem ser atribuíveis a `T`. Padrões de array aninhados e exaustividade por comprimento ainda não estão disponíveis porque arrays comuns não carregam o comprimento no tipo.

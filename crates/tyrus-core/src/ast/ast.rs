@@ -1,4 +1,5 @@
 use crate::span::Span;
+use std::ops::Range;
 
 #[derive(Debug, Clone)]
 pub struct FloatLiteral {
@@ -474,6 +475,8 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::Null
         | ExprKind::None
         | ExprKind::Ident(_)
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => false,
     }
 }
@@ -698,6 +701,8 @@ impl Type {
             Type::Apply { name, args } if name == "Result" && args.len() == 2 => {
                 args.iter().all(Type::is_copy)
             }
+            Type::Apply { name, .. } if name == "__TyrusWebResource" => true,
+            Type::Apply { name, .. } if name == "__TyrusWebTask" => true,
             _ => false,
         }
     }
@@ -993,6 +998,44 @@ pub enum ExprKind {
         end: Box<Expr>,
         inclusive: bool,
     },
+
+    JsxElement(Box<JsxElement>),
+    JsxFragment(Box<JsxFragment>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsxElement {
+    pub tag: String,
+    pub attributes: Vec<JsxAttribute>,
+    pub children: Vec<JsxChild>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsxFragment {
+    pub children: Vec<JsxChild>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsxAttribute {
+    pub name: String,
+    pub value: Option<JsxAttributeValue>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JsxAttributeValue {
+    Str(String),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JsxChild {
+    Element(Box<JsxElement>),
+    Fragment(Box<JsxFragment>),
+    Text(String),
+    Expr(Expr),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1378,6 +1421,29 @@ pub struct Program {
     pub exports: Vec<ExportDecl>,
     pub items: Vec<Item>,
     pub auto_route_exports: Vec<String>,
+    pub module_graph: Vec<ModuleGraphModule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleGraphModule {
+    pub path: String,
+    pub item_range: Range<usize>,
+    pub imports: Vec<ModuleGraphImport>,
+    pub exports: Vec<ModuleGraphExport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleGraphImport {
+    pub source: String,
+    pub resolved_path: Option<String>,
+    pub is_type_only: bool,
+    pub imported_targets: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleGraphExport {
+    pub name: String,
+    pub target: String,
 }
 
 pub const DEFAULT_EXPORT: &str = "default";
@@ -1707,8 +1773,6 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
         diagnostics,
     )
 }
-use std::ops::Range;
-
 impl ExprKind {
     pub fn spanned(self, span: Span) -> Expr {
         Expr::new(self, span)
@@ -1860,6 +1924,46 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut crate::collections::HashSet
         | ExprKind::None
         | ExprKind::Topic => {}
         ExprKind::Spread(inner) => collect_expr_identifiers(inner, names),
+        ExprKind::JsxElement(elem) => {
+            if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                names.insert(elem.tag.clone());
+            }
+            for attr in &elem.attributes {
+                if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
+                    collect_expr_identifiers(expr, names);
+                }
+            }
+            for child in &elem.children {
+                match child {
+                    JsxChild::Element(child_elem) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                        collect_expr_identifiers(&child_expr, names);
+                    }
+                    JsxChild::Fragment(child_frag) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                        collect_expr_identifiers(&child_expr, names);
+                    }
+                    JsxChild::Expr(expr) => collect_expr_identifiers(expr, names),
+                    JsxChild::Text(_) => {}
+                }
+            }
+        }
+        ExprKind::JsxFragment(frag) => {
+            for child in &frag.children {
+                match child {
+                    JsxChild::Element(child_elem) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                        collect_expr_identifiers(&child_expr, names);
+                    }
+                    JsxChild::Fragment(child_frag) => {
+                        let child_expr = Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                        collect_expr_identifiers(&child_expr, names);
+                    }
+                    JsxChild::Expr(expr) => collect_expr_identifiers(expr, names),
+                    JsxChild::Text(_) => {}
+                }
+            }
+        }
     }
 }
 

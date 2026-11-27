@@ -68,7 +68,7 @@ fontdb = "0"
 hostname = "0.4"
 if-addrs = "0.10"
 inquire = "0.9"
-inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", default-features = false, features = ["llvm23-1", "target-x86", "target-aarch64", "target-webassembly"] }
+inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm23-1"] }
 libc = "0.2"
 tar = { version = "0.4", default-features = false }
 logos = "0.16"
@@ -142,6 +142,7 @@ name = "tyrus"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 tyrus-codegen = { path = "crates/tyrus-codegen" }
 tyrus-core = { path = "crates/tyrus-core" }
 tyrus-fmt = { path = "crates/tyrus-fmt" }
@@ -155,17 +156,19 @@ age.workspace = true
 directories.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
+open.workspace = true
 figlet-rs.workspace = true
 inquire.workspace = true
 crossterm = "0.29"
 # `tyrus watch`. The same version and features the runtime's `FSWatcher` uses,
 # so the two share one build of the crate.
-notify = { version = "8", default-features = false, features = ["crossbeam-channel", "macos_fsevent"] }
+notify = { version = "8", default-features = false, features = ["crossbeam-channel"] }
 libc.workspace = true
 reedline = "0.50"
 nu-ansi-term = "0.50"
 serde_json.workspace = true
 serde.workspace = true
+roxmltree = "0.20"
 rmcp.workspace = true
 schemars.workspace = true
 sha2.workspace = true
@@ -180,7 +183,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 signal-hook = "0.3"
 
 [dev-dependencies]
-url = "2"
 # `tests/http_fetch_decompression.rs` serves bodies it compressed itself.
 flate2.workspace = true
 # The HTTPS tests need a client that speaks TLS. The synchronous `rustls`
@@ -193,7 +195,6 @@ rexpect = "0.7"
 
 [build-dependencies]
 tyrus-runtime = { path = "crates/tyrus-runtime" }
-serde_json.workspace = true
 
 [profile.release]
 opt-level = 3

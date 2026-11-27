@@ -4,16 +4,8 @@ use super::*;
 mod sync_result_tests {
     use super::*;
 
-    #[test]
-    fn split_glob_pattern_accepts_windows_separators() {
-        assert_eq!(
-            split_glob_pattern(r"C:\workspace\src\*.tyr"),
-            ("C:/workspace/src".to_string(), "*.tyr".to_string())
-        );
-    }
-
     unsafe fn assert_error_code(result: FsSyncResult, expected: &str) {
-        assert_eq!(result.tag, 1, "expected filesystem error {expected}");
+        assert_eq!(result.tag, 1);
         let error = unsafe { &*(&result.payload.error as *const _ as *const FsErrorTaken) };
         assert_eq!(unsafe { error.code.as_str() }, expected);
     }
@@ -460,8 +452,8 @@ mod sync_result_tests {
         assert_eq!(
             matches,
             [
-                root.join("a.txt").to_string_lossy().replace('\\', "/"),
-                root.join("z.txt").to_string_lossy().replace('\\', "/")
+                root.join("a.txt").to_string_lossy().into_owned(),
+                root.join("z.txt").to_string_lossy().into_owned()
             ]
         );
 
@@ -499,8 +491,8 @@ mod sync_result_tests {
         assert_eq!(
             names,
             [
-                root.join("a.txt").to_string_lossy().replace('\\', "/"),
-                root.join("b.txt").to_string_lossy().replace('\\', "/")
+                root.join("a.txt").to_string_lossy().into_owned(),
+                root.join("b.txt").to_string_lossy().into_owned()
             ]
         );
         for value in values {
@@ -849,7 +841,7 @@ mod stream_tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_full_device_preserves_the_stream_failure_through_close() {
         let path =

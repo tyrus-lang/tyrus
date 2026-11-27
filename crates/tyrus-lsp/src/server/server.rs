@@ -4328,7 +4328,7 @@ pub(super) fn push_import_native_type_code_action(
     else {
         return;
     };
-    let Some(module) = tyrus_core::module_loader::native_module_exporting(name) else {
+    let Some(module) = tyrus_core::module_loader::native_interface_module(name) else {
         return;
     };
     let Some(edit) = crate::imports::auto_import_edit(source, module, name) else {

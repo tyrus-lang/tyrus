@@ -14,6 +14,7 @@ impl TypeChecker {
             narrowed_paths: vec![HashSet::default()],
             declaration_depths: vec![HashMap::default()],
             import_targets: HashMap::default(),
+            import_spans: HashMap::default(),
             source_text: None,
             db_schema: None,
             db_schema_error: None,
@@ -1246,6 +1247,7 @@ impl TypeChecker {
                     specifier,
                     import_types,
                 ) {
+                    self.import_spans.insert(local.clone(), specifier.span);
                     self.declare(
                         local.as_str(),
                         Symbol {

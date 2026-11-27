@@ -24,6 +24,7 @@ pub(crate) struct WatchOptions {
     pub(crate) action: WatchAction,
     pub(crate) debounce: Duration,
     pub(crate) clear: bool,
+    pub(crate) dev_mode: bool,
 }
 
 pub(crate) fn parse_watch_args(args: &[String]) -> Result<WatchOptions, String> {
@@ -83,14 +84,18 @@ pub(crate) fn parse_watch_args(args: &[String]) -> Result<WatchOptions, String> 
         action,
         debounce,
         clear,
+        dev_mode: false,
     })
 }
 
 pub(crate) fn parse_dev_args(args: &[String]) -> Result<WatchOptions, String> {
-    let mut forwarded = Vec::with_capacity(args.len() + 1);
+    let mut forwarded = Vec::with_capacity(args.len() + 2);
     forwarded.push("--run".to_string());
+    forwarded.push("--clear".to_string());
     forwarded.extend(args.iter().cloned());
-    parse_watch_args(&forwarded)
+    let mut options = parse_watch_args(&forwarded)?;
+    options.dev_mode = true;
+    Ok(options)
 }
 
 pub(crate) struct IgnoreRules {
@@ -130,7 +135,9 @@ impl IgnoreRules {
 
 pub(crate) fn is_relevant(root: &Path, path: &Path, ignore: &IgnoreRules) -> bool {
     let relative = path.strip_prefix(root).unwrap_or(path);
-    let watched = path.extension().is_some_and(|extension| extension == "tyr")
+    let watched = path
+        .extension()
+        .is_some_and(|extension| extension == "tyr" || extension == "css")
         || relative == Path::new("tyrus.json");
     watched && !ignore.ignores(relative)
 }
@@ -181,6 +188,16 @@ fn project_name(root: &Path) -> Option<String> {
     value
         .get("project")?
         .get("name")?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn project_target(root: &Path) -> Option<String> {
+    let manifest = std::fs::read_to_string(root.join("tyrus.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+    value
+        .get("project")?
+        .get("target")?
         .as_str()
         .map(str::to_string)
 }
@@ -304,16 +321,24 @@ fn cycle(
     let started = Instant::now();
     match &options.action {
         WatchAction::Build | WatchAction::Run => {
-            let built = Command::new(&tyrus)
-                .arg("build")
-                .current_dir(root)
-                .status()
-                .is_ok_and(|status| status.success());
+            let mut command = Command::new(&tyrus);
+            command.arg("build").current_dir(root);
+            if options.dev_mode && project_target(root).as_deref() == Some("web") {
+                command.arg("--__dev-web-inspector");
+            }
+            let built = command.status().is_ok_and(|status| status.success());
             if !built {
                 eprintln!("[Build]    failed ({})", seconds(started));
             } else {
                 eprintln!("[Build]    OK ({})", seconds(started));
-                if options.action == WatchAction::Run {
+                if project_target(root).as_deref() == Some("web") {
+                    crate::web_server::ensure_dev_server_with_inspector(
+                        root,
+                        crate::web_server::DEFAULT_PORT,
+                        options.dev_mode,
+                        options.dev_mode,
+                    );
+                } else if options.action == WatchAction::Run {
                     match project_name(root) {
                         Some(name) => {
                             let executable = crate::platform::executable_path(
@@ -589,6 +614,7 @@ mod tests {
                 action: WatchAction::Build,
                 debounce: Duration::from_millis(DEFAULT_DEBOUNCE_MILLIS),
                 clear: false,
+                dev_mode: false,
             }
         );
     }
@@ -608,6 +634,7 @@ mod tests {
                 action: WatchAction::Command("tyrus lint".to_string()),
                 debounce: Duration::from_millis(500),
                 clear: true,
+                dev_mode: false,
             }
         );
         assert_eq!(
@@ -623,11 +650,21 @@ mod tests {
     #[test]
     fn dev_reuses_the_run_watcher_and_rejects_other_actions() {
         assert_eq!(
+            parse_dev_args(&[]).unwrap(),
+            WatchOptions {
+                action: WatchAction::Run,
+                debounce: Duration::from_millis(DEFAULT_DEBOUNCE_MILLIS),
+                clear: true,
+                dev_mode: true,
+            }
+        );
+        assert_eq!(
             parse_dev_args(&args(&["--debounce", "150", "--clear"])).unwrap(),
             WatchOptions {
                 action: WatchAction::Run,
                 debounce: Duration::from_millis(150),
                 clear: true,
+                dev_mode: true,
             }
         );
         assert!(
@@ -679,6 +716,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
 
         assert!(is_relevant(&root, &root.join("src/main.tyr"), &ignore));
+        assert!(is_relevant(
+            &root,
+            &root.join("src/pages/HomePage.css"),
+            &ignore
+        ));
         assert!(is_relevant(&root, &root.join("tyrus.json"), &ignore));
         assert!(!is_relevant(&root, &root.join("src/notes.txt"), &ignore));
         assert!(!is_relevant(

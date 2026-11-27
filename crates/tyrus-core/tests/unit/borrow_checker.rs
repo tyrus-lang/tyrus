@@ -1332,3 +1332,110 @@ fn nll_closure_keeps_borrow_live_until_closure_last_used() {
         "expected borrow error across closure call, got: {errors:?}"
     );
 }
+
+#[test]
+fn signal_bindings_are_not_moved_by_escaping_closure_captures() {
+    let source = r#"
+        import { signal } from "tyrus:web";
+
+        const main = (): void => {
+            let [items, setItems] = signal<string[]>(["one", "two"]);
+            let [text, setText] = signal<string>("draft");
+            const addItem = (): void => {
+                let next: string[] = [];
+                for (let i: usize = 0; i < items.length; i = i + 1) {
+                    next.push(items[i]);
+                }
+                next.push(text);
+                setItems(next);
+            };
+            addItem();
+            console.log(items.length);
+            console.log(text);
+        };
+    "#;
+    let analysis = super::analysis::analyze_standalone_source(source);
+    let borrow_errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("use of moved value"))
+        .collect::<Vec<_>>();
+    assert!(
+        borrow_errors.is_empty(),
+        "signal bindings must not be marked as moved: {borrow_errors:?}"
+    );
+}
+
+#[test]
+fn store_bindings_allow_nested_mutations_from_escaping_closures() {
+    let source = r#"
+        import { createStore } from "tyrus:web";
+
+        const main = (): void => {
+            let [store] = createStore({ profile: { name: "Ada" } });
+            const rename = (): void => {
+                store.profile.name = "Grace";
+            };
+            rename();
+            console.log(store.profile.name);
+        };
+    "#;
+    let analysis = super::analysis::analyze_standalone_source(source);
+    let borrow_errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.message.contains("use of moved value")
+                || diagnostic
+                    .message
+                    .contains("cannot assign through immutable `store`")
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        borrow_errors.is_empty(),
+        "store bindings must allow nested mutations in event closures: {borrow_errors:?}"
+    );
+}
+
+#[test]
+fn store_types_accept_objects_and_arrays_but_reject_primitives() {
+    let valid_source = r#"
+        import { createStore } from "tyrus:web";
+
+        interface StoreState {
+            profile: { name: string };
+        }
+
+        const main = (): void => {
+            let [objectStore] = createStore({ profile: { name: "Ada" } });
+            let [arrayStore] = createStore<i32[]>([1, 2]);
+            let [namedStore] = createStore<StoreState>({ profile: { name: "Grace" } });
+            console.log(objectStore.profile.name);
+            console.log(arrayStore.length);
+            console.log(namedStore.profile.name);
+        };
+    "#;
+    let valid_analysis = super::analysis::analyze_standalone_source(valid_source);
+    assert!(
+        valid_analysis.diagnostics.is_empty(),
+        "object and array stores should typecheck: {:?}",
+        valid_analysis.diagnostics
+    );
+
+    let invalid_source = r#"
+        import { createStore } from "tyrus:web";
+
+        const main = (): void => {
+            let [invalidStore] = createStore("not a store");
+        };
+    "#;
+    let invalid_analysis = super::analysis::analyze_standalone_source(invalid_source);
+    assert!(
+        invalid_analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.message.contains("does not satisfy constraint") }),
+        "primitive stores should be rejected by the public type: {:?}",
+        invalid_analysis.diagnostics
+    );
+}

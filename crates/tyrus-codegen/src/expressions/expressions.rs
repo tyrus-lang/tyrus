@@ -1,6 +1,6 @@
 use super::*;
 use crate::statements::ThrownValue;
-use tyrus_core::ast::ExprKind;
+use tyrus_core::ast::{ExprKind, JsxAttributeValue, JsxElement, JsxFragment};
 use tyrus_core::span::Span;
 use tyrus_decimal::Decimal;
 
@@ -187,6 +187,8 @@ mod temporal_calls;
 mod temporal_plain_calls;
 #[path = "type_hints/type_hints.rs"]
 mod type_hints;
+#[path = "web_calls/web_calls.rs"]
+mod web_calls;
 
 impl<'ctx> Codegen<'ctx> {
     // The async splitter rewrites an awaited expression to an `await#N` local.
@@ -2011,7 +2013,15 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 if *is_async {
-                    self.emit_async_arrow_fn(params, ret_type, body)
+                    let return_type = if matches!(ret_type, Type::Infer) {
+                        Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Void],
+                        }
+                    } else {
+                        ret_type.clone()
+                    };
+                    self.emit_async_arrow_fn(params, &return_type, body)
                 } else {
                     let confined = std::mem::take(&mut self.confined_closure_pending);
                     self.emit_arrow_fn(params, ret_type, body, !confined)
@@ -2090,7 +2100,59 @@ impl<'ctx> Codegen<'ctx> {
                     },
                 ..
             } => self.emit_range_literal(start, end, *inclusive),
+
+            Expr {
+                kind: ExprKind::JsxElement(elem),
+                ..
+            } => self.emit_jsx_element(elem),
+
+            Expr {
+                kind: ExprKind::JsxFragment(frag),
+                ..
+            } => self.emit_jsx_fragment(frag),
         }
+    }
+
+    pub(super) fn emit_jsx_element(
+        &mut self,
+        elem: &JsxElement,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+            let mut props_fields = Vec::new();
+            for attr in &elem.attributes {
+                let value_expr = match &attr.value {
+                    Some(JsxAttributeValue::Str(s)) => {
+                        ExprKind::StrLit(s.clone()).spanned(attr.span)
+                    }
+                    Some(JsxAttributeValue::Expr(e)) => e.clone(),
+                    None => ExprKind::BoolLit(true).spanned(attr.span),
+                };
+                props_fields.push((attr.name.clone(), value_expr));
+            }
+            let args = if props_fields.is_empty() {
+                Vec::new()
+            } else {
+                vec![ExprKind::ObjectLit(props_fields).spanned(Span::DUMMY)]
+            };
+            let call = ExprKind::FnCall {
+                callee: elem.tag.clone(),
+                type_args: Vec::new(),
+                args,
+            }
+            .spanned(Span::DUMMY);
+            return self.emit_expr(&call);
+        }
+
+        let tag_expr = ExprKind::StrLit(elem.tag.clone()).spanned(Span::DUMMY);
+        self.emit_object_literal("VNode", &[("tag".to_string(), tag_expr)])
+    }
+
+    pub(super) fn emit_jsx_fragment(
+        &mut self,
+        _frag: &JsxFragment,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let tag_expr = ExprKind::StrLit("".to_string()).spanned(Span::DUMMY);
+        self.emit_object_literal("VNode", &[("tag".to_string(), tag_expr)])
     }
 
     fn emit_in(&mut self, key: &Expr, object: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
@@ -2871,7 +2933,16 @@ impl<'ctx> Codegen<'ctx> {
                     "tyrus_format_i128",
                 )
             };
-            return Ok(self.emit_format_integer_runtime(widened, formatter, None));
+            let format_fn =
+                self.declare_libc_fn(formatter, &[i128_type.into()], Some(self.string_abi_type()));
+            return Ok(self
+                .builder
+                .build_call(format_fn, &[widened.into()], "template.int")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_struct_value());
         }
         if let Some(Type::Union(variants)) = hint.map(transparent_codegen_type) {
             return self.emit_template_union_string(value, variants);
@@ -3903,15 +3974,31 @@ impl<'ctx> Codegen<'ctx> {
             "internal: inferred binding without an initializer reached code generation".to_string()
         })?;
         if let Expr {
-            kind: ExprKind::ArrowFn {
-                params, ret_type, ..
-            },
+            kind:
+                ExprKind::ArrowFn {
+                    params,
+                    ret_type,
+                    is_async,
+                    ..
+                },
             ..
         } = value
         {
+            let ret = if matches!(ret_type, Type::Infer) {
+                if *is_async {
+                    Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Void],
+                    }
+                } else {
+                    Type::Void
+                }
+            } else {
+                ret_type.clone()
+            };
             return Ok(self.resolve_type(&Type::Function {
                 params: params.iter().map(|p| p.ty.clone()).collect(),
-                ret: Box::new(ret_type.clone()),
+                ret: Box::new(ret),
             }));
         }
         let inferred = self.infer_decl_type(value).ok_or_else(|| {

@@ -75,12 +75,11 @@ fn format_assertion_failure(message: &str, offset: usize) -> String {
         .next()
         .map_or(0, |line| line.chars().count())
         + 1;
-    let display = std::env::var_os("TYRUS_TEST_ROOT")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .and_then(|root| source.strip_prefix(root).ok().map(Path::to_path_buf))
+    let display = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| source.strip_prefix(cwd).ok().map(Path::to_path_buf))
         .unwrap_or_else(|| source.clone());
-    let location = format!("{}:{line}:{column}", display.display()).replace('\\', "/");
+    let location = format!("{}:{line}:{column}", display.display());
     format!("{location} {message}")
 }
 

@@ -66,140 +66,16 @@ fn executable_path_for(path: &Path, windows: bool) -> PathBuf {
 pub(crate) fn configure_runtime_system_libraries(
     command: &mut Command,
     clang: &str,
-    runtime: &Path,
 ) -> Result<(), String> {
-    let (arguments, manifest_directory) = native_link_arguments()?;
-    let library_directories = native_library_directories(runtime, manifest_directory.as_deref());
+    let arguments = native_link_arguments()?;
     if clang_driver_is_clang_cl(clang) {
-        for directory in &library_directories {
-            command.arg(format!("/LIBPATH:{}", directory.display()));
-        }
         for argument in arguments {
-            if let Some(path) = native_link_library_path(&argument, &library_directories) {
-                command.arg(path);
-            } else {
-                command.arg(native_link_argument_for_driver(&argument, clang)?);
-            }
-        }
-    } else if cfg!(target_env = "msvc") {
-        for directory in &library_directories {
-            command.arg("-L").arg(directory);
-        }
-        for argument in arguments {
-            if let Some(path) = native_link_library_path(&argument, &library_directories) {
-                command.arg(path);
-            } else if argument.to_ascii_lowercase().ends_with(".lib")
-                && !argument.starts_with('-')
-                && !argument.starts_with('/')
-            {
-                command.arg(format!("-l{}", &argument[..argument.len() - 4]));
-            } else if argument.starts_with('/') {
-                command.arg("-Xlinker").arg(argument);
-            } else {
-                command.arg(argument);
-            }
+            command.arg(native_link_argument_for_driver(&argument, clang)?);
         }
     } else {
         command.args(arguments);
     }
     Ok(())
-}
-
-pub(crate) fn configure_native_linker(command: &mut Command, clang: &str) {
-    if msvc_linker_arguments(std::env::consts::OS, clang_driver_is_clang_cl(clang)).is_empty() {
-        return;
-    }
-    command.args(msvc_linker_arguments(
-        std::env::consts::OS,
-        clang_driver_is_clang_cl(clang),
-    ));
-}
-
-fn msvc_linker_arguments(os: &str, clang_cl: bool) -> &'static [&'static str] {
-    if os == "windows" && !clang_cl {
-        &["-fuse-ld=lld"]
-    } else {
-        &[]
-    }
-}
-
-fn native_library_directories(runtime: &Path, manifest_directory: Option<&Path>) -> Vec<PathBuf> {
-    let mut directories = Vec::new();
-    if let Some(directory) = runtime.parent() {
-        append_profile_directories(&mut directories, directory);
-        let is_profile_directory = |path: &Path| {
-            path.file_name().is_some_and(|name| {
-                name == std::ffi::OsStr::new("debug") || name == std::ffi::OsStr::new("release")
-            })
-        };
-        if directory
-            .file_name()
-            .is_some_and(|name| name == std::ffi::OsStr::new("deps"))
-            && let Some(profile_directory) = directory.parent()
-        {
-            directories.push(profile_directory.to_path_buf());
-        }
-        if is_profile_directory(directory) {
-            if let Some(target_directory) = directory.parent() {
-                let sibling = target_directory.join(
-                    if directory
-                        .file_name()
-                        .is_some_and(|name| name == std::ffi::OsStr::new("debug"))
-                    {
-                        "release"
-                    } else {
-                        "debug"
-                    },
-                );
-                append_profile_directories(&mut directories, &sibling);
-            }
-        }
-    }
-    if let Some(directory) = manifest_directory {
-        append_profile_directories(&mut directories, directory);
-    }
-    directories.sort();
-    directories.dedup();
-    directories
-}
-
-fn append_profile_directories(directories: &mut Vec<PathBuf>, directory: &Path) {
-    directories.push(directory.to_path_buf());
-    directories.push(directory.join("deps"));
-    if directory
-        .file_name()
-        .is_some_and(|name| name == std::ffi::OsStr::new("debug"))
-        && let Some(target_directory) = directory.parent()
-    {
-        directories.push(target_directory.join("release"));
-        directories.push(target_directory.join("release/deps"));
-    }
-    if directory
-        .file_name()
-        .is_some_and(|name| name == std::ffi::OsStr::new("release"))
-        && let Some(target_directory) = directory.parent()
-    {
-        directories.push(target_directory.join("debug"));
-        directories.push(target_directory.join("debug/deps"));
-    }
-}
-
-fn native_link_library_path(argument: &str, directories: &[PathBuf]) -> Option<PathBuf> {
-    let library = Path::new(argument);
-    if !library
-        .extension()
-        .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("lib"))
-    {
-        return None;
-    }
-    if library.is_file() {
-        return Some(library.to_path_buf());
-    }
-    let file_name = library.file_name()?;
-    directories
-        .iter()
-        .map(|directory| directory.join(file_name))
-        .find(|candidate| candidate.is_file())
 }
 
 fn native_link_argument_for_driver(argument: &str, clang: &str) -> Result<String, String> {
@@ -363,11 +239,9 @@ fn native_link_toolchain_requirement(os: &str) -> &'static str {
     }
 }
 
-fn native_link_arguments() -> Result<(Vec<String>, Option<PathBuf>), String> {
+fn native_link_arguments() -> Result<Vec<String>, String> {
     if let Some(path) = std::env::var_os("TYRUS_NATIVE_LIBS_FILE") {
-        let path = PathBuf::from(path);
-        let arguments = read_native_link_arguments(&path)?;
-        return Ok((arguments, path.parent().map(Path::to_path_buf)));
+        return read_native_link_arguments(&PathBuf::from(path));
     }
     let executable_dir = std::env::current_exe()
         .ok()
@@ -380,19 +254,15 @@ fn native_link_arguments() -> Result<(Vec<String>, Option<PathBuf>), String> {
         ];
         for candidate in candidates {
             if candidate.is_file() {
-                let arguments = read_native_link_arguments(&candidate)?;
-                return Ok((arguments, candidate.parent().map(Path::to_path_buf)));
+                return read_native_link_arguments(&candidate);
             }
         }
     }
     if let Some(arguments) = fallback_native_link_arguments(std::env::consts::OS) {
-        return Ok((
-            arguments
-                .iter()
-                .map(|argument| (*argument).to_string())
-                .collect(),
-            None,
-        ));
+        return Ok(arguments
+            .iter()
+            .map(|argument| (*argument).to_string())
+            .collect());
     }
     Err(format!(
         "native linker arguments are unavailable for `{}`; set `TYRUS_NATIVE_LIBS_FILE` to the target-matched JSON manifest generated from `rustc --print=native-static-libs` (the release workflow generates this file automatically)",
@@ -545,14 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_clang_driver_uses_the_bundled_lld_linker() {
-        assert_eq!(msvc_linker_arguments("windows", false), &["-fuse-ld=lld"]);
-        assert!(msvc_linker_arguments("windows", true).is_empty());
-        assert!(msvc_linker_arguments("linux", false).is_empty());
-        assert!(msvc_linker_arguments("macos", false).is_empty());
-    }
-
-    #[test]
     fn clang_cl_native_link_arguments_use_msvc_library_names() {
         assert_eq!(
             native_link_argument_for_driver("-lws2_32", "clang-cl.exe").unwrap(),
@@ -694,33 +556,6 @@ mod tests {
         std::fs::write(&path, r#"{"target":"other-target","arguments":["-lfoo"]}"#).unwrap();
         assert!(read_native_link_arguments(&path).is_err());
         let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn native_link_libraries_are_resolved_from_profile_and_dependency_directories() {
-        let root = std::env::temp_dir().join(format!(
-            "tyrus-native-library-paths-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let debug = root.join("target/debug");
-        let release_dependencies = root.join("target/release/deps");
-        std::fs::create_dir_all(&debug).unwrap();
-        std::fs::create_dir_all(&release_dependencies).unwrap();
-        let dependency = release_dependencies.join("windows.0.52.0.lib");
-        std::fs::write(&dependency, b"library").unwrap();
-
-        let directories =
-            native_library_directories(&debug.join("tyrus_runtime.lib"), Some(&debug));
-        assert_eq!(
-            native_link_library_path("windows.0.52.0.lib", &directories),
-            Some(dependency)
-        );
-
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

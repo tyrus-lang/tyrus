@@ -32,6 +32,9 @@ use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type};
 use crate::collections::HashMap;
 use crate::span::Span;
 
+pub const WEB_BATTERY_INFO_TYPE: &str = "__TyrusWebBatteryInfo";
+pub const WEB_SAFE_HTML_TYPE: &str = "__TyrusWebSafeHtml";
+
 fn field(name: &str, ty: Type) -> Field {
     Field {
         name: name.to_string(),
@@ -242,6 +245,26 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "ProcessError" => Some(process_error_fields()),
         "StreamError" => Some(stream_error_fields()),
         "TemporalError" => Some(temporal_error_fields()),
+        "VNode" => Some(crate::web::vnode_fields()),
+        "WebError" => Some(crate::web::web_error_fields()),
+        "RouteProps" => Some(crate::web::route_props_fields()),
+        "LinkProps" => Some(crate::web::link_props_fields()),
+        "NavLinkProps" => Some(crate::web::nav_link_props_fields()),
+        "FormEvent" => Some(crate::web::form_event_fields()),
+        "EventTarget" => Some(crate::web::event_target_fields()),
+        "MouseEvent" => Some(crate::web::mouse_event_fields()),
+        "KeyboardEvent" => Some(crate::web::keyboard_event_fields()),
+        "ShowProps" => Some(crate::web::show_props_fields()),
+        "ForProps" => Some(crate::web::for_props_fields()),
+        "VirtualForProps" => Some(crate::web::virtual_for_props_fields()),
+        "SwitchProps" => Some(crate::web::switch_props_fields()),
+        "MatchProps" => Some(crate::web::match_props_fields()),
+        "ErrorBoundaryProps" => Some(crate::web::error_boundary_props_fields()),
+        "SuspenseProps" => Some(crate::web::suspense_props_fields()),
+        "PortalProps" => Some(crate::web::portal_props_fields()),
+        "DynamicProps" => Some(crate::web::dynamic_props_fields()),
+        "GeoPosition" => Some(crate::web::geo_position_fields()),
+        "BatteryInfo" => Some(crate::web::battery_info_fields()),
         _ => None,
     }
 }
@@ -1431,6 +1454,34 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
                 readonly_field("system", Type::U64),
             ],
         ),
+        ("EventTarget".to_string(), crate::web::event_target_fields()),
+        ("FormEvent".to_string(), crate::web::form_event_fields()),
+        ("MouseEvent".to_string(), crate::web::mouse_event_fields()),
+        (
+            "KeyboardEvent".to_string(),
+            crate::web::keyboard_event_fields(),
+        ),
+        ("ShowProps".to_string(), crate::web::show_props_fields()),
+        ("ForProps".to_string(), crate::web::for_props_fields()),
+        (
+            "VirtualForProps".to_string(),
+            crate::web::virtual_for_props_fields(),
+        ),
+        ("SwitchProps".to_string(), crate::web::switch_props_fields()),
+        ("MatchProps".to_string(), crate::web::match_props_fields()),
+        (
+            "ErrorBoundaryProps".to_string(),
+            crate::web::error_boundary_props_fields(),
+        ),
+        (
+            "SuspenseProps".to_string(),
+            crate::web::suspense_props_fields(),
+        ),
+        ("PortalProps".to_string(), crate::web::portal_props_fields()),
+        (
+            "DynamicProps".to_string(),
+            crate::web::dynamic_props_fields(),
+        ),
     ]
     .into_iter()
     .collect()
@@ -1607,6 +1658,61 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         interfaces.insert(name, fields);
     }
     interfaces.insert("TyrusTestAssertion".to_string(), Vec::new());
+    interfaces.insert("VNode".to_string(), crate::web::vnode_fields());
+    interfaces.insert("WebError".to_string(), crate::web::web_error_fields());
+    interfaces.insert("RouteProps".to_string(), crate::web::route_props_fields());
+    interfaces.insert("LinkProps".to_string(), crate::web::link_props_fields());
+    interfaces.insert(
+        "NavLinkProps".to_string(),
+        crate::web::nav_link_props_fields(),
+    );
+    interfaces.insert("FormEvent".to_string(), crate::web::form_event_fields());
+    interfaces.insert("EventTarget".to_string(), crate::web::event_target_fields());
+    interfaces.insert("MouseEvent".to_string(), crate::web::mouse_event_fields());
+    interfaces.insert(
+        "KeyboardEvent".to_string(),
+        crate::web::keyboard_event_fields(),
+    );
+    interfaces.insert("ShowProps".to_string(), crate::web::show_props_fields());
+    interfaces.insert("ForProps".to_string(), crate::web::for_props_fields());
+    interfaces.insert(
+        "VirtualForProps".to_string(),
+        crate::web::virtual_for_props_fields(),
+    );
+    interfaces.insert("SwitchProps".to_string(), crate::web::switch_props_fields());
+    interfaces.insert("MatchProps".to_string(), crate::web::match_props_fields());
+    interfaces.insert(
+        "ErrorBoundaryProps".to_string(),
+        crate::web::error_boundary_props_fields(),
+    );
+    interfaces.insert(
+        "SuspenseProps".to_string(),
+        crate::web::suspense_props_fields(),
+    );
+    interfaces.insert("PortalProps".to_string(), crate::web::portal_props_fields());
+    interfaces.insert(
+        "DynamicProps".to_string(),
+        crate::web::dynamic_props_fields(),
+    );
+    interfaces.insert("GeoPosition".to_string(), crate::web::geo_position_fields());
+    interfaces.insert(
+        WEB_BATTERY_INFO_TYPE.to_string(),
+        crate::web::battery_info_fields(),
+    );
+    interfaces.insert("ScreenInfo".to_string(), crate::web::screen_info_fields());
+    interfaces.insert("NetworkInfo".to_string(), crate::web::network_info_fields());
+    interfaces.insert("DragEvent".to_string(), crate::web::drag_event_fields());
+    interfaces.insert("TouchEvent".to_string(), crate::web::touch_event_fields());
+    interfaces.insert("FocusEvent".to_string(), crate::web::focus_event_fields());
+    interfaces.insert(
+        "StorageEstimate".to_string(),
+        crate::web::storage_estimate_fields(),
+    );
+    interfaces.insert("DomRect".to_string(), crate::web::dom_rect_fields());
+    interfaces.insert(
+        "VirtualWindow".to_string(),
+        crate::web::virtual_window_fields(),
+    );
     interfaces
 }
 
@@ -1717,5 +1823,21 @@ mod tests {
             };
             assert_eq!(names(&checker), names(&abi));
         }
+    }
+
+    #[test]
+    fn os_and_web_battery_info_have_distinct_codegen_layouts() {
+        let interfaces = builtin_interfaces();
+        let os_fields = interfaces
+            .get("BatteryInfo")
+            .expect("the operating system ABI keeps the public BatteryInfo key");
+        let web_fields = interfaces
+            .get(WEB_BATTERY_INFO_TYPE)
+            .expect("the web interface has its own codegen identity");
+
+        assert!(os_fields.iter().any(|field| field.name == "timeToEmpty"));
+        assert!(!os_fields.iter().any(|field| field.name == "chargingTime"));
+        assert!(web_fields.iter().any(|field| field.name == "chargingTime"));
+        assert!(!web_fields.iter().any(|field| field.name == "timeToEmpty"));
     }
 }

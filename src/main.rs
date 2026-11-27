@@ -7,8 +7,6 @@ use std::process;
 
 use tyrus_codegen as codegen;
 use tyrus_core::{diagnostics, project};
-#[cfg(any(target_os = "macos", target_env = "msvc"))]
-use tyrus_runtime as _;
 
 #[path = "compile/compile.rs"]
 mod compile;
@@ -23,8 +21,12 @@ mod repl;
 mod repl_transform;
 #[path = "sealed_env/sealed_env.rs"]
 mod sealed_env;
+#[path = "tailwind/tailwind.rs"]
+pub(crate) mod tailwind;
 #[path = "watch/watch.rs"]
 mod watch;
+#[path = "web_server/web_server.rs"]
+pub(crate) mod web_server;
 
 fn cmd_explain(argument: Option<&str>) {
     let Some(code) = argument else {

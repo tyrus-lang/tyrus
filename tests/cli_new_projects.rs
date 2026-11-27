@@ -5,6 +5,9 @@
 //! reported as a move out of a field, and so was `request.body` in the `api`
 //! controller. Building the generated project is the only check that sees that.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -42,11 +45,57 @@ impl Workspace {
     }
 
     fn tyrus(&self, directory: &PathBuf, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tyrus"));
+        command
             .args(args)
             .current_dir(directory)
-            .output()
-            .unwrap()
+            .env("XDG_CACHE_HOME", self.cache_root())
+            .env("HOME", &self.root)
+            .env("LOCALAPPDATA", self.root.join("AppData/Local"));
+        command.output().unwrap()
+    }
+
+    fn cache_root(&self) -> PathBuf {
+        if cfg!(target_os = "windows") {
+            self.root.join("AppData/Local")
+        } else if cfg!(target_os = "macos") {
+            self.root.join("Library/Caches")
+        } else {
+            self.root.join(".cache")
+        }
+    }
+
+    fn seed_web_icon_cache(&self) {
+        let cache = self.cache_root().join("tyrus/icons/lucide-static-1.75.0");
+        fs::create_dir_all(&cache).unwrap();
+        let icons = [
+            (
+                "minus",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>"#,
+            ),
+            (
+                "plus",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>"#,
+            ),
+            (
+                "screen-share",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></svg>"#,
+            ),
+        ];
+        let mut entries = Vec::new();
+        for (slug, svg) in icons {
+            let digest = STANDARD.encode(Sha256::digest(svg.as_bytes()));
+            entries.push(format!(
+                "{{\"path\":\"/icons/{slug}.svg\",\"size\":{},\"type\":\"image/svg+xml\",\"integrity\":\"sha256-{digest}\"}}",
+                svg.len()
+            ));
+            fs::write(cache.join(format!("{slug}.svg")), svg).unwrap();
+        }
+        let index = format!(
+            "{{\"package\":\"lucide-static\",\"version\":\"1.75.0\",\"prefix\":\"/icons/\",\"files\":[{}]}}",
+            entries.join(",")
+        );
+        fs::write(cache.join("icons-index.json"), index).unwrap();
     }
 }
 
@@ -71,13 +120,24 @@ fn build_generated_project(target: &str) -> (Workspace, PathBuf) {
     let created = workspace.tyrus(&workspace.root, &["new", &name, "--target", target]);
     assert_success(&created, "tyrus new");
     let created_stdout = String::from_utf8_lossy(&created.stdout);
-    assert!(created_stdout.contains("    tyrus run\n"));
+    let expected_command = if target == "web" {
+        "    tyrus dev\n"
+    } else {
+        "    tyrus run\n"
+    };
+    assert!(
+        created_stdout.contains(expected_command),
+        "{created_stdout}"
+    );
     assert!(!created_stdout.contains("    tyrus test\n"));
     let config: serde_json::Value =
         serde_json::from_slice(&fs::read(workspace.root.join(&name).join("tyrus.json")).unwrap())
             .unwrap();
     assert_eq!(config["scripts"]["test"], "tyrus test");
     let project = workspace.root.join(&name);
+    if target == "web" {
+        workspace.seed_web_icon_cache();
+    }
     let built = workspace.tyrus(&project, &["build"]);
     assert_success(&built, "tyrus build");
     let build_stdout = String::from_utf8_lossy(&built.stdout);
@@ -119,12 +179,7 @@ fn debug_and_release_builds_keep_separate_artifacts() {
     assert_success(&release, "tyrus build --release");
     for profile in ["debug", "release"] {
         let directory = project.join("target").join(profile);
-        let executable = directory.join(if cfg!(windows) {
-            "generated-script.exe"
-        } else {
-            "generated-script"
-        });
-        assert!(executable.is_file(), "missing {}", executable.display());
+        assert!(directory.join("generated-script").is_file());
         assert!(directory.join("generated-script.ll").is_file());
     }
 }
@@ -135,6 +190,21 @@ fn misspelled_release_flag_is_rejected() {
     let output = workspace.tyrus(&workspace.root, &["build", "--realease"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option `--realease`"));
+}
+
+#[test]
+fn missing_tailwind_choice_is_rejected() {
+    let workspace = Workspace::new("missing-tailwind-choice");
+    let output = workspace.tyrus(
+        &workspace.root,
+        &["new", "web-app", "--target", "web", "--tailwind"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("`--tailwind` requires a `true` or `false` value")
+    );
+    assert!(!workspace.root.join("web-app").exists());
 }
 
 #[test]
@@ -151,4 +221,129 @@ fn the_api_project_builds_as_generated() {
         .output()
         .unwrap();
     assert_success(&lint, "linting the generated API project");
+}
+
+#[test]
+fn the_web_project_generates_the_starter_and_builds() {
+    let (workspace, project) = build_generated_project("web");
+    let formatted = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .args(["fmt", "--check"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert_success(&formatted, "checking generated web source formatting");
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.join("tyrus.json")).unwrap()).unwrap();
+    assert_eq!(config["project"]["target"], "web");
+    assert_eq!(config["css"]["tailwind"], false);
+    let env = fs::read_to_string(project.join(".env")).unwrap();
+    assert!(!env.contains("\nTYRUS_ENV="));
+    assert!(env.contains("TYRUS_PUBLIC_TYRUS_ENV=development"));
+    assert_eq!(env.matches("TYRUS_PUBLIC_TYRUS_ENV=").count(), 1);
+    assert!(
+        fs::read_to_string(project.join(".gitignore"))
+            .unwrap()
+            .lines()
+            .any(|line| line == "dist/")
+    );
+    assert!(project.join("public/tyrus-logo.png").is_file());
+    assert!(project.join("public/favicon.png").is_file());
+    assert!(!project.join("licenses").exists());
+    assert!(project.join("dist/index.html").is_file());
+    assert!(project.join("dist/app.css").is_file());
+    assert!(project.join("target/web/app.css").is_file());
+    let app = fs::read_to_string(project.join("src/main.tyr")).unwrap();
+    let home_brand = fs::read_to_string(project.join("src/components/HomeBrand.tyr")).unwrap();
+    let docs_card = fs::read_to_string(project.join("src/components/DocsCard.tyr")).unwrap();
+    let counter_component =
+        fs::read_to_string(project.join("src/components/CounterCard.tyr")).unwrap();
+    let html = fs::read_to_string(project.join("index.html")).unwrap();
+    assert!(app.contains("import { CounterCard } from \"#/components/CounterCard\";"));
+    assert!(app.contains("import { DocsCard } from \"#/components/DocsCard\";"));
+    assert!(app.contains("import { HomeBrand } from \"#/components/HomeBrand\";"));
+    assert!(!project.join("src/counter.tyr").exists());
+    assert!(home_brand.contains("width=\"120\"\n"));
+    assert!(home_brand.contains("height=\"120\"\n"));
+    assert!(home_brand.contains("class=\"hero-title\""));
+    assert!(home_brand.contains("class=\"environment-pill\""));
+    assert!(home_brand.contains("process.env.TYRUS_PUBLIC_TYRUS_ENV"));
+    assert!(docs_card.contains("https://tyruslang.org/modules/web/"));
+    assert!(!project.join("src/pages").exists());
+    assert!(html.contains("./public/favicon.png"));
+    let dist_html = fs::read_to_string(project.join("dist/index.html")).unwrap();
+    assert!(dist_html.contains("href=\"./app.css\""));
+    let dist_css = fs::read_to_string(project.join("dist/app.css")).unwrap();
+    let dist_app = fs::read_to_string(project.join("dist/app.js")).unwrap();
+    assert!(counter_component.matches("size=\"32\"").count() == 2);
+    assert!(dist_css.contains("var(--bg-color)"));
+    assert!(dist_css.contains(".counter-card"));
+    assert!(dist_css.contains(".docs-card"));
+    assert!(dist_app.contains("M5 12h14"));
+    assert!(dist_app.contains("M12 5v14"));
+    let dev_css = fs::read_to_string(project.join("target/web/app.css")).unwrap();
+    assert!(dev_css.contains("var(--bg-color)"));
+    assert!(dev_css.contains(".counter-card"));
+    let stylesheet = fs::read_to_string(project.join("style.css")).unwrap();
+    assert!(stylesheet.contains(":root {\n"));
+    assert!(stylesheet.contains("--card-bg: rgba(16, 29, 49, 0.82);"));
+    assert!(stylesheet.contains("#app {\n"));
+    assert!(stylesheet.contains(".app-root {\n"));
+    assert!(stylesheet.contains("radial-gradient"));
+    assert!(stylesheet.contains(".content-grid"));
+    assert!(stylesheet.contains("@media (max-width: 780px)"));
+    assert!(stylesheet.contains("@media (max-width: 780px) and (max-height: 720px)"));
+    assert!(stylesheet.contains("grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);"));
+    assert!(stylesheet.contains("min-height: 100svh;"));
+    assert!(!stylesheet.contains(".counter-card"));
+    assert!(!stylesheet.contains(".docs-card"));
+    assert!(!project.join("src/main.css").exists());
+    assert!(!project.join("src/components/counter.tyr").exists());
+    assert!(!project.join("src/pages/home.css").exists());
+    assert!(project.join("src/components/CounterCard.css").is_file());
+    assert!(project.join("src/components/HomeBrand.css").is_file());
+    assert!(project.join("src/components/DocsCard.css").is_file());
+    let counter_styles =
+        fs::read_to_string(project.join("src/components/CounterCard.css")).unwrap();
+    let docs_styles = fs::read_to_string(project.join("src/components/DocsCard.css")).unwrap();
+    assert!(!counter_styles.contains(".counter-live"));
+    assert!(counter_styles.contains("focus-visible"));
+    assert!(counter_styles.contains("align-items: center;"));
+    assert!(counter_styles.contains("justify-content: center;"));
+    assert!(docs_styles.contains(".docs-card-arrow"));
+    assert!(docs_styles.contains("width: 100%;"));
+    assert!(docs_styles.contains("min-height: 54px;"));
+    assert!(counter_component.contains("count++"));
+    assert!(counter_component.contains("count--"));
+    assert!(counter_component.contains("setCount(0)"));
+    assert!(counter_component.contains("Signal counter"));
+    assert!(!counter_component.contains("Live"));
+    assert!(counter_component.contains("aria-label=\"Current count\""));
+    assert!(counter_component.contains("import { Minus, Plus } from \"tyrus:icons/lucide\";"));
+    assert!(counter_component.contains("<Minus size=\"32\" />"));
+    assert!(counter_component.contains("<Plus size=\"32\" />"));
+    assert!(app.contains("class=\"content-grid\""));
+    assert!(app.contains("class=\"app-footer\""));
+    assert!(!app.contains("VNode"));
+    assert!(!counter_component.contains("VNode"));
+
+    let icon_usage = counter_component
+        .replace(
+            "import { Minus, Plus } from \"tyrus:icons/lucide\";",
+            "import { Minus, Plus, ScreenShare } from \"tyrus:icons/lucide\";",
+        )
+        .replace(
+            "<Plus size=\"32\" />",
+            "<Plus size=\"48\" /><ScreenShare size=\"32\" color=\"tomato\" strokeWidth={3} class=\"screen-share\" ariaLabel=\"Share screen\" />",
+        );
+    fs::write(project.join("src/components/CounterCard.tyr"), &icon_usage).unwrap();
+    assert!(icon_usage.contains("<Plus size=\"48\" />"));
+    assert!(icon_usage.contains("strokeWidth={3}"));
+    assert!(icon_usage.contains("ariaLabel=\"Share screen\""));
+    let rebuilt = workspace.tyrus(&project, &["build"]);
+    assert_success(
+        &rebuilt,
+        "building web project with a sized ScreenShare icon",
+    );
+    let rebuilt_app = fs::read_to_string(project.join("dist/app.js")).unwrap();
+    assert!(rebuilt_app.contains("M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"));
 }

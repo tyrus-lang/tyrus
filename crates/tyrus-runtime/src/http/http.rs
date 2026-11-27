@@ -2626,7 +2626,7 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
 }
 
 pub struct TyrusHttpServer {
-    shutdown: tokio::sync::watch::Sender<bool>,
+    shutdown: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     stopped: tokio::sync::watch::Sender<bool>,
     _task: tokio::task::JoinHandle<()>,
     hard_stop: tokio::sync::watch::Sender<bool>,
@@ -2851,7 +2851,7 @@ unsafe fn spawn_http_server(
         };
         Arc::from(hooks.clone())
     };
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let (stopped_tx, _) = tokio::sync::watch::channel(false);
     let (hard_stop_tx, hard_stop_rx) = tokio::sync::watch::channel(false);
     let stopped_for_task = stopped_tx.clone();
@@ -2860,7 +2860,7 @@ unsafe fn spawn_http_server(
         let listener = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => listener,
             Err(_) => {
-                stopped_for_task.send_replace(true);
+                let _ = stopped_for_task.send(true);
                 if let Some(sender) = &on_stop {
                     let _ = sender.send(());
                 }
@@ -2874,7 +2874,7 @@ unsafe fn spawn_http_server(
                     let waiting = std::sync::Arc::clone(limit).acquire_owned();
                     let permit = tokio::select! {
                         biased;
-                        _ = shutdown_rx.changed() => break,
+                        _ = &mut shutdown_rx => break,
                         permit = waiting => permit,
                     };
                     let Ok(permit) = permit else {
@@ -2886,7 +2886,7 @@ unsafe fn spawn_http_server(
             };
             let accepted = tokio::select! {
                 biased;
-                _ = shutdown_rx.changed() => break,
+                _ = &mut shutdown_rx => break,
                 accepted = listener.accept() => accepted,
             };
             let (stream, peer) = match accepted {
@@ -2922,14 +2922,13 @@ unsafe fn spawn_http_server(
                 },
             ));
         }
-        drop(listener);
-        stopped_for_task.send_replace(true);
+        let _ = stopped_for_task.send(true);
         if let Some(sender) = &on_stop {
             let _ = sender.send(());
         }
     });
     let server = Arc::new(TyrusHttpServer {
-        shutdown: shutdown_tx,
+        shutdown: Mutex::new(Some(shutdown_tx)),
         stopped: stopped_tx,
         _task: task,
         hard_stop: hard_stop_tx,
@@ -2984,7 +2983,13 @@ enum CloseOutcome {
 fn begin_close(
     handle: &TyrusHttpServer,
 ) -> impl std::future::Future<Output = CloseOutcome> + Send + 'static + use<> {
-    handle.shutdown.send_replace(true);
+    let signal = match handle.shutdown.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    };
+    if let Some(signal) = signal {
+        let _ = signal.send(());
+    }
     handle.websocket_going_away.send_replace(true);
     let mut stopped = handle.stopped.subscribe();
     let deadline = handle.shutdown_timeout;

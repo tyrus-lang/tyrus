@@ -6,7 +6,7 @@ fn usage() -> ! {
         r#"tyrus, TypeScript syntax, Rust semantics
 
 Usage:
-  tyrus new [name] [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]
+  tyrus new [name] [--target script|cli|api|web] [--database none|sqlite|postgresql|mysql|mongodb] [--tailwind true|false]
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus --default           Reset tyrus.json to project defaults (removes custom values)
@@ -66,14 +66,28 @@ Usage:
     process::exit(0);
 }
 
+fn dev_web_inspector_from(args: &[String]) -> Result<bool, String> {
+    let enabled = args.iter().any(|arg| arg == "--__dev-web-inspector");
+    if enabled && args.iter().any(|arg| arg == "--release") {
+        return Err(
+            "error: the development web inspector cannot be included in a release build"
+                .to_string(),
+        );
+    }
+    Ok(enabled)
+}
+
 fn validate_build_args(args: &[String]) -> Result<Option<PathBuf>, String> {
     let mut index = 0;
     let mut entry = None;
     while index < args.len() {
         match args[index].as_str() {
-            "--release" | "--rotate-seal-key" | "--sandbox" | "--pgo-generate" | "--pgo-use" => {
-                index += 1
-            }
+            "--release"
+            | "--rotate-seal-key"
+            | "--sandbox"
+            | "--pgo-generate"
+            | "--pgo-use"
+            | "--__dev-web-inspector" => index += 1,
             "--compile-target" => {
                 let Some(value) = args.get(index + 1) else {
                     return Err("error: `--compile-target` requires `native` or `wasm`".into());
@@ -112,9 +126,21 @@ pub(super) fn run() {
                 .windows(2)
                 .find(|w| w[0] == "--database")
                 .map(|w| w[1].clone());
+            let tailwind_arg = args
+                .windows(2)
+                .find(|w| w[0] == "--tailwind")
+                .map(|w| w[1].clone());
+            if args.iter().skip(2).any(|arg| arg == "--tailwind") && tailwind_arg.is_none() {
+                eprintln!("error: `--tailwind` requires a `true` or `false` value");
+                process::exit(1);
+            }
             let name_arg = args.iter().enumerate().skip(2).find_map(|(index, arg)| {
                 if arg.starts_with('-')
-                    || index > 2 && matches!(args[index - 1].as_str(), "--target" | "--database")
+                    || index > 2
+                        && matches!(
+                            args[index - 1].as_str(),
+                            "--target" | "--database" | "--tailwind"
+                        )
                 {
                     None
                 } else {
@@ -125,6 +151,7 @@ pub(super) fn run() {
                 name_arg.as_deref(),
                 target_arg.as_deref(),
                 database_arg.as_deref(),
+                tailwind_arg.as_deref(),
             );
         }
         Some("build") => {
@@ -136,6 +163,10 @@ pub(super) fn run() {
             let compile_target = parse_compile_target(&args[2..]);
             let sandbox = args.iter().any(|arg| arg == "--sandbox");
             let release = args.iter().any(|arg| arg == "--release");
+            let dev_web_inspector = dev_web_inspector_from(&args[2..]).unwrap_or_else(|error| {
+                eprintln!("{error}");
+                process::exit(1);
+            });
             let pgo = parse_pgo_mode(&args[2..], release);
             cmd_build(
                 &dir,
@@ -146,6 +177,7 @@ pub(super) fn run() {
                 compile_target,
                 sandbox,
                 pgo,
+                dev_web_inspector,
             );
         }
         Some("pgo-merge") => {
@@ -212,7 +244,15 @@ pub(super) fn run() {
                 compile_target,
                 false,
                 compile::PgoMode::Off,
+                false,
             );
+            let project_target = project::load_project(&dir)
+                .ok()
+                .and_then(|config| config.project.target);
+            if project_target.as_deref() == Some("web") {
+                web_server::serve_blocking(&dir, web_server::DEFAULT_PORT);
+                return;
+            }
             cmd_run(&binary, &forwarded);
         }
         Some("fmt") => {
@@ -270,7 +310,7 @@ pub(super) fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_build_args;
+    use super::{dev_web_inspector_from, validate_build_args};
     use std::path::PathBuf;
 
     fn strings(args: &[&str]) -> Vec<String> {
@@ -291,6 +331,16 @@ mod tests {
             validate_build_args(&strings(&["src/main.tyr"])).unwrap(),
             Some(PathBuf::from("src/main.tyr"))
         );
+    }
+
+    #[test]
+    fn development_inspector_cannot_be_enabled_for_release_builds() {
+        assert!(
+            dev_web_inspector_from(&strings(&["--__dev-web-inspector"]))
+                .expect("development inspector should be accepted")
+        );
+        assert!(dev_web_inspector_from(&strings(&["--release", "--__dev-web-inspector"])).is_err());
+        assert!(!dev_web_inspector_from(&[]).expect("inspector should default off"));
     }
 
     #[test]

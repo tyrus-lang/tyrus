@@ -7,11 +7,11 @@ description: Rounding functions exported by tyrus:math.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| [`floor`](#floor) | `(x: f64) => f64` | Round down |
-| [`ceil`](#ceil) | `(x: f64) => f64` | Round up |
-| [`trunc`](#trunc) | `(x: f64) => f64` | Truncate toward zero |
-| [`round`](#round) | `(x: f64) => f64` | Round to nearest integer |
-| [`roundTo`](#roundto) | `(x: f64, decimals: i32) => f64` | Round to N decimal places |
+| [`floor`](#floor) `(x: f64) => f64` | Round down |
+| [`ceil`](#ceil) `(x: f64) => f64` | Round up |
+| [`trunc`](#trunc) `(x: f64) => f64` | Truncate toward zero |
+| [`round`](#round) `(x: f64) => f64` | Round to nearest integer |
+| [`roundTo`](#roundto) `(x: f64, decimals: i32) => f64` | Round to N decimal places |
 
 #### `floor()`
 

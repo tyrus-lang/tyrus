@@ -3,8 +3,6 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 struct FilesystemPathProject {
     root: PathBuf,
     name: String,
@@ -12,15 +10,10 @@ struct FilesystemPathProject {
 
 impl FilesystemPathProject {
     fn new() -> Self {
-        let suffix = format!(
-            "{}-{}-{}",
-            std::process::id(),
-            PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let name = format!("tyrus-fs-paths-{suffix}");
         let root = std::env::temp_dir().join(format!("{name}-東京 space"));
         fs::create_dir_all(root.join("src")).unwrap();

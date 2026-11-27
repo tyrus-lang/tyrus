@@ -11,6 +11,193 @@ impl Codegen<'_> {
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| {
+                    let is_signal = callee == "signal"
+                        || callee == "createSignal"
+                        || callee == tyrus_core::web::SIGNAL_NEW_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "signal"
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "createSignal";
+                    if is_signal {
+                        let elem_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                            .unwrap_or(Type::I32);
+                        Some(Type::Tuple(vec![
+                            elem_ty.clone(),
+                            Type::Function {
+                                params: vec![elem_ty],
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_resource = callee == "resource"
+                        || callee == tyrus_core::web::RESOURCE_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "resource";
+                    if is_resource {
+                        let elem_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| {
+                                args.first()
+                                    .and_then(|a| self.expr_type_hint(a))
+                                    .and_then(|t| match t {
+                                        Type::Function { ret, .. } => match *ret {
+                                            Type::Apply { ref name, ref args }
+                                                if name == "Promise" =>
+                                            {
+                                                args.first().cloned()
+                                            }
+                                            other => Some(other),
+                                        },
+                                        _ => None,
+                                    })
+                            })
+                            .unwrap_or(Type::Unknown);
+                        Some(Type::Tuple(vec![
+                            elem_ty,
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_transition = callee == "transition"
+                        || callee == tyrus_core::web::TRANSITION_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "transition";
+                    if is_transition {
+                        Some(Type::Tuple(vec![
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(Type::Bool),
+                            },
+                            Type::Function {
+                                params: vec![Type::Function {
+                                    params: Vec::new(),
+                                    ret: Box::new(Type::Unknown),
+                                }],
+                                ret: Box::new(Type::Apply {
+                                    name: "Promise".to_string(),
+                                    args: vec![Type::Void],
+                                }),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_create_store = callee == "createStore"
+                        || callee == tyrus_core::web::CREATE_STORE_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "createStore";
+                    if is_create_store {
+                        let elem_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                            .unwrap_or(Type::Unknown);
+                        Some(Type::Tuple(vec![
+                            elem_ty.clone(),
+                            Type::Function {
+                                params: vec![elem_ty],
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_create_context = callee == "createContext"
+                        || callee == tyrus_core::web::CREATE_CONTEXT_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "createContext";
+                    if is_create_context {
+                        let elem_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| args.first().and_then(|a| self.expr_type_hint(a)))
+                            .unwrap_or(Type::Unknown);
+                        Some(Type::Tuple(vec![
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(elem_ty.clone()),
+                            },
+                            Type::Function {
+                                params: vec![elem_ty],
+                                ret: Box::new(Type::Void),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_window_pair = callee == "windowSize"
+                        || callee == "windowScroll"
+                        || callee == tyrus_core::web::WINDOW_SIZE_TARGET
+                        || callee == tyrus_core::web::WINDOW_SCROLL_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "windowSize"
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "windowScroll";
+                    if is_window_pair {
+                        Some(Type::Tuple(vec![
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(Type::I32),
+                            },
+                            Type::Function {
+                                params: Vec::new(),
+                                ret: Box::new(Type::I32),
+                            },
+                        ]))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_render_to_string = callee == "renderToString"
+                        || callee == tyrus_core::web::RENDER_TO_STRING_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "renderToString";
+                    if is_render_to_string {
+                        Some(Type::Str)
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    let is_mount = callee == "mount"
+                        || callee == tyrus_core::web::MOUNT_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "mount"
+                        || callee == "effect"
+                        || callee == "createEffect"
+                        || callee == tyrus_core::web::EFFECT_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee) == "effect"
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "createEffect";
+                    if is_mount { Some(Type::Void) } else { None }
+                })
+                .or_else(|| {
+                    let is_raw_html = callee == "unsafeRawHtml"
+                        || callee == tyrus_core::web::UNSAFE_RAW_HTML_TARGET
+                        || tyrus_core::module_loader::original_global_name(callee)
+                            == "unsafeRawHtml";
+                    if is_raw_html {
+                        Some(Type::Named("VNode".to_string()))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
                     (callee == tyrus_core::memory::ZEROIZE_TARGET
                         || callee == "zeroize"
                         || tyrus_core::module_loader::original_global_name(callee) == "zeroize")

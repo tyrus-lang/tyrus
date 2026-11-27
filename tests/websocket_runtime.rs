@@ -268,9 +268,7 @@ async function main(): Promise<void> {
 }
 "#,
     );
-    let mut lines = stdout.lines().collect::<Vec<_>>();
-    lines.sort_unstable();
-    assert_eq!(lines, ["client closed 1001", "handler closed"]);
+    assert_eq!(stdout, "handler closed\nclient closed 1001\n");
 }
 
 #[test]

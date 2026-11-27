@@ -132,9 +132,9 @@ mod tests {
 
     fn temp_directory(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "tyrus-dev-https-{name}-{}-{}",
+            "tyrus-dev-https-{name}-{}-{:?}",
             std::process::id(),
-            uuid::Uuid::new_v4()
+            std::time::SystemTime::now()
         ))
     }
 

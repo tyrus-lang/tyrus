@@ -12,6 +12,13 @@ impl<'ctx> Codegen<'ctx> {
                 bindings,
                 value,
             } => {
+                let is_resource_call = matches!(
+                    value.kind(),
+                    ExprKind::FnCall { callee, .. }
+                        if callee == "resource"
+                            || callee == tyrus_core::web::RESOURCE_TARGET
+                            || tyrus_core::module_loader::original_global_name(callee) == "resource"
+                );
                 let array_type = self
                     .expr_type_hint(value)
                     .ok_or_else(|| "error: cannot infer array type for destructure".to_string())?;
@@ -64,6 +71,9 @@ impl<'ctx> Codegen<'ctx> {
                         )?;
                         self.builder.build_store(slot, value).unwrap();
                         self.store_var(&binding.name, slot, resolved_ty.clone());
+                        if index == 0 && is_resource_call {
+                            self.store_resource_var(&binding.name);
+                        }
                         if self.async_frame_owns_value(&binding.name) {
                             self.mark_async_frame_value_initialized(&binding.name, true);
                         } else if tuple_owned && self.async_owned_value_supported(&resolved_ty) {

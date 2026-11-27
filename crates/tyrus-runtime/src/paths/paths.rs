@@ -1321,17 +1321,11 @@ unsafe fn fill_bellman_ford_info(output: *mut TyrusBellmanFordInfo, study: Bellm
             return;
         };
         let negative_cycle_edge = study.negative_cycle_edge.map_or(ptr::null_mut(), |edge| {
-            let output =
-                malloc(std::mem::size_of::<TyrusWeightedEdge>()).cast::<TyrusWeightedEdge>();
-            if output.is_null() {
-                allocation_failed();
-            }
-            output.write(TyrusWeightedEdge {
+            Box::into_raw(Box::new(TyrusWeightedEdge {
                 from: edge.0,
                 to: edge.1,
                 weight: edge.2,
-            });
-            output
+            }))
         });
         let mut result = TyrusBellmanFordInfo {
             distances: TyrusArray {
@@ -1803,23 +1797,18 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star_info_graph(
 fn path_result(found: Option<(Vec<usize>, i32)>) -> *mut PathResult {
     match found {
         Some((path, distance)) => {
-            let result = unsafe { malloc(std::mem::size_of::<PathResult>()) }.cast::<PathResult>();
-            if result.is_null() {
-                allocation_failed();
-            }
-            unsafe {
-                result.write(PathResult {
-                    path: TyrusArray {
-                        data: ptr::null_mut(),
-                        length: 0,
-                        capacity: 0,
-                    },
-                    distance,
-                })
-            };
-            // The generated program releases the outer result with C free.
-            unsafe { fill_usize_array(&mut (*result).path, &path) };
-            result
+            let mut result = Box::new(PathResult {
+                path: TyrusArray {
+                    data: ptr::null_mut(),
+                    length: 0,
+                    capacity: 0,
+                },
+                distance,
+            });
+            // Safety: `path` is a local vec we still own; fill the nested array
+            // before the box is handed to the caller.
+            unsafe { fill_usize_array(&mut result.path, &path) };
+            Box::into_raw(result)
         }
         None => ptr::null_mut(),
     }

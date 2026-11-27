@@ -23,6 +23,10 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 Ao escolher o target API nas perguntas de `tyrus new`, a CLI cria uma estrutura orientada a API e defaults de lint para camadas route, controller, service e repository. A CLI também pergunta qual SGBD configurar; escolher nenhum banco deixa essa configuração fora do `tyrus.json`.
 :::
 
+::: tip Projetos web
+Ao escolher o target web, a CLI cria um starter responsivo de `tyrus:web` com apresentação da marca, indicador de ambiente, card de contador interativo e outro card para a documentação, um contador baseado em signal, um `.env` com `TYRUS_PUBLIC_TYRUS_ENV=development` para acesso pelo frontend, CSS escopado junto dos componentes em `src/components/`, um `style.css` global e uma pasta `public/` com o logotipo e o favicon do Tyrus. O `.gitignore` exclui o `dist/` gerado. Com Tailwind ativado, os botões de diminuir e aumentar usam classes de cor Tailwind em tons de rosa e verde-esmeralda; sem Tailwind, as cores vêm do CSS do componente. A pergunta interativa é `Configure Tailwind CSS?`; `--tailwind true|false` seleciona a resposta sem prompt e a escolha é registrada como `css.tailwind` no `tyrus.json` gerado. Quando ativado, o Tyrus baixa o CLI standalone oficial do Tailwind CSS 4.3.5 para o cache do usuário, verifica seu checksum SHA-256 e o executa nos builds web para processar arquivos `.tyr` e HTML. Um projeto web configurado manualmente com `"css": { "tailwind": true }` é preparado antes do próximo build ou `tyrus dev`; falhas são informadas e tentadas novamente a cada cinco segundos até o sucesso ou interrupção com Ctrl+C. `tyrus dev` abre a URL local selecionada no navegador padrão e tenta a próxima porta disponível quando 7140 está ocupada.
+:::
+
 ## Comandos comuns
 
 <!-- @include: ../../.fragments/tooling/cli-common-commands.md -->
@@ -42,7 +46,7 @@ Ao escolher o target API nas perguntas de `tyrus new`, a CLI cria uma estrutura 
 | `tyrus run [<path>\|<script>] [--release] [--rotate-seal-key] [-- <args>...]` | Executa um script de `tyrus.json` pelo nome, ou compila e executa `src/main.tyr` ou um arquivo fonte independente; argumentos depois de `--` são repassados ao script ou programa. |
 | `tyrus test [<path>]` | Executa todos os arquivos `*.test.tyr` e reporta os resultados. |
 | `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Compila de novo sempre que um arquivo `.tyr` ou o `tyrus.json` muda; `--run` inicia o programa depois de cada build bem-sucedido, `--test` executa os testes e `--command` executa um comando de shell no lugar. |
-| `tyrus dev [--debounce <ms>] [--clear]` | Compila de novo e reinicia o projeto depois de cada mudança de fonte usando o mesmo watcher e a mesma substituição graciosa de processo de `tyrus watch --run`. |
+| `tyrus dev [--debounce <ms>] [--clear]` | Compila de novo e reinicia o projeto depois de cada mudança de fonte usando o mesmo watcher e a mesma substituição graciosa de processo de `tyrus watch --run`, limpando o terminal a cada ciclo. |
 | `tyrus db introspect` | Lê o banco SQLite, PostgreSQL ou MySQL configurado em modo somente leitura e grava atomicamente `tyrus-db-schema.json`. |
 | `tyrus db check` | Compara o schema SQLite, PostgreSQL ou MySQL atual com o snapshot sem alterar o banco. |
 | `tyrus db diff` | Mostra diferenças entre o snapshot do schema e o banco SQL ativo sem gravar em nenhum schema; também compara os Models do projeto com o snapshot nos três backends SQL. |
@@ -66,7 +70,7 @@ Projetos gerados incluem as entradas `fmt`, `lint` e `test` em `scripts` no `tyr
 
 `tyrus watch` observa `src/` (e `tests/` com `--test`) e espera `--debounce` milissegundos, 300 por padrão, para que um save que toca vários arquivos inicie um único ciclo. Um build que falha imprime seus diagnósticos e continua observando. Com `--run`, o programa do ciclo anterior é encerrado antes do próximo build, então um servidor libera sua porta. `target/` e `.git` são sempre ignorados; liste outros caminhos num arquivo `.tyrusignore` na raiz do projeto, um por linha, onde `src/generated` ignora esse diretório e um nome solto como `fixtures` ignora qualquer diretório com esse nome. As linhas de status vão para o stderr, então a saída do programa ou do comando continua no stdout.
 
-`tyrus dev` é o atalho focado em desenvolvimento para `tyrus watch --run`: aceita apenas `--debounce` e `--clear`, recompila depois de mudanças em `src/` ou no `tyrus.json`, encerra o programa anterior antes de iniciar a substituição e mantém o status do watcher no stderr.
+`tyrus dev` é o atalho focado em desenvolvimento para `tyrus watch --run`: aceita apenas `--debounce` e `--clear`, recompila depois de mudanças em `src/` ou no `tyrus.json`, encerra o programa anterior antes de iniciar a substituição, limpa o terminal antes de cada compilação e mantém o status do watcher no stderr.
 
 ## Comandos de schema do banco
 

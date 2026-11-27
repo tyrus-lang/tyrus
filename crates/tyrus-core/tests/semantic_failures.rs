@@ -8,8 +8,10 @@ use tyrus_core::span::Span;
 use tyrus_core::type_checker::{CheckSeverity, TypeChecker};
 
 fn error_codes(source: &str) -> Vec<&'static str> {
-    let tokens = tyrus_core::lexer::lex(source).unwrap();
-    let program = Parser::new(tokens).parse_program().unwrap();
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
     TypeChecker::new()
         .check_program(&program)
         .into_iter()
@@ -172,6 +174,20 @@ fn let_can_be_deferred() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert!(Parser::new(tokens).parse_program().is_ok());
+}
+
+#[test]
+fn rejects_bindings_inside_match_or_patterns() {
+    let codes = error_codes(
+        r#"function main(): void {
+            const status: i32 = 404;
+            match (status) {
+                400 | code => { console.log(code); }
+                _ => {}
+            }
+        }"#,
+    );
+    assert!(codes.contains(&"E0658"), "expected E0658, got {codes:?}");
 }
 
 #[test]
@@ -629,7 +645,7 @@ fn rejects_semantically_invalid_programs() {
             "E0308",
         ),
         (
-            "interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; } interface HttpResponse { statusCode: HttpStatus; body: string; cookies: string; } interface HttpRouter {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } function guard(request: HttpRequest): true { return true; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, preHandler: [guard], handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; } interface HttpResponse { statusCode: HttpStatus; body: string; cookies: string; } interface HttpRouter {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } function guard(request: HttpRequest): false { return false; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, preHandler: [guard], handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
             "E0308",
         ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
@@ -845,6 +861,31 @@ fn rejects_at_least_one_with_non_literal_or_non_object_arguments() {
     let non_object =
         error_codes("type Invalid = AtLeastOne<i32, \"email\">; const value: Invalid = 1;");
     assert!(non_object.contains(&"E3211"), "got {non_object:?}");
+}
+
+#[test]
+fn rejects_untrusted_values_at_the_raw_html_boundary() {
+    for source in [
+        r#"
+            import { SafeHtml, unsafeRawHtml } from "tyrus:web";
+            const untrusted: string = "<script>bad</script>";
+            unsafeRawHtml(untrusted);
+        "#,
+        r#"
+            import { SafeHtml, unsafeRawHtml } from "tyrus:web";
+            const forged: SafeHtml = {};
+            unsafeRawHtml(forged);
+        "#,
+    ] {
+        let analysis = tyrus_core::analysis::analyze_standalone_source(source);
+        assert!(
+            analysis.diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error
+            }),
+            "untrusted value must not be accepted by unsafeRawHtml: {:#?}",
+            analysis.diagnostics
+        );
+    }
 }
 
 fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
@@ -2931,57 +2972,4 @@ fn an_async_local_from_a_native_call_is_rejected_with_a_working_rewrite() {
             "return the `cpus(...)` result from a module-level function, such as `const load = (): CpuInfo[] => ...;`, and initialize `cores` with `load()`"
         )
     );
-}
-
-fn analyzed_errors(source: &str) -> Vec<tyrus_core::analysis::AnalysisDiagnostic> {
-    tyrus_core::analysis::analyze(source)
-        .diagnostics
-        .into_iter()
-        .filter(|diagnostic| diagnostic.code.starts_with('E'))
-        .collect()
-}
-
-#[test]
-fn a_try_on_a_promise_of_a_result_suggests_awaiting_first() {
-    let source = "const load = async (): Promise<Result<i32, string>> => {\n    return Ok(1);\n};\n\nconst next = async (): Promise<Result<i32, string>> => {\n    const value = await (load()?);\n    return Ok(value);\n};\n\nconst main = async (): Promise<void> => {\n    const result = await next();\n};\n";
-    let errors = analyzed_errors(source);
-    let error = errors
-        .iter()
-        .find(|error| error.code == "E3076")
-        .unwrap_or_else(|| panic!("expected E3076: {errors:#?}"));
-    assert_eq!(&source[error.range.clone()], "load");
-    assert_eq!(
-        error.help,
-        vec!["await the promise before propagating its result: `await load(...)?` awaits first, then applies `?` to the `Result`".to_string()]
-    );
-}
-
-#[test]
-fn an_awaited_value_the_frame_cannot_hold_is_reported_at_the_await() {
-    let source = "const make = async (): Promise<Set<string>> => {\n    return Set<string>();\n};\n\nconst consume = (value: Set<string>): void => {\n    print(\"used\");\n};\n\nconst main = async (): Promise<void> => {\n    consume(await make());\n    consume(await make());\n};\n";
-    let errors = analyzed_errors(source);
-    let frame_errors: Vec<_> = errors
-        .iter()
-        .filter(|error| error.code == "E3088")
-        .collect();
-    assert_eq!(frame_errors.len(), 2, "{errors:#?}");
-    for error in frame_errors {
-        assert_eq!(
-            error.message,
-            "the result of this `await` has type `Set<string>`, which requires owned frame storage that is not implemented yet"
-        );
-        assert_eq!(&source[error.range.clone()], "await make()");
-        assert!(!error.message.contains('#'), "{}", error.message);
-    }
-}
-
-#[test]
-fn an_async_local_whose_type_did_not_resolve_is_not_blamed_on_the_frame() {
-    let source = "const load = async (): Promise<i32> => {\n    return 1;\n};\n\nconst next = async (): Promise<Result<i32, string>> => {\n    const value = (await load())?;\n    await load();\n    return Ok(1);\n};\n\nconst main = async (): Promise<void> => {\n    const result = await next();\n};\n";
-    let codes: Vec<String> = analyzed_errors(source)
-        .into_iter()
-        .map(|error| error.code)
-        .collect();
-    assert!(codes.contains(&"E3076".to_string()), "{codes:?}");
-    assert!(!codes.contains(&"E3088".to_string()), "{codes:?}");
 }

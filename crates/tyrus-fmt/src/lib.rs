@@ -549,6 +549,12 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(start, used);
             collect_expr_names(end, used);
         }
+        ExprKind::JsxElement(elem) => {
+            collect_jsx_element_names(elem, used);
+        }
+        ExprKind::JsxFragment(frag) => {
+            collect_jsx_fragment_names(frag, used);
+        }
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -559,6 +565,36 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::Null
         | ExprKind::None
         | ExprKind::Topic => {}
+    }
+}
+
+fn collect_jsx_element_names(elem: &tyrus_core::ast::JsxElement, used: &mut BTreeSet<String>) {
+    if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+        used.insert(elem.tag.clone());
+    }
+    for attr in &elem.attributes {
+        if let Some(tyrus_core::ast::JsxAttributeValue::Expr(val)) = &attr.value {
+            collect_expr_names(val, used);
+        }
+    }
+    for child in &elem.children {
+        match child {
+            tyrus_core::ast::JsxChild::Element(e) => collect_jsx_element_names(e, used),
+            tyrus_core::ast::JsxChild::Fragment(f) => collect_jsx_fragment_names(f, used),
+            tyrus_core::ast::JsxChild::Expr(e) => collect_expr_names(e, used),
+            tyrus_core::ast::JsxChild::Text(_) => {}
+        }
+    }
+}
+
+fn collect_jsx_fragment_names(frag: &tyrus_core::ast::JsxFragment, used: &mut BTreeSet<String>) {
+    for child in &frag.children {
+        match child {
+            tyrus_core::ast::JsxChild::Element(e) => collect_jsx_element_names(e, used),
+            tyrus_core::ast::JsxChild::Fragment(f) => collect_jsx_fragment_names(f, used),
+            tyrus_core::ast::JsxChild::Expr(e) => collect_expr_names(e, used),
+            tyrus_core::ast::JsxChild::Text(_) => {}
+        }
     }
 }
 
@@ -1297,6 +1333,79 @@ mod utility_type_fmt_tests {
         assert!(out.contains("keyof T"));
         assert!(out.contains("Partial<Pick<User, keyof User>>"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn formats_jsx_attributes_one_per_line_without_treating_url_slashes_as_comments() {
+        let source = r#"export const DocsCard = () => (
+    <a class="docs-card" href="https://tyruslang.org/modules/web/" target="_blank" rel="noreferrer" aria-label="Read the tyrus:web documentation">
+        <span class="docs-card-copy"><strong>tyrus:web documentation</strong><span>Signals, components, and routing</span></span>
+    </a>
+);
+"#;
+        let out = fmt(source);
+        assert!(
+            out.contains("        <a\n            class=\"docs-card\"\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("            href=\"https://tyruslang.org/modules/web/\"\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("            aria-label=\"Read the tyrus:web documentation\"\n        >"),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches("https://tyruslang.org/modules/web/").count(),
+            1,
+            "{out}"
+        );
+        assert!(
+            !out.contains("//tyruslang.org/modules/web/\" target="),
+            "{out}"
+        );
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn formats_button_attributes_and_event_handlers_on_separate_lines() {
+        let out = fmt(
+            "const CounterButton = () => <button class=\"bg-rose-600/70 text-white hover:bg-rose-500/80\" type=\"button\" aria-label=\"Decrease count\" onClick={() => count--}>-</button>;",
+        );
+        assert!(out.contains("<button\n"), "{out}");
+        assert!(
+            out.contains("class=\"bg-rose-600/70 text-white hover:bg-rose-500/80\"\n"),
+            "{out}"
+        );
+        assert!(out.contains("type=\"button\"\n"), "{out}");
+        assert!(out.contains("aria-label=\"Decrease count\"\n"), "{out}");
+        assert!(out.contains("onClick={() => {\n"), "{out}");
+        assert!(out.contains("return count--;\n"), "{out}");
+        assert!(out.contains("\n        >\n"), "{out}");
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn jsx_attributes_can_remain_inline_when_configured() {
+        let source = "const Link = () => <a href=\"https://example.com\">Docs</a>;";
+        let config: Config =
+            serde_json::from_str(r#"{ "jsx_attributes_per_line": false }"#).unwrap();
+        let out = format_source(source, &config);
+        assert!(
+            out.contains("<a href=\"https://example.com\">Docs</a>"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn keeps_jsx_attributes_inline_when_the_opening_tag_fits_line_width() {
+        let source = "const Button = () => <button type=\"button\" aria-label=\"Add\">+</button>;";
+        let out = fmt(source);
+        assert!(
+            out.contains("<button type=\"button\" aria-label=\"Add\">+</button>"),
+            "{out}"
+        );
     }
 
     #[test]

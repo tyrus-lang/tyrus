@@ -262,14 +262,8 @@ fn validate_alias_capture(source: &str, capture: &str) -> Result<(), String> {
 }
 
 fn resolve_project_path(root: &Path, destination: &Path, source: &str) -> Result<PathBuf, String> {
-    let canonical_root = root.canonicalize().map_err(|error| {
-        format!(
-            "could not resolve project root `{}`: {error}",
-            root.display()
-        )
-    })?;
-    let candidate = resolve_candidate_path(canonical_root.join(destination), source)?;
-    if !candidate.starts_with(&canonical_root) {
+    let candidate = resolve_candidate_path(root.join(destination), source)?;
+    if !candidate.starts_with(root) {
         return Err(format!(
             "import alias `{source}` resolves outside the project root"
         ));
@@ -310,6 +304,23 @@ pub struct ProjectConfig {
     pub development: DevelopmentConfig,
     #[serde(default)]
     pub database: Option<crate::db::DatabaseConfig>,
+    #[serde(default)]
+    pub css: CssConfig,
+    #[serde(default, rename = "tailwind", skip_serializing)]
+    pub legacy_tailwind: bool,
+}
+
+#[derive(Deserialize, Serialize, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CssConfig {
+    #[serde(default)]
+    pub tailwind: bool,
+}
+
+impl ProjectConfig {
+    pub fn tailwind_enabled(&self) -> bool {
+        self.css.tailwind || self.legacy_tailwind
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -370,6 +381,11 @@ pub fn load_project(dir: &Path) -> Result<ProjectConfig, String> {
 
     let config: ProjectConfig =
         serde_json::from_str(&content).map_err(|e| format!("error: invalid tyrus.json: {e}"))?;
+    if config.tailwind_enabled() && config.project.target.as_deref() != Some("web") {
+        return Err(
+            "error: `css.tailwind: true` requires `project.target` to be `web`".to_string(),
+        );
+    }
     if let Some(database) = &config.database {
         database.validate()?;
     }
@@ -629,6 +645,41 @@ mod tests {
     }
 
     #[test]
+    fn css_tailwind_is_web_only_and_defaults_to_disabled() {
+        let disabled: ProjectConfig =
+            serde_json::from_str(r#"{"project":{"name":"app","version":"0.1.0","target":"web"}}"#)
+                .unwrap();
+        assert!(!disabled.css.tailwind);
+
+        let root =
+            std::env::temp_dir().join(format!("tyrus-tailwind-config-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("tyrus.json"),
+            r#"{"project":{"name":"app","version":"0.1.0","target":"web"},"css":{"tailwind":true}}"#,
+        )
+        .unwrap();
+        assert!(load_project(&root).unwrap().css.tailwind);
+        fs::write(
+            root.join("tyrus.json"),
+            r#"{"project":{"name":"app","version":"0.1.0","target":"web"},"tailwind":true}"#,
+        )
+        .unwrap();
+        let legacy = load_project(&root).unwrap();
+        assert!(legacy.legacy_tailwind);
+        assert!(legacy.tailwind_enabled());
+        fs::write(
+            root.join("tyrus.json"),
+            r#"{"project":{"name":"app","version":"0.1.0","target":"script"},"css":{"tailwind":true}}"#,
+        )
+        .unwrap();
+        let error = load_project(&root).expect_err("Tailwind only applies to web projects");
+        assert!(error.contains("project.target` to be `web`"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn rejects_the_removed_build_entry_property() {
         let error = serde_json::from_str::<ProjectConfig>(
             r##"{
@@ -769,8 +820,7 @@ mod tests {
 
         let resolved = resolve_import_path(&root.join("src/nested/main.tyr"), "../shared")
             .expect("relative imports must not consult the alias map");
-        let expected = root.join("src/shared.tyr").canonicalize().unwrap();
-        assert_eq!(resolved, Some(expected));
+        assert_eq!(resolved, Some(root.join("src/shared.tyr")));
         fs::remove_dir_all(root).unwrap();
     }
 

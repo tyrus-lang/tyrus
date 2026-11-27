@@ -1,8 +1,3 @@
-param(
-    [switch]$ReplWindowsOnly,
-    [switch]$SkipTests
-)
-
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
@@ -72,50 +67,25 @@ function Write-NativeLinkManifest {
 
 Push-Location $projectDir
 try {
-    if ($ReplWindowsOnly) {
-        Write-Host '==> Building the runtime static library for the REPL test'
-        Invoke-CheckedCommand cargo @('build', '--package', 'tyrus-runtime')
-        Write-Host '==> Collecting debug runtime linker arguments for the REPL test'
-        Write-NativeLinkManifest
-        Write-Host '==> Running only the Windows ConPTY REPL integration test'
-        Invoke-CheckedCommand cargo @('test', '--package', 'tyrus', '--test', 'repl_windows', '--', '--ignored', '--nocapture')
-        return
+    Write-Host '==> Building the runtime static library for tests'
+    Invoke-CheckedCommand cargo @('build', '--package', 'tyrus-runtime')
+    Write-Host '==> Collecting debug runtime linker arguments for tests'
+    Write-NativeLinkManifest
+
+    Write-Host '==> Running workspace tests'
+    $testOutput = & cargo test --workspace 2>&1
+    $testStatus = $LASTEXITCODE
+    $testOutput | ForEach-Object { Write-Host $_ }
+    $testResults = [regex]::Matches(($testOutput -join "`n"), 'test result:.*?([0-9]+) passed; ([0-9]+) failed')
+    $testsPassed = 0
+    $testsFailed = 0
+    foreach ($testResult in $testResults) {
+        $testsPassed += [int]$testResult.Groups[1].Value
+        $testsFailed += [int]$testResult.Groups[2].Value
     }
-
-    if (-not $SkipTests) {
-        Write-Host '==> Building the runtime static library for tests'
-        Invoke-CheckedCommand cargo @('build', '--package', 'tyrus-runtime')
-        Write-Host '==> Collecting debug runtime linker arguments for tests'
-        Write-NativeLinkManifest
-
-        Write-Host '==> Running the full workspace test suite'
-        $werDumpKey = 'HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps'
-        $werDumpEnabled = $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_TEMP
-        if ($werDumpEnabled) {
-            $crashDumpDir = Join-Path $env:RUNNER_TEMP 'tyrus-crash-dumps'
-            New-Item -ItemType Directory -Force -Path $crashDumpDir | Out-Null
-            New-Item -Path $werDumpKey -Force | Out-Null
-            New-ItemProperty -Path $werDumpKey -Name DumpFolder -Value $crashDumpDir -PropertyType ExpandString -Force | Out-Null
-            New-ItemProperty -Path $werDumpKey -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
-            New-ItemProperty -Path $werDumpKey -Name DumpCount -Value 5 -PropertyType DWord -Force | Out-Null
-            Write-Host "==> Windows crash dumps will be saved to $crashDumpDir"
-        }
-        try {
-            $testLogDirectory = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
-            $testLog = Join-Path $testLogDirectory 'tyrus-cargo-test-workspace.log'
-            Write-Host "==> Streaming the full workspace test output and saving it to $testLog"
-            & cargo @('test', '--workspace', '--no-fail-fast') 2>&1 | Tee-Object -FilePath $testLog
-            $testStatus = $LASTEXITCODE
-            if ($testStatus -ne 0) {
-                throw "Workspace tests failed with exit code $testStatus. Full output is saved to $testLog."
-            }
-        } finally {
-            if ($werDumpEnabled) {
-                Remove-Item -LiteralPath $werDumpKey -Recurse -Force -ErrorAction SilentlyContinue
-            }
-        }
-    } else {
-        Write-Host '==> Skipping workspace tests for the targeted release package run'
+    Write-Host "==> Test summary: $testsPassed passed, $testsFailed failed"
+    if ($testStatus -ne 0) {
+        throw "Workspace tests failed with exit code $testStatus."
     }
 
     Write-Host '==> Building the compiler and runtime in release mode'
@@ -124,15 +94,13 @@ try {
     Write-Host '==> Collecting Windows runtime linker arguments'
     Write-NativeLinkManifest -Release
 
-    if (-not $SkipTests) {
-        Write-Host '==> Building the system-allocator runtime for sanitizer examples'
-        $previousTargetDir = $env:CARGO_TARGET_DIR
-        try {
-            $env:CARGO_TARGET_DIR = $systemRuntimeTargetDir
-            Invoke-CheckedCommand cargo @('build', '--release', '--package', 'tyrus-runtime', '--features', 'system-allocator')
-        } finally {
-            $env:CARGO_TARGET_DIR = $previousTargetDir
-        }
+    Write-Host '==> Building the system-allocator runtime for sanitizer examples'
+    $previousTargetDir = $env:CARGO_TARGET_DIR
+    try {
+        $env:CARGO_TARGET_DIR = $systemRuntimeTargetDir
+        Invoke-CheckedCommand cargo @('build', '--release', '--package', 'tyrus-runtime', '--features', 'system-allocator')
+    } finally {
+        $env:CARGO_TARGET_DIR = $previousTargetDir
     }
 
     Write-Host "==> Installing tyrus into $installDir"
@@ -141,19 +109,12 @@ try {
     Write-Host "==> Installing the runtime into $runtimeDir"
     Copy-Atomically (Join-Path $projectDir 'target/release/tyrus_runtime.lib') (Join-Path $runtimeDir 'tyrus_runtime.lib')
     Copy-Atomically $nativeLibsManifest (Join-Path $runtimeDir 'tyrus-native-libs.json')
-    foreach ($library in Get-ChildItem (Join-Path $projectDir 'target/release') -Filter 'windows.*.lib' -File) {
-        Copy-Atomically $library.FullName (Join-Path $runtimeDir $library.Name)
-    }
-    if (-not $SkipTests) {
-        Copy-Atomically (Join-Path $systemRuntimeTargetDir 'release/tyrus_runtime.lib') (Join-Path $runtimeDir 'tyrus_runtime_system.lib')
-    }
+    Copy-Atomically (Join-Path $systemRuntimeTargetDir 'release/tyrus_runtime.lib') (Join-Path $runtimeDir 'tyrus_runtime_system.lib')
 
     Write-Host '==> tyrus updated successfully'
-    if (-not $SkipTests) {
-        & (Join-Path $installDir 'tyrus.exe') --version
-        if ($LASTEXITCODE -ne 0) { throw 'The installed Tyrus executable failed to start.' }
-        Write-Host '    Reload the editor to restart any running Language Server.'
-    }
+    & (Join-Path $installDir 'tyrus.exe') --version
+    if ($LASTEXITCODE -ne 0) { throw 'The installed Tyrus executable failed to start.' }
+    Write-Host '    Reload the editor to restart any running Language Server.'
 } finally {
     Pop-Location
 }

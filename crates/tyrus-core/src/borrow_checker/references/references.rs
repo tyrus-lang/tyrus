@@ -153,7 +153,11 @@ impl BorrowChecker {
             ExprKind::Try(inner) => {
                 self.collect_reference_origins(inner, origins);
             }
-            ExprKind::If { .. } | ExprKind::Loop { .. } | ExprKind::ArrowFn { .. } => {}
+            ExprKind::If { .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::ArrowFn { .. }
+            | ExprKind::JsxElement(_)
+            | ExprKind::JsxFragment(_) => {}
             ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)

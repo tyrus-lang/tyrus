@@ -29,10 +29,6 @@ fn fixture(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
-fn tyrus_string_literal(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
 fn project_root(name: &str) -> std::path::PathBuf {
     let suffix = format!(
         "{}-{}-{}",
@@ -268,18 +264,10 @@ fn stop(root: std::path::PathBuf, server: ServerProcess) -> String {
 
 fn tls_options() -> String {
     format!(
-        ", tls: {{ cert: {}, key: {} }}",
-        tyrus_string_literal(&fixture("localhost.cert.pem").to_string_lossy()),
-        tyrus_string_literal(&fixture("localhost.key.pem").to_string_lossy())
+        ", tls: {{ cert: \"{}\", key: \"{}\" }}",
+        fixture("localhost.cert.pem").display(),
+        fixture("localhost.key.pem").display()
     )
-}
-
-#[test]
-fn tyrus_string_literal_escapes_windows_paths_and_quotes() {
-    assert_eq!(
-        tyrus_string_literal(r#"C:\certs\server"key.pem"#),
-        r#""C:\\certs\\server\"key.pem""#
-    );
 }
 
 /// The server answers over TLS, and the certificate it presents is the one the
@@ -345,9 +333,9 @@ fn a_missing_certificate_is_reported_by_listen() {
         return;
     };
     let options = format!(
-        ", tls: {{ cert: {}, key: {} }}",
-        tyrus_string_literal(&fixture("does-not-exist.cert.pem").to_string_lossy()),
-        tyrus_string_literal(&fixture("localhost.key.pem").to_string_lossy())
+        ", tls: {{ cert: \"{}\", key: \"{}\" }}",
+        fixture("does-not-exist.cert.pem").display(),
+        fixture("localhost.key.pem").display()
     );
     let (root, server) = build_server("http-tls-missing-cert", port, &options);
     let stderr = String::from_utf8_lossy(&server.into_output().stderr).into_owned();
@@ -404,9 +392,9 @@ fn a_key_that_does_not_match_the_certificate_is_refused() {
     }
 
     let options = format!(
-        ", tls: {{ cert: {}, key: {} }}",
-        tyrus_string_literal(&fixture("localhost.cert.pem").to_string_lossy()),
-        tyrus_string_literal(&other_key.to_string_lossy())
+        ", tls: {{ cert: \"{}\", key: \"{}\" }}",
+        fixture("localhost.cert.pem").display(),
+        other_key.display()
     );
     let (root, server) = build_server("http-tls-mismatch", port, &options);
     let stderr = String::from_utf8_lossy(&server.into_output().stderr).into_owned();

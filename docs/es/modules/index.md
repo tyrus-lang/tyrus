@@ -20,6 +20,7 @@ Los módulos nativos exponen funcionalidades de runtime mediante rutas de import
 | [`tyrus:encoding`](./encoding/) | Conversión explícita de UTF-8, UTF-16, hexadecimal, Base64, Base32 y radix. |
 | [`tyrus:fs`](./fs/) | Lectura y escritura síncrona de archivos para programas nativos. |
 | [`tyrus:http`](./http/) | Servidor HTTP, rutas, respuesta, status y helpers orientados a API. |
+| [`tyrus:icons`](./icons/) | Colecciones de iconos eliminables mediante tree-shaking y compiladas como SVG inline, empezando por Lucide. |
 | [`tyrus:math`](./math/) | Constantes y funciones matemáticas. |
 | [`tyrus:memory`](./memory/) | Ownership explícito, borrado seguro y consultas de layout en tiempo de compilación. |
 | [`tyrus:net`](./net/) | Parsing de direcciones, resolución de nombres con `Result`, comunicación TCP y UDP asíncrona y sondas condicionadas por capacidad. |
@@ -31,6 +32,7 @@ Los módulos nativos exponen funcionalidades de runtime mediante rutas de import
 | [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendario, duraciones y zonas horarias IANA. |
 | [`tyrus:test`](./test/) | Suites de prueba, aserciones, hooks y modificadores ejecutados por `tyrus test`. |
 | [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI y banners FIGlet. |
+| [`tyrus:web`](./web/) | Primitivas reactivas para aplicaciones web frontend, signals y montaje en el DOM. |
 
 ## Estilo de import
 
