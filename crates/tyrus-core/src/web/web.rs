@@ -71,7 +71,7 @@ fn lucide_component_slug(name: &str) -> Option<String> {
         return None;
     }
     let bytes = name.as_bytes();
-    if !bytes.iter().all(u8::is_ascii_alphabetic) {
+    if !bytes.iter().all(u8::is_ascii_alphanumeric) {
         return None;
     }
     let mut slug = String::with_capacity(name.len() + 8);
@@ -83,6 +83,8 @@ fn lucide_component_slug(name: &str) -> Option<String> {
                 && (previous.is_ascii_lowercase()
                     || previous.is_ascii_digit()
                     || previous.is_ascii_uppercase() && next_is_lowercase)
+                || byte.is_ascii_digit() && previous.is_ascii_alphabetic()
+                || byte.is_ascii_alphabetic() && previous.is_ascii_digit()
             {
                 slug.push('-');
             }

@@ -570,23 +570,34 @@ fn lucide_icon_module_exports_the_starter_icons_as_components() {
 
 #[test]
 fn lucide_icon_module_resolves_pascal_case_names_as_components() {
-    let info = crate::module_loader::native_export_analysis_info(
-        "tyrus:icons/lucide",
-        "SquareArrowLeftEnter",
-    )
-    .expect("PascalCase Lucide icon names should resolve dynamically");
-    assert_eq!(
-        crate::module_loader::native_export_target("tyrus:icons/lucide", "SquareArrowLeftEnter")
-            .as_deref(),
-        Some("__tyrus_module_lucide_square_arrow_left_enter")
-    );
-    let Type::Function { ret, .. } = info.ty else {
-        panic!("dynamic Lucide exports should be callable components");
-    };
-    assert_eq!(ret.as_ref(), &Type::Named("VNode".to_string()));
+    for (name, target) in [
+        (
+            "SquareArrowLeftEnter",
+            "__tyrus_module_lucide_square_arrow_left_enter",
+        ),
+        ("Heading1", "__tyrus_module_lucide_heading_1"),
+        ("Heading2", "__tyrus_module_lucide_heading_2"),
+        ("Heading3", "__tyrus_module_lucide_heading_3"),
+    ] {
+        let info = crate::module_loader::native_export_analysis_info("tyrus:icons/lucide", name)
+            .expect("PascalCase Lucide icon names should resolve dynamically");
+        assert_eq!(
+            crate::module_loader::native_export_target("tyrus:icons/lucide", name).as_deref(),
+            Some(target)
+        );
+        let Type::Function { ret, .. } = info.ty else {
+            panic!("dynamic Lucide exports should be callable components");
+        };
+        assert_eq!(ret.as_ref(), &Type::Named("VNode".to_string()));
+    }
     assert!(
         crate::module_loader::native_export_analysis_info("tyrus:icons/lucide", "minus").is_none(),
         "Lucide imports must use PascalCase names"
+    );
+    assert!(
+        crate::module_loader::native_export_analysis_info("tyrus:icons/lucide", "Heading-1")
+            .is_none(),
+        "Lucide imports must use PascalCase names without separators"
     );
 }
 

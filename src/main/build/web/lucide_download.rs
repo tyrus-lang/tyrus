@@ -280,7 +280,7 @@ fn validate_slug(slug: &str) -> Result<(), String> {
         || slug.contains("--")
         || !slug
             .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
     {
         return Err(format!("invalid Lucide icon slug `{slug}`"));
     }
@@ -403,7 +403,12 @@ mod tests {
 
     #[test]
     fn icon_slugs_are_single_safe_path_segments() {
-        for slug in ["minus", "square-arrow-left-enter", "screen-share"] {
+        for slug in [
+            "minus",
+            "square-arrow-left-enter",
+            "screen-share",
+            "heading-1",
+        ] {
             validate_slug(slug).unwrap();
         }
         for slug in ["", "../minus", "-minus", "minus-", "a--b", "Minus"] {
