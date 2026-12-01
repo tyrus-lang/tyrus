@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 LIBRARY_ALIASES = (
-    ("zs.lib", "zlib.lib"),
+    ("zs.lib", "libzs.lib", "zlib.lib"),
     ("zstd_static.lib", "zstd.lib"),
     ("xml2s.lib", "libxml2s.lib", "libxml2.lib"),
 )
