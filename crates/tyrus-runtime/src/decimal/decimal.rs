@@ -33,6 +33,9 @@ fn decimal_text(mut coefficient: i128, mut exponent: i32) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn write_decimal_bytes(fd: c_int, mut bytes: &[u8]) {
     while !bytes.is_empty() {
+        #[cfg(windows)]
+        let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len() as u32) };
+        #[cfg(not(windows))]
         let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
         if written <= 0 {
             return;
