@@ -6,7 +6,6 @@ use super::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use unicode_normalization::UnicodeNormalization;
 
 struct Scratch(PathBuf);
 
@@ -65,16 +64,8 @@ fn sample(scratch: &Scratch) -> Vec<(String, Vec<u8>)> {
 
 fn assert_same_tree(root: &Path, files: &[(String, Vec<u8>)]) {
     for (name, contents) in files {
-        let path = root.join(name);
-        let actual = fs::read(&path).or_else(|error| {
-            if cfg!(target_os = "macos") && error.kind() == std::io::ErrorKind::NotFound {
-                fs::read(root.join(name.nfd().collect::<String>()))
-            } else {
-                Err(error)
-            }
-        });
         assert_eq!(
-            actual.unwrap_or_else(|error| panic!("{}: {name}: {error}", root.display())),
+            fs::read(root.join(name)).unwrap_or_else(|error| panic!("{name}: {error}")),
             *contents,
             "{name}"
         );
@@ -88,18 +79,6 @@ fn available(tool: &str) -> bool {
         .arg(probe)
         .output()
         .is_ok_and(|output| output.status.success())
-}
-
-fn gnu_tar() -> Option<&'static str> {
-    ["gtar", "tar"].into_iter().find(|tool| {
-        Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| {
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout).contains("GNU tar")
-            })
-    })
 }
 
 fn run(command: &mut Command) {
@@ -118,9 +97,9 @@ fn archives_written_by_system_tools_extract_identically() {
     let files = sample(&scratch);
     let src = scratch.path("src");
     let mut archives = Vec::new();
-    if let Some(tar) = gnu_tar() {
+    if available("tar") {
         for (format, name) in [("gnu", "gnu.tar"), ("posix", "posix.tar")] {
-            run(Command::new(tar)
+            run(Command::new("tar")
                 .arg(format!("--format={format}"))
                 .arg("-cf")
                 .arg(scratch.path(name))
@@ -129,8 +108,6 @@ fn archives_written_by_system_tools_extract_identically() {
                 .arg("."));
             archives.push(name);
         }
-    }
-    if available("tar") {
         run(Command::new("tar")
             .arg("-czf")
             .arg(scratch.path("gnu.tar.gz"))
@@ -155,18 +132,11 @@ fn archives_written_by_system_tools_extract_identically() {
         archives.extend(["bsd.tgz", "bsd.zip"]);
     }
     if available("zip") {
-        let ascii_src = scratch.path("info-src");
-        for (name, _) in files.iter().filter(|(name, _)| name.is_ascii()) {
-            let destination = ascii_src.join(name);
-            fs::create_dir_all(destination.parent().unwrap()).unwrap();
-            fs::copy(src.join(name), destination).unwrap();
-        }
-        fs::create_dir_all(ascii_src.join("empty")).unwrap();
         run(Command::new("zip")
             .args(["-q", "-r", "-X"])
             .arg(scratch.path("info.zip"))
             .arg(".")
-            .current_dir(&ascii_src));
+            .current_dir(&src));
         archives.push("info.zip");
     }
     if available("python3") {
@@ -185,21 +155,11 @@ fn archives_written_by_system_tools_extract_identically() {
             .arg(scratch.path("python.zip")));
         archives.push("python.zip");
     }
-    let ascii_files = files
-        .iter()
-        .filter(|(name, _)| name.is_ascii())
-        .cloned()
-        .collect::<Vec<_>>();
     for name in archives {
         let destination = scratch.text(&format!("out-{name}"));
         unpack(&scratch.text(name), &destination, &UnpackOptions::default())
             .unwrap_or_else(|failure| panic!("{name}: {failure:?}"));
-        let expected = if name == "info.zip" {
-            &ascii_files
-        } else {
-            &files
-        };
-        assert_same_tree(Path::new(&destination), expected);
+        assert_same_tree(Path::new(&destination), &files);
     }
 }
 
@@ -207,11 +167,6 @@ fn archives_written_by_system_tools_extract_identically() {
 fn archives_written_by_tyrus_open_in_system_tools() {
     let scratch = Scratch::new();
     let files = sample(&scratch);
-    let ascii_files = files
-        .iter()
-        .filter(|(name, _)| name.is_ascii())
-        .cloned()
-        .collect::<Vec<_>>();
     for extension in ["zip", "tar", "tar.gz", "tgz"] {
         pack(
             &scratch.text("src"),
@@ -248,14 +203,7 @@ fn archives_written_by_tyrus_open_in_system_tools() {
                 .arg("-C")
                 .arg(&destination));
         }
-        assert_same_tree(
-            &destination,
-            if tool == "unzip" {
-                &ascii_files
-            } else {
-                &files
-            },
-        );
+        assert_same_tree(&destination, &files);
         checked += 1;
     }
     if available("unzip") {

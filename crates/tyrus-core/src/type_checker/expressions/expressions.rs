@@ -378,6 +378,25 @@ impl TypeChecker {
                 let callee_ty = self.check_expr(callee);
                 let (params, ret) = match value_type_to_type(&callee_ty) {
                     Some(Type::Function { params, ret }) => (params, *ret),
+                    Some(Type::Apply {
+                        name,
+                        args: resource_types,
+                    }) if name == "__TyrusWebResource" && resource_types.len() == 1 => {
+                        if !args.is_empty() {
+                            self.error(
+                                "E0061",
+                                format!(
+                                    "this resource accessor expects no arguments, but {} were provided",
+                                    args.len()
+                                ),
+                                None,
+                            );
+                        }
+                        for arg in args {
+                            self.check_expr(arg);
+                        }
+                        return ValueType::Known(resource_types[0].clone());
+                    }
                     Some(other) => {
                         for arg in args {
                             self.check_expr(arg);
@@ -661,6 +680,66 @@ impl TypeChecker {
                     ValueType::Known(elem) => ValueType::Known(Type::Range(Box::new(elem))),
                     _ => unreachable!("numeric_result only ever returns Known, Unknown or Error"),
                 }
+            }
+            ExprKind::JsxElement(element) => {
+                self.check_jsx_accessibility(element);
+                if element.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    self.mark_used(&element.tag);
+                }
+                for attr in &element.attributes {
+                    if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
+                        if attr.name.starts_with("on") {
+                            let expected = Type::Function {
+                                params: vec![Type::Named("FormEvent".to_string())],
+                                ret: Box::new(Type::Infer),
+                            };
+                            self.check_expr_with_expected(expr, Some(&expected));
+                        } else {
+                            self.check_expr(expr);
+                        }
+                    }
+                }
+                for child in &element.children {
+                    match child {
+                        JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.check_expr(&child_expr);
+                        }
+                        JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.check_expr(&child_expr);
+                        }
+                        JsxChild::Expr(expr) => {
+                            self.check_expr(expr);
+                        }
+                        JsxChild::Text(_) => {}
+                    }
+                }
+                ValueType::Known(Type::Named("VNode".to_string()))
+            }
+            ExprKind::JsxFragment(fragment) => {
+                self.check_jsx_fragment_accessibility(fragment);
+                for child in &fragment.children {
+                    match child {
+                        JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.check_expr(&child_expr);
+                        }
+                        JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.check_expr(&child_expr);
+                        }
+                        JsxChild::Expr(expr) => {
+                            self.check_expr(expr);
+                        }
+                        JsxChild::Text(_) => {}
+                    }
+                }
+                ValueType::Known(Type::Named("VNode".to_string()))
             }
         }
     }

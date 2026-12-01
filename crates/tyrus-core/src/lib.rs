@@ -102,6 +102,8 @@ pub mod typeof_category;
 pub mod typeof_name;
 #[path = "validators/validators.rs"]
 pub mod validators;
+#[path = "web/web.rs"]
+pub mod web;
 
 #[cfg(kani)]
 #[path = "kani_proofs/kani_proofs.rs"]

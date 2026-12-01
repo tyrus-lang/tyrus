@@ -63,17 +63,10 @@ impl ArchiveProject {
             String::from_utf8_lossy(&build.stdout),
             String::from_utf8_lossy(&build.stderr)
         );
-        let mut output = Command::new(self.root.join("target/debug").join(&self.name))
+        Command::new(self.root.join("target/debug").join(&self.name))
             .current_dir(&self.root)
             .output()
-            .unwrap();
-        if cfg!(windows) {
-            output.stdout = String::from_utf8(output.stdout)
-                .unwrap()
-                .replace("\r\n", "\n")
-                .into_bytes();
-        }
-        output
+            .unwrap()
     }
 }
 

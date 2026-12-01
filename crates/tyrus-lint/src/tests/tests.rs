@@ -343,6 +343,35 @@ const main = (): void => {
 }
 
 #[test]
+fn prefer_const_recognizes_mutations_inside_jsx_event_handlers() {
+    let source = r#"
+import { FormEvent, VNode } from "tyrus:web";
+
+export const Page = (): VNode => {
+    return (
+        <input
+            onInput={(e: FormEvent) => {
+                let val: i32 = 10;
+                if (val < 0) {
+                    val = 0;
+                }
+                if (val > 46) {
+                    val = 46;
+                }
+                print(val);
+            }}
+        />
+    );
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "prefer-const").is_empty(),
+        "mutation inside JSX event handler must prevent prefer-const warning: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn prefer_const_still_reports_a_let_binding_that_is_never_modified() {
     let source = r#"
 const main = (): void => {
@@ -1085,6 +1114,61 @@ const main = (): void => {
     assert!(
         !unreachable.is_empty(),
         "expected no-unreachable-code diagnostic"
+    );
+}
+
+#[test]
+fn no_unreachable_code_does_not_cross_jsx_function_boundaries() {
+    let source = r#"
+const ResourceStatusDemo = () => {
+    return (
+        <div>
+            <h4>Resource State</h4>
+            <p>{message.status}</p>
+            <Show when={message.status === "pending"}>
+                <p>Loading resource data...</p>
+            </Show>
+            <Show when={message.status === "success"}>
+                <p>{message()}</p>
+            </Show>
+            <Show when={message.status === "error"}>
+                <p>Request failed</p>
+            </Show>
+        </div>
+    );
+};
+
+const AsyncStatsContent = () => {
+    let [loadingStats, setLoadingStats] = signal<boolean>(true);
+    let [statsFailed, setStatsFailed] = signal<boolean>(false);
+    const loadStats = async (): Promise<void> => {
+        setLoadingStats(true);
+        setStatsFailed(false);
+        const result: RemoteStats = await fetchJson<RemoteStats>("./stats.json") onfail {
+            setStatsFailed(true);
+            setLoadingStats(false);
+            return;
+        };
+        setStats(result);
+        setLoadingStats(false);
+    };
+    return (
+        <div>
+            <Show when={loadingStats}><p>Loading</p></Show>
+            <Show when={statsFailed}><p>Failed</p></Show>
+            <button onClick={loadStats}>Refresh</button>
+        </div>
+    );
+};
+"#;
+    let diagnostics = lint_rules_source(source, &LintConfig::default());
+    let unreachable = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "no-unreachable-code")
+        .collect::<Vec<_>>();
+    assert!(
+        unreachable.is_empty(),
+        "JSX returns in one component must not make following functions unreachable: {unreachable:#?}"
     );
 }
 

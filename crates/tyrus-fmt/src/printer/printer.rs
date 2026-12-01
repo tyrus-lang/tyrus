@@ -1688,6 +1688,126 @@ fn expr_inline_len(expr: &Expr) -> usize {
             inclusive,
         } => expr_inline_len(start) + expr_inline_len(end) + if *inclusive { 3 } else { 2 },
         ExprKind::ArrowFn { .. } | ExprKind::If { .. } | ExprKind::Loop { .. } => 30,
+        ExprKind::JsxElement(elem) => jsx_element_inline_len(elem),
+        ExprKind::JsxFragment(frag) => jsx_fragment_inline_len(frag),
+    }
+}
+
+pub(super) fn jsx_element_inline_len(elem: &JsxElement) -> usize {
+    let mut len = 1 + elem.tag.len();
+    for attr in &elem.attributes {
+        len += 1 + attr.name.len();
+        match &attr.value {
+            Some(JsxAttributeValue::Str(s)) => len += 3 + s.len(),
+            Some(JsxAttributeValue::Expr(e)) => len += 3 + expr_inline_len(e),
+            None => {}
+        }
+    }
+    if elem.children.is_empty() {
+        return len + 3;
+    }
+    len += 1;
+    for child in &elem.children {
+        match child {
+            JsxChild::Element(e) => len += jsx_element_inline_len(e),
+            JsxChild::Fragment(f) => len += jsx_fragment_inline_len(f),
+            JsxChild::Expr(e) => len += 2 + expr_inline_len(e),
+            JsxChild::Text(t) => len += t.len(),
+        }
+    }
+    len += 2 + elem.tag.len() + 1;
+    len
+}
+
+pub(super) fn jsx_fragment_inline_len(frag: &JsxFragment) -> usize {
+    let mut len = 2;
+    for child in &frag.children {
+        match child {
+            JsxChild::Element(e) => len += jsx_element_inline_len(e),
+            JsxChild::Fragment(f) => len += jsx_fragment_inline_len(f),
+            JsxChild::Expr(e) => len += 2 + expr_inline_len(e),
+            JsxChild::Text(t) => len += t.len(),
+        }
+    }
+    len += 3;
+    len
+}
+
+fn is_jsx_inline_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "span"
+            | "strong"
+            | "b"
+            | "i"
+            | "em"
+            | "code"
+            | "a"
+            | "small"
+            | "sub"
+            | "sup"
+            | "label"
+            | "button"
+            | "p"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+    )
+}
+
+pub(super) fn jsx_element_is_multiline(elem: &JsxElement) -> bool {
+    if elem.children.is_empty() {
+        return false;
+    }
+    let inline_len = jsx_element_inline_len(elem);
+    let has_element_or_fragment = elem
+        .children
+        .iter()
+        .any(|c| matches!(c, JsxChild::Element(_) | JsxChild::Fragment(_)));
+
+    if !has_element_or_fragment {
+        return inline_len > 80;
+    }
+
+    if is_jsx_inline_tag(&elem.tag) && inline_len <= 80 {
+        let any_child_multiline = elem.children.iter().any(|c| match c {
+            JsxChild::Element(e) => jsx_element_is_multiline(e),
+            JsxChild::Fragment(f) => jsx_fragment_is_multiline(f),
+            _ => false,
+        });
+        if !any_child_multiline {
+            return false;
+        }
+    }
+
+    true
+}
+
+pub(super) fn jsx_fragment_is_multiline(frag: &JsxFragment) -> bool {
+    if frag.children.is_empty() {
+        return false;
+    }
+    let inline_len = jsx_fragment_inline_len(frag);
+    let has_element_or_fragment = frag
+        .children
+        .iter()
+        .any(|c| matches!(c, JsxChild::Element(_) | JsxChild::Fragment(_)));
+
+    if !has_element_or_fragment {
+        return inline_len > 80;
+    }
+
+    true
+}
+
+pub(super) fn expr_is_multiline_jsx(expr: &Expr) -> bool {
+    match expr.kind() {
+        ExprKind::JsxElement(elem) => jsx_element_is_multiline(elem),
+        ExprKind::JsxFragment(frag) => jsx_fragment_is_multiline(frag),
+        _ => false,
     }
 }
 
@@ -2802,5 +2922,74 @@ const main = (): void => {
 };
 "#
         );
+    }
+
+    #[test]
+    fn formats_jsx_return_multiline_with_nested_elements() {
+        let source = r##"import { mount, Route, Router, Routes } from "tyrus:web";
+
+import { Header } from "#/components/Header.tyr";
+import { SignalPage } from "#/pages/SignalPage.tyr";
+import { ComputedPage } from "#/pages/ComputedPage.tyr";
+import { EffectPage } from "#/pages/EffectPage.tyr";
+import { WasmPage } from "#/pages/WasmPage.tyr";
+
+export const App = () => {
+    return (
+        <Router>
+            <div class="app-root">
+                <Header />
+                <main class="app-main">
+                    <Routes>
+                        <Route path="/" component={SignalPage} />
+                        <Route path="/signal" component={SignalPage} />
+                        <Route path="/computed" component={ComputedPage} />
+                        <Route path="/effect" component={EffectPage} />
+                        <Route path="/wasm" component={WasmPage} />
+                    </Routes>
+                </main>
+            </div>
+        </Router>
+    );
+};
+
+const main = () => {
+    mount("#app", <App />);
+};
+"##;
+        assert_eq!(fmt(source), source);
+    }
+
+    #[test]
+    fn formats_jsx_header_component() {
+        let source = r#"import { NavLink } from "tyrus:web";
+
+export const Header = () => {
+    return (
+        <header class="navbar">
+            <div class="nav-brand">
+                <img class="logo-img" src="./public/tyrus-logo.png" alt="Tyrus" />
+                <span class="logo-text">Tyrus Web</span>
+            </div>
+            <nav class="nav-links">
+                <NavLink to="/signal" class="nav-item">Signal</NavLink>
+                <NavLink to="/computed" class="nav-item">Computed</NavLink>
+                <NavLink to="/effect" class="nav-item">Effect</NavLink>
+                <NavLink to="/wasm" class="nav-item">WebAssembly</NavLink>
+            </nav>
+        </header>
+    );
+};
+"#;
+        assert_eq!(fmt(source), source);
+    }
+
+    #[test]
+    fn formats_jsx_inline_when_short() {
+        let source = r#"const Header = () => {
+    return <h1>Computed: Auto-Cached Values</h1>;
+};
+"#;
+        assert_eq!(fmt(source), source);
     }
 }

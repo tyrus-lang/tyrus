@@ -74,11 +74,12 @@ unsafe fn bytes(data: *const c_char, length: usize) -> Option<&'static [u8]> {
     }
 }
 
-unsafe fn write_array<T>(output: *mut TyrusArray, values: Vec<T>) {
+unsafe fn write_usize_array(output: *mut TyrusArray, values: Vec<usize>) {
     unsafe {
         let Some(output) = output.as_mut() else {
             return;
         };
+        let mut values = values;
         *output = if values.is_empty() {
             TyrusArray {
                 data: ptr::null_mut(),
@@ -86,30 +87,39 @@ unsafe fn write_array<T>(output: *mut TyrusArray, values: Vec<T>) {
                 capacity: 0,
             }
         } else {
-            let length = values.len();
-            let layout = std::alloc::Layout::array::<T>(length).expect("array length fits layout");
-            let data = libc::malloc(layout.size()).cast::<T>();
-            if data.is_null() {
-                std::alloc::handle_alloc_error(layout);
-            }
-            for (index, value) in values.into_iter().enumerate() {
-                data.add(index).write(value);
-            }
-            TyrusArray {
-                data: data.cast(),
-                length,
-                capacity: length,
-            }
+            let result = TyrusArray {
+                data: values.as_mut_ptr().cast(),
+                length: values.len(),
+                capacity: values.capacity(),
+            };
+            std::mem::forget(values);
+            result
         };
     }
 }
 
-unsafe fn write_usize_array(output: *mut TyrusArray, values: Vec<usize>) {
-    unsafe { write_array(output, values) }
-}
-
 unsafe fn write_pair_array(output: *mut TyrusArray, values: Vec<(usize, usize)>) {
-    unsafe { write_array(output, values) }
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let mut values = values;
+        *output = if values.is_empty() {
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            }
+        } else {
+            let result = TyrusArray {
+                data: values.as_mut_ptr().cast(),
+                length: values.len(),
+                capacity: values.capacity(),
+            };
+            std::mem::forget(values);
+            result
+        };
+    }
 }
 
 unsafe fn clone_string_array(output: *mut TyrusArray, values: &[TyrusString]) {
@@ -117,7 +127,7 @@ unsafe fn clone_string_array(output: *mut TyrusArray, values: &[TyrusString]) {
         let Some(output) = output.as_mut() else {
             return;
         };
-        let copies = values
+        let mut copies = values
             .iter()
             .map(|value| {
                 if value.is_null() {
@@ -127,7 +137,21 @@ unsafe fn clone_string_array(output: *mut TyrusArray, values: &[TyrusString]) {
                 }
             })
             .collect::<Vec<TyrusString>>();
-        write_array(output, copies);
+        *output = if copies.is_empty() {
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            }
+        } else {
+            let result = TyrusArray {
+                data: copies.as_mut_ptr().cast(),
+                length: copies.len(),
+                capacity: copies.capacity(),
+            };
+            std::mem::forget(copies);
+            result
+        };
     }
 }
 

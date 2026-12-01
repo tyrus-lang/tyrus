@@ -76,18 +76,10 @@ mod tests {
     fn relative_path_resolves_against_the_current_directory() {
         let tmp = std::env::temp_dir().join("tyrus-path-resolve-relative");
         std::fs::create_dir_all(&tmp).unwrap();
-        let (resolved, current_dir) = with_cwd(&tmp, || {
-            (
-                resolve("data/message.txt"),
-                std::env::current_dir().unwrap(),
-            )
-        });
+        let resolved = with_cwd(&tmp, || resolve("data/message.txt"));
         assert_eq!(
             resolved,
-            current_dir
-                .join("data")
-                .join("message.txt")
-                .to_string_lossy()
+            tmp.join("data/message.txt").to_string_lossy().into_owned()
         );
     }
 
@@ -95,18 +87,10 @@ mod tests {
     fn current_dir_segments_are_dropped() {
         let tmp = std::env::temp_dir().join("tyrus-path-resolve-curdir");
         std::fs::create_dir_all(&tmp).unwrap();
-        let (resolved, current_dir) = with_cwd(&tmp, || {
-            (
-                resolve("./data/./message.txt"),
-                std::env::current_dir().unwrap(),
-            )
-        });
+        let resolved = with_cwd(&tmp, || resolve("./data/./message.txt"));
         assert_eq!(
             resolved,
-            current_dir
-                .join("data")
-                .join("message.txt")
-                .to_string_lossy()
+            tmp.join("data/message.txt").to_string_lossy().into_owned()
         );
     }
 
@@ -114,20 +98,14 @@ mod tests {
     fn parent_dir_segments_walk_up_one_level_each() {
         let tmp = std::env::temp_dir().join("tyrus-path-resolve-parentdir/nested");
         std::fs::create_dir_all(&tmp).unwrap();
-        let (resolved, current_dir) = with_cwd(&tmp, || {
-            (
-                resolve("../sibling/message.txt"),
-                std::env::current_dir().unwrap(),
-            )
-        });
+        let resolved = with_cwd(&tmp, || resolve("../sibling/message.txt"));
         assert_eq!(
             resolved,
-            current_dir
-                .parent()
+            tmp.parent()
                 .unwrap()
-                .join("sibling")
-                .join("message.txt")
+                .join("sibling/message.txt")
                 .to_string_lossy()
+                .into_owned()
         );
     }
 

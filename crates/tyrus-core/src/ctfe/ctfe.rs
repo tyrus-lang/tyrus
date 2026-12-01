@@ -2848,6 +2848,8 @@ fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => {}
     }
 }
@@ -2968,6 +2970,8 @@ pub(crate) fn visit_expr_children_mut(expr: &mut Expr, visitor: &mut impl FnMut(
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => {}
     }
 }

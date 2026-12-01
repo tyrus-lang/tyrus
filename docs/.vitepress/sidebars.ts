@@ -17,6 +17,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     variables: 'Variables',
     consolePrint: 'Console / Print',
     types: 'Types',
+    webTypes: 'Types',
     ownership: 'Ownership and Borrowing',
     readonly: 'Readonly',
     objects: 'Objects and Interfaces',
@@ -197,7 +198,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     avlTree: 'AvlTree',
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
-    treap: 'Treap'
+    treap: 'Treap',
+    scopedCss: 'Scoped CSS'
   },
   pt: {
     docs: 'Docs',
@@ -213,6 +215,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     variables: 'Variáveis',
     consolePrint: 'Console / Print',
     types: 'Tipos',
+    webTypes: 'Tipos',
     ownership: 'Ownership e borrowing',
     readonly: 'Readonly',
     objects: 'Objetos e interfaces',
@@ -393,7 +396,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     avlTree: 'AvlTree',
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
-    treap: 'Treap'
+    treap: 'Treap',
+    scopedCss: 'CSS com Escopo'
   },
   es: {
     docs: 'Docs',
@@ -409,6 +413,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     variables: 'Variables',
     consolePrint: 'Console / Print',
     types: 'Tipos',
+    webTypes: 'Tipos',
     ownership: 'Ownership y borrowing',
     readonly: 'Readonly',
     objects: 'Objetos e interfaces',
@@ -589,7 +594,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     avlTree: 'AvlTree',
     redBlackTree: 'RedBlackTree',
     splayTree: 'SplayTree',
-    treap: 'Treap'
+    treap: 'Treap',
+    scopedCss: 'CSS con Ámbito'
   }
 }
 
@@ -938,6 +944,14 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:icons',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/icons/') },
+            { text: 'Lucide', link: withLocale('/modules/icons/lucide') }
+          ]
+        },
+        {
           text: 'tyrus:math',
           collapsed: true,
           items: [
@@ -1139,6 +1153,48 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.guideOverview, link: withLocale('/modules/utils/') },
             { text: t.styleText, link: withLocale('/modules/utils/style-text') },
             { text: t.figlet, link: withLocale('/modules/utils/figlet') }
+          ]
+        },
+        {
+          text: 'tyrus:web',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/web/') },
+            { text: 'signal', link: withLocale('/modules/web/signal') },
+            { text: 'computed', link: withLocale('/modules/web/computed') },
+            { text: 'effect', link: withLocale('/modules/web/effect') },
+            { text: 'onMount / onCleanup', link: withLocale('/modules/web/lifecycle') },
+            { text: 'Forms', link: withLocale('/modules/web/forms') },
+            { text: 'For', link: withLocale('/modules/web/for') },
+            { text: 'VirtualFor', link: withLocale('/modules/web/virtual-for') },
+            { text: 'mount', link: withLocale('/modules/web/mount') },
+            { text: 'rawHtml', link: withLocale('/modules/web/raw-html') },
+            { text: 'VNode', link: withLocale('/modules/web/vnode') },
+                { text: 'SafeHtml', link: withLocale('/modules/web/types/safehtml') },
+            { text: t.scopedCss, link: withLocale('/modules/web/scoped-css') },
+            { text: 'Router / Routes', link: withLocale('/modules/web/router') },
+            { text: 'Route', link: withLocale('/modules/web/route') },
+            { text: 'Link / NavLink', link: withLocale('/modules/web/link') },
+            { text: 'Outlet', link: withLocale('/modules/web/outlet') },
+            { text: 'navigate', link: withLocale('/modules/web/navigate') },
+            { text: 'params / location', link: withLocale('/modules/web/router-primitives') },
+            { text: 'WebAssembly', link: withLocale('/modules/web/wasm') },
+            { text: 'ErrorBoundary', link: withLocale('/modules/web/error-boundary') },
+            { text: 'Suspense', link: withLocale('/modules/web/suspense') },
+            { text: 'Task', link: withLocale('/modules/web/tasks') },
+            { text: 'Accessibility', link: withLocale('/modules/web/accessibility') },
+            { text: 'Transitions', link: withLocale('/modules/web/transitions') },
+            { text: 'Portal', link: withLocale('/modules/web/portal') },
+            { text: 'Dynamic', link: withLocale('/modules/web/dynamic') },
+            { text: 'Server-Side Rendering (SSR)', link: withLocale('/modules/web/ssr') },
+            {
+              text: t.webTypes,
+              collapsed: true,
+              items: [
+                { text: t.guideOverview, link: withLocale('/modules/web/types') },
+                { text: 'TaskHandle', link: withLocale('/modules/web/types/taskhandle') }
+              ]
+            }
           ]
         },
       ]

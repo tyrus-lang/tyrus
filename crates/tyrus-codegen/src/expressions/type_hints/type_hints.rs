@@ -678,6 +678,9 @@ impl Codegen<'_> {
                 Some(Type::Range(Box::new(element)))
             }
             ExprKind::ChainedComparison { .. } => Some(Type::Bool),
+            ExprKind::JsxElement(_) | ExprKind::JsxFragment(_) => {
+                Some(Type::Named("VNode".to_string()))
+            }
         }
     }
 

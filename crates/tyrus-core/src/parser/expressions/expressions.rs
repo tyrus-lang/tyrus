@@ -591,11 +591,300 @@ impl Parser {
                 Ok(ExprKind::Loop { body }.spanned(self.finish_span(__start)))
             }
 
+            Some(Token::Lt) => {
+                if matches!(self.peek2(), Some(Token::Gt)) {
+                    return self.parse_jsx_fragment();
+                }
+                let mark = self.mark();
+                match self.parse_jsx_element() {
+                    Ok(elem) => Ok(elem),
+                    Err(jsx_err) => {
+                        self.reset(mark.clone());
+                        if self.arrow_signature_at(self.pos) {
+                            if let Ok((type_params, params, ret_type, throws, body)) =
+                                self.parse_arrow_fn_parts()
+                            {
+                                return Ok(ExprKind::ArrowFn {
+                                    is_async: false,
+                                    type_params,
+                                    params,
+                                    ret_type,
+                                    throws,
+                                    body,
+                                }
+                                .spanned(self.finish_span(__start)));
+                            }
+                        }
+                        self.reset(mark);
+                        Err(jsx_err)
+                    }
+                }
+            }
+
             other => {
                 let message = format!("Expected an expression, found {}", found(&other));
                 Err(self.fail(message))
             }
         }
+    }
+
+    pub(super) fn parse_jsx_element(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
+        self.expect(&Token::Lt)?;
+
+        let tag = match self.peek() {
+            Some(Token::Ident(name)) => {
+                let name = name.clone();
+                self.advance();
+                name
+            }
+            Some(token) if keyword_as_name(token).is_some() => {
+                let name = keyword_as_name(token).unwrap().to_string();
+                self.advance();
+                name
+            }
+            other => return Err(format!("Expected JSX tag name, found {}", found(&other))),
+        };
+
+        let mut attributes = Vec::new();
+        while !matches!(self.peek(), Some(Token::Gt | Token::Slash) | None) {
+            let attr_start = self.start_span();
+            let mut attr_name = match self.peek() {
+                Some(Token::Ident(name)) => {
+                    let name = name.clone();
+                    self.advance();
+                    name
+                }
+                Some(token) if keyword_as_name(token).is_some() => {
+                    let name = keyword_as_name(token).unwrap().to_string();
+                    self.advance();
+                    name
+                }
+                other => return Err(format!("Expected attribute name, found {}", found(&other))),
+            };
+
+            while matches!(self.peek(), Some(Token::Minus | Token::Colon)) {
+                let sep = if matches!(self.peek(), Some(Token::Colon)) {
+                    ':'
+                } else {
+                    '-'
+                };
+                self.advance();
+                let next_name = match self.peek() {
+                    Some(Token::Ident(part)) => {
+                        let part = part.clone();
+                        self.advance();
+                        Some(part)
+                    }
+                    Some(token) if keyword_as_name(token).is_some() => {
+                        let part = keyword_as_name(token).unwrap().to_string();
+                        self.advance();
+                        Some(part)
+                    }
+                    _ => None,
+                };
+                if let Some(part) = next_name {
+                    attr_name.push(sep);
+                    attr_name.push_str(&part);
+                } else {
+                    break;
+                }
+            }
+
+            let value = if matches!(self.peek(), Some(Token::Eq)) {
+                self.advance();
+                if let Some(Token::StringLit(s)) = self.peek() {
+                    let s = s.clone();
+                    self.advance();
+                    Some(JsxAttributeValue::Str(s))
+                } else if matches!(self.peek(), Some(Token::LBrace)) {
+                    self.advance();
+                    let expr = self.parse_expr()?;
+                    self.expect(&Token::RBrace)?;
+                    Some(JsxAttributeValue::Expr(expr))
+                } else {
+                    return Err(
+                        "Expected string literal or `{expr}` for JSX attribute value".to_string(),
+                    );
+                }
+            } else {
+                None
+            };
+
+            attributes.push(JsxAttribute {
+                name: attr_name,
+                value,
+                span: self.finish_span(attr_start),
+            });
+        }
+
+        if matches!(self.peek(), Some(Token::Slash)) {
+            self.advance();
+            self.expect(&Token::Gt)?;
+            let span = self.finish_span(__start);
+            return Ok(ExprKind::JsxElement(Box::new(JsxElement {
+                tag,
+                attributes,
+                children: Vec::new(),
+                span,
+            }))
+            .spanned(span));
+        }
+
+        self.expect(&Token::Gt)?;
+
+        let mut children = Vec::new();
+        loop {
+            if matches!(self.peek(), Some(Token::Lt)) && matches!(self.peek2(), Some(Token::Slash))
+            {
+                self.advance();
+                self.advance();
+                let closing_tag = match self.peek() {
+                    Some(Token::Ident(name)) => {
+                        let name = name.clone();
+                        self.advance();
+                        name
+                    }
+                    Some(token) if keyword_as_name(token).is_some() => {
+                        let name = keyword_as_name(token).unwrap().to_string();
+                        self.advance();
+                        name
+                    }
+                    other => {
+                        return Err(format!(
+                            "Expected closing tag name, found {}",
+                            found(&other)
+                        ));
+                    }
+                };
+                if closing_tag != tag {
+                    return Err(format!(
+                        "Expected closing tag `</{tag}>`, found `</{closing_tag}>`"
+                    ));
+                }
+                self.expect(&Token::Gt)?;
+                break;
+            }
+
+            if matches!(self.peek(), Some(Token::Lt)) {
+                if matches!(self.peek2(), Some(Token::Gt)) {
+                    let fragment = self.parse_jsx_fragment()?;
+                    if let ExprKind::JsxFragment(frag) = fragment.kind {
+                        children.push(JsxChild::Fragment(frag));
+                    }
+                } else {
+                    let child_elem = self.parse_jsx_element()?;
+                    if let ExprKind::JsxElement(elem) = child_elem.kind {
+                        children.push(JsxChild::Element(elem));
+                    }
+                }
+                continue;
+            }
+
+            if matches!(self.peek(), Some(Token::LBrace)) {
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RBrace)?;
+                children.push(JsxChild::Expr(expr));
+                continue;
+            }
+
+            if self.peek().is_none() {
+                return Err(format!("Unclosed JSX tag `<{tag}>` at end of file"));
+            }
+
+            let mut text_parts = Vec::new();
+            while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
+                let token_index = self.pos;
+                let gap_before = self.jsx_gap_before(token_index);
+                let token = self.advance().unwrap();
+                text_parts.push((jsx_token_to_text(&token), gap_before));
+            }
+            if !text_parts.is_empty() {
+                let trailing_space = self.jsx_gap_before(self.pos);
+                children.push(JsxChild::Text(decode_jsx_text_entities(&build_jsx_text(
+                    &text_parts,
+                    trailing_space,
+                    self.has_source_ranges(),
+                ))));
+            }
+        }
+
+        let span = self.finish_span(__start);
+        Ok(ExprKind::JsxElement(Box::new(JsxElement {
+            tag,
+            attributes,
+            children,
+            span,
+        }))
+        .spanned(span))
+    }
+
+    pub(super) fn parse_jsx_fragment(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
+        self.expect(&Token::Lt)?;
+        self.expect(&Token::Gt)?;
+
+        let mut children = Vec::new();
+        loop {
+            if matches!(self.peek(), Some(Token::Lt)) && matches!(self.peek2(), Some(Token::Slash))
+            {
+                let mark = self.mark();
+                self.advance();
+                self.advance();
+                if matches!(self.peek(), Some(Token::Gt)) {
+                    self.advance();
+                    break;
+                }
+                self.reset(mark);
+            }
+
+            if matches!(self.peek(), Some(Token::Lt)) {
+                if matches!(self.peek2(), Some(Token::Gt)) {
+                    let fragment = self.parse_jsx_fragment()?;
+                    if let ExprKind::JsxFragment(frag) = fragment.kind {
+                        children.push(JsxChild::Fragment(frag));
+                    }
+                } else {
+                    let child_elem = self.parse_jsx_element()?;
+                    if let ExprKind::JsxElement(elem) = child_elem.kind {
+                        children.push(JsxChild::Element(elem));
+                    }
+                }
+                continue;
+            }
+
+            if matches!(self.peek(), Some(Token::LBrace)) {
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RBrace)?;
+                children.push(JsxChild::Expr(expr));
+                continue;
+            }
+
+            if self.peek().is_none() {
+                return Err("Unclosed JSX fragment `<>` at end of file".to_string());
+            }
+
+            let mut text_parts = Vec::new();
+            while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
+                let token_index = self.pos;
+                let gap_before = self.jsx_gap_before(token_index);
+                let token = self.advance().unwrap();
+                text_parts.push((jsx_token_to_text(&token), gap_before));
+            }
+            if !text_parts.is_empty() {
+                let trailing_space = self.jsx_gap_before(self.pos);
+                children.push(JsxChild::Text(decode_jsx_text_entities(&build_jsx_text(
+                    &text_parts,
+                    trailing_space,
+                    self.has_source_ranges(),
+                ))));
+            }
+        }
+
+        let span = self.finish_span(__start);
+        Ok(ExprKind::JsxFragment(Box::new(JsxFragment { children, span })).spanned(span))
     }
 
     pub(super) fn parse_template_literal(&self, source: &str) -> Result<Expr, String> {
@@ -895,4 +1184,182 @@ impl Parser {
             other => Err(format!("Expected literal, found {}", found(&other))),
         }
     }
+}
+
+impl Parser {
+    fn has_source_ranges(&self) -> bool {
+        self.token_ranges
+            .iter()
+            .any(|range| range.start != range.end || range.start != 0)
+    }
+
+    fn jsx_gap_before(&self, token_index: usize) -> bool {
+        let Some(current) = self.token_ranges.get(token_index) else {
+            return false;
+        };
+        let Some(previous) = token_index
+            .checked_sub(1)
+            .and_then(|previous| self.token_ranges.get(previous))
+        else {
+            return false;
+        };
+        current.start > previous.end
+    }
+}
+
+fn jsx_token_to_text(token: &Token) -> String {
+    match token {
+        Token::Ident(s) => s.clone(),
+        Token::StringLit(s) => s.clone(),
+        Token::IntLit(n) => n.to_string(),
+        Token::FloatLit(f) => f.text().to_string(),
+        Token::DecimalLit(d) => d.text().to_string(),
+        Token::LParen => "(".to_string(),
+        Token::RParen => ")".to_string(),
+        Token::LBracket => "[".to_string(),
+        Token::RBracket => "]".to_string(),
+        Token::Colon => ":".to_string(),
+        Token::Comma => ",".to_string(),
+        Token::Dot => ".".to_string(),
+        Token::DotDot => "..".to_string(),
+        Token::DotDotEq => "..=".to_string(),
+        Token::Ellipsis => "...".to_string(),
+        Token::OptChain => "?.".to_string(),
+        Token::NullCoalesce => "??".to_string(),
+        Token::Bang => "!".to_string(),
+        Token::Question => "?".to_string(),
+        Token::Plus => "+".to_string(),
+        Token::PlusPlus => "++".to_string(),
+        Token::Minus => "-".to_string(),
+        Token::MinusMinus => "--".to_string(),
+        Token::Star => "*".to_string(),
+        Token::Percent => "%".to_string(),
+        Token::Slash => "/".to_string(),
+        Token::Eq => "=".to_string(),
+        Token::EqEqEq => "===".to_string(),
+        Token::NotEqEq => "!==".to_string(),
+        Token::Arrow => "=>".to_string(),
+        Token::Semicolon => ";".to_string(),
+        Token::Ampersand => "&".to_string(),
+        Token::Pipe => "|".to_string(),
+        Token::Caret => "^".to_string(),
+        Token::Tilde => "~".to_string(),
+        Token::AtSign => "@".to_string(),
+        Token::Lt => "<".to_string(),
+        Token::Gt => ">".to_string(),
+        Token::Lte => "<=".to_string(),
+        Token::Gte => ">=".to_string(),
+        Token::And => "and".to_string(),
+        Token::Or => "or".to_string(),
+        Token::Shl => "<<".to_string(),
+        Token::Shr => ">>".to_string(),
+        Token::UShr => ">>>".to_string(),
+        Token::Power => "**".to_string(),
+        token if keyword_as_name(token).is_some() => keyword_as_name(token).unwrap().to_string(),
+        _ => format!("{token:?}"),
+    }
+}
+
+fn build_jsx_text(
+    parts: &[(String, bool)],
+    trailing_space: bool,
+    has_source_ranges: bool,
+) -> String {
+    if !has_source_ranges {
+        let legacy_parts = parts
+            .iter()
+            .map(|(part, _)| part.clone())
+            .collect::<Vec<_>>();
+        return build_jsx_text_legacy(&legacy_parts);
+    }
+
+    let mut text = String::new();
+    for (part, gap_before) in parts {
+        if *gap_before {
+            text.push(' ');
+        }
+        text.push_str(part);
+    }
+    if trailing_space && !text.is_empty() {
+        text.push(' ');
+    }
+    text
+}
+
+fn build_jsx_text_legacy(parts: &[String]) -> String {
+    let mut text = String::new();
+    for part in parts {
+        if !text.is_empty()
+            && !matches!(
+                part.as_str(),
+                "(" | ")"
+                    | "["
+                    | "]"
+                    | "."
+                    | ".."
+                    | "..."
+                    | ","
+                    | ":"
+                    | ";"
+                    | "!"
+                    | "?"
+                    | "++"
+                    | "--"
+                    | "-"
+            )
+            && !text.ends_with('(')
+            && !text.ends_with('[')
+            && !text.ends_with('.')
+            && !text.ends_with('-')
+        {
+            text.push(' ');
+        }
+        text.push_str(part);
+    }
+    text
+}
+
+fn decode_jsx_text_entities(text: &str) -> String {
+    let mut decoded = String::with_capacity(text.len());
+    let mut remaining = text;
+    while let Some(ampersand) = remaining.find('&') {
+        decoded.push_str(&remaining[..ampersand]);
+        let entity_start = ampersand + 1;
+        let Some(relative_end) = remaining[entity_start..].find(';') else {
+            decoded.push_str(&remaining[ampersand..]);
+            return decoded;
+        };
+        let entity_end = entity_start + relative_end;
+        if relative_end > 16 {
+            decoded.push('&');
+            remaining = &remaining[entity_start..];
+            continue;
+        }
+        let entity = &remaining[entity_start..entity_end];
+        let replacement = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('\"'),
+            "apos" => Some('\''),
+            numeric if numeric.starts_with("#x") || numeric.starts_with("#X") => {
+                u32::from_str_radix(&numeric[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            }
+            numeric if numeric.starts_with('#') => {
+                numeric[1..].parse::<u32>().ok().and_then(char::from_u32)
+            }
+            _ => None,
+        };
+        if let Some(character) = replacement {
+            decoded.push(character);
+            remaining = &remaining[entity_end + 1..];
+        } else {
+            decoded.push('&');
+            remaining = &remaining[entity_start..];
+        }
+    }
+    decoded.push_str(remaining);
+    decoded
 }

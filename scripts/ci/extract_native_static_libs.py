@@ -2,19 +2,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import shlex
-import shutil
 from pathlib import Path
 
 
 NATIVE_LIBS_LINE = re.compile(r"(?:^|\s)native-static-libs:\s*(.*)$")
-ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 def parse_native_static_libs(output: str) -> list[str]:
-    output = ANSI_ESCAPE.sub("", output)
     matches = [
         match.group(1)
         for line in output.splitlines()
@@ -40,22 +36,6 @@ def main() -> None:
     args = parser.parse_args()
     arguments = parse_native_static_libs(args.compiler_output.read_text(encoding="utf-8-sig"))
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
-    if args.target == "x86_64-pc-windows-msvc":
-        cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
-        windows_libraries = sorted(
-            {name for name in arguments if re.fullmatch(r"windows\.\d+\.\d+\.\d+\.lib", name)}
-        )
-        registry_sources = cargo_home / "registry" / "src"
-        for library in windows_libraries:
-            sources = list(
-                registry_sources.glob(f"*/windows_x86_64_msvc-*/lib/{library}")
-            )
-            if len(sources) != 1:
-                raise FileNotFoundError(
-                    f"Expected one x86_64 MSVC import library `{library}` in "
-                    f"{registry_sources}, found {len(sources)}"
-                )
-            shutil.copy2(sources[0], args.manifest.parent / library)
     manifest = {"target": args.target, "arguments": arguments}
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 

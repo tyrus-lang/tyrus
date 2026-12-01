@@ -67,22 +67,9 @@ impl AlgorithmProject {
     }
 
     fn run(&self) -> Output {
-        let mut output = Command::new(self.root.join("target/debug").join(&self.name))
+        Command::new(self.root.join("target/debug").join(&self.name))
             .output()
-            .unwrap();
-        if cfg!(windows) {
-            let mut normalized = Vec::with_capacity(output.stdout.len());
-            let mut index = 0;
-            while index < output.stdout.len() {
-                if output.stdout[index] == b'\r' && output.stdout.get(index + 1) == Some(&b'\n') {
-                    index += 1;
-                }
-                normalized.push(output.stdout[index]);
-                index += 1;
-            }
-            output.stdout = normalized;
-        }
-        output
+            .unwrap()
     }
 }
 
@@ -567,8 +554,7 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed (status: {}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -610,8 +596,7 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed (status: {}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -718,8 +703,7 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed (status: {}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -1094,9 +1078,7 @@ const main = (): void => { const info: KmpSearchInfo = kmpSearchInfo("ababa", "a
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed (status: {}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
+        "program failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
@@ -1120,9 +1102,7 @@ const main = (): void => { const info: ZAlgorithmInfo = zAlgorithmInfo("aabcaab"
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed (status: {}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
+        "program failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
@@ -1146,9 +1126,7 @@ const main = (): void => { const info: RabinKarpInfo = rabinKarpInfo("ababa", "b
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed (status: {}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
+        "program failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
@@ -7391,8 +7369,7 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed (status: {}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

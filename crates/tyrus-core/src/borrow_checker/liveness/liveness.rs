@@ -135,6 +135,50 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::Null
             | ExprKind::None
             | ExprKind::Topic => {}
+            ExprKind::JsxElement(elem) => {
+                if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    names.insert(elem.tag.clone());
+                }
+                for attr in &elem.attributes {
+                    if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
+                        expr_refs(expr, names);
+                    }
+                }
+                for child in &elem.children {
+                    match child {
+                        JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            expr_refs(&child_expr, names);
+                        }
+                        JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            expr_refs(&child_expr, names);
+                        }
+                        JsxChild::Expr(expr) => expr_refs(expr, names),
+                        JsxChild::Text(_) => {}
+                    }
+                }
+            }
+            ExprKind::JsxFragment(frag) => {
+                for child in &frag.children {
+                    match child {
+                        JsxChild::Element(child_elem) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            expr_refs(&child_expr, names);
+                        }
+                        JsxChild::Fragment(child_frag) => {
+                            let child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            expr_refs(&child_expr, names);
+                        }
+                        JsxChild::Expr(expr) => expr_refs(expr, names),
+                        JsxChild::Text(_) => {}
+                    }
+                }
+            }
         }
     }
 

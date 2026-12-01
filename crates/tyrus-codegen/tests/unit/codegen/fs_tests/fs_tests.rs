@@ -15,7 +15,7 @@ pub(super) fn emits_native_file_operations_for_node_compatible_fs_methods() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-test-{}", std::process::id()));
     compile(&program, "fs_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@tyrus_fs_read_file_sync_result"));
     assert!(ir.contains("@tyrus_fs_write_file_sync_result"));
     std::fs::remove_file(ir_path).unwrap();
@@ -31,7 +31,7 @@ pub(super) fn fs_read_file_sync_resolves_the_path_before_opening_and_frees_it_af
     let output = std::env::temp_dir().join(format!("tyrus-fs-resolve-read-{}", std::process::id()));
     compile(&program, "fs_resolve_read", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_read_file_sync_result("),
         "expected the path to be resolved inside the runtime wrapper:\n{ir}"
@@ -55,9 +55,9 @@ pub(super) fn fs_read_file_sync_return_value_is_registered_as_owned() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-owned-{}", std::process::id()));
     compile(&program, "fs_owned", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains(string_release_call()),
+        ir.contains("call void @tyrus_string_release_buffer("),
         "expected readFileSync's result to be released at scope exit:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -76,7 +76,7 @@ pub(super) fn fs_readdir_emits_call_to_tyrus_fs_readdir() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-readdir-{}", std::process::id()));
     compile(&program, "fs_readdir", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_readdir_result("),
         "expected call to tyrus_fs_readdir_result:\n{ir}"
@@ -97,7 +97,7 @@ pub(super) fn fs_readdir_with_options_passes_options_pointer() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-readdir-opts-{}", std::process::id()));
     compile(&program, "fs_readdir_opts", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_readdir_result("),
         "expected call to tyrus_fs_readdir_result:\n{ir}"
@@ -118,7 +118,7 @@ pub(super) fn fs_mkdir_emits_call_to_tyrus_fs_mkdir_result() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-mkdir-{}", std::process::id()));
     compile(&program, "fs_mkdir", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_mkdir_result("),
         "expected call to tyrus_fs_mkdir_result:\n{ir}"
@@ -139,7 +139,7 @@ pub(super) fn fs_rm_emits_call_to_tyrus_fs_rm_result() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-rm-{}", std::process::id()));
     compile(&program, "fs_rm", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_rm_result("),
         "expected call to tyrus_fs_rm_result:\n{ir}"
@@ -160,7 +160,7 @@ pub(super) fn fs_rm_with_options_passes_options_pointer() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-rm-opts-{}", std::process::id()));
     compile(&program, "fs_rm_opts", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_rm_result("),
         "expected call to tyrus_fs_rm_result:\n{ir}"
@@ -181,7 +181,7 @@ pub(super) fn fs_cp_emits_call_to_tyrus_fs_cp_result() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-cp-{}", std::process::id()));
     compile(&program, "fs_cp", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_cp_result("),
         "expected call to tyrus_fs_cp_result:\n{ir}"
@@ -202,7 +202,7 @@ pub(super) fn fs_mv_emits_call_to_tyrus_fs_mv_result() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-mv-{}", std::process::id()));
     compile(&program, "fs_mv", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_mv_result("),
         "expected call to tyrus_fs_mv_result:\n{ir}"
@@ -223,7 +223,7 @@ pub(super) fn fs_remove_all_emits_call_to_tyrus_fs_remove_all_result() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-removeAll-{}", std::process::id()));
     compile(&program, "fs_remove_all", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_remove_all_result("),
         "expected call to tyrus_fs_remove_all_result:\n{ir}"
@@ -244,7 +244,7 @@ pub(super) fn fs_stat_emits_call_to_tyrus_fs_stat_result() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-stat-{}", std::process::id()));
     compile(&program, "fs_stat", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_stat_result("),
         "expected call to tyrus_fs_stat_result:\n{ir}"
@@ -265,7 +265,7 @@ pub(super) fn fs_metadata_emits_call_to_tyrus_fs_metadata() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-metadata-{}", std::process::id()));
     compile(&program, "fs_metadata", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_metadata_result("),
         "expected call to tyrus_fs_metadata_result:\n{ir}"
@@ -286,7 +286,7 @@ pub(super) fn fs_disk_usage_emits_call_to_tyrus_fs_disk_usage() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-disk-usage-{}", std::process::id()));
     compile(&program, "fs_disk_usage", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_disk_usage_result("),
         "expected call to tyrus_fs_disk_usage_result:\n{ir}"
@@ -307,7 +307,7 @@ pub(super) fn fs_mime_emits_call_to_tyrus_fs_mime() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-mime-{}", std::process::id()));
     compile(&program, "fs_mime", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call ptr @tyrus_fs_mime("),
         "expected call to tyrus_fs_mime:\n{ir}"
@@ -328,7 +328,7 @@ pub(super) fn fs_chmod_emits_call_to_tyrus_fs_chmod() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-chmod-{}", std::process::id()));
     compile(&program, "fs_chmod", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_chmod_result("),
         "expected call to tyrus_fs_chmod_result:\n{ir}"
@@ -349,7 +349,7 @@ pub(super) fn fs_chown_emits_call_to_tyrus_fs_chown() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-chown-{}", std::process::id()));
     compile(&program, "fs_chown", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_chown_result("),
         "expected call to tyrus_fs_chown_result:\n{ir}"
@@ -370,7 +370,7 @@ pub(super) fn fs_readlink_emits_call_to_tyrus_fs_readlink_result() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-readlink-{}", std::process::id()));
     compile(&program, "fs_readlink", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_readlink_result("),
         "expected call to tyrus_fs_readlink_result:\n{ir}"
@@ -391,7 +391,7 @@ pub(super) fn fs_symlink_emits_call_to_tyrus_fs_symlink() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-symlink-{}", std::process::id()));
     compile(&program, "fs_symlink", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_symlink_result("),
         "expected call to tyrus_fs_symlink_result:\n{ir}"
@@ -412,7 +412,7 @@ pub(super) fn fs_hard_link_emits_call_to_tyrus_fs_hard_link() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-hard-link-{}", std::process::id()));
     compile(&program, "fs_hard_link", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_hard_link_result("),
         "expected call to tyrus_fs_hard_link_result:\n{ir}"
@@ -433,7 +433,7 @@ pub(super) fn fs_canonicalize_emits_call_to_tyrus_fs_canonicalize() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-canonicalize-{}", std::process::id()));
     compile(&program, "fs_canonicalize", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_canonicalize_result("),
         "expected call to tyrus_fs_canonicalize_result:\n{ir}"
@@ -454,7 +454,7 @@ pub(super) fn fs_glob_emits_call_to_tyrus_fs_glob_result() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-glob-{}", std::process::id()));
     compile(&program, "fs_glob", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_glob_result("),
         "expected call to tyrus_fs_glob_result:\n{ir}"
@@ -475,7 +475,7 @@ pub(super) fn fs_search_emits_call_to_tyrus_fs_search() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-search-{}", std::process::id()));
     compile(&program, "fs_search", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_search_result("),
         "expected call to tyrus_fs_search_result:\n{ir}"
@@ -496,7 +496,7 @@ pub(super) fn fs_diff_emits_call_to_tyrus_fs_diff() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-diff-{}", std::process::id()));
     compile(&program, "fs_diff", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_diff_result("),
         "expected call to tyrus_fs_diff_result:\n{ir}"
@@ -517,7 +517,7 @@ pub(super) fn fs_atomic_write_emits_call_to_tyrus_fs_atomic_write() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-atomic-write-{}", std::process::id()));
     compile(&program, "fs_atomic_write", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_atomic_write_result("),
         "expected call to tyrus_fs_atomic_write_result:\n{ir}"
@@ -538,7 +538,7 @@ pub(super) fn fs_temp_dir_emits_call_to_tyrus_fs_temp_dir() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-temp-dir-{}", std::process::id()));
     compile(&program, "fs_temp_dir", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_temp_dir("),
         "expected call to tyrus_fs_temp_dir:\n{ir}"
@@ -559,7 +559,7 @@ pub(super) fn fs_temp_file_emits_call_to_tyrus_fs_temp_file() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-temp-file-{}", std::process::id()));
     compile(&program, "fs_temp_file", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_temp_file_result("),
         "expected call to tyrus_fs_temp_file_result:\n{ir}"
@@ -580,7 +580,7 @@ pub(super) fn fs_watch_emits_call_to_tyrus_fs_watch() {
     let output = std::env::temp_dir().join(format!("tyrus-fs-watch-{}", std::process::id()));
     compile(&program, "fs_watch", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call void @tyrus_fs_watch_result("),
         "expected call to tyrus_fs_watch_result:\n{ir}"

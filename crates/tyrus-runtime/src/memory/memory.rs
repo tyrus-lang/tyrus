@@ -5,24 +5,7 @@ use std::mem::ManuallyDrop;
 use tyrus_string::{TyrusString, ZeroizeError};
 
 unsafe extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_runtime_heap_malloc(size: usize) -> *mut c_void {
-    unsafe { malloc(size) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_runtime_heap_calloc(count: usize, size: usize) -> *mut c_void {
-    unsafe { calloc(count, size) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_runtime_heap_free(pointer: *mut c_void) {
-    unsafe { free(pointer) };
 }
 
 #[repr(C)]

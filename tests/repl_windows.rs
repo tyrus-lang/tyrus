@@ -5,7 +5,6 @@ use std::iter::once;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
-use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,9 +14,9 @@ use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows_sys::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON};
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-    GetExitCodeProcess, InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTUPINFOEXW, TerminateProcess,
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
@@ -57,6 +56,14 @@ impl Drop for PseudoConsole {
         if self.0 != 0 {
             unsafe { ClosePseudoConsole(self.0) };
         }
+    }
+}
+
+struct TempProfile(PathBuf);
+
+impl Drop for TempProfile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -154,18 +161,10 @@ fn wait_for_output(
         if buffer.windows(needle.len()).any(|window| window == needle) {
             return;
         }
-        let state = unsafe { WaitForSingleObject(process, 0) };
-        let mut exit_code = u32::MAX;
-        let exit_code_result = unsafe { GetExitCodeProcess(process, &mut exit_code) };
-        let exit_status = if exit_code_result == 0 {
-            format!("unavailable (Win32 error {})", unsafe { GetLastError() })
-        } else {
-            format!("{exit_code:#010x}")
-        };
         assert_ne!(
-            state,
+            unsafe { WaitForSingleObject(process, 0) },
             WAIT_OBJECT_0,
-            "REPL exited before producing {:?}: {:?}; exit status {exit_status}",
+            "REPL exited before producing {:?}: {:?}",
             String::from_utf8_lossy(needle),
             String::from_utf8_lossy(buffer)
         );
@@ -174,25 +173,42 @@ fn wait_for_output(
 }
 
 #[test]
-#[ignore = "requires a Windows ConPTY session; run through the Windows ConPTY diagnostic workflow"]
 fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
-    let executable = PathBuf::from(env!("CARGO_BIN_EXE_tyrus"));
-    assert!(
-        executable.is_file(),
-        "CLI binary not found at {}",
-        executable.display()
-    );
-    let preflight = Command::new(&executable)
-        .arg("--version")
-        .output()
-        .expect("the CLI binary should start outside ConPTY");
-    assert!(
-        preflight.status.success(),
-        "CLI failed before ConPTY startup: status {:?}, stdout {:?}, stderr {:?}",
-        preflight.status,
-        String::from_utf8_lossy(&preflight.stdout),
-        String::from_utf8_lossy(&preflight.stderr)
-    );
+    let home = TempProfile(std::env::temp_dir().join(format!(
+        "tyrus-repl-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the system clock should be after the Unix epoch")
+            .as_nanos()
+    )));
+    std::fs::create_dir_all(&home.0).expect("an isolated REPL profile should be created");
+    let roaming = home.0.join("Roaming");
+    let local = home.0.join("Local");
+    std::fs::create_dir_all(&roaming).expect("the isolated roaming profile should be created");
+    std::fs::create_dir_all(&local).expect("the isolated local profile should be created");
+    let mut environment = std::env::vars_os()
+        .filter(|(key, _)| {
+            !["APPDATA", "HOME", "LOCALAPPDATA", "USERPROFILE"]
+                .iter()
+                .any(|name| key.to_string_lossy().eq_ignore_ascii_case(name))
+        })
+        .collect::<Vec<_>>();
+    environment.extend([
+        ("APPDATA".into(), roaming.as_os_str().to_os_string()),
+        ("HOME".into(), home.0.as_os_str().to_os_string()),
+        ("LOCALAPPDATA".into(), local.as_os_str().to_os_string()),
+        ("USERPROFILE".into(), home.0.as_os_str().to_os_string()),
+    ]);
+    environment.sort_by_key(|(key, _)| key.to_string_lossy().to_ascii_uppercase());
+    let mut environment_block = Vec::new();
+    for (key, value) in environment {
+        environment_block.extend(key.encode_wide());
+        environment_block.push(b'=' as u16);
+        environment_block.extend(value.encode_wide());
+        environment_block.push(0);
+    }
+    environment_block.push(0);
 
     let (input_read, input_write) = pipe();
     let (output_read, output_write) = pipe();
@@ -211,6 +227,8 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
         "CreatePseudoConsole failed with HRESULT {result:#x}"
     );
     let pseudo_console = PseudoConsole(pseudo_console);
+    drop(input_read);
+    drop(output_write);
 
     let mut attribute_bytes = 0;
     unsafe {
@@ -234,7 +252,7 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
                 attributes,
                 0,
                 PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
-                pseudo_console.0 as *const std::ffi::c_void,
+                (&pseudo_console.0 as *const HPCON).cast(),
                 size_of::<HPCON>(),
                 null_mut(),
                 null(),
@@ -245,11 +263,21 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
         unsafe { GetLastError() }
     );
 
+    let executable = std::env::current_exe()
+        .expect("the integration test executable path should be available")
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("the integration test executable should be under target/debug/deps")
+        .join("tyrus.exe");
+    assert!(
+        executable.is_file(),
+        "CLI binary not found at {}",
+        executable.display()
+    );
     let executable_wide = wide(executable.as_os_str());
     let mut command_line = wide(OsStr::new(&format!("\"{}\" repl", executable.display())));
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.lpAttributeList = attributes;
     let mut process_info = PROCESS_INFORMATION::default();
     let created = unsafe {
@@ -259,15 +287,13 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
             null(),
             null(),
             0,
-            EXTENDED_STARTUPINFO_PRESENT,
-            null(),
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            environment_block.as_ptr().cast(),
             null(),
             &startup.StartupInfo,
             &mut process_info,
         )
     };
-    drop(input_read);
-    drop(output_write);
     unsafe { DeleteProcThreadAttributeList(attributes) };
     assert_ne!(
         created,

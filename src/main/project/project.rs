@@ -156,6 +156,7 @@ pub(super) enum Target {
     Script,
     Cli,
     Api,
+    Web,
 }
 
 #[derive(Clone, Copy)]
@@ -214,6 +215,7 @@ impl Target {
             Target::Script => "script",
             Target::Cli => "cli",
             Target::Api => "api",
+            Target::Web => "web",
         }
     }
 
@@ -222,6 +224,7 @@ impl Target {
             "script" => Some(Target::Script),
             "cli" => Some(Target::Cli),
             "api" => Some(Target::Api),
+            "web" => Some(Target::Web),
             _ => None,
         }
     }
@@ -254,7 +257,7 @@ pub(super) fn resolve_project_name(name_arg: Option<&str>) -> String {
     }
     if !std::io::stdin().is_terminal() {
         eprintln!(
-            "error: missing project name\nUsage: tyrus new <name> [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]"
+            "error: missing project name\nUsage: tyrus new <name> [--target script|cli|api|web] [--database none|sqlite|postgresql|mysql|mongodb] [--tailwind true|false]"
         );
         process::exit(1);
     }
@@ -273,17 +276,17 @@ pub(super) fn resolve_project_name(name_arg: Option<&str>) -> String {
 pub(super) fn resolve_target(target_arg: Option<&str>) -> Target {
     if let Some(target) = target_arg {
         return Target::parse(target).unwrap_or_else(|| {
-            eprintln!("error: unknown target `{target}` (expected script, cli or api)");
+            eprintln!("error: unknown target `{target}` (expected script, cli, api or web)");
             process::exit(1);
         });
     }
     if !std::io::stdin().is_terminal() {
         return Target::Script;
     }
-    let choice = inquire::Select::new("Target?", vec!["script", "cli", "api"])
+    let choice = inquire::Select::new("Target?", vec!["script", "cli", "api", "web"])
         .with_starting_cursor(0)
         .with_help_message(
-            "script: a plain program · cli: interactive prompts · api: an HTTP server",
+            "script: a plain program · cli: interactive prompts · api: an HTTP server · web: a frontend web application",
         )
         .prompt()
         .unwrap_or_else(|_| {
@@ -319,15 +322,44 @@ pub(super) fn resolve_new_database(target: Target, database_arg: Option<&str>) -
     }
 }
 
+pub(super) fn resolve_new_tailwind(target: Target, tailwind_arg: Option<&str>) -> bool {
+    if let Some(value) = tailwind_arg {
+        if !matches!(target, Target::Web) {
+            eprintln!("error: `--tailwind` is only valid with `--target web`");
+            process::exit(1);
+        }
+        return match value {
+            "true" | "yes" => true,
+            "false" | "no" => false,
+            _ => {
+                eprintln!("error: invalid Tailwind choice `{value}` (expected true or false)");
+                process::exit(1);
+            }
+        };
+    }
+    if !matches!(target, Target::Web) || !std::io::stdin().is_terminal() {
+        return false;
+    }
+    inquire::Confirm::new("Configure Tailwind CSS?")
+        .with_default(false)
+        .prompt()
+        .unwrap_or_else(|_| {
+            eprintln!("error: project creation cancelled");
+            process::exit(1);
+        })
+}
+
 pub(super) fn cmd_new(
     name_arg: Option<&str>,
     target_arg: Option<&str>,
     database_arg: Option<&str>,
+    tailwind_arg: Option<&str>,
 ) {
     let name = resolve_project_name(name_arg);
     let name = name.trim();
     let target = resolve_target(target_arg);
     let database = resolve_new_database(target, database_arg);
+    let tailwind = resolve_new_tailwind(target, tailwind_arg);
     let root = Path::new(name);
 
     if root.exists() {
@@ -338,12 +370,11 @@ pub(super) fn cmd_new(
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("target")).unwrap();
 
-    let project_config = project::project_config_json_with_database(
-        name,
-        Some(target.as_str()),
-        database.project_config(),
-    );
-    fs::write(root.join("tyrus.json"), project_config).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        new_project_config(name, target, database, tailwind),
+    )
+    .unwrap();
     if matches!(database, NewDatabase::Sqlite) {
         fs::create_dir_all(root.join("data")).unwrap();
     }
@@ -352,11 +383,21 @@ pub(super) fn cmd_new(
         "# Every variable needs a `@type` and a value. Validator Decorations may be raw\n",
         "# (`@type(u32)`) or commented (`# @type(u32)`); Tyrus accepts both forms.\n",
         "# Use the commented form when another .env loader, e.g. Docker, reads this file.\n",
-        "@type(string)\n",
-        "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
-        "TYRUS_ENV=development\n",
     )
     .to_string();
+    if matches!(target, Target::Web) {
+        env.push_str(concat!(
+            "@type(string)\n",
+            "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
+            "TYRUS_PUBLIC_TYRUS_ENV=development\n",
+        ));
+    } else {
+        env.push_str(concat!(
+            "@type(string)\n",
+            "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
+            "TYRUS_ENV=development\n",
+        ));
+    }
     if database.connection_backend().is_some() {
         env.push_str("\n@type(string)\nDATABASE_URL=\n");
     }
@@ -377,25 +418,74 @@ pub(super) fn cmd_new(
         root.join("tyrus-lint.json"),
         match target {
             Target::Api => api_lint_config_json(),
-            Target::Script | Target::Cli => tyrus_lint::config::default_config_json(),
+            Target::Script | Target::Cli | Target::Web => tyrus_lint::config::default_config_json(),
         },
     )
     .unwrap();
 
-    write_target_sources(root, target);
+    write_target_sources(root, target, tailwind);
     write_test_scaffold(root, target);
+    if matches!(target, Target::Web) {
+        for (path, formatted) in tyrus_fmt::format_project(root).unwrap_or_else(|error| {
+            eprintln!("error: could not format the generated web project: {error}");
+            process::exit(1);
+        }) {
+            fs::write(path, formatted).unwrap_or_else(|error| {
+                eprintln!("error: could not write a formatted web source file: {error}");
+                process::exit(1);
+            });
+        }
+    }
 
     fs::write(
         root.join(".gitignore"),
-        "target/\n.env\n.env.*\n!.env*.example\n",
+        "target/\ndist/\n.env\n.env.*\n!.env*.example\n",
     )
     .unwrap();
+
+    if matches!(target, Target::Web) && tailwind {
+        println!(
+            "  Preparing Tailwind CSS {}...",
+            crate::tailwind::TAILWIND_VERSION
+        );
+        crate::tailwind::ensure_cli().unwrap_or_else(|error| {
+            eprintln!("error: {error}");
+            process::exit(1);
+        });
+    }
 
     println!("  Created project `{name}` ({} target)", target.as_str());
     println!();
     println!("  Get started:");
     println!("    cd {name}");
-    println!("    tyrus run");
+    println!(
+        "    tyrus {}",
+        if matches!(target, Target::Web) {
+            "dev"
+        } else {
+            "run"
+        }
+    );
+}
+
+fn new_project_config(name: &str, target: Target, database: NewDatabase, tailwind: bool) -> String {
+    let mut config: serde_json::Value =
+        serde_json::from_str(&project::project_config_json_with_database(
+            name,
+            Some(target.as_str()),
+            database.project_config(),
+        ))
+        .expect("the generated project configuration is valid JSON");
+    if matches!(target, Target::Web) {
+        config
+            .as_object_mut()
+            .expect("the generated project configuration is an object")
+            .insert(
+                "css".to_string(),
+                serde_json::json!({ "tailwind": tailwind }),
+            );
+    }
+    serde_json::to_string_pretty(&config).unwrap() + "\n"
 }
 
 pub(super) fn write_test_scaffold(root: &Path, target: Target) {
@@ -423,7 +513,7 @@ pub(super) fn write_test_scaffold(root: &Path, target: Target) {
             "    });\n",
             "});\n",
         ),
-        Target::Cli | Target::Api => concat!(
+        Target::Cli | Target::Api | Target::Web => concat!(
             "import { describe, it, expect } from \"tyrus:test\";\n",
             "\n",
             "const total = (prices: i32[]): i32 => {\n",
@@ -443,12 +533,12 @@ pub(super) fn write_test_scaffold(root: &Path, target: Target) {
     };
     let name = match target {
         Target::Script => "__tests__/example.test.tyr",
-        Target::Cli | Target::Api => "__tests__/example.test.tyr",
+        Target::Cli | Target::Api | Target::Web => "__tests__/example.test.tyr",
     };
     fs::write(root.join(name), format!("{header}{body}")).unwrap();
 }
 
-pub(super) fn write_target_sources(root: &Path, target: Target) {
+pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) {
     match target {
         Target::Script => {
             fs::write(
@@ -656,8 +746,742 @@ pub(super) fn write_target_sources(root: &Path, target: Target) {
             )
             .unwrap();
         }
+        Target::Web => {
+            fs::create_dir_all(root.join("src/components")).unwrap();
+            fs::write(
+                root.join("src/main.tyr"),
+                concat!(
+                    "import { mount } from \"tyrus:web\";\n",
+                    "\n",
+                    "import { CounterCard } from \"#/components/CounterCard\";\n",
+                    "import { DocsCard } from \"#/components/DocsCard\";\n",
+                    "import { HomeBrand } from \"#/components/HomeBrand\";\n",
+                    "\n",
+                    "export const App = () => {\n",
+                    "    return (\n",
+                    "        <main\n",
+                    "            class=\"app-root\"\n",
+                    "        >\n",
+                    "            <HomeBrand />\n",
+                    "            <section\n",
+                    "                class=\"content-grid\"\n",
+                    "                aria-label=\"Starter examples\"\n",
+                    "            >\n",
+                    "                <CounterCard />\n",
+                    "                <DocsCard />\n",
+                    "            </section>\n",
+                    "            <footer\n",
+                    "                class=\"app-footer\"\n",
+                    "            >\n",
+                    "                <span>Fine-grained updates, powered by signals.</span>\n",
+                    "                <span>Made with tyrus:web</span>\n",
+                    "            </footer>\n",
+                    "        </main>\n",
+                    "    );\n",
+                    "};\n",
+                    "\n",
+                    "const main = () => {\n",
+                    "    mount(\"#app\", <App />);\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            let counter_source = concat!(
+                "import { signal } from \"tyrus:web\";\n",
+                "import { Minus, Plus } from \"tyrus:icons/lucide\";\n",
+                "\n",
+                "export const CounterCard = () => {\n",
+                "    let [count, setCount] = signal<i32>(0);\n",
+                "\n",
+                "    return (\n",
+                "        <section\n",
+                "            class=\"counter-card\"\n",
+                "            aria-labelledby=\"counter-title\"\n",
+                "        >\n",
+                "            <div\n",
+                "                class=\"counter-heading\"\n",
+                "            >\n",
+                "                <div>\n",
+                "                    <p class=\"counter-label\">Interactive demo</p>\n",
+                "                    <h2 id=\"counter-title\">Signal counter</h2>\n",
+                "                </div>\n",
+                "            </div>\n",
+                "            <output\n",
+                "                class=\"counter-value\"\n",
+                "                aria-live=\"polite\"\n",
+                "                aria-label=\"Current count\"\n",
+                "            >\n",
+                "                {count}\n",
+                "            </output>\n",
+                "            <p class=\"counter-hint\">Click a control to update this value.</p>\n",
+                "            <div\n",
+                "                class=\"counter-actions\"\n",
+                "            >\n",
+                "                <button\n",
+                "                    __MINUS_TAILWIND_ATTRIBUTE__\n",
+                "                    type=\"button\"\n",
+                "                    aria-label=\"Decrease count\"\n",
+                "                    onClick={() => {\n",
+                "                        return count--;\n",
+                "                    }}\n",
+                "                >\n",
+                "                    <Minus size=\"32\" />\n",
+                "                </button>\n",
+                "                <button\n",
+                "                    type=\"button\"\n",
+                "                    aria-label=\"Reset count\"\n",
+                "                    onClick={() => {\n",
+                "                        return setCount(0);\n",
+                "                    }}\n",
+                "                >\n",
+                "                    Reset\n",
+                "                </button>\n",
+                "                <button\n",
+                "                    __PLUS_TAILWIND_ATTRIBUTE__\n",
+                "                    type=\"button\"\n",
+                "                    aria-label=\"Increase count\"\n",
+                "                    onClick={() => {\n",
+                "                        return count++;\n",
+                "                    }}\n",
+                "                >\n",
+                "                    <Plus size=\"32\" />\n",
+                "                </button>\n",
+                "            </div>\n",
+                "        </section>\n",
+                "    );\n",
+                "};\n",
+            )
+            .replace(
+                "                    __MINUS_TAILWIND_ATTRIBUTE__\n",
+                if tailwind {
+                    WEB_STARTER_TAILWIND_MINUS_ATTRIBUTE
+                } else {
+                    ""
+                },
+            )
+            .replace(
+                "                    __PLUS_TAILWIND_ATTRIBUTE__\n",
+                if tailwind {
+                    WEB_STARTER_TAILWIND_PLUS_ATTRIBUTE
+                } else {
+                    ""
+                },
+            );
+            fs::write(root.join("src/components/CounterCard.tyr"), counter_source).unwrap();
+            fs::write(
+                root.join("src/components/HomeBrand.tyr"),
+                concat!(
+                    "export const HomeBrand = () => {\n",
+                    "    return (\n",
+                    "        <header\n",
+                    "            class=\"hero-header\"\n",
+                    "        >\n",
+                    "            <div class=\"brand-row\">\n",
+                    "                <img\n",
+                    "                    src=\"./public/tyrus-logo.png\"\n",
+                    "                    alt=\"Tyrus logo\"\n",
+                    "                    width=\"120\"\n",
+                    "                    height=\"120\"\n",
+                    "                />\n",
+                    "                <span class=\"brand-name\">Tyrus</span>\n",
+                    "                <span class=\"brand-divider\">/</span>\n",
+                    "                <span class=\"brand-module\">web</span>\n",
+                    "                <span class=\"environment-pill\">\n",
+                    "                    <span class=\"environment-dot\"></span>\n",
+                    "                    {process.env.TYRUS_PUBLIC_TYRUS_ENV}\n",
+                    "                </span>\n",
+                    "            </div>\n",
+                    "            <div class=\"hero-copy\">\n",
+                    "                <p class=\"eyebrow\">A native reactive UI toolkit</p>\n",
+                    "                <h1 class=\"hero-title\">Build interfaces that\n",
+                    "                    <span>feel instant.</span>\n",
+                    "                </h1>\n",
+                    "                <p class=\"hero-description\">Fine-grained signals meet familiar component syntax, compiled into a fast native web bundle.</p>\n",
+                    "                <div class=\"hero-tags\">\n",
+                    "                    <span>Signals</span>\n",
+                    "                    <span>Components</span>\n",
+                    "                    <span>Native build</span>\n",
+                    "                </div>\n",
+                    "            </div>\n",
+                    "        </header>\n",
+                    "    );\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/components/DocsCard.tyr"),
+                concat!(
+                    "export const DocsCard = () => {\n",
+                    "    return (\n",
+                    "        <a\n",
+                    "            class=\"docs-card\"\n",
+                    "            href=\"https://tyruslang.org/modules/web/\"\n",
+                    "            target=\"_blank\"\n",
+                    "            rel=\"noreferrer\"\n",
+                    "            aria-label=\"Read the tyrus:web documentation\"\n",
+                    "        >\n",
+                    "            <span\n",
+                    "                class=\"docs-card-icon\"\n",
+                    "                aria-hidden=\"true\"\n",
+                    "            >\n",
+                    "                WEB\n",
+                    "            </span>\n",
+                    "            <span\n",
+                    "                class=\"docs-card-copy\"\n",
+                    "            >\n",
+                    "                <strong>tyrus:web documentation</strong>\n",
+                    "                <span>Signals, components, and routing</span>\n",
+                    "            </span>\n",
+                    "            <span\n",
+                    "                class=\"docs-card-arrow\"\n",
+                    "                aria-hidden=\"true\"\n",
+                    "            >\n",
+                    "                OPEN\n",
+                    "            </span>\n",
+                    "        </a>\n",
+                    "    );\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
+            fs::write(
+                root.join("index.html"),
+                concat!(
+                    "<!DOCTYPE html>\n",
+                    "<html lang=\"en\">\n",
+                    "<head>\n",
+                    "    <meta charset=\"UTF-8\">\n",
+                    "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
+                    "    <meta name=\"theme-color\" content=\"#0f172a\">\n",
+                    "    <title>Tyrus Web Starter</title>\n",
+                    "    <link rel=\"stylesheet\" href=\"./target/web/app.css\">\n",
+                    "    <link rel=\"icon\" href=\"./public/favicon.png\">\n",
+                    "</head>\n",
+                    "<body>\n",
+                    "    <div id=\"app\"></div>\n",
+                    "    <script type=\"module\" src=\"./target/web/app.js\"></script>\n",
+                    "</body>\n",
+                    "</html>\n",
+                ),
+            )
+            .unwrap();
+            fs::create_dir_all(root.join("public")).unwrap();
+            fs::write(
+                root.join("public/tyrus-logo.png"),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/docs/public/tyrus-logo.png"
+                )),
+            )
+            .unwrap();
+            fs::write(
+                root.join("public/favicon.png"),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/docs/public/favicon.png"
+                )),
+            )
+            .unwrap();
+            fs::write(root.join("style.css"), WEB_STARTER_GLOBAL_CSS).unwrap();
+            fs::write(
+                root.join("src/components/HomeBrand.css"),
+                WEB_STARTER_HOME_BRAND_CSS,
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/components/DocsCard.css"),
+                WEB_STARTER_DOCS_CARD_CSS,
+            )
+            .unwrap();
+            let counter_css = if tailwind {
+                WEB_STARTER_COUNTER_CSS.to_string()
+            } else {
+                format!("{WEB_STARTER_COUNTER_CSS}{WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS}")
+            };
+            fs::write(root.join("src/components/CounterCard.css"), counter_css).unwrap();
+        }
     }
 }
+
+const WEB_STARTER_GLOBAL_CSS: &str = r#":root {
+    color-scheme: dark;
+    --bg-color: #080f1d;
+    --card-bg: rgba(16, 29, 49, 0.82);
+    --border-color: rgba(148, 163, 184, 0.16);
+    --text-primary: #f1f5f9;
+    --text-secondary: #9aabc2;
+    --primary: #38bdf8;
+    --primary-hover: #7dd3fc;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background-color: var(--bg-color);
+    background-image: radial-gradient(ellipse at 18% 12%, rgba(14, 116, 144, 0.2), transparent 36%), radial-gradient(ellipse at 82% 28%, rgba(79, 70, 229, 0.16), transparent 34%);
+    color: var(--text-primary);
+    min-height: 100vh;
+    line-height: 1.5;
+}
+
+#app {
+    width: 100%;
+    min-height: 100vh;
+}
+
+.app-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    align-content: center;
+    align-items: center;
+    gap: 14px 28px;
+    width: min(920px, 100%);
+    min-height: 100vh;
+    min-height: 100svh;
+    margin: 0 auto;
+    padding: clamp(12px, 2.5vh, 24px) 24px 12px;
+}
+
+.content-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    align-content: center;
+    gap: 12px;
+}
+
+.app-footer {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: #71839b;
+    font-size: 11px;
+}
+
+button,
+a {
+    font: inherit;
+}
+
+button {
+    color: inherit;
+}
+
+@media (max-width: 780px) {
+    .app-root {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto;
+        align-content: start;
+        gap: 14px;
+        padding: 14px 18px 12px;
+    }
+
+    .content-grid {
+        grid-column: 1;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .app-footer {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+    }
+}
+
+@media (max-width: 780px) and (max-height: 720px) {
+    .app-root {
+        gap: 10px;
+        padding-top: 10px;
+        padding-bottom: 8px;
+    }
+
+    .hero-tags {
+        display: none;
+    }
+
+    .brand-row {
+        min-height: 48px;
+    }
+
+    .brand-row img {
+        width: 68px;
+        height: 68px;
+    }
+
+    .hero-title {
+        font-size: 31px;
+    }
+
+    .hero-description {
+        font-size: 12px;
+    }
+
+    .counter-value {
+        font-size: 56px;
+    }
+}
+"#;
+
+const WEB_STARTER_HOME_BRAND_CSS: &str = r#".hero-header {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+}
+
+.brand-row {
+    display: flex;
+    min-height: 112px;
+    align-items: center;
+    gap: 10px;
+}
+
+.brand-row img {
+    width: 112px;
+    height: 112px;
+    margin-right: 4px;
+    object-fit: contain;
+    filter: drop-shadow(0 8px 22px rgba(56, 189, 248, 0.24));
+}
+
+.brand-name {
+    font-size: 18px;
+    font-weight: 750;
+    letter-spacing: -0.04em;
+}
+
+.brand-divider {
+    color: #51647e;
+}
+
+.brand-module {
+    color: #7dd3fc;
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.environment-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 12px;
+    padding: 6px 10px;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 999px;
+    color: #bdcbe0;
+    background: rgba(15, 23, 42, 0.62);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.environment-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #34d399;
+    box-shadow: 0 0 12px rgba(52, 211, 153, 0.6);
+}
+
+.hero-copy {
+    max-width: 720px;
+}
+
+.eyebrow {
+    margin-bottom: 12px;
+    color: #7dd3fc;
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+}
+
+.hero-title {
+    max-width: 700px;
+    font-size: clamp(36px, 4.4vw, 52px);
+    font-weight: 750;
+    letter-spacing: -0.065em;
+    line-height: 0.98;
+}
+
+.hero-title span {
+    display: block;
+    color: #7dd3fc;
+}
+
+.hero-description {
+    max-width: 560px;
+    margin-top: 12px;
+    color: var(--text-secondary);
+    font-size: clamp(14px, 1.5vw, 16px);
+}
+
+.hero-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 15px;
+}
+
+.hero-tags span {
+    padding: 6px 10px;
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 999px;
+    color: #bfcee2;
+    background: rgba(15, 23, 42, 0.52);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+@media (max-width: 780px) {
+    .hero-header {
+        gap: 14px;
+    }
+
+    .brand-row {
+        flex-wrap: wrap;
+        min-height: 60px;
+    }
+
+    .brand-row img {
+        width: 60px;
+        height: 60px;
+    }
+
+    .environment-pill {
+        margin-left: 0;
+    }
+
+    .hero-title {
+        font-size: clamp(38px, 9vw, 52px);
+    }
+
+    .hero-description {
+        margin-top: 8px;
+        font-size: 14px;
+    }
+
+    .hero-tags {
+        margin-top: 12px;
+    }
+}
+"#;
+
+const WEB_STARTER_TAILWIND_MINUS_ATTRIBUTE: &str = "                    class=\"inline-flex items-center justify-center bg-rose-600/70 text-white hover:bg-rose-500/80\"\n";
+const WEB_STARTER_TAILWIND_PLUS_ATTRIBUTE: &str = "                    class=\"inline-flex items-center justify-center bg-emerald-600/70 text-white hover:bg-emerald-500/80\"\n";
+
+const WEB_STARTER_DOCS_CARD_CSS: &str = r#".docs-card {
+    display: flex;
+    width: 100%;
+    min-height: 54px;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border: 1px solid var(--border-color);
+    border-radius: 15px;
+    color: inherit;
+    background: linear-gradient(145deg, rgba(18, 34, 56, 0.9), rgba(12, 23, 40, 0.82));
+    text-decoration: none;
+    transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.docs-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(56, 189, 248, 0.45);
+    box-shadow: 0 18px 46px rgba(2, 8, 23, 0.28);
+}
+
+.docs-card:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 4px;
+}
+
+.docs-card-icon {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    border-radius: 12px;
+    color: #7dd3fc;
+    background: rgba(2, 132, 199, 0.14);
+    font-size: 12px;
+    font-weight: 750;
+    letter-spacing: -0.04em;
+}
+
+.docs-card-copy {
+    display: grid;
+    gap: 2px;
+    flex: 1;
+    text-align: left;
+}
+
+.docs-card-copy strong {
+    font-size: 11px;
+}
+
+.docs-card-copy span {
+    color: var(--text-secondary);
+    font-size: 9px;
+}
+
+.docs-card-arrow {
+    color: #7dd3fc;
+    font-size: 16px;
+    transition: transform 160ms ease;
+}
+
+.docs-card:hover .docs-card-arrow {
+    transform: translateX(3px);
+}
+"#;
+
+const WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS: &str = r#"
+.counter-actions button {
+    border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.counter-actions button:hover {
+    border-color: rgba(125, 211, 252, 0.44);
+}
+
+.counter-actions button:first-child {
+    color: #fecdd3;
+    background: rgba(225, 29, 72, 0.2);
+}
+
+.counter-actions button:first-child:hover {
+    background: rgba(225, 29, 72, 0.34);
+}
+
+.counter-actions button:last-child {
+    color: #a7f3d0;
+    background: rgba(5, 150, 105, 0.2);
+}
+
+.counter-actions button:last-child:hover {
+    background: rgba(5, 150, 105, 0.34);
+}
+"#;
+
+const WEB_STARTER_COUNTER_CSS: &str = r#".counter-card {
+    width: 100%;
+    min-height: 0;
+    padding: 20px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 22px;
+    background: linear-gradient(155deg, rgba(21, 38, 62, 0.94), rgba(11, 22, 39, 0.9));
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.28), inset 0 1px rgba(255, 255, 255, 0.04);
+    backdrop-filter: blur(18px);
+}
+
+.counter-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.counter-label {
+    margin-bottom: 5px;
+    color: #7dd3fc;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+}
+
+.counter-heading h2 {
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+}
+
+.counter-value {
+    display: block;
+    margin: 16px 0 2px;
+    color: #f8fafc;
+    font-size: clamp(62px, 9vw, 88px);
+    font-variant-numeric: tabular-nums;
+    font-weight: 750;
+    letter-spacing: -0.075em;
+    line-height: 1;
+}
+
+.counter-hint {
+    margin-bottom: 16px;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.counter-actions {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 10px;
+}
+
+.counter-actions button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 14px;
+    cursor: pointer;
+    font-weight: 650;
+    transition: background 140ms ease, transform 140ms ease;
+}
+
+.counter-actions button:first-child,
+.counter-actions button:last-child {
+    min-width: 58px;
+    font-size: 24px;
+}
+
+.counter-icon {
+    display: block;
+}
+
+.counter-actions button:hover {
+    transform: translateY(-1px);
+}
+
+.counter-actions button:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+    .counter-card {
+        padding: 16px;
+    }
+
+    .counter-actions {
+        gap: 8px;
+    }
+
+    .counter-value {
+        margin-top: 12px;
+        font-size: clamp(56px, 17vw, 72px);
+    }
+
+    .counter-hint {
+        margin-bottom: 12px;
+    }
+}
+"#;
 
 pub(super) fn api_lint_config_json() -> String {
     concat!(
@@ -677,4 +1501,67 @@ pub(super) fn api_lint_config_json() -> String {
         "}\n",
     )
     .to_string()
+}
+
+#[cfg(test)]
+mod web_target_tests {
+    use super::{
+        NewDatabase, Target, WEB_STARTER_COUNTER_CSS, WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS,
+        WEB_STARTER_TAILWIND_MINUS_ATTRIBUTE, WEB_STARTER_TAILWIND_PLUS_ATTRIBUTE,
+        new_project_config, resolve_new_tailwind,
+    };
+
+    #[test]
+    fn tailwind_starter_styles_do_not_override_border_utilities() {
+        let shared_button_rule = WEB_STARTER_COUNTER_CSS
+            .split(".counter-actions button {")
+            .nth(1)
+            .expect("starter should define shared button styles")
+            .split('}')
+            .next()
+            .expect("shared button rule should close");
+        assert!(!shared_button_rule.contains("border:"));
+        assert!(!WEB_STARTER_COUNTER_CSS.contains("border-color:"));
+        assert!(WEB_STARTER_COUNTER_DEFAULT_BUTTON_CSS.contains("border: 1px solid"));
+    }
+
+    #[test]
+    fn tailwind_starter_icon_buttons_use_centering_and_the_requested_colors() {
+        assert!(WEB_STARTER_TAILWIND_MINUS_ATTRIBUTE.contains(
+            "inline-flex items-center justify-center bg-rose-600/70 text-white hover:bg-rose-500/80"
+        ));
+        assert!(WEB_STARTER_TAILWIND_PLUS_ATTRIBUTE.contains(
+            "inline-flex items-center justify-center bg-emerald-600/70 text-white hover:bg-emerald-500/80"
+        ));
+    }
+
+    #[test]
+    fn web_template_serializes_the_tailwind_setting() {
+        let config: serde_json::Value = serde_json::from_str(&new_project_config(
+            "app",
+            Target::Web,
+            NewDatabase::None,
+            true,
+        ))
+        .unwrap();
+        assert_eq!(config["project"]["target"], "web");
+        assert_eq!(config["css"]["tailwind"], true);
+    }
+
+    #[test]
+    fn tailwind_cli_choice_is_parsed_without_prompting() {
+        assert!(resolve_new_tailwind(Target::Web, Some("true")));
+        assert!(!resolve_new_tailwind(Target::Web, Some("false")));
+    }
+
+    #[test]
+    fn web_scaffold_does_not_copy_tyrus_license_notices_into_projects() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-web-scaffold-license-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        super::write_target_sources(&root, Target::Web, false);
+        assert!(!root.join("licenses/lucide-LICENSE.txt").exists());
+        assert!(root.join("src/components/CounterCard.tyr").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

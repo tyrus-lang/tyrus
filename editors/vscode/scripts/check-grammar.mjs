@@ -130,6 +130,57 @@ const cases = [
       ["d", "storage.type"],
     ],
   },
+  {
+    line: '<div class="app-root">',
+    want: [
+      ["<", "punctuation.definition.tag.begin"],
+      ["div", "entity.name.tag"],
+      ["class", "entity.other.attribute-name"],
+      [">", "punctuation.definition.tag.end"],
+    ],
+    reject: [
+      ["class", "keyword.other.reserved"],
+      ["<", "keyword.operator"],
+      [">", "keyword.operator"],
+    ],
+  },
+  {
+    line: '<Route path="/" component={Home} />',
+    want: [
+      ["<", "punctuation.definition.tag.begin"],
+      ["Route", "entity.name.tag"],
+      ["path", "entity.other.attribute-name"],
+      ["component", "entity.other.attribute-name"],
+      ["/>", "punctuation.definition.tag.end"],
+    ],
+    reject: [
+      ["Route", "entity.name.type"],
+      ["<", "keyword.operator"],
+      ["/>", "keyword.operator"],
+    ],
+  },
+  {
+    line: "</div>",
+    want: [
+      ["</", "punctuation.definition.tag.begin"],
+      ["div", "entity.name.tag"],
+      [">", "punctuation.definition.tag.end"],
+    ],
+  },
+  {
+    line: '<h1>Computed: Auto-Cached Values</h1>\n<p class="page-desc">\n    Computed values depend on signals and are evaluated immediately and re-run synchronously when their dependencies change. Their latest values are cached, with no manual dependency array required.\n</p>',
+    want: [
+      ["Computed: Auto-Cached Values", "meta.jsx.text"],
+      ["class", "entity.other.attribute-name"],
+    ],
+    reject: [
+      ["and", "keyword.control"],
+      ["when", "keyword.control"],
+      ["with", "keyword.other.reserved"],
+      [":", "keyword.operator"],
+    ],
+    all: [[">", "punctuation.definition.tag.end"]],
+  },
 ];
 
 registry.loadGrammar("source.tyr").then((grammar) => {

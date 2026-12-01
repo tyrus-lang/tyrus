@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process;
 use tyrus_core::{env as tyrus_env, module_loader, project};
 
+mod source_map;
+#[path = "web.rs"]
+mod web;
+
 pub(super) fn parse_pgo_mode(args: &[String], release: bool) -> compile::PgoMode {
     match pgo_mode_from(args, release) {
         Ok(mode) => mode,
@@ -40,11 +44,22 @@ pub(super) fn cmd_build(
     compile_target: codegen::CompileTarget,
     sandbox: bool,
     pgo: compile::PgoMode,
+    dev_web_inspector: bool,
 ) -> PathBuf {
     let config = project::load_project(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });
+
+    let tailwind_cli =
+        if config.tailwind_enabled() && matches!(compile_target, codegen::CompileTarget::Native) {
+            Some(crate::tailwind::ensure_cli().unwrap_or_else(|error| {
+                eprintln!("error: {error}");
+                process::exit(1);
+            }))
+        } else {
+            None
+        };
 
     let project_name = &config.project.name;
     let entry = entry_path.map_or_else(|| dir.join("src/main.tyr"), |path| dir.join(path));
@@ -235,12 +250,10 @@ pub(super) fn cmd_build(
             let clang = find_clang();
             let mut clang_command = process::Command::new(&clang);
             clang_command.arg(&ll_path);
-            crate::platform::configure_native_linker(&mut clang_command, &clang);
             if optimized {
                 compile::configure_release_debug_stripping(&mut clang_command);
             }
             compile::configure_clang_optimization(&mut clang_command, &clang, optimized);
-            compile::configure_msvc_runtime(&mut clang_command, &clang);
             let Some(runtime) = find_runtime_library(optimized) else {
                 eprintln!(
                     "{}",
@@ -248,12 +261,10 @@ pub(super) fn cmd_build(
                 );
                 process::exit(1);
             };
-            clang_command.arg(&runtime);
-            if let Err(message) = crate::platform::configure_runtime_system_libraries(
-                &mut clang_command,
-                &clang,
-                &runtime,
-            ) {
+            clang_command.arg(runtime);
+            if let Err(message) =
+                crate::platform::configure_runtime_system_libraries(&mut clang_command, &clang)
+            {
                 eprintln!("error: {message}");
                 process::exit(1);
             }
@@ -354,8 +365,847 @@ pub(super) fn cmd_build(
         }
     }
 
+    if config.project.target.as_deref() == Some("web") {
+        emit_web_artifacts(
+            &target_dir,
+            &artifact_dir,
+            dir,
+            &program,
+            env_schema.as_ref(),
+            env_sealed,
+            optimized,
+            dev_web_inspector,
+            tailwind_cli.as_deref(),
+        );
+    }
+
     eprintln!("  Finished → {}", binary_path.display());
     binary_path
+}
+
+fn minify_js(src: &str) -> String {
+    fn is_word(ch: char) -> bool {
+        ch.is_alphanumeric() || ch == '_' || ch == '$' || !ch.is_ascii()
+    }
+
+    fn needs_separator(left: char, right: char) -> bool {
+        if is_word(left) && is_word(right) {
+            return true;
+        }
+        if left.is_ascii_digit() && right == '.' || left == '.' && right.is_ascii_digit() {
+            return true;
+        }
+        matches!(
+            (left, right),
+            ('+', '+')
+                | ('-', '-')
+                | ('/', '/')
+                | ('/', '*')
+                | ('?', '?')
+                | ('?', '.')
+                | ('*', '*')
+                | ('=', '>')
+                | ('=', '=')
+                | ('!', '=')
+                | ('<', '=')
+                | ('>', '=')
+                | ('&', '&')
+                | ('|', '|')
+                | ('<', '<')
+                | ('>', '>')
+        )
+    }
+
+    fn consume_quoted(chars: &[char], start: usize, quote: char) -> usize {
+        let mut index = start + 1;
+        while index < chars.len() {
+            if chars[index] == '\\' {
+                index = (index + 2).min(chars.len());
+            } else if chars[index] == quote {
+                return index + 1;
+            } else {
+                index += 1;
+            }
+        }
+        index
+    }
+
+    fn consume_template(chars: &[char], start: usize) -> usize {
+        let mut index = start + 1;
+        while index < chars.len() {
+            match chars[index] {
+                '\\' => index = (index + 2).min(chars.len()),
+                '`' => return index + 1,
+                '$' if chars.get(index + 1) == Some(&'{') => {
+                    index = consume_template_expression(chars, index + 2);
+                }
+                _ => index += 1,
+            }
+        }
+        index
+    }
+
+    fn consume_template_expression(chars: &[char], start: usize) -> usize {
+        let mut index = start;
+        let mut depth = 1usize;
+        let mut previous = String::new();
+        while index < chars.len() {
+            let ch = chars[index];
+            let next = chars.get(index + 1).copied().unwrap_or('\0');
+            if ch == '\'' || ch == '"' {
+                let end = consume_quoted(chars, index, ch);
+                previous = "value".to_string();
+                index = end;
+                continue;
+            }
+            if ch == '`' {
+                index = consume_template(chars, index);
+                previous = "value".to_string();
+                continue;
+            }
+            if ch == '/' && next == '/' {
+                index += 2;
+                while index < chars.len() && chars[index] != '\n' && chars[index] != '\r' {
+                    index += 1;
+                }
+                continue;
+            }
+            if ch == '/' && next == '*' {
+                index += 2;
+                while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                    index += 1;
+                }
+                index = (index + 2).min(chars.len());
+                continue;
+            }
+            if ch == '/' && regex_can_start(&previous) {
+                index += 1;
+                let mut in_class = false;
+                while index < chars.len() {
+                    match chars[index] {
+                        '\\' => index = (index + 2).min(chars.len()),
+                        '[' => {
+                            in_class = true;
+                            index += 1;
+                        }
+                        ']' => {
+                            in_class = false;
+                            index += 1;
+                        }
+                        '/' if !in_class => {
+                            index += 1;
+                            while index < chars.len() && chars[index].is_ascii_alphabetic() {
+                                index += 1;
+                            }
+                            break;
+                        }
+                        '\n' | '\r' => break,
+                        _ => index += 1,
+                    }
+                }
+                previous = "value".to_string();
+                continue;
+            }
+            if ch == '{' {
+                depth += 1;
+                previous = "{".to_string();
+            } else if ch == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    return index + 1;
+                }
+                previous = "}".to_string();
+            } else if is_word(ch) {
+                let token_start = index;
+                index += 1;
+                while index < chars.len() && is_word(chars[index]) {
+                    index += 1;
+                }
+                previous = chars[token_start..index].iter().collect();
+                continue;
+            } else if !ch.is_whitespace() {
+                previous = ch.to_string();
+            }
+            index += 1;
+        }
+        index
+    }
+
+    fn regex_can_start(previous: &str) -> bool {
+        previous.is_empty()
+            || matches!(
+                previous,
+                "(" | "["
+                    | "{"
+                    | ":"
+                    | ","
+                    | ";"
+                    | "="
+                    | "!"
+                    | "?"
+                    | "&&"
+                    | "||"
+                    | "??"
+                    | "+"
+                    | "-"
+                    | "*"
+                    | "%"
+                    | "&"
+                    | "|"
+                    | "^"
+                    | "~"
+                    | "<"
+                    | ">"
+                    | "return"
+                    | "throw"
+                    | "case"
+                    | "delete"
+                    | "typeof"
+                    | "void"
+                    | "new"
+                    | "in"
+                    | "of"
+                    | "yield"
+                    | "await"
+                    | "else"
+                    | "do"
+            )
+    }
+
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = String::with_capacity(src.len());
+    let mut index = 0;
+    let mut previous_token = String::new();
+    let mut pending_space = false;
+    let mut pending_newline = false;
+
+    while index < chars.len() {
+        let ch = chars[index];
+        let next = chars.get(index + 1).copied().unwrap_or('\0');
+
+        if ch.is_whitespace() {
+            pending_newline |= ch == '\n' || ch == '\r';
+            pending_space = true;
+            index += 1;
+            continue;
+        }
+        if ch == '/' && next == '/' {
+            index += 2;
+            while index < chars.len() && chars[index] != '\n' && chars[index] != '\r' {
+                index += 1;
+            }
+            pending_space = true;
+            continue;
+        }
+        if ch == '/' && next == '*' {
+            index += 2;
+            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                pending_newline |= chars[index] == '\n' || chars[index] == '\r';
+                index += 1;
+            }
+            index = (index + 2).min(chars.len());
+            pending_space = true;
+            continue;
+        }
+
+        let start = index;
+        if ch == '`' {
+            index = consume_template(&chars, index);
+        } else if ch == '\'' || ch == '"' {
+            index = consume_quoted(&chars, index, ch);
+        } else if ch == '/' && regex_can_start(&previous_token) {
+            index += 1;
+            let mut in_class = false;
+            while index < chars.len() {
+                match chars[index] {
+                    '\\' => index = (index + 2).min(chars.len()),
+                    '[' => {
+                        in_class = true;
+                        index += 1;
+                    }
+                    ']' => {
+                        in_class = false;
+                        index += 1;
+                    }
+                    '/' if !in_class => {
+                        index += 1;
+                        while index < chars.len() && chars[index].is_ascii_alphabetic() {
+                            index += 1;
+                        }
+                        break;
+                    }
+                    '\n' | '\r' => break,
+                    _ => index += 1,
+                }
+            }
+        } else if is_word(ch) {
+            index += 1;
+            while index < chars.len() && is_word(chars[index]) {
+                index += 1;
+            }
+        } else {
+            index += 1;
+        }
+
+        let token: String = chars[start..index].iter().collect();
+        if pending_newline && !out.is_empty() {
+            out.push('\n');
+        } else if pending_space
+            && let (Some(left), Some(right)) = (out.chars().last(), token.chars().next())
+            && needs_separator(left, right)
+        {
+            out.push(' ');
+        }
+        out.push_str(&token);
+        previous_token = token;
+        pending_space = false;
+        pending_newline = false;
+    }
+
+    if pending_newline && !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+fn minify_css(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut in_comment = false;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut pending_space = false;
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        let next = if i + 1 < chars.len() {
+            chars[i + 1]
+        } else {
+            '\0'
+        };
+
+        if let Some(delimiter) = quote {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+
+        if in_comment {
+            if ch == '*' && next == '/' {
+                in_comment = false;
+                pending_space = true;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if ch == '/' && next == '*' {
+            in_comment = true;
+            i += 2;
+            continue;
+        }
+
+        if ch == '\'' || ch == '"' {
+            if pending_space && out.chars().last().is_some_and(char::is_alphanumeric) {
+                out.push(' ');
+            }
+            pending_space = false;
+            quote = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+
+        if ch.is_whitespace() {
+            pending_space = true;
+            i += 1;
+            continue;
+        }
+
+        if pending_space {
+            let trim_before = matches!(ch, '{' | '}' | ';' | ',' | '>');
+            let trim_after = out
+                .chars()
+                .last()
+                .is_some_and(|previous| matches!(previous, '{' | ':' | ';' | ',' | '>'));
+            let separator_required = out.chars().last().is_some_and(|previous| {
+                previous.is_alphanumeric()
+                    || ch.is_alphanumeric()
+                    || matches!(previous, '+' | '-')
+                    || matches!(ch, '+' | '-')
+                    || matches!(previous, '.' | ')')
+                    || ch == '.'
+            });
+            if !trim_before && !trim_after && separator_required {
+                out.push(' ');
+            }
+            pending_space = false;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out.trim().to_string()
+}
+
+fn emit_web_artifacts(
+    target_dir: &Path,
+    artifact_dir: &Path,
+    dir: &Path,
+    program: &tyrus_core::ast::Program,
+    env_schema: Option<&tyrus_core::env::EnvSchema>,
+    env_sealed: bool,
+    release: bool,
+    dev_web_inspector: bool,
+    tailwind_cli: Option<&Path>,
+) {
+    let public_env = match env_schema {
+        Some(schema) => {
+            tyrus_core::env::resolve_web_public_env(schema, env_sealed).unwrap_or_else(|error| {
+                eprintln!("error: {error}");
+                process::exit(1);
+            })
+        }
+        None => Vec::new(),
+    };
+    let bundle = web::emit_web_bundle_with_devtools(program, dir, &public_env, dev_web_inspector)
+        .unwrap_or_else(|error| {
+            eprintln!("error: {error}");
+            process::exit(1);
+        });
+    let css = if let Some(cli) = tailwind_cli {
+        crate::tailwind::compile_css(cli, dir, &target_dir.join("web"), &bundle.css, release)
+            .unwrap_or_else(|error| {
+                eprintln!("error: {error}");
+                process::exit(1);
+            })
+    } else {
+        bundle.css.clone()
+    };
+    let (js, css) = if release {
+        (minify_js(&bundle.app_js), minify_css(&css))
+    } else {
+        (bundle.app_js.clone(), css)
+    };
+    let chunks = bundle
+        .chunks
+        .iter()
+        .map(|chunk| {
+            (
+                chunk.file_name.clone(),
+                if release {
+                    minify_js(&chunk.source)
+                } else {
+                    chunk.source.clone()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let chunk_css = bundle
+        .chunks
+        .iter()
+        .filter_map(|chunk| {
+            Some((
+                chunk.css_file_name.clone()?,
+                chunk.css_source.as_ref().map(|css| {
+                    if release {
+                        minify_css(css)
+                    } else {
+                        css.clone()
+                    }
+                })?,
+            ))
+        })
+        .collect::<Vec<_>>();
+
+    let web_dir = target_dir.join("web");
+    let _ = fs::create_dir_all(&web_dir);
+    let app_js = web_dir.join("app.js");
+    let _ = fs::write(&app_js, &js);
+    let debug_app_js = artifact_dir.join("app.js");
+    let _ = fs::write(&debug_app_js, &js);
+    write_web_chunks(&web_dir, &chunks);
+    write_web_chunks(artifact_dir, &chunks);
+    write_web_css_chunks(&web_dir, &chunk_css);
+    write_web_css_chunks(artifact_dir, &chunk_css);
+    let source_maps = bundle
+        .chunks
+        .iter()
+        .map(|chunk| (chunk.file_name.clone(), chunk.source_map.as_deref()))
+        .collect::<Vec<_>>();
+    write_web_source_maps(&web_dir, bundle.source_map.as_deref(), &source_maps);
+    write_web_source_maps(artifact_dir, bundle.source_map.as_deref(), &source_maps);
+
+    if !css.is_empty() {
+        let app_css = web_dir.join("app.css");
+        let _ = fs::write(&app_css, &css);
+        let debug_app_css = artifact_dir.join("app.css");
+        let _ = fs::write(&debug_app_css, &css);
+    }
+
+    let dist_dir = dir.join("dist");
+    let _ = fs::create_dir_all(&dist_dir);
+    remove_stale_lucide_license(&dist_dir);
+    write_web_chunks(&dist_dir, &chunks);
+    write_web_css_chunks(&dist_dir, &chunk_css);
+    write_web_source_maps(&dist_dir, bundle.source_map.as_deref(), &source_maps);
+    match web::emit_module_graph_manifest_with_chunks(program, &bundle.chunks) {
+        Ok(manifest) => {
+            write_web_artifact(&web_dir.join("module-graph.json"), &manifest, false);
+            write_web_artifact(&artifact_dir.join("module-graph.json"), &manifest, false);
+            write_web_artifact(&dist_dir.join("module-graph.json"), &manifest, true);
+        }
+        Err(error) => eprintln!("warning: {error}"),
+    }
+    let dist_app_js = dist_dir.join("app.js");
+    if let Err(e) = fs::write(&dist_app_js, &js) {
+        eprintln!("warning: could not write `{}`: {e}", dist_app_js.display());
+    } else {
+        eprintln!("  Generated → {}", dist_app_js.display());
+    }
+
+    if !css.is_empty() {
+        let dist_app_css = dist_dir.join("app.css");
+        if let Err(e) = fs::write(&dist_app_css, &css) {
+            eprintln!("warning: could not write `{}`: {e}", dist_app_css.display());
+        } else {
+            eprintln!("  Generated → {}", dist_app_css.display());
+        }
+    }
+
+    let public_dir = dir.join("public");
+    if public_dir.is_dir() {
+        let dist_public = dist_dir.join("public");
+        let _ = copy_dir_all(&public_dir, &dist_public);
+    }
+
+    let source_html_path = dir.join("index.html");
+    if source_html_path.is_file() {
+        if let Ok(content) = fs::read_to_string(&source_html_path) {
+            let rewritten = content
+                .replace("./target/web/app.js", "./app.js")
+                .replace("target/web/app.js", "./app.js")
+                .replace("./target/web/app.css", "./app.css")
+                .replace("target/web/app.css", "./app.css");
+            let dist_index = dist_dir.join("index.html");
+            if let Err(e) = fs::write(&dist_index, rewritten) {
+                eprintln!("warning: could not write `{}`: {e}", dist_index.display());
+            } else {
+                eprintln!("  Generated → {}", dist_index.display());
+            }
+        }
+    }
+
+    let wasm_src_dir = dir.join("src/wasm");
+    if wasm_src_dir.is_dir() {
+        compile_wasm_folder(&wasm_src_dir, target_dir, dir, &dist_dir);
+    }
+}
+
+fn write_web_chunks(root: &Path, chunks: &[(String, String)]) {
+    let chunk_dir = root.join("chunks");
+    let expected = chunks
+        .iter()
+        .map(|(file_name, _)| file_name.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    if let Ok(entries) = fs::read_dir(&chunk_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_stale_js = entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+                && path.extension().is_some_and(|extension| extension == "js")
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| !expected.contains(name));
+            if is_stale_js {
+                if let Err(error) = fs::remove_file(&path) {
+                    eprintln!(
+                        "warning: could not remove stale chunk `{}`: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+    for (file_name, source) in chunks {
+        let path = chunk_dir.join(file_name);
+        if let Some(parent) = path.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                eprintln!("warning: could not create `{}`: {error}", parent.display());
+                continue;
+            }
+        }
+        if let Err(error) = fs::write(&path, source) {
+            eprintln!("warning: could not write `{}`: {error}", path.display());
+        } else {
+            eprintln!("  Generated → {}", path.display());
+        }
+    }
+}
+
+fn write_web_source_maps(root: &Path, app_map: Option<&str>, chunks: &[(String, Option<&str>)]) {
+    let app_path = root.join("app.js.map");
+    if let Some(source) = app_map {
+        if let Err(error) = fs::write(&app_path, source) {
+            eprintln!("warning: could not write `{}`: {error}", app_path.display());
+        }
+    } else if app_path.exists() {
+        let _ = fs::remove_file(app_path);
+    }
+    let chunk_dir = root.join("chunks");
+    let expected = chunks
+        .iter()
+        .filter(|(_, map)| map.is_some())
+        .map(|(name, _)| format!("{name}.map"))
+        .collect::<std::collections::HashSet<_>>();
+    if let Ok(entries) = fs::read_dir(&chunk_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let stale = entry.file_type().is_ok_and(|kind| kind.is_file())
+                && path.extension().is_some_and(|extension| extension == "map")
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| !expected.contains(name));
+            if stale {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    for (name, source) in chunks {
+        let Some(source) = source else {
+            continue;
+        };
+        let path = chunk_dir.join(format!("{name}.map"));
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(error) = fs::write(&path, source) {
+            eprintln!("warning: could not write `{}`: {error}", path.display());
+        }
+    }
+}
+
+fn write_web_css_chunks(root: &Path, chunks: &[(String, String)]) {
+    let chunk_dir = root.join("chunks");
+    let expected = chunks
+        .iter()
+        .map(|(file_name, _)| file_name.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    if let Ok(entries) = fs::read_dir(&chunk_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_stale_css = entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+                && path.extension().is_some_and(|extension| extension == "css")
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| !expected.contains(name));
+            if is_stale_css {
+                if let Err(error) = fs::remove_file(&path) {
+                    eprintln!(
+                        "warning: could not remove stale chunk stylesheet `{}`: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+    for (file_name, source) in chunks {
+        let path = chunk_dir.join(file_name);
+        if let Some(parent) = path.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                eprintln!("warning: could not create `{}`: {error}", parent.display());
+                continue;
+            }
+        }
+        if let Err(error) = fs::write(&path, source) {
+            eprintln!("warning: could not write `{}`: {error}", path.display());
+        }
+    }
+}
+
+fn write_web_artifact(path: &Path, contents: &str, report_success: bool) {
+    if let Some(parent) = path.parent() {
+        if let Err(error) = fs::create_dir_all(parent) {
+            eprintln!("warning: could not create `{}`: {error}", parent.display());
+            return;
+        }
+    }
+    if let Err(error) = fs::write(path, contents) {
+        eprintln!("warning: could not write `{}`: {error}", path.display());
+    } else if report_success {
+        eprintln!("  Generated → {}", path.display());
+    }
+}
+
+fn remove_stale_lucide_license(dist_dir: &Path) {
+    let license_path = dist_dir.join("licenses/lucide-LICENSE.txt");
+    if let Err(error) = fs::remove_file(&license_path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "warning: could not remove `{}`: {error}",
+                license_path.display()
+            );
+        }
+    }
+}
+
+fn compile_wasm_folder(
+    wasm_src_dir: &Path,
+    target_dir: &Path,
+    project_dir: &Path,
+    dist_dir: &Path,
+) {
+    let Ok(entries) = fs::read_dir(wasm_src_dir) else {
+        return;
+    };
+
+    let web_dir = target_dir.join("web");
+    let _ = fs::create_dir_all(&web_dir);
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("tyr") {
+            continue;
+        }
+        let stem = match path.file_stem().and_then(|s| s.to_str()) {
+            Some(s) => s,
+            None => continue,
+        };
+        let wasm_program = match tyrus_core::module_loader::load_program(&path, None) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!(
+                    "warning: could not load wasm source `{}`: {e}",
+                    path.display()
+                );
+                continue;
+            }
+        };
+
+        let mut exports = Vec::new();
+        for item in &wasm_program.items {
+            if let tyrus_core::ast::Item::FnDecl { name, .. } = item {
+                exports.push(name.clone());
+            }
+        }
+        for export_decl in &wasm_program.exports {
+            if let Some(name) = export_decl.exported_name() {
+                if !exports.contains(&name.to_string()) {
+                    exports.push(name.to_string());
+                }
+            }
+        }
+
+        let ll_path = web_dir.join(format!("{stem}.ll"));
+        let obj_path = web_dir.join(format!("{stem}.o"));
+        let wasm_file_name = format!("{stem}.wasm");
+        let public_wasm_dir = project_dir.join("public").join("wasm");
+        let _ = fs::create_dir_all(&public_wasm_dir);
+        let wasm_public_path = public_wasm_dir.join(&wasm_file_name);
+
+        let ll_stem = web_dir.join(stem);
+        if let Err(e) = codegen::compile_with_runtime_options(
+            &wasm_program,
+            stem,
+            &ll_stem.to_string_lossy(),
+            true,
+            None,
+            None,
+            codegen::CompileTarget::Wasm,
+            Some(1),
+            false,
+            None,
+        ) {
+            eprintln!(
+                "warning: could not compile `{}` to WASM IR: {e}",
+                path.display()
+            );
+            continue;
+        }
+
+        let llc = find_llc();
+        let mut llc_cmd = process::Command::new(&llc);
+        llc_cmd.args(["--mtriple=wasm32-unknown-unknown", "--filetype=obj", "-O3"]);
+        llc_cmd.arg(&ll_path);
+        llc_cmd.args(["-o", &obj_path.to_string_lossy().to_string()]);
+        let llc_ok = llc_cmd.status().map(|s| s.success()).unwrap_or(false);
+        if !llc_ok {
+            eprintln!("warning: llc failed for `{}`", path.display());
+            continue;
+        }
+
+        let wasm_ld = find_wasm_ld();
+        let mut ld_cmd = process::Command::new(&wasm_ld);
+        ld_cmd.arg(&obj_path);
+        if let Some(wasm_runtime) = find_wasm_runtime_library() {
+            ld_cmd.arg(&wasm_runtime);
+        }
+        ld_cmd.arg("--no-entry");
+        ld_cmd.arg("--strip-all");
+        ld_cmd.arg("--allow-undefined");
+        for exp in &exports {
+            ld_cmd.arg(format!("--export={exp}"));
+        }
+        ld_cmd.args(["-o", &wasm_public_path.to_string_lossy().to_string()]);
+        let ld_ok = ld_cmd.status().map(|s| s.success()).unwrap_or(false);
+        if ld_ok {
+            let dist_public_wasm = dist_dir.join("public").join("wasm");
+            let _ = fs::create_dir_all(&dist_public_wasm);
+            let _ = fs::copy(&wasm_public_path, dist_public_wasm.join(&wasm_file_name));
+
+            let _ = fs::copy(&wasm_public_path, web_dir.join(&wasm_file_name));
+
+            // Clean up any legacy files in src/wasm, dist/wasm or root public/
+            let _ = fs::remove_file(wasm_src_dir.join(&wasm_file_name));
+            let _ = fs::remove_file(project_dir.join("public").join(&wasm_file_name));
+            let _ = fs::remove_file(dist_dir.join(&wasm_file_name));
+            let _ = fs::remove_file(dist_dir.join("wasm").join(&wasm_file_name));
+            let _ = fs::remove_dir(dist_dir.join("wasm"));
+
+            eprintln!(
+                "  Compiled WASM → {} (exports: {})",
+                wasm_public_path.display(),
+                exports.join(", ")
+            );
+        } else {
+            eprintln!("warning: wasm-ld failed for `{}`", path.display());
+        }
+
+        let _ = fs::remove_file(&obj_path);
+        let _ = fs::remove_file(&ll_path);
+    }
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn parse_run_args(
@@ -543,7 +1393,112 @@ fn llvm_tool_start_error(
 
 #[cfg(test)]
 mod tests {
-    use super::llvm_tool_start_error;
+    use super::{
+        llvm_tool_start_error, minify_css, minify_js, remove_stale_lucide_license,
+        write_web_source_maps,
+    };
+
+    #[test]
+    fn web_source_map_artifacts_are_written_and_stale_maps_are_removed() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-web-map-artifacts-{}", std::process::id()));
+        let chunk_dir = root.join("chunks");
+        std::fs::create_dir_all(&chunk_dir).unwrap();
+        std::fs::write(chunk_dir.join("Stale.js.map"), "{}").unwrap();
+        write_web_source_maps(
+            &root,
+            Some("{\"version\":3}"),
+            &[("Route.js".to_string(), Some("{\"version\":3}"))],
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("app.js.map")).unwrap(),
+            "{\"version\":3}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(chunk_dir.join("Route.js.map")).unwrap(),
+            "{\"version\":3}"
+        );
+        assert!(!chunk_dir.join("Stale.js.map").exists());
+        write_web_source_maps(&root, None, &[]);
+        assert!(!root.join("app.js.map").exists());
+        assert!(!chunk_dir.join("Route.js.map").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stale_lucide_license_is_removed_without_touching_other_dist_files() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-web-stale-license-{}", std::process::id()));
+        let licenses = root.join("licenses");
+        std::fs::create_dir_all(&licenses).unwrap();
+        let license = licenses.join("lucide-LICENSE.txt");
+        std::fs::write(&license, "old generated notice").unwrap();
+        std::fs::write(licenses.join("third-party.txt"), "keep").unwrap();
+        remove_stale_lucide_license(&root);
+        assert!(!license.exists());
+        assert_eq!(
+            std::fs::read_to_string(licenses.join("third-party.txt")).unwrap(),
+            "keep"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn javascript_minifier_compacts_code_and_preserves_line_boundaries() {
+        let source =
+            "// banner\nconst value = 1; /* explanation */\nconst label = \"hello world\";\n";
+        assert_eq!(
+            minify_js(source),
+            "const value=1;\nconst label=\"hello world\";\n"
+        );
+        let icon = r#"const icon = (props = {}) => h("svg", { width: width ?? size ?? 18 }, h("path", { d: "M5 12h14" }));"#;
+        let minified_icon = minify_js(icon);
+        assert!(minified_icon.contains("h(\"svg\""));
+        assert!(minified_icon.contains("d:\"M5 12h14\""));
+    }
+
+    #[test]
+    fn javascript_minifier_preserves_regex_and_template_contents() {
+        let source =
+            "const pattern = /https?:\\/\\//g;\nconst text = `path // ${value} /* kept */`;\n";
+        assert_eq!(
+            minify_js(source),
+            "const pattern=/https?:\\/\\//g;\nconst text=`path // ${value} /* kept */`;\n"
+        );
+    }
+
+    #[test]
+    fn javascript_minifier_preserves_nested_template_expressions() {
+        let source = "const text = `outer ${`inner ${value}`} end`;\n";
+        assert_eq!(
+            minify_js(source),
+            "const text=`outer ${`inner ${value}`} end`;\n"
+        );
+    }
+
+    #[test]
+    fn javascript_minifier_keeps_separators_between_adjacent_tokens() {
+        assert_eq!(
+            minify_js("return value;\na + +b;\n"),
+            "return value;\na+ +b;\n"
+        );
+    }
+
+    #[test]
+    fn css_minifier_preserves_string_contents_and_comment_like_text() {
+        assert_eq!(
+            minify_css(".item { content: \"a /* b */ c\"; color: red; }"),
+            ".item{content:\"a /* b */ c\";color:red;}"
+        );
+        assert_eq!(
+            minify_css(".box { width: calc(100% - 2px); }"),
+            ".box{width:calc(100% - 2px);}"
+        );
+        assert_eq!(
+            minify_css(".card :hover { color: red; }"),
+            ".card :hover{color:red;}"
+        );
+    }
 
     #[test]
     fn llvm_tool_start_errors_name_the_platform_neutral_override() {

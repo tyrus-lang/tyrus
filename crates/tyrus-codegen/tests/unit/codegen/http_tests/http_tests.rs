@@ -39,7 +39,7 @@ pub(super) fn emits_native_http_router_calls() {
     let output = std::env::temp_dir().join(format!("tyrus-http-test-{}", std::process::id()));
     compile(&program, "http_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@tyrus_http_router_new"));
     assert!(ir.contains("@tyrus_http_router_cors"));
     assert!(ir.contains("@tyrus_http_router_trusted_proxies"));
@@ -203,7 +203,7 @@ pub(super) fn emits_http_schema_wrapper_validation_and_json_calls() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_http_callback_createUser"));
     assert!(ir.contains("@tyrus_json_document_parse"));
@@ -304,7 +304,7 @@ pub(super) fn emits_http_inline_declarative_route_handlers() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_http_inline_handler_"));
     assert!(ir.contains("@tyrus_json_document_get_string"));
@@ -371,7 +371,7 @@ pub(super) fn emits_http_reply_status_send_handlers() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_http_inline_handler_"));
     assert!(ir.contains("@__tyrus_http_callback___tyrus_http_inline_handler_"));
@@ -389,18 +389,8 @@ pub(super) fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("@tyrus_validate_CreateUserBody_ok"));
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("i32 201"));
-    let set_cookie = ir
-        .find(&format!(
-            "call i32 {}",
-            native_abi_call("tyrus_http_reply_set_cookie_with_options")
-        ))
-        .unwrap();
-    let clear_cookie = ir
-        .find(&format!(
-            "call i32 {}",
-            native_abi_call("tyrus_http_reply_clear_cookie")
-        ))
-        .unwrap();
+    let set_cookie = ir.find("call i32 @tyrus_http_reply_set_cookie").unwrap();
+    let clear_cookie = ir.find("call i32 @tyrus_http_reply_clear_cookie").unwrap();
     let status = ir.rfind("http.reply.status.ptr").unwrap();
     let body = ir.find("http.reply.body.ptr").unwrap();
     assert!(set_cookie < clear_cookie && clear_cookie < status && status < body);
@@ -444,7 +434,7 @@ pub(super) fn emits_http_named_declarative_route_handlers() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_http_callback_getUser"));
     assert!(ir.contains("@tyrus_validate_UserParams_ok"));

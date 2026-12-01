@@ -651,6 +651,7 @@ fn build_native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:compress" => Some(crate::compress::compress_builtins()),
         "tyrus:fs" => Some(fs_builtins()),
         "tyrus:http" => Some(http_builtins()),
+        "tyrus:icons/lucide" => Some(crate::web::lucide_icon_builtins()),
         "tyrus:stream" => Some(stream_builtins()),
         "tyrus:process" => Some(process_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
@@ -830,6 +831,7 @@ fn build_native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:os" => Some(crate::os::os_builtins()),
         "tyrus:simd" => Some(crate::simd::simd_builtins()),
         "tyrus:temporal" => Some(crate::temporal::temporal_builtins()),
+        "tyrus:web" => Some(crate::web::web_builtins()),
         _ => None,
     }
 }
@@ -846,15 +848,14 @@ pub fn native_export_info(
     source: &str,
     name: &str,
 ) -> Option<(Type, Option<Vec<Field>>, Option<Type>)> {
-    native_builtins(source).and_then(|builtins| {
-        builtins.get(name).map(|info| {
-            (
-                info.ty.clone(),
-                info.interface_fields.clone(),
-                info.type_alias_ty.clone(),
-            )
-        })
-    })
+    let info = native_builtins(source)
+        .and_then(|builtins| builtins.get(name).cloned())
+        .or_else(|| {
+            (source == "tyrus:icons/lucide")
+                .then(|| crate::web::lucide_icon_export(name))
+                .flatten()
+        });
+    info.map(|info| (info.ty, info.interface_fields, info.type_alias_ty))
 }
 
 #[derive(Debug, Clone)]
@@ -869,21 +870,32 @@ pub struct NativeImportAnalysisInfo {
 }
 
 pub fn native_export_analysis_info(source: &str, name: &str) -> Option<NativeImportAnalysisInfo> {
-    native_builtins(source).and_then(|builtins| {
-        builtins.get(name).map(|info| NativeImportAnalysisInfo {
-            ty: info.ty.clone(),
-            interface_fields: info.interface_fields.clone(),
-            behavior_info: info.behavior_info.clone(),
-            type_alias_ty: info.type_alias_ty.clone(),
-            enum_info: info.enum_info.clone(),
-            throws: info.throws.clone(),
-            db_model: info.db_model.clone(),
-        })
+    let info = native_builtins(source)
+        .and_then(|builtins| builtins.get(name).cloned())
+        .or_else(|| {
+            (source == "tyrus:icons/lucide")
+                .then(|| crate::web::lucide_icon_export(name))
+                .flatten()
+        });
+    info.map(|info| NativeImportAnalysisInfo {
+        ty: info.ty.clone(),
+        interface_fields: info.interface_fields.clone(),
+        behavior_info: info.behavior_info.clone(),
+        type_alias_ty: info.type_alias_ty.clone(),
+        enum_info: info.enum_info.clone(),
+        throws: info.throws.clone(),
+        db_model: info.db_model.clone(),
     })
 }
 
 pub fn native_export_target(source: &str, name: &str) -> Option<String> {
-    native_builtins(source).and_then(|builtins| builtins.get(name).map(|info| info.target.clone()))
+    native_builtins(source)
+        .and_then(|builtins| builtins.get(name).map(|info| info.target.clone()))
+        .or_else(|| {
+            (source == "tyrus:icons/lucide")
+                .then(|| crate::web::lucide_icon_export(name).map(|info| info.target))
+                .flatten()
+        })
 }
 
 pub fn native_module_exporting(name: &str) -> Option<&'static str> {
@@ -891,6 +903,7 @@ pub fn native_module_exporting(name: &str) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|source| native_builtins(source).is_some_and(|builtins| builtins.contains_key(name)))
+        .or_else(|| crate::web::lucide_icon_export(name).map(|_| "tyrus:icons/lucide"))
 }
 
 pub fn native_target_return_type(target: &str) -> Option<Type> {

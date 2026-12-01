@@ -12,15 +12,6 @@ use crate::server::{
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
 
-fn test_file_uri(relative: &[&str]) -> Url {
-    let path = relative
-        .iter()
-        .fold(std::env::temp_dir().join("tyrus-lsp-unit"), |path, part| {
-            path.join(part)
-        });
-    Url::from_file_path(path).unwrap()
-}
-
 #[test]
 fn quick_fix_coverage_marks_only_diagnostics_with_safe_fix_paths() {
     let diagnostic = |code: &str, source: &str| Diagnostic {
@@ -551,17 +542,13 @@ fn auto_import_merges_into_existing_statement() {
 
 #[test]
 fn object_interface_help_suggests_import_for_exported_match() {
-    let source_path = std::env::temp_dir()
-        .join("tyrus-lsp-unit")
-        .join("tyrus-lsp-object-interface")
-        .join("src/main.tyr");
     let candidate = backend::ObjectInterfaceCandidate {
         name: "AdminStatus".to_string(),
         fields: Vec::new(),
         exported: true,
-        uri: test_file_uri(&["tyrus-lsp-object-interface", "src", "types.tyr"]),
+        uri: Url::parse("file:///workspace/src/types.tyr").unwrap(),
     };
-    let help = backend::object_interface_help(&[&candidate], &source_path)
+    let help = backend::object_interface_help(&[&candidate], Path::new("/workspace/src/main.tyr"))
         .expect("exported interface should produce import help");
     assert!(help.contains("import `{ AdminStatus }` from `./types`"));
     assert!(help.contains("`: AdminStatus`"));
@@ -2047,6 +2034,26 @@ fn exposes_native_module_signatures() {
         Some("() => HttpRouter")
     );
     assert_eq!(
+        native_import_detail("tyrus:web", "fetchJson"),
+        Some("<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:web", "postJson"),
+        Some("<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>")
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("tyrus:web", "fetchJson"),
+        Some(vec!["url".to_string(), "signal".to_string()])
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("tyrus:web", "postJson"),
+        Some(vec![
+            "url".to_string(),
+            "body".to_string(),
+            "signal".to_string()
+        ])
+    );
+    assert_eq!(
         native_import_type("tyrus:http", "HttpStatus")
             .unwrap()
             .to_string(),
@@ -3032,6 +3039,12 @@ fn reserved_keyword_ranges_skips_member_access() {
 }
 
 #[test]
+fn reserved_keyword_ranges_skips_jsx_attributes() {
+    let source = r#"<header class="navbar"><div class="nav-brand"></div></header>"#;
+    assert!(crate::positions::reserved_keyword_ranges(source).is_empty());
+}
+
+#[test]
 fn comptime_keyword_ranges_marks_expressions_functions_and_arrow_declarations() {
     let source = "comptime function build(): i32 { return 42; }\ncomptime const arrow = (): i32 => 42;\nconst result = comptime(build());\n";
     let ranges = crate::positions::comptime_keyword_ranges(source);
@@ -3132,8 +3145,8 @@ fn symbol_occurrence_ranges_covers_parameter_uses() {
 
 #[test]
 fn cross_file_rename_renames_non_aliased_imports_everywhere() {
-    let math_uri = test_file_uri(&["proj", "math.tyr"]);
-    let main_uri = test_file_uri(&["proj", "main.tyr"]);
+    let math_uri = Url::from_file_path("/proj/math.tyr").unwrap();
+    let main_uri = Url::from_file_path("/proj/main.tyr").unwrap();
     let math_src = "export const add = (a: i32, b: i32): i32 => a + b;\n";
     let main_src = "import { add } from \"./math\";\nconst r: i32 = add(1, 2);\nconsole.log(r);\n";
     let files = vec![
@@ -3153,8 +3166,8 @@ fn cross_file_rename_renames_non_aliased_imports_everywhere() {
 
 #[test]
 fn cross_file_rename_splits_aliased_imports() {
-    let math_uri = test_file_uri(&["proj", "math.tyr"]);
-    let main_uri = test_file_uri(&["proj", "main.tyr"]);
+    let math_uri = Url::from_file_path("/proj/math.tyr").unwrap();
+    let main_uri = Url::from_file_path("/proj/main.tyr").unwrap();
     let math_src = "export const add = (a: i32, b: i32): i32 => a + b;\n";
     let main_src =
         "import { add as plus } from \"./math\";\nconst r: i32 = plus(1, 2);\nconsole.log(r);\n";

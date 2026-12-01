@@ -418,4 +418,6 @@ Unions também funcionam com enums para payloads de eventos tipados:
 
 Enums algébricos modelam um conjunto fechado de variantes, onde cada variante pode não ter payload, ter campos posicionais ou campos nomeados. Um `match` sobre um enum algébrico deve ser exaustivo salvo se incluir `_`; padrões de tupla e struct vinculam diretamente o payload selecionado.
 
+O target web preserva a mesma semântica de variantes e payloads usando valores JavaScript com tag. Payloads posicionais usam arrays, e payloads struct mantêm os campos nomeados, então os bindings de `match` se comportam da mesma forma em builds web e nativos.
+
 <!-- @include: ../../.fragments/language/objects/algebraic-enums.md -->

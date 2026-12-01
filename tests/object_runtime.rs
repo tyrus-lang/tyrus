@@ -163,20 +163,12 @@ fn automatic_data_methods_copy_compare_and_render_nested_values() {
 
 function main(): void {
     const first: Account = { owner: "Ada", balance: 12.50d };
-    printError("automatic data methods: before copy");
     const copied: Account = first.copy();
-    printError("automatic data methods: after copy");
     const different: Account = { owner: "Ada", nickname: "A", balance: 12.5d };
 
-    printError("automatic data methods: before equals copied");
     console.log(first.equals(copied));
-    printError("automatic data methods: after equals copied");
-    printError("automatic data methods: before equals different");
     console.log(first.equals(different));
-    printError("automatic data methods: after equals different");
-    printError("automatic data methods: before toString");
     console.log(first.toString());
-    printError("automatic data methods: after toString");
 }
 "#,
     )
@@ -184,9 +176,7 @@ function main(): void {
     let output = build_and_run(&root, "automatic-data-methods");
     assert!(
         output.status.success(),
-        "generated program exited with {:?}\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
+        "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(

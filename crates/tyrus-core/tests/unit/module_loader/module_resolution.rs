@@ -24,6 +24,39 @@ fn resolves_local_and_native_named_imports() {
     let program = load_program(&root.join("main.tyr"), None).unwrap();
     assert!(program.imports.is_empty());
     assert!(program.exports.is_empty());
+    let entry_module = program
+        .module_graph
+        .iter()
+        .find(|module| module.path == "main.tyr")
+        .expect("the entry module should be retained in the graph");
+    assert_eq!(entry_module.imports.len(), 2);
+    assert_eq!(entry_module.imports[0].source, "./math");
+    assert!(
+        entry_module.imports[0]
+            .resolved_path
+            .as_deref()
+            .is_some_and(|path| path == "math.tyr")
+    );
+    assert!(!entry_module.imports[0].is_type_only);
+    assert_eq!(entry_module.imports[1].source, "tyrus:fs");
+    assert!(entry_module.imports[1].resolved_path.is_none());
+    assert_eq!(program.module_graph.len(), 2);
+    let dependency_module = program
+        .module_graph
+        .iter()
+        .find(|module| module.path == "math.tyr")
+        .expect("the imported module should be retained in the graph");
+    assert_eq!(dependency_module.item_range, 0..1);
+    assert_eq!(entry_module.item_range, 1..3);
+    assert_eq!(
+        dependency_module.item_range.end, entry_module.item_range.start,
+        "module item ranges should partition the flattened program"
+    );
+    assert_eq!(dependency_module.exports.len(), 1);
+    assert_eq!(dependency_module.exports[0].name, "add");
+    assert!(program.items[dependency_module.item_range.clone()]
+        .iter()
+        .any(|item| matches!(item, Item::FnDecl { name, .. } if name == &dependency_module.exports[0].target)));
     assert!(matches!(
         &program.items[0],
         Item::FnDecl { name, .. } if name.starts_with("__tyrus_module_") && name.ends_with("_add")
@@ -50,6 +83,75 @@ fn resolves_local_and_native_named_imports() {
         value,
         Some(Expr { kind: ExprKind::FnCall { callee, .. }, .. }) if callee == "__tyrus_fs_readFileSync"
     ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_modules_keep_distinct_battery_info_layouts() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-native-interface-identity-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r##"
+            import { BatteryInfo as OsBatteryInfo } from "tyrus:os";
+            import { BatteryInfo, StorageEstimate, WebError, cacheDelete, cacheMatch, cachePut, captureElementScreenshot, clearAppBadge, compressString, createEyeDropperPicker, createFontLoader, createIndexedDbClient, createPeerConnection, createScreenOrientationLock, createSystemNotification, createWebShareTarget, createWorkerPool, createWorkerTaskQueue, cryptoDigest, cryptoHmacSha256, decompressString, extractDominantColor, getBattery, getBatteryStatus, getDisplayMedia, getStorageEstimate, getUserMedia, idbClear, idbCount, idbDelete, idbGet, idbGetAllKeys, idbSet, isStoragePersisted, keepScreenAwake, loadWasm, lockScreenOrientation, playAudio, requestFullscreen, requestPointerLock, requestStoragePersistence, runWorkerTask, setAppBadge, share } from "tyrus:web";
+
+            interface MathWasm { fib: (n: i32) => i32; }
+
+            const osBatteryTime = (value: OsBatteryInfo): u32 => value.timeToEmpty ?? 0;
+            const webBatteryTime = (value: BatteryInfo): f64 => value.chargingTime;
+            const readWebBattery: Promise<Result<BatteryInfo, WebError>> = getBattery();
+            const legacyBatteryStatus: Promise<Result<string, WebError>> = getBatteryStatus();
+            const eyeDropper: Promise<Result<string, WebError>> = createEyeDropperPicker();
+            const screenshot: Promise<Result<string, WebError>> = captureElementScreenshot("#target");
+            const workerTask: Promise<Result<string, WebError>> = runWorkerTask("worker.js", "{}");
+            const workerPoolTask: Promise<Result<string, WebError>> = createWorkerPool("worker.js", 2)("{}");
+            const workerQueueTask: Promise<Result<string, WebError>> = createWorkerTaskQueue("worker.js", 2)("{}");
+            const configurableIndexedDb: (action: string, key?: string, value?: string) => Promise<Result<string, WebError>> = createIndexedDbClient("db", "store");
+            const peerCommands: (action: string, payload?: string) => Promise<Result<string, WebError>> = createPeerConnection("{}", (candidate) => {}, (track) => {});
+            const screenWake: Promise<Result<boolean, WebError>> = keepScreenAwake(true);
+            const notification: Promise<Result<boolean, WebError>> = createSystemNotification("title");
+            const nativeShare: Promise<Result<boolean, WebError>> = createWebShareTarget("title");
+            const fontLoad: Promise<Result<boolean, WebError>> = createFontLoader("Tyrus Sans", "/fonts/tyrus.woff2");
+            const fullscreenRequest: Promise<Result<void, WebError>> = requestFullscreen();
+            const shareRequest: Promise<Result<void, WebError>> = share("title", "text", "https://example.test/");
+            const badgeRequest: Promise<Result<void, WebError>> = setAppBadge(1);
+            const badgeClear: Promise<Result<void, WebError>> = clearAppBadge();
+            const cacheWrite: Promise<Result<boolean, WebError>> = cachePut("cache", "/key", "value");
+            const cacheRead: Promise<Result<string, WebError>> = cacheMatch("cache", "/key");
+            const cacheRemove: Promise<Result<boolean, WebError>> = cacheDelete("cache", "/key");
+            const indexedDbWrite: Promise<Result<boolean, WebError>> = idbSet("key", "value");
+            const indexedDbRead: Promise<Result<string, WebError>> = idbGet("key");
+            const indexedDbRemove: Promise<Result<boolean, WebError>> = idbDelete("key");
+            const indexedDbClear: Promise<Result<boolean, WebError>> = idbClear();
+            const indexedDbKeys: Promise<Result<string[], WebError>> = idbGetAllKeys();
+            const indexedDbCount: Promise<Result<i32, WebError>> = idbCount();
+            const cameraRequest: Promise<Result<boolean, WebError>> = getUserMedia(true, true);
+            const screenRequest: Promise<Result<boolean, WebError>> = getDisplayMedia();
+            const storageEstimate: Promise<Result<StorageEstimate, WebError>> = getStorageEstimate();
+            const storagePersisted: Promise<Result<boolean, WebError>> = isStoragePersisted();
+            const storagePersistence: Promise<Result<boolean, WebError>> = requestStoragePersistence();
+            const orientationLock: Promise<Result<boolean, WebError>> = lockScreenOrientation("landscape-primary");
+            const orientationController: Promise<Result<boolean, WebError>> = createScreenOrientationLock("portrait-primary");
+            const digest: Promise<Result<string, WebError>> = cryptoDigest("SHA-256", "data");
+            const hmac: Promise<Result<string, WebError>> = cryptoHmacSha256("key", "message");
+            const dominantColor: Promise<Result<string, WebError>> = extractDominantColor("data:image/png;base64,...");
+            const compressed: Promise<Result<string, WebError>> = compressString("data", "gzip");
+            const decompressed: Promise<Result<string, WebError>> = decompressString("data", "gzip");
+            const pointerLock: Promise<Result<boolean, WebError>> = requestPointerLock(".canvas");
+            const audioPlayback: Promise<Result<void, WebError>> = playAudio("/audio.ogg");
+            const wasmModule: Promise<Result<MathWasm, WebError>> = loadWasm<MathWasm>("math");
+            const wasmModuleWithImports: Promise<Result<MathWasm, WebError>> = loadWasm<MathWasm>("math", { env: {} });
+        "##,
+    )
+    .unwrap();
+
+    load_program(&root.join("main.tyr"), None)
+        .expect("aliased interfaces from separate native modules should resolve independently");
     fs::remove_dir_all(root).unwrap();
 }
 

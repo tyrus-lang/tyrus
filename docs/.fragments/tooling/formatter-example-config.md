@@ -10,12 +10,13 @@
   "indent_style": "spaces",
   "indent_width": 4,
   "imports_sort": true,
+  "jsx_attributes_per_line": true,
   "line_width": 80,
   "object_expand": "simple",
   "pipeline_chain_layout": "line-by-line",
   "prefer_arrow_function": false,
   "quote_style": "double",
   "remove_unused_imports": true,
-  "trailing_comma": "es5"
+  "trailing_comma": true
 }
 ```

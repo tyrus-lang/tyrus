@@ -473,10 +473,11 @@ fn nested_test_artifact_path_does_not_collide_with_a_flat_test_artifact() {
 
     let output = tyrus_test(&root, &["__tests__/assertions/assertions.test.tyr"]);
     assert!(output.status.success(), "{}", describe_failure(&output));
-    let artifact = root.join("target/test/files/__tests__/assertions/assertions");
-    #[cfg(windows)]
-    let artifact = artifact.with_extension("exe");
-    assert!(artifact.is_file(), "nested test artifact was not created");
+    assert!(
+        root.join("target/test/files/__tests__/assertions/assertions")
+            .is_file(),
+        "nested test artifact was not created"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1315,24 +1316,13 @@ it("matches", () => { expect("hello").toMatch("llo"); });
 
     let ir = fs::read_to_string(root.join("target/test/files/__tests__/suite.ll"))
         .expect("the compiler writes the module next to the test binary");
-    let (declaration, call_symbol) = if cfg!(windows) {
-        (
-            "declare i64 @tyrus_string_index_of(ptr, ptr, i64)",
-            "@__tyrus_windows_string_abi_tyrus_string_index_of(",
-        )
-    } else {
-        (
-            "declare i64 @tyrus_string_index_of({ ptr, i64 }, { ptr, i64 }, i64)",
-            "@tyrus_string_index_of(",
-        )
-    };
     assert!(
-        ir.contains(declaration),
+        ir.contains("declare i64 @tyrus_string_index_of({ ptr, i64 }, { ptr, i64 }, i64)"),
         "the declaration must match the runtime's three-parameter signature:\n{ir}"
     );
     let calls: Vec<&str> = ir
         .lines()
-        .filter(|line| line.contains(&format!("call i64 {call_symbol}")))
+        .filter(|line| line.contains("call i64 @tyrus_string_index_of("))
         .collect();
     assert_eq!(calls.len(), 2, "{calls:#?}");
     for call in calls {

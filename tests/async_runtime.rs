@@ -14,59 +14,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// process id the system later reused, from being adopted as if it were ours.
 static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn normalize_windows_output(mut output: Output) -> Output {
-    if cfg!(windows) {
-        fn normalize(bytes: Vec<u8>) -> Vec<u8> {
-            let mut result = Vec::with_capacity(bytes.len());
-            let mut bytes = bytes.into_iter().peekable();
-            while let Some(byte) = bytes.next() {
-                if byte == b'\r' && bytes.peek() == Some(&b'\n') {
-                    continue;
-                }
-                result.push(byte);
-            }
-            result
-        }
-        output.stdout = normalize(output.stdout);
-        output.stderr = normalize(output.stderr);
-    }
-    output
-}
-
-fn process_status_description(status: &std::process::ExitStatus) -> String {
-    #[cfg(windows)]
-    {
-        match status.code() {
-            Some(code) => {
-                let status_code = code as u32;
-                let description = match status_code {
-                    0xC000_0005 => "STATUS_ACCESS_VIOLATION",
-                    0xC000_0374 => "STATUS_HEAP_CORRUPTION",
-                    _ => "unknown Windows exception",
-                };
-                format!("{status:?} (Windows status 0x{status_code:08X}, {description})")
-            }
-            None => format!("{status:?} (Windows status unavailable)"),
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        format!("{status:?}")
-    }
-}
-
-fn assert_no_unexpected_stderr(output: &Output) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if std::env::var_os("TYRUS_JIT_TRACE").is_some() {
-        assert!(
-            stderr.lines().all(|line| line.starts_with("JIT trace:")),
-            "unexpected program stderr:\n{stderr}"
-        );
-    } else {
-        assert!(stderr.is_empty(), "unexpected program stderr:\n{stderr}");
-    }
-}
-
 fn loopback_bind_is_denied() -> bool {
     match std::net::TcpListener::bind("127.0.0.1:0") {
         Ok(listener) => {
@@ -145,7 +92,7 @@ impl AsyncProject {
 
     fn run(&self) -> Output {
         let binary = self.root.join("target/debug").join(&self.name);
-        normalize_windows_output(Command::new(binary).output().unwrap())
+        Command::new(binary).output().unwrap()
     }
 
     fn run_with_env(&self, vars: &[(&str, &str)]) -> Output {
@@ -154,7 +101,7 @@ impl AsyncProject {
         for (name, value) in vars {
             command.env(name, value);
         }
-        normalize_windows_output(command.output().unwrap())
+        command.output().unwrap()
     }
 
     /// The LLVM IR the build left behind, for asserting on what was emitted
@@ -1417,14 +1364,11 @@ async function adopted(label: string): Promise<Result> {
 
 async function main(): Promise<void> {
     const result: Result = await adopted("value");
-    console.log("checkpoint recursive: adopted result received");
     console.log(result.status);
     console.log(result.metadata.label);
     console.log(result.metadata.aliases[1]);
     console.log(result.metadata.note ?? "missing");
-    console.log("checkpoint recursive: before discarded result");
     await source("discarded");
-    console.log("checkpoint recursive: discarded result received");
     console.log("discarded owned payload");
 }
 "#,
@@ -1439,16 +1383,15 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed ({}):\nstdout:\n{}\nstderr:\n{}",
-        process_status_description(&output.status),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_no_unexpected_stderr(&output);
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "checkpoint recursive: adopted result received\n200\nVALUE\ndone\nvalue\ncheckpoint recursive: before discarded result\ncheckpoint recursive: discarded result received\ndiscarded owned payload\n"
+        "200\nVALUE\ndone\nvalue\ndiscarded owned payload\n"
     );
+    assert!(output.stderr.is_empty());
 }
 
 #[test]
@@ -1464,12 +1407,10 @@ async function profile(name: string): Promise<Profile> {
 }
 
 async function main(): Promise<void> {
-    console.log("checkpoint combinators: start");
     const all: Profile[] = await Promise.all<Profile>([
         profile("ada"),
         profile("grace"),
     ]);
-    console.log("checkpoint combinators: all fulfilled");
     console.log(all[0].name);
     console.log(all[1].aliases[0]);
 
@@ -1477,17 +1418,13 @@ async function main(): Promise<void> {
         profile("margaret"),
         Promise.reject<Profile>({ message: "no profile", code: "ERR_NO_PROFILE" }),
     ]);
-    console.log("checkpoint combinators: allSettled fulfilled");
     await Promise.resolve<void>();
-    console.log("checkpoint combinators: resolved promise fulfilled");
     console.log(settled.length);
 
     const first: Profile = await Promise.race<Profile>([profile("linus")]);
-    console.log("checkpoint combinators: race fulfilled");
     console.log(first.name);
 
     const any: Profile = await Promise.any<Profile>([profile("barbara")]);
-    console.log("checkpoint combinators: any fulfilled");
     console.log(any.name);
 
 }
@@ -1503,16 +1440,15 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed ({}):\nstdout:\n{}\nstderr:\n{}",
-        process_status_description(&output.status),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_no_unexpected_stderr(&output);
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "checkpoint combinators: start\ncheckpoint combinators: all fulfilled\nADA\ng\ncheckpoint combinators: allSettled fulfilled\ncheckpoint combinators: resolved promise fulfilled\n2\ncheckpoint combinators: race fulfilled\nLINUS\ncheckpoint combinators: any fulfilled\nBARBARA\n"
+        "ADA\ng\n2\nLINUS\nBARBARA\n"
     );
+    assert!(output.stderr.is_empty());
 }
 
 #[test]
@@ -2998,16 +2934,13 @@ async function main(): Promise<void> {
     const seed: Snapshot = { count: 1, label: "first", tags: ["static"] };
     let snapshot: Snapshot = seed;
     await pause();
-    console.log("checkpoint mutable: first await resumed");
     snapshot.count = 2;
     console.log(snapshot.count);
     snapshot.label = snapshot.label.toUpperCase();
     snapshot.tags = "direct,field".split(",");
     snapshot.tags.push("tail");
     snapshot.note = snapshot.label;
-    console.log("checkpoint mutable: first mutation group complete");
     await pause();
-    console.log("checkpoint mutable: second await resumed");
     console.log(snapshot.label);
     console.log(snapshot.tags[0]);
     console.log(snapshot.tags[1]);
@@ -3019,9 +2952,7 @@ async function main(): Promise<void> {
         tags: "owned,array".split(","),
         note: "present".toUpperCase(),
     };
-    console.log("checkpoint mutable: replacement complete");
     await pause();
-    console.log("checkpoint mutable: third await resumed");
     console.log(snapshot.count);
     console.log(snapshot.label);
     console.log(snapshot.tags[0]);
@@ -3040,16 +2971,15 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed ({}):\nstdout:\n{}\nstderr:\n{}",
-        process_status_description(&output.status),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_no_unexpected_stderr(&output);
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "checkpoint mutable: first await resumed\n2\ncheckpoint mutable: first mutation group complete\ncheckpoint mutable: second await resumed\nFIRST\ndirect\nfield\ntail\nFIRST\ncheckpoint mutable: replacement complete\ncheckpoint mutable: third await resumed\n3\nSECOND\nowned\narray\nPRESENT\n"
+        "2\nFIRST\ndirect\nfield\ntail\nFIRST\n3\nSECOND\nowned\narray\nPRESENT\n"
     );
+    assert!(output.stderr.is_empty());
 }
 
 #[test]
@@ -4333,9 +4263,7 @@ async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => { return 10; });
     const second = spawn(async (): Promise<i32> => { return 20; });
     const third = spawn(async (): Promise<i32> => { return 30; });
-    console.log("checkpoint joinAll: tasks spawned");
     const results: i32[] = await joinAll([first, second, third]);
-    console.log("checkpoint joinAll: all tasks joined");
     console.log(results[0], results[1], results[2]);
 }
 "#,
@@ -4350,15 +4278,11 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed ({}):\nstdout:\n{}\nstderr:\n{}",
-        process_status_description(&output.status),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "checkpoint joinAll: tasks spawned\ncheckpoint joinAll: all tasks joined\n10 20 30\n"
-    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "10 20 30\n");
 }
 
 #[test]
@@ -5838,13 +5762,8 @@ export async function main(): Promise<void> {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "dropped\n");
     let ir = project.emitted_ir();
     assert!(ir.contains("tyrus_string_release_buffer"), "{ir}");
-    let heap_free_call = if cfg!(windows) {
-        "call void @tyrus_runtime_heap_free"
-    } else {
-        "call void @free"
-    };
     assert!(
-        ir.matches(heap_free_call).count() >= 3,
+        ir.matches("call void @free").count() >= 3,
         "the explicit array drop must release its buffer before the frame teardown: {ir}"
     );
 }
@@ -6365,14 +6284,7 @@ async function main(): Promise<void> {
         "widening the handle must retain a reference for the optional frame slot:\n{poll}"
     );
     assert!(
-        poll.contains(&format!(
-            "call void @{}(ptr %optional_storage)",
-            if cfg!(windows) {
-                "tyrus_runtime_heap_free"
-            } else {
-                "free"
-            }
-        )),
+        poll.contains("call void @free(ptr %optional_storage)"),
         "widening the handle must release the temporary optional box without freeing the retained handle:\n{poll}"
     );
     let run = project.run();
@@ -6622,13 +6534,8 @@ async function main(): Promise<void> {
         result_success.contains("store ptr %result.success.value, ptr %async.frame.local.listener"),
         "the listener handle must move directly from the Result into its async local:\n{result_success}"
     );
-    let address_symbol = if cfg!(windows) {
-        "@__tyrus_windows_string_abi_tyrus_net_tcp_listener_local_address"
-    } else {
-        "@tyrus_net_tcp_listener_local_address"
-    };
     let address_call = inspect_poll
-        .find(address_symbol)
+        .find("@tyrus_net_tcp_listener_local_address")
         .expect("the listener address call must be emitted");
     assert!(
         !result_success.contains("@tyrus_net_tcp_listener_free"),
@@ -7022,21 +6929,13 @@ import { DuplexStream, StreamError, WritableStream } from "tyrus:stream";
 
 async function exchange(client: DuplexStream<u8[], u8[]>, server: DuplexStream<u8[], u8[]>): Promise<string> throws StreamError {
     await client.writable.write([112, 105, 110, 103]);
-    console.log("checkpoint tcp exchange: request written");
     await client.writable.close();
-    console.log("checkpoint tcp exchange: client write closed");
     const request: u8[]? = await server.readable.read();
-    console.log("checkpoint tcp exchange: request read");
     const serverEnd: u8[]? = await server.readable.read();
-    console.log("checkpoint tcp exchange: server eof read");
     await server.writable.write([111, 107]);
-    console.log("checkpoint tcp exchange: answer written");
     await server.writable.close();
-    console.log("checkpoint tcp exchange: server write closed");
     const answer: u8[]? = await client.readable.read();
-    console.log("checkpoint tcp exchange: answer read");
     const clientEnd: u8[]? = await client.readable.read();
-    console.log("checkpoint tcp exchange: client eof read");
     console.log("request", request?.length ?? 0, "server eof", !serverEnd);
     console.log("answer", answer?.length ?? 0, "client eof", !clientEnd);
     return "done";
@@ -7044,16 +6943,11 @@ async function exchange(client: DuplexStream<u8[], u8[]>, server: DuplexStream<u
 
 async function run(): Promise<Result<void, NetError>> {
     const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000)?;
-    console.log("checkpoint tcp run: listener created");
     const address: string = listener.localAddress();
     const client: TcpStream = await tcpConnect(address, 1000)?;
-    console.log("checkpoint tcp run: client connected");
     const server: TcpStream = await listener.accept(1000)?;
-    console.log("checkpoint tcp run: server accepted");
     const clientStream: DuplexStream<u8[], u8[]> = await client.stream()?;
-    console.log("checkpoint tcp run: client stream created");
     const serverStream: DuplexStream<u8[], u8[]> = await server.stream()?;
-    console.log("checkpoint tcp run: server stream created");
     try {
         const result: string = await exchange(clientStream, serverStream);
         console.log(result);
@@ -7102,14 +6996,13 @@ export async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed ({}):\nstdout:\n{}\nstderr:\n{}",
-        process_status_description(&output.status),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "checkpoint tcp run: listener created\ncheckpoint tcp run: client connected\ncheckpoint tcp run: server accepted\ncheckpoint tcp run: client stream created\ncheckpoint tcp run: server stream created\ncheckpoint tcp exchange: request written\ncheckpoint tcp exchange: client write closed\ncheckpoint tcp exchange: request read\ncheckpoint tcp exchange: server eof read\ncheckpoint tcp exchange: answer written\ncheckpoint tcp exchange: server write closed\ncheckpoint tcp exchange: answer read\ncheckpoint tcp exchange: client eof read\nrequest 4 server eof true\nanswer 2 client eof true\ndone\ndirect ERR_NET_STREAMED\n"
+        "request 4 server eof true\nanswer 2 client eof true\ndone\ndirect ERR_NET_STREAMED\n"
     );
 }
 

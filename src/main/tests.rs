@@ -108,7 +108,7 @@ fn test_discovery_finds_test_files_anywhere_and_skips_build_output() {
             path.strip_prefix(&root)
                 .unwrap()
                 .to_string_lossy()
-                .replace('\\', "/")
+                .into_owned()
         })
         .collect();
     assert_eq!(
@@ -194,29 +194,20 @@ fn an_unoptimized_runtime_is_recognized_by_its_own_directory() {
 #[test]
 fn optimized_native_runtime_is_selected_for_release_builds() {
     let executable_dir = Path::new("/home/user/.cargo/bin");
-    let native_name = if cfg!(target_env = "msvc") {
-        "tyrus_runtime.lib"
-    } else {
-        "libtyrus_runtime.a"
-    };
 
     assert_eq!(
         runtime_library_candidates(executable_dir, false),
         vec![
-            executable_dir.join(native_name),
-            executable_dir.join("../lib/tyrus").join(native_name),
+            PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime.a"),
+            PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime.a"),
         ]
     );
     assert_eq!(
         runtime_library_candidates(executable_dir, true),
         vec![
-            executable_dir
-                .parent()
-                .unwrap()
-                .join("release")
-                .join(native_name),
-            executable_dir.join(native_name),
-            executable_dir.join("../lib/tyrus").join(native_name),
+            PathBuf::from("/home/user/.cargo/release/libtyrus_runtime.a"),
+            PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime.a"),
+            PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime.a"),
         ]
     );
 }
@@ -252,8 +243,10 @@ fn target_parses_known_values_and_round_trips() {
     assert!(matches!(Target::parse("script"), Some(Target::Script)));
     assert!(matches!(Target::parse("cli"), Some(Target::Cli)));
     assert!(matches!(Target::parse("api"), Some(Target::Api)));
-    assert!(Target::parse("web").is_none());
+    assert!(matches!(Target::parse("web"), Some(Target::Web)));
+    assert!(Target::parse("unknown").is_none());
     assert_eq!(Target::Cli.as_str(), "cli");
+    assert_eq!(Target::Web.as_str(), "web");
 }
 
 #[test]
@@ -402,7 +395,7 @@ fn cli_target_scaffolds_a_prompts_folder() {
     let root = std::env::temp_dir().join(format!("tyrus-new-cli-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
-    write_target_sources(&root, Target::Cli);
+    write_target_sources(&root, Target::Cli, false);
 
     let setup = fs::read_to_string(root.join("src/prompts/setup.tyr")).unwrap();
     assert!(setup.contains("from \"tyrus:cli\""));
@@ -417,7 +410,7 @@ fn api_target_scaffolds_an_http_server() {
     let root = std::env::temp_dir().join(format!("tyrus-new-api-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
-    write_target_sources(&root, Target::Api);
+    write_target_sources(&root, Target::Api, false);
 
     let main = fs::read_to_string(root.join("src/main.tyr")).unwrap();
     assert!(main.contains("from \"tyrus:http\""));
@@ -456,6 +449,46 @@ fn api_target_scaffolds_an_http_server() {
     assert!(schemas.contains("export interface GetUserRequest"));
     assert!(schemas.contains("export interface CreateUserRequest"));
     assert!(!root.join("src/prompts").exists());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn web_target_scaffold_uses_tailwind_button_colors_only_when_enabled() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-new-web-tailwind-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let tailwind_root = root.join("tailwind");
+    fs::create_dir_all(tailwind_root.join("src")).unwrap();
+    write_target_sources(&tailwind_root, Target::Web, true);
+    let tailwind_component =
+        fs::read_to_string(tailwind_root.join("src/components/CounterCard.tyr")).unwrap();
+    let tailwind_css =
+        fs::read_to_string(tailwind_root.join("src/components/CounterCard.css")).unwrap();
+    assert!(tailwind_component.contains("bg-rose-600/70 text-white hover:bg-rose-500/80"));
+    assert!(tailwind_component.contains("bg-emerald-600/70 text-white hover:bg-emerald-500/80"));
+    assert!(!tailwind_css.contains("background: rgba(148, 163, 184, 0.16)"));
+    let stylesheet = fs::read_to_string(tailwind_root.join("style.css")).unwrap();
+    assert!(stylesheet.contains("--bg-color: #080f1d;"));
+    assert!(stylesheet.contains(".app-root {"));
+
+    let plain_root = root.join("plain");
+    fs::create_dir_all(plain_root.join("src")).unwrap();
+    write_target_sources(&plain_root, Target::Web, false);
+    let plain_component =
+        fs::read_to_string(plain_root.join("src/components/CounterCard.tyr")).unwrap();
+    let plain_css = fs::read_to_string(plain_root.join("src/components/CounterCard.css")).unwrap();
+    assert!(!plain_component.contains("bg-rose-600"));
+    assert!(!plain_component.contains("bg-emerald-600"));
+    assert!(plain_css.contains("background: rgba(225, 29, 72, 0.2)"));
+    assert!(plain_css.contains("background: rgba(5, 150, 105, 0.2)"));
+    assert!(plain_css.contains("background: rgba(225, 29, 72, 0.34)"));
+    assert!(plain_css.contains("background: rgba(5, 150, 105, 0.34)"));
+    assert!(plain_root.join("src/components/HomeBrand.tyr").is_file());
+    assert!(plain_root.join("src/components/DocsCard.tyr").is_file());
+    assert!(!plain_root.join("src/pages/home.tyr").exists());
     fs::remove_dir_all(&root).unwrap();
 }
 

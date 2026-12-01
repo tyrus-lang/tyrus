@@ -481,7 +481,6 @@ impl<'ctx> Codegen<'ctx> {
         );
         let entry = self.context.append_basic_block(drop, "entry");
         self.builder.position_at_end(entry);
-        self.emit_jit_trace_stage(10);
         let frame = drop.get_first_param().unwrap().into_pointer_value();
         let layout = AsyncFrameDrop {
             drop,
@@ -495,15 +494,10 @@ impl<'ctx> Codegen<'ctx> {
             pointer,
         };
         self.emit_async_frame_drop_promises(layout);
-        self.emit_jit_trace_stage(11);
         self.emit_async_frame_drop_locals(layout);
-        self.emit_jit_trace_stage(12);
         self.emit_async_frame_drop_params(layout);
-        self.emit_jit_trace_stage(13);
-        self.emit_jit_trace_stage(14);
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
         self.builder.build_call(free, &[frame.into()], "").unwrap();
-        self.emit_jit_trace_stage(15);
         self.builder.build_return(None).unwrap();
         drop
     }

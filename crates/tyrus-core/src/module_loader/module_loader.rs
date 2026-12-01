@@ -41,368 +41,110 @@ pub fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> Stri
     )
 }
 
-pub fn dir_entry_type_enum() -> ResolvedEnum {
-    ResolvedEnum {
-        repr: Type::I32,
-        nominal: false,
-        members: vec![
-            ("File".to_string(), Expr::synthetic(ExprKind::IntLit(0))),
-            (
-                "Directory".to_string(),
-                Expr::synthetic(ExprKind::IntLit(1)),
-            ),
-            ("Symlink".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
-            ("Other".to_string(), Expr::synthetic(ExprKind::IntLit(3))),
-        ],
-        member_kinds: vec![EnumPayload::Unit; 4],
-        is_algebraic: false,
+fn native_interface_identity(source: &str, name: &str) -> String {
+    match (source, name) {
+        ("tyrus:web", "BatteryInfo") => {
+            crate::builtin_interfaces::WEB_BATTERY_INFO_TYPE.to_string()
+        }
+        ("tyrus:web", "SafeHtml") => crate::builtin_interfaces::WEB_SAFE_HTML_TYPE.to_string(),
+        _ => name.to_string(),
     }
 }
 
-pub fn file_mode_enum() -> ResolvedEnum {
-    ResolvedEnum {
-        repr: Type::I32,
-        nominal: false,
-        members: vec![
-            ("Read".to_string(), Expr::synthetic(ExprKind::IntLit(0o400))),
-            (
-                "Write".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o200)),
-            ),
-            (
-                "Execute".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o100)),
-            ),
-            (
-                "OwnerRead".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o400)),
-            ),
-            (
-                "OwnerWrite".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o200)),
-            ),
-            (
-                "OwnerExecute".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o100)),
-            ),
-            (
-                "GroupRead".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o040)),
-            ),
-            (
-                "GroupWrite".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o020)),
-            ),
-            (
-                "GroupExecute".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o010)),
-            ),
-            (
-                "OtherRead".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o004)),
-            ),
-            (
-                "OtherWrite".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o002)),
-            ),
-            (
-                "OtherExecute".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o001)),
-            ),
-            (
-                "AllRead".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o444)),
-            ),
-            (
-                "AllWrite".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o222)),
-            ),
-            (
-                "AllExecute".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o111)),
-            ),
-            (
-                "FullOwner".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o700)),
-            ),
-            (
-                "FullGroup".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o070)),
-            ),
-            (
-                "FullOther".to_string(),
-                Expr::synthetic(ExprKind::IntLit(0o007)),
-            ),
-            ("Full".to_string(), Expr::synthetic(ExprKind::IntLit(0o777))),
-        ],
-        member_kinds: vec![EnumPayload::Unit; 20],
-        is_algebraic: false,
+fn qualify_native_type(source: &str, ty: &Type) -> Type {
+    let qualify = |ty: &Type| qualify_native_type(source, ty);
+    match ty {
+        Type::Named(name) => Type::Named(native_interface_identity(source, name)),
+        Type::Array(inner) => Type::Array(Box::new(qualify(inner))),
+        Type::Tuple(items) => Type::Tuple(items.iter().map(qualify).collect()),
+        Type::Readonly(inner) => Type::Readonly(Box::new(qualify(inner))),
+        Type::Ref(inner) => Type::Ref(Box::new(qualify(inner))),
+        Type::MutRef(inner) => Type::MutRef(Box::new(qualify(inner))),
+        Type::Optional(inner) => Type::Optional(Box::new(qualify(inner))),
+        Type::Result { success, error } => Type::Result {
+            success: Box::new(qualify(success)),
+            error: Box::new(qualify(error)),
+        },
+        Type::Range(inner) => Type::Range(Box::new(qualify(inner))),
+        Type::Function { params, ret } => Type::Function {
+            params: params.iter().map(qualify).collect(),
+            ret: Box::new(qualify(ret)),
+        },
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => Type::GenericFunction {
+            type_params: type_params
+                .iter()
+                .map(|param| TypeParam {
+                    name: param.name.clone(),
+                    constraint: param.constraint.as_ref().map(qualify),
+                })
+                .collect(),
+            params: params.iter().map(qualify).collect(),
+            ret: Box::new(qualify(ret)),
+        },
+        Type::Throws { function, effects } => Type::Throws {
+            function: Box::new(qualify(function)),
+            effects: effects.iter().map(qualify).collect(),
+        },
+        Type::Object(fields) => Type::Object(
+            fields
+                .iter()
+                .map(|field| Field {
+                    ty: qualify(&field.ty),
+                    ..field.clone()
+                })
+                .collect(),
+        ),
+        Type::Union(items) => Type::Union(items.iter().map(qualify).collect()),
+        Type::Apply { name, args } => Type::Apply {
+            name: name.clone(),
+            args: args.iter().map(qualify).collect(),
+        },
+        Type::KeyOf(inner) => Type::KeyOf(Box::new(qualify(inner))),
+        Type::Conditional {
+            check,
+            bound,
+            then,
+            otherwise,
+        } => Type::Conditional {
+            check: Box::new(qualify(check)),
+            bound: Box::new(qualify(bound)),
+            then: Box::new(qualify(then)),
+            otherwise: Box::new(qualify(otherwise)),
+        },
+        Type::Map(key, value) => Type::Map(Box::new(qualify(key)), Box::new(qualify(value))),
+        Type::Set(inner) => Type::Set(Box::new(qualify(inner))),
+        Type::BinaryHeap(inner) => Type::BinaryHeap(Box::new(qualify(inner))),
+        Type::BinomialHeap(inner) => Type::BinomialHeap(Box::new(qualify(inner))),
+        Type::UnionFind(inner) => Type::UnionFind(Box::new(qualify(inner))),
+        Type::Counter(inner) => Type::Counter(Box::new(qualify(inner))),
+        Type::Deque(inner) => Type::Deque(Box::new(qualify(inner))),
+        Type::LinkedList(inner) => Type::LinkedList(Box::new(qualify(inner))),
+        Type::DoubleLinkedList(inner) => Type::DoubleLinkedList(Box::new(qualify(inner))),
+        Type::AvlTree(inner) => Type::AvlTree(Box::new(qualify(inner))),
+        Type::RedBlackTree(inner) => Type::RedBlackTree(Box::new(qualify(inner))),
+        Type::SplayTree(inner) => Type::SplayTree(Box::new(qualify(inner))),
+        Type::Treap(inner) => Type::Treap(Box::new(qualify(inner))),
+        Type::SortedSet(inner) => Type::SortedSet(Box::new(qualify(inner))),
+        Type::SkipList(inner) => Type::SkipList(Box::new(qualify(inner))),
+        Type::SortedMap(key, value) => {
+            Type::SortedMap(Box::new(qualify(key)), Box::new(qualify(value)))
+        }
+        Type::Graph(vertex, weight) => {
+            Type::Graph(Box::new(qualify(vertex)), Box::new(qualify(weight)))
+        }
+        _ => ty.clone(),
     }
 }
 
-pub fn http_status_enum() -> ResolvedEnum {
-    ResolvedEnum {
-        repr: Type::I32,
-        nominal: false,
-        members: vec![
-            (
-                "Continue".to_string(),
-                Expr::synthetic(ExprKind::IntLit(100)),
-            ),
-            (
-                "SwitchingProtocols".to_string(),
-                Expr::synthetic(ExprKind::IntLit(101)),
-            ),
-            (
-                "Processing".to_string(),
-                Expr::synthetic(ExprKind::IntLit(102)),
-            ),
-            (
-                "EarlyHints".to_string(),
-                Expr::synthetic(ExprKind::IntLit(103)),
-            ),
-            ("Ok".to_string(), Expr::synthetic(ExprKind::IntLit(200))),
-            (
-                "Created".to_string(),
-                Expr::synthetic(ExprKind::IntLit(201)),
-            ),
-            (
-                "Accepted".to_string(),
-                Expr::synthetic(ExprKind::IntLit(202)),
-            ),
-            (
-                "NonAuthoritativeInformation".to_string(),
-                Expr::synthetic(ExprKind::IntLit(203)),
-            ),
-            (
-                "NoContent".to_string(),
-                Expr::synthetic(ExprKind::IntLit(204)),
-            ),
-            (
-                "ResetContent".to_string(),
-                Expr::synthetic(ExprKind::IntLit(205)),
-            ),
-            (
-                "PartialContent".to_string(),
-                Expr::synthetic(ExprKind::IntLit(206)),
-            ),
-            (
-                "MultiStatus".to_string(),
-                Expr::synthetic(ExprKind::IntLit(207)),
-            ),
-            (
-                "AlreadyReported".to_string(),
-                Expr::synthetic(ExprKind::IntLit(208)),
-            ),
-            ("ImUsed".to_string(), Expr::synthetic(ExprKind::IntLit(226))),
-            (
-                "MultipleChoices".to_string(),
-                Expr::synthetic(ExprKind::IntLit(300)),
-            ),
-            (
-                "MovedPermanently".to_string(),
-                Expr::synthetic(ExprKind::IntLit(301)),
-            ),
-            ("Found".to_string(), Expr::synthetic(ExprKind::IntLit(302))),
-            (
-                "SeeOther".to_string(),
-                Expr::synthetic(ExprKind::IntLit(303)),
-            ),
-            (
-                "NotModified".to_string(),
-                Expr::synthetic(ExprKind::IntLit(304)),
-            ),
-            (
-                "TemporaryRedirect".to_string(),
-                Expr::synthetic(ExprKind::IntLit(307)),
-            ),
-            (
-                "PermanentRedirect".to_string(),
-                Expr::synthetic(ExprKind::IntLit(308)),
-            ),
-            (
-                "BadRequest".to_string(),
-                Expr::synthetic(ExprKind::IntLit(400)),
-            ),
-            (
-                "Unauthorized".to_string(),
-                Expr::synthetic(ExprKind::IntLit(401)),
-            ),
-            (
-                "PaymentRequired".to_string(),
-                Expr::synthetic(ExprKind::IntLit(402)),
-            ),
-            (
-                "Forbidden".to_string(),
-                Expr::synthetic(ExprKind::IntLit(403)),
-            ),
-            (
-                "NotFound".to_string(),
-                Expr::synthetic(ExprKind::IntLit(404)),
-            ),
-            (
-                "MethodNotAllowed".to_string(),
-                Expr::synthetic(ExprKind::IntLit(405)),
-            ),
-            (
-                "NotAcceptable".to_string(),
-                Expr::synthetic(ExprKind::IntLit(406)),
-            ),
-            (
-                "ProxyAuthenticationRequired".to_string(),
-                Expr::synthetic(ExprKind::IntLit(407)),
-            ),
-            (
-                "RequestTimeout".to_string(),
-                Expr::synthetic(ExprKind::IntLit(408)),
-            ),
-            (
-                "Conflict".to_string(),
-                Expr::synthetic(ExprKind::IntLit(409)),
-            ),
-            ("Gone".to_string(), Expr::synthetic(ExprKind::IntLit(410))),
-            (
-                "LengthRequired".to_string(),
-                Expr::synthetic(ExprKind::IntLit(411)),
-            ),
-            (
-                "PreconditionFailed".to_string(),
-                Expr::synthetic(ExprKind::IntLit(412)),
-            ),
-            (
-                "PayloadTooLarge".to_string(),
-                Expr::synthetic(ExprKind::IntLit(413)),
-            ),
-            (
-                "UriTooLong".to_string(),
-                Expr::synthetic(ExprKind::IntLit(414)),
-            ),
-            (
-                "UnsupportedMediaType".to_string(),
-                Expr::synthetic(ExprKind::IntLit(415)),
-            ),
-            (
-                "RangeNotSatisfiable".to_string(),
-                Expr::synthetic(ExprKind::IntLit(416)),
-            ),
-            (
-                "ExpectationFailed".to_string(),
-                Expr::synthetic(ExprKind::IntLit(417)),
-            ),
-            (
-                "ImATeapot".to_string(),
-                Expr::synthetic(ExprKind::IntLit(418)),
-            ),
-            (
-                "MisdirectedRequest".to_string(),
-                Expr::synthetic(ExprKind::IntLit(421)),
-            ),
-            (
-                "UnprocessableContent".to_string(),
-                Expr::synthetic(ExprKind::IntLit(422)),
-            ),
-            ("Locked".to_string(), Expr::synthetic(ExprKind::IntLit(423))),
-            (
-                "FailedDependency".to_string(),
-                Expr::synthetic(ExprKind::IntLit(424)),
-            ),
-            (
-                "TooEarly".to_string(),
-                Expr::synthetic(ExprKind::IntLit(425)),
-            ),
-            (
-                "UpgradeRequired".to_string(),
-                Expr::synthetic(ExprKind::IntLit(426)),
-            ),
-            (
-                "PreconditionRequired".to_string(),
-                Expr::synthetic(ExprKind::IntLit(428)),
-            ),
-            (
-                "TooManyRequests".to_string(),
-                Expr::synthetic(ExprKind::IntLit(429)),
-            ),
-            (
-                "RequestHeaderFieldsTooLarge".to_string(),
-                Expr::synthetic(ExprKind::IntLit(431)),
-            ),
-            (
-                "UnavailableForLegalReasons".to_string(),
-                Expr::synthetic(ExprKind::IntLit(451)),
-            ),
-            (
-                "InternalServerError".to_string(),
-                Expr::synthetic(ExprKind::IntLit(500)),
-            ),
-            (
-                "NotImplemented".to_string(),
-                Expr::synthetic(ExprKind::IntLit(501)),
-            ),
-            (
-                "BadGateway".to_string(),
-                Expr::synthetic(ExprKind::IntLit(502)),
-            ),
-            (
-                "ServiceUnavailable".to_string(),
-                Expr::synthetic(ExprKind::IntLit(503)),
-            ),
-            (
-                "GatewayTimeout".to_string(),
-                Expr::synthetic(ExprKind::IntLit(504)),
-            ),
-            (
-                "HttpVersionNotSupported".to_string(),
-                Expr::synthetic(ExprKind::IntLit(505)),
-            ),
-            (
-                "VariantAlsoNegotiates".to_string(),
-                Expr::synthetic(ExprKind::IntLit(506)),
-            ),
-            (
-                "InsufficientStorage".to_string(),
-                Expr::synthetic(ExprKind::IntLit(507)),
-            ),
-            (
-                "LoopDetected".to_string(),
-                Expr::synthetic(ExprKind::IntLit(508)),
-            ),
-            (
-                "NotExtended".to_string(),
-                Expr::synthetic(ExprKind::IntLit(510)),
-            ),
-            (
-                "NetworkAuthenticationRequired".to_string(),
-                Expr::synthetic(ExprKind::IntLit(511)),
-            ),
-        ],
-        member_kinds: vec![EnumPayload::Unit; 61],
-        is_algebraic: false,
-    }
-}
-
-pub fn math_constant_names() -> &'static [&'static str] {
-    &[
-        "PI", "E", "LN2", "LN10", "LOG2E", "LOG10E", "SQRT2", "EPSILON", "TAU", "PHI",
-    ]
-}
-
-pub fn math_constant_value(name: &str) -> Option<f64> {
-    use std::f64::consts;
-    match name {
-        "PI" => Some(consts::PI),
-        "E" => Some(consts::E),
-        "LN2" => Some(consts::LN_2),
-        "LN10" => Some(consts::LN_10),
-        "LOG2E" => Some(consts::LOG2_E),
-        "LOG10E" => Some(consts::LOG10_E),
-        "SQRT2" => Some(consts::SQRT_2),
-        "EPSILON" => Some(f64::EPSILON),
-        "TAU" => Some(consts::TAU),
-        #[allow(clippy::excessive_precision)]
-        "PHI" => Some(1.618_033_988_749_894_848_204_586_834_365_638_118),
-        _ => None,
-    }
-}
+#[path = "native_types.rs"]
+mod native_types;
+pub use native_types::{
+    dir_entry_type_enum, file_mode_enum, http_status_enum, math_constant_names, math_constant_value,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModuleRestriction {
@@ -477,6 +219,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:encoding",
     "tyrus:fs",
     "tyrus:http",
+    "tyrus:icons/lucide",
     "tyrus:math",
     "tyrus:memory",
     "tyrus:net",
@@ -487,6 +230,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:task",
     "tyrus:temporal",
     "tyrus:utils",
+    "tyrus:web",
 ];
 
 fn task_handle_type_export(name: &str) -> (String, ExportInfo) {
@@ -654,6 +398,7 @@ fn load_program_with_db_model_validation(
         exports: Vec::new(),
         items: loader.items,
         auto_route_exports: loader.auto_route_exports,
+        module_graph: loader.module_graph,
     })
 }
 
@@ -671,6 +416,13 @@ fn project_root(entry: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+fn module_graph_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 #[derive(Default)]
 struct ModuleLoader<'a> {
     cache: HashMap<PathBuf, ModuleExports>,
@@ -679,6 +431,7 @@ struct ModuleLoader<'a> {
     imports: ImportMap,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
+    module_graph: Vec<ModuleGraphModule>,
     auto_route_exports: Vec<String>,
     handler_contexts: HashMap<PathBuf, HashMap<String, HandlerContext>>,
     next_module_id: usize,
@@ -904,6 +657,27 @@ impl ModuleLoader<'_> {
         desugar_namespace_imports(&mut program);
         crate::await_hoist::hoist_nested_awaits(&mut program);
 
+        let graph_module_index = self.module_graph.len();
+        self.module_graph.push(ModuleGraphModule {
+            path: module_graph_path(&self.root, path),
+            item_range: 0..0,
+            imports: program
+                .imports
+                .iter()
+                .map(|import| ModuleGraphImport {
+                    source: import.source.clone(),
+                    resolved_path: None,
+                    is_type_only: !import.specifiers.is_empty()
+                        && import
+                            .specifiers
+                            .iter()
+                            .all(|specifier| specifier.kind == ImportKind::Type),
+                    imported_targets: Vec::new(),
+                })
+                .collect(),
+            exports: Vec::new(),
+        });
+
         let module_id = self.next_module_id;
         self.next_module_id += 1;
         let mut symbols = HashMap::default();
@@ -949,17 +723,26 @@ impl ModuleLoader<'_> {
             }
         }
 
-        for import in &program.imports {
+        for (import_index, import) in program.imports.iter().enumerate() {
             let is_native = import.source.starts_with("tyrus:");
+            let mut resolved_path = None;
             let imported_symbols = if is_native {
                 self.reject_if_sandboxed(&import.source)?;
                 Self::reject_test_framework_outside_test_file(path, &import.source)?;
-                native_builtins(&import.source)
-                    .cloned()
-                    .map(ModuleExports::from_native)
-                    .ok_or_else(|| {
-                        format!("error: unsupported native module `{}`", import.source)
-                    })?
+                let mut exports = native_builtins(&import.source).cloned().ok_or_else(|| {
+                    format!("error: unsupported native module `{}`", import.source)
+                })?;
+                if import.source == "tyrus:icons/lucide" {
+                    for specifier in &import.specifiers {
+                        if specifier.kind == ImportKind::Type {
+                            continue;
+                        }
+                        if let Some(export) = crate::web::lucide_icon_export(&specifier.imported) {
+                            exports.insert(specifier.imported.clone(), export);
+                        }
+                    }
+                }
+                ModuleExports::from_native(exports)
             } else {
                 let dependency = resolve_import_path_in_project(
                     &self.root,
@@ -967,8 +750,22 @@ impl ModuleLoader<'_> {
                     path,
                     &import.source,
                 )?;
+                resolved_path = Some(module_graph_path(&self.root, &dependency));
                 self.resolve_module(&dependency, false)?
             };
+            self.module_graph[graph_module_index].imports[import_index].resolved_path =
+                resolved_path;
+            self.module_graph[graph_module_index].imports[import_index].imported_targets = import
+                .specifiers
+                .iter()
+                .filter(|specifier| specifier.kind != ImportKind::Type)
+                .filter_map(|specifier| {
+                    imported_symbols
+                        .symbols
+                        .get(&specifier.imported)
+                        .map(|target| target.target.clone())
+                })
+                .collect();
 
             for specifier in &import.specifiers {
                 if !occupied.insert(specifier.local.clone()) {
@@ -990,24 +787,29 @@ impl ModuleLoader<'_> {
                         let local = namespace_member_binding(&specifier.local, name);
                         symbols.insert(local.clone(), target.target.clone());
                         if self.validator_targets.contains(&target.target) {
-                            import_validators.insert(local.clone(), target.ty.clone());
+                            import_validators.insert(
+                                local.clone(),
+                                qualify_native_type(&import.source, &target.ty),
+                            );
                             validator_bindings.insert(local.clone());
                         }
                         let ty = if target.enum_info.is_some() {
                             Type::Named(local.clone())
                         } else {
-                            target.ty.clone()
+                            qualify_native_type(&import.source, &target.ty)
                         };
                         import_types.insert(local.clone(), ty);
                         if let Some(fields) = &target.interface_fields {
                             import_interfaces.insert(local.clone(), fields.clone());
                             if is_native {
+                                let identity = native_interface_identity(&import.source, name);
+                                import_interfaces.insert(identity.clone(), fields.clone());
                                 import_interfaces
                                     .entry(name.clone())
                                     .or_insert_with(|| fields.clone());
-                                if local != name.as_str() {
+                                if local != name.as_str() || identity != *name {
                                     import_type_aliases
-                                        .insert(local.clone(), Type::Named(name.clone()));
+                                        .insert(local.clone(), Type::Named(identity));
                                 }
                             }
                         }
@@ -1015,7 +817,10 @@ impl ModuleLoader<'_> {
                             import_behaviors.insert(local.clone(), behavior.clone());
                         }
                         if let Some(alias_ty) = &target.type_alias_ty {
-                            import_type_aliases.insert(local.clone(), alias_ty.clone());
+                            import_type_aliases.insert(
+                                local.clone(),
+                                qualify_native_type(&import.source, alias_ty),
+                            );
                         }
                         if let Some(enum_info) = &target.enum_info {
                             import_enums.insert(local.clone(), enum_info.clone());
@@ -1025,7 +830,14 @@ impl ModuleLoader<'_> {
                             }
                         }
                         if !target.throws.is_empty() {
-                            import_throws.insert(local.clone(), target.throws.clone());
+                            import_throws.insert(
+                                local.clone(),
+                                target
+                                    .throws
+                                    .iter()
+                                    .map(|ty| qualify_native_type(&import.source, ty))
+                                    .collect(),
+                            );
                         }
                         if let Some(model) = &target.db_model {
                             import_db_models.insert(local.clone(), model.clone());
@@ -1067,20 +879,21 @@ impl ModuleLoader<'_> {
                 let ty = if target.enum_info.is_some() {
                     Type::Named(specifier.local.clone())
                 } else {
-                    target.ty.clone()
+                    qualify_native_type(&import.source, &target.ty)
                 };
                 import_types.insert(specifier.local.clone(), ty);
                 if let Some(fields) = &target.interface_fields {
                     import_interfaces.insert(specifier.local.clone(), fields.clone());
                     if is_native {
+                        let identity =
+                            native_interface_identity(&import.source, &specifier.imported);
+                        import_interfaces.insert(identity.clone(), fields.clone());
                         import_interfaces
                             .entry(specifier.imported.clone())
                             .or_insert_with(|| fields.clone());
-                        if specifier.local != specifier.imported {
-                            import_type_aliases.insert(
-                                specifier.local.clone(),
-                                Type::Named(specifier.imported.clone()),
-                            );
+                        if specifier.local != specifier.imported || identity != specifier.imported {
+                            import_type_aliases
+                                .insert(specifier.local.clone(), Type::Named(identity));
                         }
                     }
                 }
@@ -1088,7 +901,10 @@ impl ModuleLoader<'_> {
                     import_behaviors.insert(specifier.local.clone(), behavior.clone());
                 }
                 if let Some(alias_ty) = &target.type_alias_ty {
-                    import_type_aliases.insert(specifier.local.clone(), alias_ty.clone());
+                    import_type_aliases.insert(
+                        specifier.local.clone(),
+                        qualify_native_type(&import.source, alias_ty),
+                    );
                 }
                 if let Some(enum_info) = &target.enum_info {
                     import_enums.insert(specifier.local.clone(), enum_info.clone());
@@ -1100,7 +916,14 @@ impl ModuleLoader<'_> {
                     }
                 }
                 if !target.throws.is_empty() {
-                    import_throws.insert(specifier.local.clone(), target.throws.clone());
+                    import_throws.insert(
+                        specifier.local.clone(),
+                        target
+                            .throws
+                            .iter()
+                            .map(|ty| qualify_native_type(&import.source, ty))
+                            .collect(),
+                    );
                 }
             }
             if !is_native {
@@ -1391,12 +1214,24 @@ impl ModuleLoader<'_> {
         let mut renamer = Renamer::new(symbols);
         renamer.validator_bindings = validator_bindings;
         renamer.namespaces = namespace_locals(&program);
+        let item_start = self.items.len();
         self.items.extend(
             program
                 .items
                 .into_iter()
                 .map(|item| renamer.rename_item(item)),
         );
+        self.module_graph[graph_module_index].item_range = item_start..self.items.len();
+        self.module_graph[graph_module_index].exports = exports
+            .iter()
+            .map(|(name, info)| ModuleGraphExport {
+                name: name.clone(),
+                target: info.target.clone(),
+            })
+            .collect();
+        self.module_graph[graph_module_index]
+            .exports
+            .sort_by(|left, right| left.name.cmp(&right.name));
         self.visiting.pop();
         let exports = ModuleExports {
             symbols: exports,
@@ -1621,7 +1456,6 @@ fn display_relative(path: &Path, scope: &Path) -> String {
         .unwrap_or(path)
         .display()
         .to_string()
-        .replace('\\', "/")
 }
 
 fn protected_export_error(name: &str, source: &str, importer: &Path, scope: &Path) -> String {
@@ -2563,6 +2397,62 @@ impl Renamer {
             | ExprKind::Null
             | ExprKind::None
             | ExprKind::Topic => {}
+            ExprKind::JsxElement(elem) => {
+                if let Some(target) = self.symbols.get(&elem.tag) {
+                    elem.tag = target.clone();
+                }
+                for attr in &mut elem.attributes {
+                    if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &mut attr.value {
+                        self.rename_expr(expr);
+                    }
+                }
+                for child in &mut elem.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let mut child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.rename_expr(&mut child_expr);
+                            if let ExprKind::JsxElement(new_elem) = child_expr.kind {
+                                *child_elem = new_elem;
+                            }
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let mut child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.rename_expr(&mut child_expr);
+                            if let ExprKind::JsxFragment(new_frag) = child_expr.kind {
+                                *child_frag = new_frag;
+                            }
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.rename_expr(expr),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
+            ExprKind::JsxFragment(frag) => {
+                for child in &mut frag.children {
+                    match child {
+                        crate::ast::JsxChild::Element(child_elem) => {
+                            let mut child_expr =
+                                Expr::synthetic(ExprKind::JsxElement(child_elem.clone()));
+                            self.rename_expr(&mut child_expr);
+                            if let ExprKind::JsxElement(new_elem) = child_expr.kind {
+                                *child_elem = new_elem;
+                            }
+                        }
+                        crate::ast::JsxChild::Fragment(child_frag) => {
+                            let mut child_expr =
+                                Expr::synthetic(ExprKind::JsxFragment(child_frag.clone()));
+                            self.rename_expr(&mut child_expr);
+                            if let ExprKind::JsxFragment(new_frag) = child_expr.kind {
+                                *child_frag = new_frag;
+                            }
+                        }
+                        crate::ast::JsxChild::Expr(expr) => self.rename_expr(expr),
+                        crate::ast::JsxChild::Text(_) => {}
+                    }
+                }
+            }
         }
     }
 
@@ -2761,191 +2651,5 @@ impl Renamer {
 mod tests;
 
 #[cfg(test)]
-mod implicit_id_tests {
-    use super::*;
-
-    #[test]
-    fn imported_models_make_inferred_db_error_fields_available() {
-        let model_program = crate::parser::Parser::from_source(
-            "@model(\"users\") export interface User { name: string; }",
-        )
-        .expect("model source should lex")
-        .parse_program()
-        .expect("model source should parse");
-        let Item::InterfaceDecl {
-            db_model: Some(model),
-            ..
-        } = &model_program.items[0]
-        else {
-            panic!("expected a database Model declaration");
-        };
-        let mut imported_models = HashMap::default();
-        imported_models.insert("User".to_string(), model.clone());
-        let consumer_program =
-            crate::parser::Parser::from_source("import { User } from \"#/models/users\";")
-                .expect("consumer source should lex")
-                .parse_program()
-                .expect("consumer source should parse");
-        let mut interfaces = HashMap::default();
-
-        register_implicit_db_error_fields(&consumer_program, &imported_models, &mut interfaces);
-
-        let fields = interfaces
-            .get("DbError")
-            .expect("DbError fields should be available");
-        assert!(fields.iter().any(|field| field.name == "code"));
-        assert!(fields.iter().any(|field| field.name == "message"));
-    }
-
-    #[test]
-    fn importing_db_registers_inferred_db_error_fields_without_model_imports() {
-        let program = crate::parser::Parser::from_source("import { db } from \"tyrus:db\";")
-            .expect("consumer source should lex")
-            .parse_program()
-            .expect("consumer source should parse");
-        let mut interfaces = HashMap::default();
-
-        register_implicit_db_error_fields(&program, &HashMap::default(), &mut interfaces);
-
-        let fields = interfaces
-            .get("DbError")
-            .expect("DbError fields should be available");
-        assert_eq!(fields.len(), 2);
-    }
-
-    #[test]
-    fn imported_models_make_implicit_instant_available_to_type_checking() {
-        let model_program = crate::parser::Parser::from_source(
-            "@model(\"users\") export interface User { name: string; }",
-        )
-        .expect("model source should lex")
-        .parse_program()
-        .expect("model source should parse");
-        let Item::InterfaceDecl {
-            db_model: Some(model),
-            ..
-        } = &model_program.items[0]
-        else {
-            panic!("expected a database Model declaration");
-        };
-        let mut imported_models = HashMap::default();
-        imported_models.insert("User".to_string(), model.clone());
-        let consumer_program = crate::parser::Parser::from_source("const ready = true;")
-            .expect("consumer source should lex")
-            .parse_program()
-            .expect("consumer source should parse");
-        let mut types = HashMap::default();
-        let mut interfaces = HashMap::default();
-        let mut reachable_interfaces = HashMap::default();
-
-        register_implicit_timestamp_types(
-            &consumer_program,
-            &imported_models,
-            &mut types,
-            &mut interfaces,
-            &mut reachable_interfaces,
-        );
-
-        assert_eq!(
-            types.get("Instant"),
-            Some(&Type::Named("Instant".to_string()))
-        );
-        assert!(interfaces.contains_key("Instant"));
-        assert!(reachable_interfaces.contains_key("Instant"));
-    }
-
-    #[test]
-    fn sqlite_models_receive_an_implicit_readonly_i64_id() {
-        let mut program = crate::parser::Parser::from_source(
-            "@model(\"users\") export interface User { name: string; }",
-        )
-        .expect("model source should lex")
-        .parse_program()
-        .expect("model source should parse");
-        crate::db::apply_backend_model_defaults(
-            &mut program,
-            Some(&crate::db::DatabaseBackend::Sqlite),
-        );
-
-        let Item::InterfaceDecl {
-            fields,
-            db_model: Some(model),
-            ..
-        } = &program.items[0]
-        else {
-            panic!("expected a database Model declaration");
-        };
-        let id = fields
-            .iter()
-            .find(|field| field.name == "id")
-            .expect("SQL backend should synthesize the id property");
-        assert_eq!(id.ty, Type::I64);
-        assert!(id.readonly);
-        let id_metadata = model
-            .fields
-            .iter()
-            .find(|field| field.field == "id")
-            .expect("SQL backend should synthesize ID metadata");
-        assert!(id_metadata.id);
-        assert_eq!(id_metadata.column, "id");
-    }
-
-    #[test]
-    fn server_sql_models_receive_the_default_implicit_i64_id() {
-        for backend in [
-            crate::db::DatabaseBackend::Mysql,
-            crate::db::DatabaseBackend::Postgresql,
-        ] {
-            let mut program = crate::parser::Parser::from_source(
-                "@model(\"users\") export interface User { name: string; }",
-            )
-            .expect("model source should lex")
-            .parse_program()
-            .expect("model source should parse");
-            crate::db::apply_backend_model_defaults(&mut program, Some(&backend));
-
-            let Item::InterfaceDecl {
-                fields,
-                db_model: Some(model),
-                ..
-            } = &program.items[0]
-            else {
-                panic!("expected a database Model declaration");
-            };
-            let id = fields
-                .iter()
-                .find(|field| field.name == "id")
-                .expect("server SQL backend should synthesize id");
-            assert_eq!(id.ty, Type::I64);
-            assert!(id.readonly);
-            let id_metadata = model
-                .fields
-                .iter()
-                .find(|field| field.field == "id")
-                .expect("server SQL backend should synthesize ID metadata");
-            assert!(id_metadata.id);
-            assert!(id_metadata.id_strategy.is_none());
-        }
-    }
-
-    #[test]
-    fn mongodb_model_results_include_an_implicit_readonly_object_id() {
-        let result = crate::db::mongo_model_result_type(&[Field {
-            name: "email".to_string(),
-            ty: Type::Str,
-            readonly: false,
-            optional: false,
-            decorators: Vec::new(),
-            span: Span::DUMMY,
-        }]);
-        let Type::Object(fields) = result else {
-            panic!("MongoDB Model result should be an object type");
-        };
-        let id = fields
-            .iter()
-            .find(|field| field.name == "_id")
-            .expect("MongoDB Model result should include _id");
-        assert_eq!(id.ty, Type::Named("ObjectId".to_string()));
-        assert!(id.readonly);
-    }
-}
+#[path = "implicit_id_tests.rs"]
+mod implicit_id_tests;

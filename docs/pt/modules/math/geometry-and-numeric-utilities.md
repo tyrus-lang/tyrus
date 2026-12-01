@@ -7,13 +7,13 @@ description: Funções de geometria e utilitários numéricos exportadas por tyr
 
 | Função | Assinatura | Descrição |
 |--------|-----------|-----------|
-| [`hypot`](#hypot) | `(x: f64, y: f64) => f64` | Norma Euclidiana `sqrt(x^2 + y^2)` |
-| [`toPolar`](#topolar) | `(x: f64, y: f64) => [f64, f64]` | Converte Cartesianas para polares `(r, theta)` |
-| [`toCartesian`](#tocartesian) | `(r: f64, theta: f64) => [f64, f64]` | Converte polares para Cartesianas `(x, y)` |
-| [`copysign`](#copysign) | `(x: f64, y: f64) => f64` | Copia sinal de `y` para `x` |
-| [`fmod`](#fmod) | `(x: f64, y: f64) => f64` | Resto floating-point de `x / y` |
-| [`logBase`](#logbase) | `(x: f64, base: f64) => f64` | Logaritmo de `x` na `base` dada |
-| [`powi`](#powi) | `(x: f64, exp: i32) => f64` | `x` elevado à potência inteira `exp` |
+| [`hypot`](#hypot) `(x: f64, y: f64) => f64` | Norma Euclidiana `sqrt(x^2 + y^2)` |
+| [`toPolar`](#topolar) `(x: f64, y: f64) => [f64, f64]` | Converte Cartesianas para polares `(r, theta)` |
+| [`toCartesian`](#tocartesian) `(r: f64, theta: f64) => [f64, f64]` | Converte polares para Cartesianas `(x, y)` |
+| [`copysign`](#copysign) `(x: f64, y: f64) => f64` | Copia sinal de `y` para `x` |
+| [`fmod`](#fmod) `(x: f64, y: f64) => f64` | Resto floating-point de `x / y` |
+| [`logBase`](#logbase) `(x: f64, base: f64) => f64` | Logaritmo de `x` na `base` dada |
+| [`powi`](#powi) `(x: f64, exp: i32) => f64` | `x` elevado à potência inteira `exp` |
 
 #### `hypot()`
 

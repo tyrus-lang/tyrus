@@ -7,11 +7,11 @@ description: Exponential and logarithmic functions exported by tyrus:math.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| [`exp`](#exp) | `(x: f64) => f64` | `e^x` |
-| [`log`](#log) | `(x: f64) => f64` | Natural logarithm |
-| [`log10`](#log10) | `(x: f64) => f64` | Base-10 logarithm |
-| [`log2`](#log2) | `(x: f64) => f64` | Base-2 logarithm |
-| [`pow`](#pow) | `(base: f64, exp: f64) => f64` | Power |
+| [`exp`](#exp) `(x: f64) => f64` | `e^x` |
+| [`log`](#log) `(x: f64) => f64` | Natural logarithm |
+| [`log10`](#log10) `(x: f64) => f64` | Base-10 logarithm |
+| [`log2`](#log2) `(x: f64) => f64` | Base-2 logarithm |
+| [`pow`](#pow) `(base: f64, exp: f64) => f64` | Power |
 
 #### `exp()`
 

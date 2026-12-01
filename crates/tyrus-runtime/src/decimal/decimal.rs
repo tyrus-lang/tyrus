@@ -33,11 +33,7 @@ fn decimal_text(mut coefficient: i128, mut exponent: i32) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn write_decimal_bytes(fd: c_int, mut bytes: &[u8]) {
     while !bytes.is_empty() {
-        #[cfg(windows)]
-        let count = bytes.len().min(u32::MAX as usize) as u32;
-        #[cfg(not(windows))]
-        let count = bytes.len();
-        let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), count) };
+        let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
         if written <= 0 {
             return;
         }
@@ -65,15 +61,8 @@ fn write_decimal_zeros(fd: c_int, mut count: usize) {
     }
 }
 
-/// # Safety
-/// `coefficient` must point to a valid initialized `i128` for the duration of the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_decimal_print(
-    coefficient: *const i128,
-    mut exponent: i32,
-    fd: c_int,
-) {
-    let mut coefficient = unsafe { *coefficient };
+pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, fd: c_int) {
     if coefficient == 0 {
         write_decimal_bytes(fd, b"0");
         return;
@@ -115,14 +104,8 @@ pub unsafe extern "C" fn tyrus_decimal_print(
     }
 }
 
-/// # Safety
-/// `coefficient` must point to a valid initialized `i128` for the duration of the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_decimal_to_string(
-    coefficient: *const i128,
-    exponent: i32,
-) -> TyrusString {
-    let coefficient = unsafe { *coefficient };
+pub extern "C" fn tyrus_decimal_to_string(coefficient: i128, exponent: i32) -> TyrusString {
     crate::strings::alloc_string(&decimal_text(coefficient, exponent))
 }
 
@@ -270,28 +253,13 @@ mod tests {
 
     fn rendered_decimal(coefficient: i128, exponent: i32) -> String {
         let mut fds = [0; 2];
-        #[cfg(not(windows))]
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        #[cfg(windows)]
-        assert_eq!(
-            unsafe { libc::pipe(fds.as_mut_ptr(), 64 * 1024, libc::O_BINARY) },
-            0
-        );
-        unsafe { tyrus_decimal_print(&coefficient, exponent, fds[1]) };
+        tyrus_decimal_print(coefficient, exponent, fds[1]);
         assert_eq!(unsafe { libc::close(fds[1]) }, 0);
         let mut bytes = Vec::new();
         let mut buffer = [0_u8; 64];
         loop {
-            #[cfg(not(windows))]
             let read = unsafe { libc::read(fds[0], buffer.as_mut_ptr().cast(), buffer.len()) };
-            #[cfg(windows)]
-            let read = unsafe {
-                libc::read(
-                    fds[0],
-                    buffer.as_mut_ptr().cast(),
-                    buffer.len() as libc::c_uint,
-                )
-            };
             if read <= 0 {
                 break;
             }

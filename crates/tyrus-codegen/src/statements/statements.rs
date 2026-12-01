@@ -1368,56 +1368,12 @@ impl<'ctx> Codegen<'ctx> {
             return f;
         }
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
-        let args = if cfg!(windows) {
-            vec![ptr_ty.into(), ptr_ty.into()]
-        } else {
-            vec![ptr_ty.into()]
-        };
-        let fn_ty = self.context.i32_type().fn_type(&args, false);
+        let fn_ty = self.context.i32_type().fn_type(&[ptr_ty.into()], false);
         let f = self.module.add_function("_setjmp", fn_ty, None);
         let kind_id = Attribute::get_named_enum_kind_id("returns_twice");
         let attr = self.context.create_enum_attribute(kind_id, 0);
         f.add_attribute(AttributeLoc::Function, attr);
         f
-    }
-
-    pub(super) fn setjmp_arguments(
-        &self,
-        jump_buffer: PointerValue<'ctx>,
-    ) -> Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> {
-        #[cfg(not(windows))]
-        {
-            vec![jump_buffer.into()]
-        }
-        #[cfg(windows)]
-        {
-            let mut arguments = vec![jump_buffer.into()];
-            // The x64 CRT needs the current frame to unwind back through longjmp.
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let frame_address = self
-                .module
-                .get_function("llvm.frameaddress.p0")
-                .unwrap_or_else(|| {
-                    self.module.add_function(
-                        "llvm.frameaddress.p0",
-                        pointer.fn_type(&[self.context.i32_type().into()], false),
-                        None,
-                    )
-                });
-            let frame = self
-                .builder
-                .build_call(
-                    frame_address,
-                    &[self.context.i32_type().const_zero().into()],
-                    "setjmp.frame",
-                )
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap();
-            arguments.push(frame.into());
-            arguments
-        }
     }
 
     pub(super) fn emit_code_has_prefix(

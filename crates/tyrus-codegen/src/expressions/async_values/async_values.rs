@@ -1305,6 +1305,15 @@ impl<'ctx> Codegen<'ctx> {
         ret_type: &Type,
         body: &[Stmt],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let default_ret = Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Void],
+        };
+        let ret_type = if matches!(ret_type, Type::Infer) {
+            &default_ret
+        } else {
+            ret_type
+        };
         if params
             .iter()
             .any(|parameter| matches!(parameter.ty, Type::Infer))

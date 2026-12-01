@@ -784,7 +784,6 @@ pub unsafe extern "C" fn tyrus_os_notify(
         if let Some(icon) = unsafe { unbox_str(options.icon) } {
             notification.icon(&icon);
         }
-        #[cfg(not(target_os = "macos"))]
         if let Some(urgency) = unsafe { unbox_i32(options.urgency) } {
             notification.urgency(match urgency {
                 0 => notify_rust::Urgency::Low,
@@ -1788,7 +1787,7 @@ mod tests {
             assert!(prevented);
             assert!(tyrus_os_prevent_sleep());
             assert!(
-                std::thread::spawn(|| tyrus_os_allow_sleep()).join().expect(
+                std::thread::spawn(tyrus_os_allow_sleep).join().expect(
                     "the Windows sleep-inhibition worker can be released from another thread"
                 )
             );

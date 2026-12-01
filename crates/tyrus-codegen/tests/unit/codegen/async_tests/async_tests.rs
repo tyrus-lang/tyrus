@@ -25,7 +25,7 @@ pub(super) fn materializes_structured_net_error_bindings_in_async_catches() {
     let output =
         std::env::temp_dir().join(format!("tyrus-codegen-net-error-{}", std::process::id()));
     compile(&program, "net_error", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_net_tcp_connect"), "{ir}");
     assert!(ir.contains("%code = extractvalue"), "{ir}");
     assert!(ir.contains("%message = extractvalue"), "{ir}");
@@ -67,7 +67,7 @@ pub(super) fn releases_owned_array_success_payload_after_awaited_result_propagat
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let success = ir
         .split("result.success:")
         .nth(1)
@@ -109,7 +109,7 @@ pub(super) fn automatically_drops_digest_streams_stored_across_async_suspension(
     let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-digest-{}", std::process::id()));
     compile(&program, "async_digest", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__tyrus_async_drop___tyrus_module_0_hashWithStream"));
     assert!(ir.contains("async.payload.drop.digest.stream"));
     assert!(ir.contains("call void @tyrus_crypto_digest_stream_free"));
@@ -136,7 +136,7 @@ pub(super) fn emits_parameterless_named_async_void_function() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-function-{}", std::process::id()));
     compile(&program, "async_function", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__tyrus_async_poll_load"));
     assert!(ir.contains("define ptr @load()"));
     assert!(ir.contains("tyrus_async_task_await"));
@@ -159,7 +159,7 @@ pub(super) fn stores_copy_parameters_in_named_async_frames() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-param-{}", std::process::id()));
     compile(&program, "async_param", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("define ptr @load(i32"));
     assert!(ir.contains("async.frame.param.value"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -190,7 +190,7 @@ pub(super) fn retains_promise_parameters_and_releases_async_frame_handles() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.param.retain"));
     assert!(ir.contains("async.await.retain"));
     assert!(ir.contains("__tyrus_async_drop_forward"));
@@ -237,7 +237,7 @@ pub(super) fn adopts_direct_promise_returns_without_an_extra_async_frame_suspens
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_promise_adopt"));
     assert!(ir.contains("async.return.adopt"));
     assert!(ir.contains("call void @tyrus_promise_free(ptr %call)"));
@@ -268,7 +268,7 @@ pub(super) fn supports_defaulted_and_validated_copy_async_parameters() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.param.value"));
     assert!(ir.contains("@min(1)"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -299,7 +299,7 @@ pub(super) fn clones_and_releases_optional_copy_async_parameters() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.optional.clone"));
     assert!(ir.contains("async.drop.value.present"));
     assert!(ir.contains("release.optional"));
@@ -340,7 +340,7 @@ pub(super) fn clones_and_releases_string_fields_in_async_object_parameters() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.name.value"));
     assert!(ir.contains("async.payload.aliases.value"));
     assert!(ir.contains("async.payload.string.array.clone"));
@@ -381,7 +381,7 @@ pub(super) fn deeply_clones_and_releases_nested_async_object_parameters() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.profile.value"));
     assert!(ir.contains("async.payload.name.value"));
     assert!(ir.contains("async.payload.aliases.value"));
@@ -408,7 +408,7 @@ pub(super) fn emits_copy_payload_for_named_async_function() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-payload-{}", std::process::id()));
     compile(&program, "async_payload", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload"));
     assert!(ir.contains("async.fulfill.value"));
     assert!(ir.contains("call i32 @tyrus_promise_fulfill"));
@@ -435,7 +435,7 @@ pub(super) fn emits_named_async_await_and_return_await_payload() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-return-await-{}", std::process::id()));
     compile(&program, "return_await", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__tyrus_async_poll_delegated"));
     assert!(ir.contains("async.await.payload"));
     assert!(ir.contains("async.fulfill.value"));
@@ -460,7 +460,7 @@ pub(super) fn stores_awaited_payload_in_an_async_binding() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-await-binding-{}", std::process::id()));
     compile(&program, "await_binding", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.await.binding.payload"));
     assert!(ir.contains("async.frame.local.value"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -493,7 +493,7 @@ pub(super) fn transfers_owned_awaited_bindings_and_assignments_into_the_async_fr
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.await.binding.payload"));
     assert!(ir.contains("async.payload.drop.string"));
     assert!(
@@ -532,7 +532,7 @@ pub(super) fn emits_async_try_catch_finally_for_rejected_await() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-try-{}", std::process::id()));
     compile(&program, "async_try", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("promise.reject"));
     assert!(ir.contains("async.error.message.clone"));
     assert!(ir.contains("async.try.recovered"));
@@ -572,7 +572,7 @@ pub(super) fn lowers_multiple_suspensions_inside_one_async_try() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.state.2"));
     assert!(ir.contains("async.try.recovered"));
     assert!(ir.matches("async.await.state").count() >= 2);
@@ -601,7 +601,7 @@ pub(super) fn emits_a_noncapturing_async_closure() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-closure-{}", std::process::id()));
     compile(&program, "async_closure", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__tyrus_async_arrow_"));
     assert!(ir.contains("__tyrus_async_poll___tyrus_async_arrow_"));
     assert!(ir.contains("__tyrus_async_arrow_0_closure"));
@@ -623,7 +623,7 @@ pub(super) fn emits_copy_capture_for_async_closure() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-capture-{}", std::process::id()));
     compile(&program, "async_capture", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.closure.environment"));
     assert!(ir.contains("async.closure.capture.value"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -652,7 +652,7 @@ pub(super) fn clones_and_drops_owned_capture_for_async_closure() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.string.clone"));
     assert!(ir.contains("_environment_drop"));
     assert!(ir.contains("async.closure.capture.drop"));
@@ -691,7 +691,7 @@ pub(super) fn clones_and_drops_nested_object_async_payloads() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.label.value"));
     assert!(ir.contains("async.payload.aliases.value"));
     assert!(ir.contains("__tyrus_drop_async_payload_"));
@@ -730,7 +730,7 @@ pub(super) fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.optional.clone"));
     assert!(ir.contains("async.payload.drop.optional"));
     assert!(ir.contains("async.frame.param.store"));
@@ -769,7 +769,7 @@ pub(super) fn lowers_a_copy_await_in_an_async_condition() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
     assert!(ir.contains("async.if.after"));
@@ -800,7 +800,7 @@ pub(super) fn clones_and_releases_owned_string_async_parameters() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.param.string.clone"));
     assert!(
         ir.contains("async.drop.value") && ir.contains("@tyrus_string_release_buffer"),
@@ -830,7 +830,7 @@ pub(super) fn emits_multiple_top_level_await_states_in_async_main() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-states-{}", std::process::id()));
     compile(&program, "async_states", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.state.0"));
     assert!(ir.contains("async.state.1"));
     assert!(ir.contains("async.state.2"));
@@ -857,7 +857,7 @@ pub(super) fn stores_copy_locals_in_the_async_frame_across_awaits() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-locals-{}", std::process::id()));
     compile(&program, "async_locals", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.count"));
     assert!(ir.contains("async.frame.local.label"));
     assert!(ir.contains("async.state.2"));
@@ -890,7 +890,7 @@ pub(super) fn accepts_mutable_async_string_reassignment_from_owned_function_retu
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("owned.return"));
     assert!(ir.contains("release.reassigned.async.string"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -909,7 +909,7 @@ pub(super) fn emits_async_main_for_the_tokio_runtime() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-main-{}", std::process::id()));
     compile(&program, "async_main", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     for symbol in [
         "__tyrus_async_poll_main",
         "tyrus_promise_pending",
@@ -956,7 +956,7 @@ pub(super) fn registers_an_async_inline_handler_from_inside_a_function() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@__tyrus_http_inline_handler_"));
     assert!(ir.contains("@tyrus_http_router_listen"));
     std::fs::remove_file(ir_path).unwrap();
@@ -984,7 +984,7 @@ pub(super) fn emits_async_http_handlers_that_return_promises_to_the_runtime() {
     let output = std::env::temp_dir().join(format!("tyrus-http-async-test-{}", std::process::id()));
     compile(&program, "http_async_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_async_poll_health"));
     assert!(ir.contains("@__tyrus_http_callback_health"));
@@ -1021,7 +1021,7 @@ pub(super) fn lowers_await_inside_an_async_closure_stored_in_a_local() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__tyrus_async_poll___tyrus_async_arrow_0"));
     assert!(ir.contains("async.closure.capture.value"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -1054,7 +1054,7 @@ pub(super) fn async_closures_do_not_clean_up_locals_of_the_enclosing_frame() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let closure_poll = ir
         .split("define i32 @__tyrus_async_poll___tyrus_async_arrow_1")
         .nth(1)
@@ -1098,7 +1098,7 @@ pub(super) fn lowers_multiple_awaits_inside_an_async_catch_with_owned_error_stor
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.catch.0.state.0"));
     assert!(ir.contains("async.catch.0.state.1"));
     assert!(ir.contains("async.frame.local.__tyrus_async_catch_error_0"));
@@ -1142,7 +1142,7 @@ pub(super) fn lowers_multiple_awaits_inside_async_finally_with_pending_completio
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.finally.0.state.0"));
     assert!(ir.contains("async.finally.0.state.1"));
     assert!(ir.contains("async.frame.local.__tyrus_async_finally_mode_0"));
@@ -1191,7 +1191,7 @@ pub(super) fn lowers_async_finally_after_a_suspending_if_try_body() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.if.after"));
     assert!(ir.contains("async.finally.0.state.0"));
     assert!(ir.contains("async.finally.0.state.1"));
@@ -1220,7 +1220,7 @@ pub(super) fn rejects_the_promise_when_an_async_function_throws() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-throw-{}", std::process::id()));
     compile(&program, "async_throw", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let poll = ir
         .split("define i32 @__tyrus_async_poll_failing")
         .nth(1)

@@ -11,8 +11,6 @@ A extensão do VS Code é um cliente para o servidor compartilhado `tyrus lsp`. 
 
 Faça build ou instale a extensão a partir de `editors/vscode`, depois abra um projeto que contém arquivos `.tyr`.
 
-Instale a [extensão Tyrus publicada no Marketplace do VS Code](https://marketplace.visualstudio.com/items?itemName=tyrus-lang.tyrus).
-
 <!-- @include: ../../.fragments/tooling/install.md -->
 
 A extensão se seleciona automaticamente como formatter padrão para arquivos `.tyr` e habilita a formatação ao salvar. Esses defaults não adicionam entradas ao `settings.json`, e configurações explícitas do usuário ou workspace têm precedência. Abra Settings com `Ctrl+,` e pesquise `tyrus`, ou pesquise `@ext:tyrus.tyr-language-support` para mostrar apenas as configurações da extensão.

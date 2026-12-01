@@ -429,7 +429,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(context_type, "guard.context")
             .unwrap();
-        context.as_instruction().unwrap().set_alignment(16).unwrap();
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "guard.owned")
@@ -472,11 +471,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let jumped = self
             .builder
-            .build_call(
-                self.declare_setjmp(),
-                &self.setjmp_arguments(jump_buffer),
-                "guard.setjmp",
-            )
+            .build_call(self.declare_setjmp(), &[jump_buffer.into()], "guard.setjmp")
             .unwrap()
             .try_as_basic_value()
             .basic()

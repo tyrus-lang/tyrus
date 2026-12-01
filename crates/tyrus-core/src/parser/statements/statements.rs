@@ -555,11 +555,19 @@ impl Parser {
         if parenthesized {
             self.advance();
         }
-        let result = self.parse_match_pattern_inner();
+        let mut alternatives = vec![self.parse_match_pattern_inner()?];
+        while matches!(self.peek(), Some(Token::Pipe)) {
+            self.advance();
+            alternatives.push(self.parse_match_pattern_inner()?);
+        }
         if parenthesized {
             self.expect(&Token::RParen)?;
         }
-        result
+        Ok(if alternatives.len() == 1 {
+            alternatives.pop().expect("one parsed pattern")
+        } else {
+            MatchPattern::Or(alternatives)
+        })
     }
 
     #[allow(clippy::too_many_lines)]

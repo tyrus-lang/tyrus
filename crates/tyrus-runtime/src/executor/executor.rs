@@ -36,30 +36,6 @@ static LIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
 
 static ACTIVE_POLLS: AtomicUsize = AtomicUsize::new(0);
 
-fn jit_trace(stage: &str) {
-    if cfg!(windows) && std::env::var_os("TYRUS_JIT_TRACE").is_some() {
-        eprintln!("JIT trace: {stage}");
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn tyrus_runtime_jit_trace_stage(stage: i32) {
-    let message = match stage {
-        1 => "generated async main returned from block_on",
-        2 => "generated async main freed its Promise",
-        3 => "generated async main returned from runtime shutdown",
-        4 => "generated async main is returning",
-        10 => "generated async frame drop entered",
-        11 => "generated async frame dropped Promise fields",
-        12 => "generated async frame dropped local fields",
-        13 => "generated async frame dropped parameter fields",
-        14 => "generated async frame freeing allocation",
-        15 => "generated async frame drop returned",
-        _ => return,
-    };
-    jit_trace(message);
-}
-
 struct ActivePoll;
 
 impl Drop for ActivePoll {
@@ -170,14 +146,12 @@ pub unsafe extern "C" fn tyrus_spawn_blocking(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_shutdown() {
-    jit_trace("runtime shutdown entered");
     let mut pending = LIVE_TASKS.load(Ordering::Acquire);
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
     while pending > 0 && std::time::Instant::now() < deadline {
         std::thread::yield_now();
         pending = LIVE_TASKS.load(Ordering::Acquire);
     }
-    jit_trace("runtime shutdown finished waiting for live tasks");
     if pending > 0 && reports_pending_tasks() {
         let plural = if pending == 1 { "task" } else { "tasks" };
         eprintln!(
@@ -189,13 +163,8 @@ pub extern "C" fn tyrus_runtime_shutdown() {
     while ACTIVE_POLLS.load(Ordering::Acquire) > 0 && std::time::Instant::now() < poll_deadline {
         std::thread::yield_now();
     }
-    jit_trace("runtime shutdown finished waiting for active polls");
-    jit_trace("runtime shutdown waiting for HTTP servers");
     crate::http::wait_for_servers();
-    jit_trace("runtime shutdown finished waiting for HTTP servers");
-    jit_trace("runtime shutdown stopping database service");
     crate::db::shutdown();
-    jit_trace("runtime shutdown returned");
 }
 
 fn reports_pending_tasks() -> bool {
@@ -312,7 +281,6 @@ unsafe impl Sync for TyrusAsyncTask {}
 
 impl Drop for TyrusAsyncTask {
     fn drop(&mut self) {
-        jit_trace("async task drop entered");
         if self.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
             LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
         }
@@ -326,13 +294,9 @@ impl Drop for TyrusAsyncTask {
                 tyrus_promise_free(dependency);
             }
             if let Some(drop_frame) = self.drop_frame {
-                jit_trace("async task dropping generated frame");
                 drop_frame(self.frame);
-                jit_trace("async task dropped generated frame");
             }
-            jit_trace("async task freeing result Promise");
             tyrus_promise_free(self.result);
-            jit_trace("async task drop returned");
         }
     }
 }
@@ -362,11 +326,7 @@ fn enqueue(task: *mut TyrusAsyncTask) {
             unsafe { Arc::decrement_strong_count(task_ptr) };
             return;
         }
-        jit_trace("async executor poll entered");
         let status = unsafe { (task.poll)(task.frame, task.result, task_ptr) };
-        if cfg!(windows) && std::env::var_os("TYRUS_JIT_TRACE").is_some() {
-            eprintln!("JIT trace: async executor poll returned status {status}");
-        }
         if status == TYRUS_ASYNC_READY {
             if task.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
                 LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
@@ -567,11 +527,7 @@ pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {
     unsafe {
-        jit_trace("async block_on entered");
         let state = wait_until_settled(promise);
-        if cfg!(windows) && std::env::var_os("TYRUS_JIT_TRACE").is_some() {
-            eprintln!("JIT trace: async block_on observed promise state {state}");
-        }
         if state == TYRUS_PROMISE_FULFILLED {
             0
         } else {

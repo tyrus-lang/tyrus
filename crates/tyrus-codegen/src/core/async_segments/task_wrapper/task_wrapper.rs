@@ -165,15 +165,11 @@ impl<'ctx> Codegen<'ctx> {
                 .try_as_basic_value()
                 .basic()
                 .unwrap();
-            self.emit_jit_trace_stage(1);
             let promise_free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
             self.builder
                 .build_call(promise_free, &[promise.into()], "")
                 .unwrap();
-            self.emit_jit_trace_stage(2);
             self.emit_runtime_shutdown();
-            self.emit_jit_trace_stage(3);
-            self.emit_jit_trace_stage(4);
             self.builder.build_return(Some(&status)).unwrap();
         } else {
             self.builder.build_return(Some(&promise)).unwrap();

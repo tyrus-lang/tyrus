@@ -76,6 +76,8 @@ pub struct Config {
     pub indent_width: u8,
     #[serde(default = "default_true")]
     pub imports_sort: bool,
+    #[serde(default = "default_true")]
+    pub jsx_attributes_per_line: bool,
     #[serde(default = "default_line_width")]
     pub line_width: u16,
     #[serde(default)]
@@ -117,6 +119,7 @@ impl Default for Config {
             indent_style: IndentStyle::Spaces,
             indent_width: 4,
             imports_sort: true,
+            jsx_attributes_per_line: true,
             line_width: 90,
             object_expand: LiteralExpand::Simple,
             pipeline_chain_layout: PipelineChainLayout::LineByLine,
@@ -204,6 +207,7 @@ mod tests {
     "indent_style": "spaces",
     "indent_width": 4,
     "imports_sort": true,
+    "jsx_attributes_per_line": true,
     "line_width": 90,
     "object_expand": "simple",
     "pipeline_chain_layout": "line-by-line",

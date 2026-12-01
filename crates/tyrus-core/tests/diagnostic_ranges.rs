@@ -9,6 +9,16 @@ const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 fn cases() -> Vec<(&'static str, &'static str)> {
     vec![
         (
+            "E3313: missing JSX accessible name and keyboard alternative",
+            r#"const Search = () => (
+    <>
+        <input type="search" />
+        <div onClick={() => 1}>Open</div>
+    </>
+);
+"#,
+        ),
+        (
             "E3108: an inline handler that answers by returning",
             r#"import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
 
@@ -450,7 +460,7 @@ fn diagnostic_ranges_match_the_snapshot() {
             "missing snapshot at {}; regenerate with `TYRUS_UPDATE_SNAPSHOT=1 cargo test -p tyrus-core --test diagnostic_ranges`",
             path.display()
         )
-    }).replace("\r\n", "\n");
+    });
     if rendered != expected {
         let mut report = String::from(
             "the published diagnostic ranges changed; review the diff and, if intended, regenerate with `TYRUS_UPDATE_SNAPSHOT=1 cargo test -p tyrus-core --test diagnostic_ranges`\n\n",

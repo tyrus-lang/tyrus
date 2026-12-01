@@ -78,16 +78,9 @@ fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Out
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let mut output = Command::new(root.join("target/debug").join(binary_name))
+    Command::new(root.join("target/debug").join(binary_name))
         .output()
-        .unwrap();
-    if cfg!(windows) {
-        output.stdout = String::from_utf8(output.stdout)
-            .unwrap()
-            .replace("\r\n", "\n")
-            .into_bytes();
-    }
-    output
+        .unwrap()
 }
 
 fn run_program(name: &str, source: &str) -> String {
@@ -96,8 +89,7 @@ fn run_program(name: &str, source: &str) -> String {
     let output = build_and_run(&root, name);
     assert!(
         output.status.success(),
-        "program failed (status: {}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

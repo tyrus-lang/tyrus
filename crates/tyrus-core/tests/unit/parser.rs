@@ -3763,3 +3763,98 @@ fn await_binds_before_the_try_operator() {
         "{chain:?}"
     );
 }
+
+#[test]
+fn parses_jsx_elements_attributes_and_fragments() {
+    let value = initializer_of(
+        r#"const a = <main class="app-container"><Counter initialCount={0} /><p>Current value: {count}</p></main>;"#,
+    );
+    let ExprKind::JsxElement(elem) = value.kind() else {
+        panic!("expected JsxElement, got {value:?}");
+    };
+    assert_eq!(elem.tag, "main");
+    assert_eq!(elem.attributes.len(), 1);
+    assert_eq!(elem.attributes[0].name, "class");
+    assert_eq!(elem.children.len(), 2);
+
+    let fragment = initializer_of(r#"const a = <><div>Hello</div></>;"#);
+    assert!(matches!(fragment.kind(), ExprKind::JsxFragment(_)));
+}
+
+#[test]
+fn preserves_jsx_text_spacing_and_word_operators() {
+    let source = r#"const a = <p>1. Battery Telemetry (getBattery) and Tyrus. Reading</p>;"#;
+    let spanned = Token::lexer(source)
+        .spanned()
+        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
+        .collect::<Vec<_>>();
+    let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
+    let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
+    let program = Parser::new_with_ranges(tokens, ranges)
+        .parse_program()
+        .expect("JSX with prose should parse");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a JSX variable initializer");
+    };
+    let ExprKind::JsxElement(element) = value.kind() else {
+        panic!("expected JSX element, got {value:?}");
+    };
+    assert_eq!(
+        element.children,
+        vec![JsxChild::Text(
+            "1. Battery Telemetry (getBattery) and Tyrus. Reading".to_string()
+        )]
+    );
+}
+
+#[test]
+fn decodes_jsx_named_text_entities() {
+    let source = r#"const a = <p>and &amp; &lt; &gt; &quot;</p>;"#;
+    let spanned = Token::lexer(source)
+        .spanned()
+        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
+        .collect::<Vec<_>>();
+    let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
+    let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
+    let program = Parser::new_with_ranges(tokens, ranges)
+        .parse_program()
+        .expect("JSX entities should parse");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a JSX variable initializer");
+    };
+    let ExprKind::JsxElement(element) = value.kind() else {
+        panic!("expected JSX element, got {value:?}");
+    };
+    assert_eq!(
+        element.children,
+        vec![JsxChild::Text("and & < > \"".to_string())]
+    );
+}
+
+#[test]
+fn parses_jsx_colon_and_hyphen_attributes() {
+    let value = initializer_of(
+        r#"const a = <input type="text" bind:value={text} bind:checked={active} data-testid="inp" />;"#,
+    );
+    let ExprKind::JsxElement(elem) = value.kind() else {
+        panic!("expected JsxElement, got {value:?}");
+    };
+    assert_eq!(elem.tag, "input");
+    assert_eq!(elem.attributes.len(), 4);
+    assert_eq!(elem.attributes[0].name, "type");
+    assert_eq!(elem.attributes[1].name, "bind:value");
+    assert_eq!(elem.attributes[2].name, "bind:checked");
+    assert_eq!(elem.attributes[3].name, "data-testid");
+}

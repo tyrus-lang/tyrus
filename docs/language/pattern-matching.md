@@ -23,6 +23,12 @@ Arms use `pattern => body` directly. For a single returned expression, use the c
 
 Supported patterns include literal matches, wildcard `_`, capture bindings, guarded arms, object destructuring with literal field matching, and array patterns.
 
+## Alternative Patterns
+
+Separate alternatives with `|` to share one arm across literal, range, structural, or unit-variant patterns. Alternatives currently cannot introduce bindings; the checker reports `E0658` when an alternative declares one.
+
+<!-- @include: ../.fragments/language/pattern-matching/or-patterns.md -->
+
 ## Array Patterns
 
 Array patterns destructure `Array<T>` and `readonly Array<T>` values. `[]` matches only an empty array, `[first, second]` matches exactly two elements, and `[head, ...tail]` matches one or more elements. Element bindings have type `T`; `tail` is a new owned `Array<T>` containing the remaining elements, equivalent to `values.slice(1)`, rather than a borrowed view. An array pattern permits at most one rest pattern, it must be final, and it must be either a binding or `_`. Literal elements must be assignable to `T`. Nested array patterns and length-based exhaustiveness remain unavailable because ordinary arrays do not carry their length in the type.

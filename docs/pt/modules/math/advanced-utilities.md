@@ -7,14 +7,14 @@ description: Funções utilitárias avançadas exportadas por tyrus:math.
 
 | Função | Assinatura | Descrição |
 |--------|-----------|-----------|
-| [`approxEqual`](#approxequal) | `(a: f64, b: f64, tolerance?: f64) => boolean` | Compara floats dentro da tolerância |
-| [`lerp`](#lerp) | `(start: f64, end: f64, amount: f64) => f64` | Interpolação linear |
-| [`inverseLerp`](#inverselerp) | `(start: f64, end: f64, value: f64) => f64` | Interpolação linear inversa |
-| [`remap`](#remap) | `(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64) => f64` | Remapeia valor entre escalas |
-| [`smoothstep`](#smoothstep) | `(edge0: f64, edge1: f64, x: f64) => f64` | Interpolação suave de Hermite |
-| [`gcd`](#gcd) | `(a: u32, b: u32) => u32` | Máximo divisor comum |
-| [`lcm`](#lcm) | `(a: u32, b: u32) => u32` | Mínimo múltiplo comum |
-| [`randomRange`](#randomrange) | `(min: f64, max: f64) => f64` | Float aleatório no intervalo semiaberto |
+| [`approxEqual`](#approxequal) `(a: f64, b: f64, tolerance?: f64) => boolean` | Compara floats dentro da tolerância |
+| [`lerp`](#lerp) `(start: f64, end: f64, amount: f64) => f64` | Interpolação linear |
+| [`inverseLerp`](#inverselerp) `(start: f64, end: f64, value: f64) => f64` | Interpolação linear inversa |
+| [`remap`](#remap) `(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64) => f64` | Remapeia valor entre escalas |
+| [`smoothstep`](#smoothstep) `(edge0: f64, edge1: f64, x: f64) => f64` | Interpolação suave de Hermite |
+| [`gcd`](#gcd) `(a: u32, b: u32) => u32` | Máximo divisor comum |
+| [`lcm`](#lcm) `(a: u32, b: u32) => u32` | Mínimo múltiplo comum |
+| [`randomRange`](#randomrange) `(min: f64, max: f64) => f64` | Float aleatório no intervalo semiaberto |
 
 #### `approxEqual()`
 

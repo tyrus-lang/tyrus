@@ -573,22 +573,7 @@ fn custom_database_schema_watcher_reanalyzes_open_documents_on_change() {
         json!({"changes": [{"uri": file_uri(&schema_path), "type": 2}]}),
     );
     lsp.wait_for_publications(&uri, 2);
-    let mut trace = lsp.wait_for_trace_event("stage=database_schema_cache");
-    if !trace
-        .iter()
-        .any(|event| event.contains("event=analysis_computation"))
-    {
-        trace.extend(lsp.wait_for_trace_event("event=analysis_computation"));
-    }
-    if !trace
-        .iter()
-        .any(|event| event.contains("stage=request_dispatch_workspace/didChangeWatchedFiles"))
-    {
-        trace.extend(
-            lsp.wait_for_trace_event("stage=request_dispatch_workspace/didChangeWatchedFiles"),
-        );
-    }
-    let trace = trace.join("\n");
+    let trace = lsp.drain_trace().join("\n");
     assert!(trace.contains("stage=database_schema_cache"), "{trace}");
     assert!(trace.contains("event=analysis_computation"), "{trace}");
     assert!(
@@ -603,14 +588,7 @@ fn custom_database_schema_watcher_reanalyzes_open_documents_on_change() {
         json!({"changes": [{"uri": file_uri(&schema_path), "type": 3}]}),
     );
     lsp.wait_for_publications(&uri, 2);
-    let mut trace = lsp.wait_for_trace_event("stage=database_schema_cache");
-    if !trace
-        .iter()
-        .any(|event| event.contains("event=analysis_computation"))
-    {
-        trace.extend(lsp.wait_for_trace_event("event=analysis_computation"));
-    }
-    let trace = trace.join("\n");
+    let trace = lsp.drain_trace().join("\n");
     assert!(trace.contains("stage=database_schema_cache"), "{trace}");
     assert!(trace.contains("event=analysis_computation"), "{trace}");
 }
@@ -644,23 +622,11 @@ impl Drop for LspProcess {
 }
 
 fn file_uri(path: &Path) -> String {
-    let normalized = path.canonicalize().unwrap_or_else(|_| {
-        path.parent()
-            .and_then(|parent| parent.canonicalize().ok())
-            .zip(path.file_name())
-            .map(|(parent, name)| parent.join(name))
-            .unwrap_or_else(|| path.to_path_buf())
-    });
-    url::Url::from_file_path(normalized)
-        .expect("valid file URI")
-        .to_string()
+    format!("file://{}", path.display())
 }
 
 fn temp_workspace() -> TempDir {
-    let temp_root = std::env::temp_dir()
-        .canonicalize()
-        .expect("canonical temporary directory");
-    let directory = tempfile::tempdir_in(temp_root).expect("temporary workspace");
+    let directory = tempfile::tempdir().expect("temporary workspace");
     fs::create_dir(directory.path().join("src")).expect("workspace source directory");
     directory
 }
@@ -1762,21 +1728,10 @@ fn incremental_changes_apply_sequential_utf16_ranges() {
         }),
     );
 
-    let uri = file_uri(&source_path);
-    let mut published = 0;
-    while published < 2 {
-        let message = lsp.receive();
-        if message["method"] == "textDocument/publishDiagnostics"
-            && message["params"]["uri"] == uri
-            && message["params"]["version"] == 2
-        {
-            published += 1;
-        }
-    }
     let hover = lsp.request(
         "textDocument/hover",
         json!({
-            "textDocument": {"uri": uri},
+            "textDocument": {"uri": file_uri(&source_path)},
             "position": {"line": 0, "character": 8},
         }),
     );

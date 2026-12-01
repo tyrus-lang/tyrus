@@ -50,6 +50,10 @@ const expected = {
     type: "boolean",
     default: true,
   },
+  jsx_attributes_per_line: {
+    type: "boolean",
+    default: true,
+  },
   line_width: {
     type: "integer",
     default: 80,

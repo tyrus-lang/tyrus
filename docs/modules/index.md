@@ -20,6 +20,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:encoding`](./encoding/) | Explicit UTF-8, UTF-16, hexadecimal, Base64, Base32, and radix conversion. |
 | [`tyrus:fs`](./fs/) | Synchronous file reads and writes for native programs. |
 | [`tyrus:http`](./http/) | HTTP server, route, response, status, and API-oriented helpers. |
+| [`tyrus:icons`](./icons/) | Tree-shakeable icon collections compiled to inline SVG, starting with Lucide. |
 | [`tyrus:math`](./math/) | Mathematical constants and functions. |
 | [`tyrus:memory`](./memory/) | Explicit ownership, secure erasure, and compile-time layout queries. |
 | [`tyrus:net`](./net/) | Address parsing, `Result`-based name resolution, asynchronous TCP and UDP networking, and capability-gated probes. |
@@ -31,6 +32,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:temporal`](./temporal/) | Native instants, calendar values, durations, and IANA time zones. |
 | [`tyrus:test`](./test/) | Test suites, assertions, hooks, and modifiers run by `tyrus test`. |
 | [`tyrus:utils`](./utils/) | Native text helpers such as ANSI styling and FIGlet banners. |
+| [`tyrus:web`](./web/) | Reactive frontend web application primitives, signals, and DOM mounting. |
 
 ## Import Style
 

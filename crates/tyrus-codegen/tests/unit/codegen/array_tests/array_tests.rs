@@ -152,7 +152,7 @@ pub(super) fn releases_array_match_rest_when_a_guard_rejects_the_arm() {
         .find("match.array.rest.cleanup.0:")
         .expect("a rejected guard must release the owned rest binding");
     let free = ir[cleanup..]
-        .find(heap_free_call())
+        .find("call void @free")
         .expect("the rest cleanup block must free the copied array buffer");
     assert!(
         free < 600,
@@ -192,7 +192,7 @@ pub(super) fn emits_net_resolve_as_an_async_string_array_promise() {
     let output =
         std::env::temp_dir().join(format!("tyrus-codegen-net-resolve-{}", std::process::id()));
     compile(&program, "net_resolve", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_net_resolve"), "{ir}");
     assert!(ir.contains("@tyrus_net_reverse_lookup"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -214,7 +214,7 @@ pub(super) fn encoding_array_results_are_owned_by_their_bindings() {
     assert!(ir.contains("tyrus_encoding_utf8_encode"), "{ir}");
     assert!(ir.contains("tyrus_encoding_utf16_encode"), "{ir}");
     assert!(
-        ir.matches(heap_free_call()).count() >= 2,
+        ir.matches("call void @free(").count() >= 2,
         "encoding array bindings must release their runtime buffers:\n{ir}"
     );
 }
@@ -246,7 +246,7 @@ pub(super) fn emits_memory_drop_for_owned_strings_and_u8_arrays() {
     "#;
     let ir = compile_to_ir(source, "memory-drop");
     assert!(ir.contains("tyrus_string_release_buffer"), "{ir}");
-    assert!(ir.contains(heap_free_call()), "{ir}");
+    assert!(ir.contains("call void @free"), "{ir}");
 }
 
 #[test]
@@ -261,7 +261,7 @@ pub(super) fn array_element_in_dispatches_to_the_same_helper_as_includes() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-in-array-{}", std::process::id()));
     compile(&program, "in_array", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("call i64 @tyrus_array_index_of("),
         "expected a call to tyrus_array_index_of:\n{ir}"
@@ -285,13 +285,13 @@ pub(super) fn for_of_over_a_range_emits_a_counting_loop_with_no_array_materializ
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-forof-range-{}", std::process::id()));
     compile(&program, "forof_range", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("forof_range.cond") && ir.contains("forof_range.body"),
         "expected the range counting-loop blocks:\n{ir}"
     );
     assert!(
-        !ir.contains("forof_data") && !ir.contains(heap_alloc_call()),
+        !ir.contains("forof_data") && !ir.contains("@malloc("),
         "a for...of over a Range must not materialize an array:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -327,7 +327,7 @@ pub(super) fn string_array_slice_concat_toreversed_with_and_values_clone_their_e
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     for expected in [
         "call i32 @tyrus_array_slice_owned_strings(",
         "call i32 @tyrus_array_concat_owned_strings(",
@@ -366,9 +366,9 @@ pub(super) fn values_registers_its_result_as_owned_like_every_other_allocating_a
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-values-owned-{}", std::process::id()));
     compile(&program, "values_owned", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains(heap_free_call()),
+        ir.contains("call void @free("),
         "expected the result of .values() to be released:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -397,7 +397,7 @@ pub(super) fn array_map_releases_an_owned_callback_result_after_cloning_it() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     let callback = ir
         .find("callback_call")
         .expect("expected the map callback call");
@@ -452,7 +452,7 @@ pub(super) fn persists_copy_array_rest_and_destructured_async_parameters() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.param.array.clone"));
     assert!(ir.contains("async.param.array.data"));
     assert!(ir.contains("async.drop.__tyrus_async_param_0.data"));
@@ -512,7 +512,7 @@ pub(super) fn deeply_clones_and_releases_string_array_async_parameters() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_array_clone_strings"));
     assert!(ir.contains("async.param.string.array.clone"));
     assert!(ir.contains("@tyrus_array_drop_string_contents"));
@@ -538,7 +538,7 @@ pub(super) fn emits_owned_copy_array_payload_and_transfers_it_through_return_awa
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-async-array-{}", std::process::id()));
     compile(&program, "async_array", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_drop_async_copy_array"));
     assert!(ir.contains("tyrus_promise_take_value"));
     assert!(ir.contains("async.await.payload"));
@@ -566,7 +566,7 @@ pub(super) fn clones_and_drops_owned_string_array_async_payloads() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.string.array.clone"));
     assert!(ir.contains("tyrus_drop_async_string_array"));
     // The payload is cloned into the promise before the returned
@@ -601,13 +601,38 @@ pub(super) fn clones_and_drops_arrays_of_owned_objects_in_async_payloads_and_par
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_array_clone_owned"));
     assert!(ir.contains("tyrus_array_drop_owned_contents"));
     assert!(ir.contains("__tyrus_clone_async_element_"));
     assert!(ir.contains("__tyrus_drop_async_element_"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
+}
+
+#[test]
+pub(super) fn preserves_owned_object_arrays_from_async_result_onfail() {
+    let ir = compile_to_ir(
+        r#"
+            interface Post { title: string; }
+            interface WebError { code: string; message: string; }
+            async function fetchPosts(): Promise<Result<Post[], WebError>> {
+                return Ok([{ title: "Hello" }]);
+            }
+            async function load(): Promise<void> {
+                const posts: Post[] = await fetchPosts() onfail {
+                    console.log(posts.message);
+                    return;
+                };
+                console.log(posts.length);
+            }
+            function main(): void {}
+        "#,
+        "async_result_onfail_owned_object_array",
+    );
+    assert!(ir.contains("async.frame.local.posts"));
+    assert!(ir.contains("async.drop.posts"));
+    assert!(ir.contains("tyrus_array_drop_owned_contents"));
 }
 
 #[test]
@@ -633,7 +658,7 @@ pub(super) fn stores_and_releases_const_array_literals_across_awaits() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.numbers"));
     assert!(ir.contains("async.frame.local.labels"));
     assert!(ir.contains("async.drop.numbers.data"));
@@ -666,7 +691,7 @@ pub(super) fn deeply_releases_owned_string_array_locals_across_awaits() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.labels"));
     assert!(ir.contains("@tyrus_array_drop_string_contents"));
     assert!(ir.contains("async.drop.labels.slot"));
@@ -698,7 +723,7 @@ pub(super) fn releases_fresh_copy_array_method_results_across_awaits() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.reversed"));
     assert!(ir.contains("async.drop.reversed.data"));
     assert!(ir.contains("release.local.array"));
@@ -731,7 +756,7 @@ pub(super) fn replaces_and_releases_mutable_copy_array_locals_across_awaits() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.values"));
     assert!(ir.contains("release.reassigned.async.array"));
     assert!(ir.contains("async.local.values.old.data"));
@@ -783,7 +808,7 @@ pub(super) fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.labels.array.ownership"));
     assert!(ir.contains("normalize.async.string.array.for.mutation"));
     assert!(ir.contains("async.string.array.mutation.clone.status"));
@@ -841,7 +866,7 @@ pub(super) fn stores_static_object_locals_and_releases_nested_array_buffers_acro
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.snapshot"));
     assert!(ir.contains("async.drop.snapshot.tags.slot"));
     assert!(ir.contains("async.drop.snapshot.tags.data"));
@@ -868,7 +893,7 @@ pub(super) fn emits_narrow_integer_conversions_parsing_and_arrays() {
     let output = std::env::temp_dir().join(format!("tyrus-narrow-conv-{}", std::process::id()));
     compile(&program, "narrow_conv", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("cast.range.error"));
     assert!(ir.contains("tyrus_parse_u8"));
     assert!(ir.contains("i8"));
@@ -894,7 +919,7 @@ pub(super) fn expands_array_spread_with_runtime_length_and_memcpy() {
     let output = std::env::temp_dir().join(format!("tyrus-array-spread-{}", std::process::id()));
     compile(&program, "array_spread", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("llvm.memcpy"), "spread should emit a memcpy");
     assert!(
         ir.contains("array_length"),
@@ -933,7 +958,7 @@ pub(super) fn emits_conversions_array_methods_and_process_exit() {
     let output = std::env::temp_dir().join(format!("tyrus-tier1-{}", std::process::id()));
     compile(&program, "tier1", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
         "tyrus_format_i128",
         "tyrus_parse_i64",
@@ -1013,7 +1038,7 @@ pub(super) fn emits_native_typescript_array_methods() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("@bool.true"),
         "missing static true result for Array.isArray(array)"
@@ -1136,7 +1161,7 @@ pub(super) fn emits_contextual_synchronous_functional_array_methods() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     for marker in [
         "array.map.condition",
         "array.filter.condition",
@@ -1192,7 +1217,7 @@ pub(super) fn moves_fresh_windows_and_transpose_rows_into_their_outer_arrays() {
     )
     .unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("windows_slice"));
     assert!(ir.contains("transpose_column_value"));
     assert!(
@@ -1227,7 +1252,7 @@ pub(super) fn emits_runtime_validator_check_for_array_decorators() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-validator-array-{}", std::process::id()));
     compile(&program, "validator_array", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.array_len"));
     assert!(ir.contains(
         "tyrus validation error: `@minItems(2)` failed for `tags`: array must contain at least 2 items"
@@ -1270,7 +1295,7 @@ pub(super) fn emits_runtime_validator_check_for_unique_array_decorator() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_array_unique"));
     assert!(ir.contains("validator.unique"));
     assert!(ir.contains(
@@ -1313,7 +1338,7 @@ pub(super) fn emits_runtime_validator_check_for_unique_object_array_decorator() 
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.unique.outer"));
     assert!(ir.contains("validator.unique_eq_field"));
     assert!(!ir.contains("call i64 @tyrus_array_unique"));
@@ -1352,7 +1377,7 @@ pub(super) fn emits_runtime_validator_check_for_unique_tuple_array_decorator() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.unique.outer"));
     assert!(ir.contains("validator.unique_tuple_left"));
     assert!(!ir.contains("call i64 @tyrus_array_unique"));
@@ -1374,7 +1399,7 @@ pub(super) fn emits_destructured_array_parameter() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-destructure-arr-{}", std::process::id()));
     compile(&program, "destructure_arr", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("sumPair"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -1395,7 +1420,7 @@ pub(super) fn emits_for_of_loop_over_array() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-for-of-{}", std::process::id()));
     compile(&program, "for_of", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("forof.cond"));
     assert!(ir.contains("forof.body"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -1420,7 +1445,7 @@ pub(super) fn lowers_rest_parameters_to_a_single_array_argument() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-rest-{}", std::process::id()));
     compile(&program, "rest_params", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("define i32 @sum({ ptr, i64, i64 }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -1448,8 +1473,8 @@ pub(super) fn releases_allocated_strings_and_arrays_at_scope_exit() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-scope-release-{}", std::process::id()));
     compile(&program, "scope_release", output.to_str().unwrap(), false).unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
-    let releases = ir.matches(heap_free_call()).count();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let releases = ir.matches("call void @free(").count();
     assert!(
         releases >= 2,
         "the string and the array built inside the loop must both be released, \
@@ -1471,7 +1496,7 @@ pub(super) fn array_count_with_no_argument_emits_no_runtime_call_at_all() {
     let output = std::env::temp_dir().join(format!("tyrus-count-length-{}", std::process::id()));
     compile(&program, "count_length", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         !ir.contains("tyrus_array_count_equal") && !ir.contains("array.count"),
         "expected no runtime call and no loop for a bare `.count()`:\n{ir}"
@@ -1492,7 +1517,7 @@ pub(super) fn array_count_with_a_value_emits_tyrus_array_count_equal() {
     let output = std::env::temp_dir().join(format!("tyrus-count-value-{}", std::process::id()));
     compile(&program, "count_value", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("call i64 @tyrus_array_count_equal("),
         "expected a call to tyrus_array_count_equal:\n{ir}"
@@ -1513,7 +1538,7 @@ pub(super) fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exi
     let output = std::env::temp_dir().join(format!("tyrus-count-condition-{}", std::process::id()));
     compile(&program, "count_condition", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
-    let ir = read_ir(&ir_path).unwrap();
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
         ir.contains("array.count.condition") || ir.contains("array.count"),
         "expected the dedicated `array.count` loop:\n{ir}"
@@ -1576,9 +1601,10 @@ pub(super) fn array_join_keys_and_entries_register_their_result_as_owned() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
-    let free_calls =
-        ir.matches(heap_free_call()).count() + ir.matches(string_release_call()).count();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count()
+        + ir.matches("call void @tyrus_string_release_buffer(")
+            .count();
     assert!(
         free_calls >= 3,
         "expected join/keys/entries results to each be released at scope exit, found {free_calls} frees:\n{ir}"
@@ -1627,7 +1653,7 @@ pub(super) fn array_entries_never_recurses_into_its_tuples_own_string_element() 
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         !ir.contains("drop_owned_contents") && !ir.contains("drop_async_element_tuple"),
         "expected entries() to never recurse into its tuples' string element:\n{ir}"
@@ -1668,9 +1694,9 @@ pub(super) fn array_pop_on_a_static_string_literal_frees_only_the_box_not_the_el
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains(heap_free_call()),
+        ir.contains("call void @free("),
         "expected the popped box to be freed:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -1697,9 +1723,10 @@ pub(super) fn array_pop_on_a_dynamically_built_array_still_frees_the_element_dee
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
-    let free_calls =
-        ir.matches(heap_free_call()).count() + ir.matches(string_release_call()).count();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count()
+        + ir.matches("call void @tyrus_string_release_buffer(")
+            .count();
     assert!(
         free_calls >= 2,
         "expected both the box and the popped element to be freed, found {free_calls}:\n{ir}"
@@ -1735,13 +1762,13 @@ pub(super) fn mixed_array_literal_releases_the_buffer_and_only_the_owned_element
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("call void @tyrus_array_drop_string_contents("),
         "expected the owned element to be released with the array:\n{ir}"
     );
     assert!(
-        ir.contains(heap_free_call()),
+        ir.contains("call void @free("),
         "expected the buffer to be freed:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -1830,7 +1857,7 @@ pub(super) fn emits_boyer_moore_study_result_with_owned_arrays() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_algorithm_boyer_moore_info"), "{ir}");
     assert!(ir.contains("boyer.info.output"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -1870,7 +1897,7 @@ pub(super) fn emits_aho_corasick_study_result_with_owned_string_arrays() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_algorithm_aho_corasick_info"), "{ir}");
     assert!(ir.contains("aho.info.output"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -1910,7 +1937,7 @@ pub(super) fn emits_suffix_array_study_result_with_owned_snapshot() {
         false,
     )
     .unwrap();
-    let ir = read_ir(output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_suffix_array_info"), "{ir}");
     assert!(ir.contains("suffix_array.info.output"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -2200,10 +2227,7 @@ pub(super) fn releases_process_exec_argument_array_after_the_native_call() {
         "process_exec_argument_cleanup",
     );
     let dispatch = ir
-        .find(&format!(
-            "call void {}",
-            native_abi_call("tyrus_process_exec_result")
-        ))
+        .find("call void @tyrus_process_exec_result")
         .expect("process exec must dispatch to its native ABI");
     let argument_cleanup = ir
         .find("call void @tyrus_array_drop_string_contents(ptr %native.cleanup.owned)")

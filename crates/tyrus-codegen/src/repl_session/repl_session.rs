@@ -245,9 +245,7 @@ fn collect_new_globals(program: &Program, known_symbols: &HashSet<String>) -> Ve
 fn collect_new_symbols(module: &Module<'_>) -> Vec<String> {
     let mut names = Vec::new();
     for function in module.get_functions() {
-        if function.count_basic_blocks() == 0
-            || matches!(function.get_linkage(), Linkage::Internal | Linkage::Private)
-        {
+        if function.count_basic_blocks() == 0 {
             continue;
         }
         if let Ok(name) = function.get_name().to_str() {

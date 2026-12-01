@@ -418,4 +418,6 @@ Unions also work with enums for type-safe event payloads:
 
 Algebraic enums model a closed set of variants, where each variant may have no payload, positional payload fields, or named payload fields. A `match` over an algebraic enum must be exhaustive unless it includes `_`; tuple and struct patterns bind the selected payload directly.
 
+The web target preserves these variant and payload semantics with tagged JavaScript values. Tuple payloads use positional arrays and struct payloads retain named fields, so `match` bindings behave the same in web and native builds.
+
 <!-- @include: ../.fragments/language/objects/algebraic-enums.md -->

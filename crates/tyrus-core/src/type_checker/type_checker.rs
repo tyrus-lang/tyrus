@@ -1,8 +1,9 @@
 use crate::ast::ExprKind;
 use crate::ast::{
     AssignOp, BehaviorInterfaceInfo, BinOp, EnumPayload, Expr, Field, FloatLiteral, FormatSpec,
-    Item, MatchPattern, OnFail, OnFailHandler, Param, ParamPattern, Program, ResolvedEnum, Stmt,
-    TemplatePart, Type, ValidatorDecorator, contains_outer_topic, desugar_pipeline, resolve_enum,
+    Item, JsxAttributeValue, JsxChild, MatchPattern, OnFail, OnFailHandler, Param, ParamPattern,
+    Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator, contains_outer_topic,
+    desugar_pipeline, resolve_enum,
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::async_types::{
@@ -34,6 +35,8 @@ mod calls;
 mod expressions;
 #[path = "http/http.rs"]
 mod http;
+#[path = "jsx_accessibility.rs"]
+mod jsx_accessibility;
 #[path = "methods/methods.rs"]
 mod methods;
 #[path = "statements/statements.rs"]
@@ -307,6 +310,24 @@ struct FinalizerRegistration {
     captures: HashSet<String>,
 }
 
+fn match_pattern_has_bindings(pattern: &MatchPattern) -> bool {
+    match pattern {
+        MatchPattern::Binding(_) => true,
+        MatchPattern::ResultVariant { binding, .. } => binding.is_some(),
+        MatchPattern::Tuple(elements) | MatchPattern::Or(elements) => {
+            elements.iter().any(match_pattern_has_bindings)
+        }
+        MatchPattern::Object(fields) => fields.iter().any(|field| field.binding.is_some()),
+        MatchPattern::Array { elements, .. } => elements
+            .iter()
+            .any(|element| match_pattern_has_bindings(&element.pattern)),
+        MatchPattern::EnumVariant { binding, .. } => {
+            binding.as_deref().is_some_and(match_pattern_has_bindings)
+        }
+        MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Range { .. } => false,
+    }
+}
+
 pub struct TypeChecker {
     cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     confined_closures: crate::escape_analysis::ConfinedClosures,
@@ -317,6 +338,7 @@ pub struct TypeChecker {
     narrowed_paths: Vec<HashSet<String>>,
     declaration_depths: Vec<HashMap<String, usize>>,
     import_targets: HashMap<String, String>,
+    import_spans: HashMap<String, Span>,
     source_text: Option<String>,
     db_schema: Option<crate::db::DbSchemaSnapshot>,
     db_schema_error: Option<String>,
@@ -3568,7 +3590,7 @@ impl TypeChecker {
                 );
                 continue;
             }
-            match crate::module_loader::native_module_exporting(&name) {
+            match crate::module_loader::native_interface_module(&name) {
                 Some(module) => self.error_at_with_help(
                     "E0412",
                     format!("cannot find type `{name}` in this scope"),
@@ -3789,7 +3811,7 @@ impl TypeChecker {
                     .iter()
                     .all(|value| self.is_assignable(element, value)),
                 ValueType::Known(Type::Array(actual)) => {
-                    transparent_type(element) == transparent_type(actual)
+                    self.is_assignable(element, &ValueType::Known((**actual).clone()))
                 }
                 ValueType::Known(Type::Tuple(positions)) => {
                     self.tuple_fills_array(positions, element)
@@ -3836,9 +3858,15 @@ impl TypeChecker {
         }
         if let Type::Object(expected_fields) = transparent_type(expected) {
             return match actual {
+                ValueType::Known(Type::Object(_)) | ValueType::Object(_)
+                    if expected_fields.is_empty() =>
+                {
+                    true
+                }
                 ValueType::Known(Type::Named(name)) => {
                     self.interfaces.get(name).is_some_and(|actual_fields| {
-                        object_type_fields_assignable(expected_fields, actual_fields)
+                        expected_fields.is_empty()
+                            || object_type_fields_assignable(expected_fields, actual_fields)
                     })
                 }
                 ValueType::Known(Type::Object(actual_fields)) => {
@@ -3933,6 +3961,56 @@ impl TypeChecker {
             };
         }
         if let Some(Type::Apply { name, args }) = transparent_value_type(&object_ty) {
+            if name == "__TyrusWebResource" && args.len() == 1 {
+                let property_type = match field {
+                    "loading" => Type::Bool,
+                    "error" => Type::Optional(Box::new(Type::Unknown)),
+                    "status" => Type::Str,
+                    "refetch" => Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Void),
+                    },
+                    "cancel" => Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Void),
+                    },
+                    "mutate" => Type::Function {
+                        params: vec![args[0].clone()],
+                        ret: Box::new(Type::Void),
+                    },
+                    _ => {
+                        self.error(
+                            "E0609",
+                            format!("no property `{field}` on a web resource"),
+                            Some(field),
+                        );
+                        return ValueType::Error;
+                    }
+                };
+                return ValueType::Known(property_type);
+            }
+            if name == "__TyrusWebTask" && args.len() == 2 {
+                let property_type = match field {
+                    "status" => Type::Str,
+                    "pending" => Type::Bool,
+                    "value" => Type::Optional(Box::new(args[0].clone())),
+                    "error" => Type::Optional(Box::new(args[1].clone())),
+                    "exception" => Type::Optional(Box::new(Type::Unknown)),
+                    "run" | "cancel" => Type::Function {
+                        params: Vec::new(),
+                        ret: Box::new(Type::Void),
+                    },
+                    _ => {
+                        self.error(
+                            "E0609",
+                            format!("no property `{field}` on a web task handle"),
+                            Some(field),
+                        );
+                        return ValueType::Error;
+                    }
+                };
+                return ValueType::Known(property_type);
+            }
             if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2 {
                 let field_ty = match (name.as_str(), field) {
                     ("DuplexStream", "readable") => Some(Type::Apply {
@@ -4515,7 +4593,11 @@ impl TypeChecker {
         let mut unused = unused;
         unused.sort();
         for name in unused {
-            self.warning("W0001", format!("unused import `{name}`"), Some(&name));
+            if let Some(&span) = self.import_spans.get(&name) {
+                self.warning_at("W0001", format!("unused import `{name}`"), span);
+            } else {
+                self.warning("W0001", format!("unused import `{name}`"), Some(&name));
+            }
         }
     }
 
@@ -4672,9 +4754,14 @@ impl TypeChecker {
                 if crate::native_handles::is_handle_type(variant) {
                     ValueType::Known((**variant).clone())
                 } else {
-                    match self.resolve_object_type(variant) {
-                        Some(fields) => ValueType::Object(fields),
-                        None => ValueType::Known((**variant).clone()),
+                    match variant.as_ref() {
+                        Type::Named(name) if self.interfaces.contains_key(name) => {
+                            ValueType::Known((**variant).clone())
+                        }
+                        _ => match self.resolve_object_type(variant) {
+                            Some(fields) => ValueType::Object(fields),
+                            None => ValueType::Known((**variant).clone()),
+                        },
                     }
                 }
             }
@@ -4965,11 +5052,19 @@ impl TypeChecker {
                     }
                 }
             }
-            MatchPattern::Or(_) => self.error(
-                "E0658",
-                "match OR patterns are not supported yet".to_string(),
-                None,
-            ),
+            MatchPattern::Or(patterns) => {
+                if patterns.iter().any(match_pattern_has_bindings) {
+                    self.error_at(
+                        "E0658",
+                        "OR-pattern alternatives cannot introduce bindings yet".to_string(),
+                        pattern_span,
+                    );
+                } else {
+                    for alternative in patterns {
+                        self.check_match_pattern_support(alternative, subject_ty, pattern_span);
+                    }
+                }
+            }
             MatchPattern::Object(fields) => {
                 for field in fields {
                     if let Some(literal) = &field.literal

@@ -196,11 +196,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(ctx_ty, "test.wrapper.ctx")
             .unwrap();
-        ctx_slot
-            .as_instruction()
-            .unwrap()
-            .set_alignment(16)
-            .unwrap();
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "test.wrapper.owned")
@@ -249,7 +244,7 @@ impl<'ctx> Codegen<'ctx> {
         let setjmp = self.declare_setjmp();
         let setjmp_ret = self
             .builder
-            .build_call(setjmp, &self.setjmp_arguments(jbuf), "test.wrapper.setjmp")
+            .build_call(setjmp, &[jbuf.into()], "test.wrapper.setjmp")
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()

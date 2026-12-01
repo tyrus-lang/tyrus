@@ -50,10 +50,6 @@ impl TestProject {
     }
 }
 
-fn normalized_stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
-}
-
 impl Drop for TestProject {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -376,7 +372,7 @@ const main = async (): Promise<void> => {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        normalized_stdout(&output).ends_with("1\n1\nAda\n"),
+        String::from_utf8_lossy(&output.stdout).ends_with("1\n1\nAda\n"),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
@@ -1999,7 +1995,7 @@ const main = async (): Promise<void> => {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        normalized_stdout(&output)
+        String::from_utf8_lossy(&output.stdout)
             .ends_with("inserted\nGrace\n1\nGrace\nWriter\nGrace\nWriter\nupdated\nGrace'); DELETE FROM users; --\n2\n2\n2\n3\n1.5\n1\n2\n1\ndeleted\n0\n0\n"),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
@@ -2147,7 +2143,7 @@ const main = async (): Promise<void> => {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        normalized_stdout(&output).ends_with(
+        String::from_utf8_lossy(&output.stdout).ends_with(
                 "1\nraw update succeeded\nGrace Byron\n1\nGrace Byron\ncommitted\nGrace Byron\nmissing\n1\nrolled back\nGrace Byron\nscenario complete\n"
         ),
         "stdout: {}\nstderr: {}",
@@ -2295,7 +2291,7 @@ const main = async (): Promise<void> => {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        normalized_stdout(&output).ends_with("0\n"),
+        String::from_utf8_lossy(&output.stdout).ends_with("0\n"),
         "the forwarded database promise must decode into an empty successful Result"
     );
 }

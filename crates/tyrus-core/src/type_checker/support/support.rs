@@ -916,6 +916,8 @@ pub(super) fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => None,
     }
 }
@@ -1006,6 +1008,8 @@ pub(super) fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr>
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => None,
     }
 }
@@ -2453,6 +2457,18 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
     if matches!(expected, Type::Infer | Type::Unknown) {
         return true;
     }
+    if let Type::Union(variants) = expected {
+        if let ValueType::Known(Type::Union(actual_variants)) = actual {
+            return actual_variants.iter().all(|actual_variant| {
+                variants.iter().any(|expected_variant| {
+                    is_assignable(expected_variant, &ValueType::Known(actual_variant.clone()))
+                })
+            });
+        }
+        return variants
+            .iter()
+            .any(|variant| is_assignable(variant, actual));
+    }
     match actual {
         ValueType::Error | ValueType::Unknown => true,
         ValueType::IntegerLiteral => {
@@ -2511,6 +2527,28 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                     });
             }
             match expected {
+                Type::Object(expected_fields) => match actual {
+                    Type::Object(actual_fields) => expected_fields.iter().all(|expected_field| {
+                        actual_fields
+                            .iter()
+                            .find(|actual_field| actual_field.name == expected_field.name)
+                            .map(|actual_field| {
+                                is_assignable(
+                                    &field_value_type(expected_field),
+                                    &ValueType::Known(field_value_type(actual_field)),
+                                )
+                            })
+                            .unwrap_or(expected_field.optional)
+                    }),
+                    _ => false,
+                },
+                Type::Array(expected_element) => match actual {
+                    Type::Array(actual_element) => is_assignable(
+                        expected_element,
+                        &ValueType::Known((**actual_element).clone()),
+                    ),
+                    _ => false,
+                },
                 Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {
                     match actual {
                         Type::Apply {
@@ -2566,6 +2604,38 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                     }
                     _ => false,
                 },
+                Type::Function {
+                    params: expected_params,
+                    ret: expected_ret,
+                } => match actual {
+                    Type::Function {
+                        params: actual_params,
+                        ret: actual_ret,
+                    } => {
+                        let expected_required = expected_params
+                            .iter()
+                            .filter(|param| !matches!(param, Type::Optional(_)))
+                            .count();
+                        let actual_required = actual_params
+                            .iter()
+                            .filter(|param| !matches!(param, Type::Optional(_)))
+                            .count();
+                        actual_required <= expected_required
+                            && expected_params.iter().zip(actual_params).all(
+                                |(expected_param, actual_param)| {
+                                    is_assignable(
+                                        actual_param,
+                                        &ValueType::Known(expected_param.clone()),
+                                    )
+                                },
+                            )
+                            && is_assignable(
+                                expected_ret,
+                                &ValueType::Known((**actual_ret).clone()),
+                            )
+                    }
+                    _ => false,
+                },
                 _ => {
                     transparent_type(expected) == transparent_type(actual)
                         || is_lit_assignable_to(actual, expected)
@@ -2574,19 +2644,16 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         }
         ValueType::Object(fields) => match expected {
             Type::Object(expected_fields) => {
-                expected_fields.iter().all(|expected_field| {
-                    fields
-                        .iter()
-                        .find(|(actual_name, _)| actual_name == &expected_field.name)
-                        .map(|(_, actual_ty)| {
-                            is_assignable(&field_value_type(expected_field), actual_ty)
-                        })
-                        .unwrap_or(expected_field.optional)
-                }) && fields.iter().all(|(actual_name, _)| {
-                    expected_fields
-                        .iter()
-                        .any(|expected_field| expected_field.name == *actual_name)
-                })
+                expected_fields.is_empty()
+                    || expected_fields.iter().all(|expected_field| {
+                        fields
+                            .iter()
+                            .find(|(actual_name, _)| actual_name == &expected_field.name)
+                            .map(|(_, actual_ty)| {
+                                is_assignable(&field_value_type(expected_field), actual_ty)
+                            })
+                            .unwrap_or(expected_field.optional)
+                    })
             }
             Type::Readonly(inner) => is_assignable(inner, actual),
             _ => false,
@@ -2786,6 +2853,27 @@ pub(super) fn infer_generic_types(
                 infer_generic_types(expected, &ValueType::Known(actual), substitutions);
             }
         }
+        (
+            Type::Result {
+                success: expected_success,
+                error: expected_error,
+            },
+            Some(Type::Result {
+                success: actual_success,
+                error: actual_error,
+            }),
+        ) => {
+            infer_generic_types(
+                expected_success,
+                &ValueType::Known(*actual_success),
+                substitutions,
+            );
+            infer_generic_types(
+                expected_error,
+                &ValueType::Known(*actual_error),
+                substitutions,
+            );
+        }
         _ => {}
     }
 }
@@ -2872,6 +2960,24 @@ pub(super) fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Typ
                 .collect(),
         },
         _ => ty.clone(),
+    }
+}
+
+pub(super) fn contains_unresolved_generic(ty: &Type) -> bool {
+    match ty {
+        Type::Generic(_) => true,
+        Type::Array(inner) | Type::Ref(inner) | Type::MutRef(inner) | Type::Optional(inner) => {
+            contains_unresolved_generic(inner)
+        }
+        Type::Tuple(elements) => elements.iter().any(contains_unresolved_generic),
+        Type::Result { success, error } => {
+            contains_unresolved_generic(success) || contains_unresolved_generic(error)
+        }
+        Type::Function { params, ret } => {
+            params.iter().any(contains_unresolved_generic) || contains_unresolved_generic(ret)
+        }
+        Type::Apply { args, .. } => args.iter().any(contains_unresolved_generic),
+        _ => false,
     }
 }
 
@@ -3068,6 +3174,8 @@ pub(super) fn is_builtin_type_name(name: &str) -> bool {
             | "Range"
             | "Error"
             | "AggregateError"
+            | "__TyrusWebResource"
+            | "__TyrusWebTask"
             | "__HttpReplyStatus"
             | "DigestStream"
     )
@@ -3997,6 +4105,8 @@ pub(super) fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::None
         | ExprKind::Topic
         | ExprKind::Ident(_)
+        | ExprKind::JsxElement(_)
+        | ExprKind::JsxFragment(_)
         | ExprKind::Borrow { .. } => {}
     }
 }

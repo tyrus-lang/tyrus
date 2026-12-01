@@ -148,5 +148,5 @@ fn simd_result_arrays_are_released_when_the_result_binding_leaves_scope() {
     );
 
     assert!(ir.contains("simd.add.result.value"));
-    assert!(ir.contains(heap_free_call()));
+    assert!(ir.contains("call void @free"));
 }

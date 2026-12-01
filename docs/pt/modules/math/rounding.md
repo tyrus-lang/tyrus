@@ -7,11 +7,11 @@ description: Funções de arredondamento exportadas por tyrus:math.
 
 | Função | Assinatura | Descrição |
 |--------|-----------|-----------|
-| [`floor`](#floor) | `(x: f64) => f64` | Arredonda para baixo |
-| [`ceil`](#ceil) | `(x: f64) => f64` | Arredonda para cima |
-| [`trunc`](#trunc) | `(x: f64) => f64` | Trunca em direção a zero |
-| [`round`](#round) | `(x: f64) => f64` | Arredonda para o inteiro mais próximo |
-| [`roundTo`](#roundto) | `(x: f64, decimals: i32) => f64` | Arredonda para N casas decimais |
+| [`floor`](#floor) `(x: f64) => f64` | Arredonda para baixo |
+| [`ceil`](#ceil) `(x: f64) => f64` | Arredonda para cima |
+| [`trunc`](#trunc) `(x: f64) => f64` | Trunca em direção a zero |
+| [`round`](#round) `(x: f64) => f64` | Arredonda para o inteiro mais próximo |
+| [`roundTo`](#roundto) `(x: f64, decimals: i32) => f64` | Arredonda para N casas decimais |
 
 #### `floor()`
 

@@ -57,19 +57,13 @@ impl ReplCompiler {
 
         let mut clang_command = process::Command::new(&self.clang);
         clang_command.arg(&ll_path);
-        crate::platform::configure_native_linker(&mut clang_command, &self.clang);
         configure_clang_optimization(&mut clang_command, &self.clang, false);
-        configure_msvc_runtime(&mut clang_command, &self.clang);
         let runtime = self
             .runtime_lib
             .as_ref()
             .ok_or_else(|| crate::platform::missing_runtime_library_error(false))?;
         clang_command.arg(runtime);
-        crate::platform::configure_runtime_system_libraries(
-            &mut clang_command,
-            &self.clang,
-            runtime,
-        )?;
+        crate::platform::configure_runtime_system_libraries(&mut clang_command, &self.clang)?;
         configure_sanitizer_linking(&mut clang_command, &self.clang);
         crate::platform::configure_clang_output(
             &mut clang_command,
@@ -325,16 +319,6 @@ pub(crate) fn configure_clang_optimization(
     }
 }
 
-pub(crate) fn configure_msvc_runtime(command: &mut process::Command, clang: &str) {
-    if cfg!(all(windows, target_env = "msvc")) && option_env!("TYRUS_STATIC_CRT") == Some("1") {
-        if crate::platform::clang_driver_is_clang_cl(clang) {
-            command.arg("/MT");
-        } else {
-            command.arg("-fms-runtime-lib=static");
-        }
-    }
-}
-
 fn dead_code_stripping_arguments(os: &str, clang_cl: bool) -> &'static [&'static str] {
     match os {
         "macos" => &["-ffunction-sections", "-fdata-sections", "-Wl,-dead_strip"],
@@ -557,8 +541,7 @@ mod tests {
         configure_pgo(&mut command, PgoMode::Generate, &target_dir, "clang-cl").unwrap();
         let argument = command.get_args().next().unwrap().to_string_lossy();
         assert!(argument.starts_with("/clang:-fprofile-generate="));
-        let profile_path = argument.strip_prefix("/clang:-fprofile-generate=").unwrap();
-        assert_eq!(Path::new(profile_path), target_dir.join("pgo"));
+        assert!(argument.ends_with("/pgo"));
         std::fs::remove_dir_all(target_dir).unwrap();
     }
 

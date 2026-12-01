@@ -123,6 +123,10 @@ impl<'ctx> Codegen<'ctx> {
                     .ptr_type(inkwell::AddressSpace::default())
                     .into()
             }
+            Type::Apply { name, args } if name == "__TyrusWebTask" && args.len() == 2 => self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into(),
             Type::Array(_) => self
                 .context
                 .struct_type(

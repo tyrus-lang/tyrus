@@ -22,11 +22,11 @@ use std::time::Duration;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, ExposeHeaders};
 
 // This crate is linked as a staticlib into both the `tyrus` compiler binary and every binary
-// generated for a user program, so declaring the global allocator once here covers both.
-// On Unix, `override` also replaces raw libc allocation symbols used by generated LLVM IR.
-// A static mimalloc build cannot override those symbols on Windows. Use the CRT for Rust and
-// generated allocations there, so an FFI payload allocated by `Box` can be released by `free`
-// and a generated allocation can be released by Rust without crossing allocator heaps.
+// generated for a user program, so declaring the global allocator once here covers both. The
+// `override` feature is required: without it, mimalloc only replaces Rust's `GlobalAlloc` (this
+// crate's own `Vec`/`String`/`HashMap` usage), not the raw libc `malloc`/`free`/`calloc`/`realloc`
+// symbols that the LLVM IR generated for a tyrus program's `string`/array types calls directly
+// (see `declare_libc_fn` in `crates/tyrus-codegen`, which never goes through Rust's allocator API).
 //
 // The `system-allocator` feature opts back out, and `scripts/leak-check*` build with it for a
 // reason: valgrind's memcheck cannot see through mimalloc. mimalloc serves allocations from its own
@@ -34,91 +34,11 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 // interposed symbol, every release then reports `Invalid free()` against an address memcheck
 // believes was never allocated. A leak corpus run that way is not merely noisy, it is blind: real
 // leaks cannot be distinguished from that noise. Linking the crate without registering it here is
-// enough to restore a clean memcheck run (verified: 0 errors), so the feature only gates the
-// global allocator declaration.
-#[cfg(all(not(feature = "system-allocator"), not(windows)))]
+// enough to restore a clean memcheck run (verified: 0 errors), so the feature only gates this
+// declaration and leaves the dependency in place.
+#[cfg(not(feature = "system-allocator"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
-#[cfg(all(not(feature = "system-allocator"), windows))]
-mod windows_crt_allocator {
-    use std::alloc::{GlobalAlloc, Layout};
-    use std::ffi::c_void;
-
-    unsafe extern "C" {
-        fn _aligned_malloc(size: usize, alignment: usize) -> *mut c_void;
-        fn _aligned_realloc(pointer: *mut c_void, size: usize, alignment: usize) -> *mut c_void;
-        fn _aligned_free(pointer: *mut c_void);
-    }
-
-    pub(super) struct WindowsCrtAllocator;
-
-    unsafe impl GlobalAlloc for WindowsCrtAllocator {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            if layout.align() > 16 {
-                unsafe { _aligned_malloc(layout.size().max(1), layout.align()).cast() }
-            } else {
-                unsafe { libc::malloc(layout.size().max(1)).cast() }
-            }
-        }
-
-        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            if layout.align() > 16 {
-                let pointer = unsafe { self.alloc(layout) };
-                if !pointer.is_null() {
-                    unsafe { pointer.write_bytes(0, layout.size()) };
-                }
-                pointer
-            } else {
-                unsafe { libc::calloc(1, layout.size().max(1)).cast() }
-            }
-        }
-
-        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-            if layout.align() > 16 {
-                unsafe { _aligned_free(pointer.cast()) };
-            } else {
-                unsafe { libc::free(pointer.cast()) };
-            }
-        }
-
-        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-            if layout.align() > 16 {
-                unsafe { _aligned_realloc(pointer.cast(), new_size.max(1), layout.align()).cast() }
-            } else {
-                unsafe { libc::realloc(pointer.cast(), new_size.max(1)).cast() }
-            }
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[repr(align(64))]
-        struct Aligned([u8; 64]);
-
-        #[test]
-        fn rust_and_generated_code_can_release_each_others_crt_allocations() {
-            unsafe {
-                let rust_value = Box::into_raw(Box::new(42_u64));
-                libc::free(rust_value.cast());
-
-                let generated_value = libc::malloc(std::mem::size_of::<u64>()).cast::<u64>();
-                assert!(!generated_value.is_null());
-                generated_value.write(42);
-                assert_eq!(*Box::from_raw(generated_value), 42);
-
-                let aligned = Box::new(Aligned([7; 64]));
-                assert_eq!(((&*aligned) as *const Aligned as usize) % 64, 0);
-                assert_eq!(aligned.0[0], 7);
-            }
-        }
-    }
-}
-
-#[cfg(all(not(feature = "system-allocator"), windows))]
-#[global_allocator]
-static GLOBAL: windows_crt_allocator::WindowsCrtAllocator =
-    windows_crt_allocator::WindowsCrtAllocator;
 
 #[path = "abi/abi.rs"]
 mod abi;

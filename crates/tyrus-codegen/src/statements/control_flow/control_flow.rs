@@ -762,8 +762,28 @@ impl<'ctx> Codegen<'ctx> {
                 Err("error: match array pattern not yet supported in codegen".to_string())
             }
             MatchPattern::Tuple(_) => Ok(self.context.bool_type().const_all_ones()),
-            MatchPattern::Or(_) => {
-                Err("error: match OR pattern not yet supported in codegen".to_string())
+            MatchPattern::Or(patterns) => {
+                let mut combined = None;
+                for alternative in patterns {
+                    let condition = self.emit_match_condition(
+                        alternative,
+                        &None,
+                        subject_expr,
+                        subject,
+                        is_string_match,
+                        index,
+                    )?;
+                    combined = Some(match combined {
+                        Some(previous) => self
+                            .builder
+                            .build_or(previous, condition, "match.or")
+                            .map_err(|error| {
+                                format!("error: could not combine match alternatives: {error}")
+                            })?,
+                        None => condition,
+                    });
+                }
+                Ok(combined.unwrap_or_else(|| self.context.bool_type().const_zero()))
             }
             MatchPattern::Range {
                 start,

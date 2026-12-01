@@ -90,7 +90,7 @@ impl Project {
             .output()
             .unwrap();
         let elapsed = started.elapsed();
-        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(
             output.status.success(),
             "program failed:\nstdout:\n{stdout}\nstderr:\n{}",

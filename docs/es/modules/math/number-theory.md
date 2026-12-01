@@ -7,10 +7,10 @@ description: Funciones de teoría de números exportadas por tyrus:math.
 
 | Función | Firma | Descripción |
 |---------|-------|-------------|
-| [`isPrime`](#isprime) | `(n: u64) => boolean` | `true` si `n` es primo |
-| [`nextPrime`](#nextprime) | `(n: u64) => u64` | Menor primo estrictamente mayor que `n` |
-| [`primeFactors`](#primefactors) | `(n: u64) => u64[]` | Factores primos de `n` |
-| [`fibonacci`](#fibonacci) | `(n: u64) => u64` | `n`-ésimo número de Fibonacci |
+| [`isPrime`](#isprime) `(n: u64) => boolean` | `true` si `n` es primo |
+| [`nextPrime`](#nextprime) `(n: u64) => u64` | Menor primo estrictamente mayor que `n` |
+| [`primeFactors`](#primefactors) `(n: u64) => u64[]` | Factores primos de `n` |
+| [`fibonacci`](#fibonacci) `(n: u64) => u64` | `n`-ésimo número de Fibonacci |
 
 #### `isPrime()`
 

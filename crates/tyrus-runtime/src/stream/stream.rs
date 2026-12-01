@@ -530,20 +530,13 @@ fn byte_payload(bytes: Vec<u8>) -> Result<StreamPayload, StreamError> {
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), allocation, length) };
         allocation
     };
-    let value = unsafe { libc::malloc(std::mem::size_of::<TyrusArray>()) }.cast::<TyrusArray>();
-    if value.is_null() {
-        unsafe { libc::free(data.cast()) };
-        return Err(StreamError::ALLOCATION_FAILED);
-    }
-    unsafe {
-        value.write(TyrusArray {
+    Ok(StreamPayload {
+        value: Box::into_raw(Box::new(TyrusArray {
             data,
             length,
             capacity: length,
-        });
-    }
-    Ok(StreamPayload {
-        value: value.cast(),
+        }))
+        .cast(),
         drop_value: Some(drop_byte_array_payload),
         bytes: length,
     })

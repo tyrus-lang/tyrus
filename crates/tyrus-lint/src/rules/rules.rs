@@ -2,10 +2,17 @@ use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tyrus_core::analysis::SymbolKind;
-use tyrus_core::ast::{Expr, ExprKind, ImportKind, Item, Program, Stmt, StmtKind, Type};
+use tyrus_core::ast::{
+    Expr, ExprKind, ImportKind, Item, JsxAttributeValue, JsxChild, JsxElement, JsxFragment,
+    Program, Stmt, StmtKind, Type,
+};
 use tyrus_core::collections::HashSet;
 use tyrus_core::lexer::Token;
 use tyrus_core::type_checker::is_mutating_method;
+
+#[path = "unreachable.rs"]
+mod unreachable;
+use unreachable::{no_unreachable_code, no_unreachable_code_cancellable};
 
 pub fn run_cancellable(
     rule: &str,
@@ -86,7 +93,7 @@ pub fn run_cancellable(
     }
 }
 
-fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
+pub(super) fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|signal| signal.load(Ordering::Acquire))
 }
 
@@ -1903,7 +1910,35 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
                 }
             }
         }
+        ExprKind::JsxElement(element) => walk_jsx_element(element, names),
+        ExprKind::JsxFragment(fragment) => walk_jsx_fragment(fragment, names),
         _ => {}
+    }
+}
+
+fn walk_jsx_element(element: &JsxElement, names: &mut HashSet<String>) {
+    for attr in &element.attributes {
+        if let Some(JsxAttributeValue::Expr(expr)) = &attr.value {
+            walk_expr_assignments(expr, names);
+        }
+    }
+    for child in &element.children {
+        walk_jsx_child(child, names);
+    }
+}
+
+fn walk_jsx_fragment(fragment: &JsxFragment, names: &mut HashSet<String>) {
+    for child in &fragment.children {
+        walk_jsx_child(child, names);
+    }
+}
+
+fn walk_jsx_child(child: &JsxChild, names: &mut HashSet<String>) {
+    match child {
+        JsxChild::Element(elem) => walk_jsx_element(elem, names),
+        JsxChild::Fragment(frag) => walk_jsx_fragment(frag, names),
+        JsxChild::Expr(expr) => walk_expr_assignments(expr, names),
+        JsxChild::Text(_) => {}
     }
 }
 
@@ -1982,66 +2017,6 @@ fn no_force_unwrap_cancellable(
                 fix: None,
             });
         }
-    }
-    diagnostics
-}
-
-fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    no_unreachable_code_cancellable(ctx, None)
-}
-
-fn no_unreachable_code_cancellable(
-    ctx: &LintContext,
-    cancellation: Option<&AtomicBool>,
-) -> Vec<RuleDiagnostic> {
-    let tokens = ctx.tokens;
-    let mut diagnostics = Vec::new();
-    for (index, spanned) in tokens.iter().enumerate() {
-        if index % 256 == 0 && cancellation_requested(cancellation) {
-            return Vec::new();
-        }
-        if !matches!(
-            spanned.token,
-            Token::Return | Token::Throw | Token::Break | Token::Continue
-        ) {
-            continue;
-        }
-        let mut depth = 0i32;
-        let mut cursor = index + 1;
-        let mut ended_with_semicolon = false;
-        while let Some(token) = tokens.get(cursor) {
-            if cursor % 256 == 0 && cancellation_requested(cancellation) {
-                return Vec::new();
-            }
-            match token.token {
-                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
-                Token::RParen | Token::RBracket => depth -= 1,
-                Token::RBrace if depth == 0 => break,
-                Token::RBrace => depth -= 1,
-                Token::Semicolon if depth == 0 => {
-                    ended_with_semicolon = true;
-                    break;
-                }
-                _ => {}
-            }
-            cursor += 1;
-        }
-        if !ended_with_semicolon {
-            continue;
-        }
-        let Some(next) = tokens.get(cursor + 1) else {
-            continue;
-        };
-        if matches!(next.token, Token::RBrace | Token::Case | Token::Default) {
-            continue;
-        }
-        diagnostics.push(RuleDiagnostic {
-            range: next.range.clone(),
-            message: "this code is unreachable".to_string(),
-            help: Some("remove it, or move it before the terminating statement".to_string()),
-            note: None,
-            fix: None,
-        });
     }
     diagnostics
 }

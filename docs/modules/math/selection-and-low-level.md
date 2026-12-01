@@ -7,13 +7,13 @@ description: Selection and low-level math functions exported by tyrus:math.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| [`max`](#max) | `(a: f64, b: f64) => f64` | Maximum |
-| [`min`](#min) | `(a: f64, b: f64) => f64` | Minimum |
-| [`clamp`](#clamp) | `(value: f64, min: f64, max: f64) => f64` | Clamp value to range |
-| [`clampMin`](#clampmin) | `(value: f64, min: f64) => f64` | Enforce minimum |
-| [`clampMax`](#clampmax) | `(value: f64, max: f64) => f64` | Enforce maximum |
-| [`imul`](#imul) | `(a: i32, b: i32) => i32` | C-style 32-bit multiplication |
-| [`clz32`](#clz32) | `(x: i32) => i32` | Count leading zeros in 32-bit integer |
+| [`max`](#max) `(a: f64, b: f64) => f64` | Maximum |
+| [`min`](#min) `(a: f64, b: f64) => f64` | Minimum |
+| [`clamp`](#clamp) `(value: f64, min: f64, max: f64) => f64` | Clamp value to range |
+| [`clampMin`](#clampmin) `(value: f64, min: f64) => f64` | Enforce minimum |
+| [`clampMax`](#clampmax) `(value: f64, max: f64) => f64` | Enforce maximum |
+| [`imul`](#imul) `(a: i32, b: i32) => i32` | C-style 32-bit multiplication |
+| [`clz32`](#clz32) `(x: i32) => i32` | Count leading zeros in 32-bit integer |
 
 #### `max()`
 

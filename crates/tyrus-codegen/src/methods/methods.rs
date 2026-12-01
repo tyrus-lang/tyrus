@@ -610,6 +610,15 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if method == "mutate"
+            && matches!(object.kind(), ExprKind::Ident(name) if self.is_resource_var(name))
+        {
+            for arg in args {
+                let _ = self.emit_expr(arg)?;
+            }
+            return Ok(self.context.i32_type().const_zero().into());
+        }
+
         if let ExprKind::Ident(model_name) = object.kind() {
             let model_name = self
                 .db_models
@@ -1356,24 +1365,19 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_extract_value(value, 1, "automatic.debug.decimal.exponent")
                 .map_err(|error| error.to_string())?;
-            let coefficient_slot = self.entry_alloca(
-                self.context.i128_type(),
-                "automatic.debug.decimal.coefficient",
-            )?;
-            self.builder
-                .build_store(coefficient_slot, coefficient)
-                .map_err(|error| error.to_string())?;
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let format = self.declare_libc_fn(
                 "tyrus_decimal_to_string",
-                &[pointer.into(), self.context.i32_type().into()],
+                &[
+                    self.context.i128_type().into(),
+                    self.context.i32_type().into(),
+                ],
                 Some(self.string_abi_type()),
             );
             let rendered = self
                 .builder
                 .build_call(
                     format,
-                    &[coefficient_slot.into(), exponent.into()],
+                    &[coefficient.into(), exponent.into()],
                     "automatic.debug.decimal",
                 )
                 .map_err(|error| error.to_string())?
@@ -2058,18 +2062,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_stdout_flush(&mut self) {
-        if cfg!(windows) && self.target == CompileTarget::Native {
-            let i32_type = self.context.i32_type();
-            let flush = self.declare_libc_fn(
-                "tyrus_stdio_flush",
-                &[i32_type.into()],
-                Some(i32_type.into()),
-            );
-            self.builder
-                .build_call(flush, &[i32_type.const_int(1, false).into()], "")
-                .unwrap();
-            return;
-        }
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let f = self.declare_libc_fn(
             "fflush",
@@ -2402,11 +2394,6 @@ impl<'ctx> Codegen<'ctx> {
                         .builder
                         .build_extract_value(value, 0, "print.decimal.coefficient")
                         .unwrap();
-                    let coefficient_slot = self
-                        .entry_alloca(self.context.i128_type(), "print.decimal.coefficient.slot")?;
-                    self.builder
-                        .build_store(coefficient_slot, coefficient)
-                        .unwrap();
                     let exponent = self
                         .builder
                         .build_extract_value(value, 1, "print.decimal.exponent")
@@ -2418,9 +2405,7 @@ impl<'ctx> Codegen<'ctx> {
                     let print = self.declare_libc_fn(
                         "tyrus_decimal_print",
                         &[
-                            self.context
-                                .ptr_type(inkwell::AddressSpace::default())
-                                .into(),
+                            self.context.i128_type().into(),
                             self.context.i32_type().into(),
                             self.context.i32_type().into(),
                         ],
@@ -2430,7 +2415,7 @@ impl<'ctx> Codegen<'ctx> {
                         .build_call(
                             print,
                             &[
-                                coefficient_slot.into(),
+                                coefficient.into(),
                                 exponent.into(),
                                 self.context.i32_type().const_int(fd, false).into(),
                             ],
@@ -2713,6 +2698,7 @@ impl<'ctx> Codegen<'ctx> {
         hint: Option<&Type>,
         width: u32,
     ) -> StructValue<'ctx> {
+        let i32_type = self.context.i32_type();
         let i128_type = self.context.i128_type();
         let unsigned = hint.is_some_and(is_unsigned_int_type);
         let (widened, formatter) = if unsigned {
@@ -2730,49 +2716,20 @@ impl<'ctx> Codegen<'ctx> {
                 "tyrus_format_i128_padded",
             )
         };
-        self.emit_format_integer_runtime(widened, formatter, Some(width))
-    }
-
-    pub(super) fn emit_format_integer_runtime(
-        &self,
-        widened: IntValue<'ctx>,
-        formatter: &str,
-        width: Option<u32>,
-    ) -> StructValue<'ctx> {
-        let i32_type = self.context.i32_type();
-        let (formatter, first_type, first_value): (
-            String,
-            inkwell::types::BasicTypeEnum<'ctx>,
-            inkwell::values::BasicMetadataValueEnum<'ctx>,
-        ) = if cfg!(windows) && self.target == CompileTarget::Native {
-            let slot = self
-                .entry_alloca(self.context.i128_type(), "format.integer.argument")
-                .unwrap();
-            self.builder.build_store(slot, widened).unwrap();
-            (
-                format!("{formatter}_indirect"),
-                self.context
-                    .ptr_type(inkwell::AddressSpace::default())
-                    .into(),
-                slot.into(),
-            )
-        } else {
-            (
-                formatter.to_string(),
-                widened.get_type().into(),
-                widened.into(),
-            )
-        };
-        let mut param_types = vec![first_type];
-        let mut arguments = vec![first_value];
-        if let Some(width) = width {
-            param_types.push(i32_type.into());
-            arguments.push(i32_type.const_int(u64::from(width), false).into());
-        }
-        let format_fn =
-            self.declare_libc_fn(&formatter, &param_types, Some(self.string_abi_type()));
+        let format_fn = self.declare_libc_fn(
+            formatter,
+            &[i128_type.into(), i32_type.into()],
+            Some(self.string_abi_type()),
+        );
         self.builder
-            .build_call(format_fn, &arguments, "format.integer")
+            .build_call(
+                format_fn,
+                &[
+                    widened.into(),
+                    i32_type.const_int(width as u64, false).into(),
+                ],
+                "format_padded",
+            )
             .unwrap()
             .try_as_basic_value()
             .basic()
@@ -2881,14 +2838,6 @@ impl<'ctx> Codegen<'ctx> {
         let fmt_ptr = self.builder.build_global_string_ptr(fmt, name).unwrap();
         let mut call_args = Vec::with_capacity(args.len() + 2);
         match output {
-            ConsoleOutput::Stdout if cfg!(windows) && self.target == CompileTarget::Native => {
-                call_args.push(self.context.i32_type().const_int(1, false).into());
-                call_args.push(fmt_ptr.as_pointer_value().into());
-                call_args.extend_from_slice(args);
-                self.builder
-                    .build_call(self.declare_dprintf(), &call_args, "")
-                    .unwrap();
-            }
             ConsoleOutput::Stdout => {
                 call_args.push(fmt_ptr.as_pointer_value().into());
                 call_args.extend_from_slice(args);

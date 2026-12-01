@@ -649,7 +649,27 @@ impl Parser {
     fn arrow_signature_at(&self, start: usize) -> bool {
         let mut index = start;
         match self.tokens.get(index) {
-            Some(Token::Lt) => return true,
+            Some(Token::Lt) => {
+                let mut type_depth = 0usize;
+                while let Some(token) = self.tokens.get(index) {
+                    match token {
+                        Token::Lt => type_depth += 1,
+                        Token::Gt => {
+                            type_depth -= 1;
+                            if type_depth == 0 {
+                                index += 1;
+                                break;
+                            }
+                        }
+                        Token::Semicolon | Token::Slash | Token::Eq => return false,
+                        _ => {}
+                    }
+                    index += 1;
+                }
+                if type_depth != 0 || !matches!(self.tokens.get(index), Some(Token::LParen)) {
+                    return false;
+                }
+            }
             Some(Token::LParen) => {}
             _ => return false,
         }
@@ -662,10 +682,11 @@ impl Parser {
                     if depth == 0 {
                         return matches!(
                             self.tokens.get(index + 1),
-                            Some(Token::Arrow | Token::Colon)
+                            Some(Token::Arrow | Token::Colon | Token::Throws)
                         );
                     }
                 }
+                Token::Semicolon => return false,
                 _ => {}
             }
             index += 1;
@@ -1196,6 +1217,7 @@ impl Parser {
             exports,
             items,
             auto_route_exports: Vec::new(),
+            module_graph: Vec::new(),
         })
     }
 
