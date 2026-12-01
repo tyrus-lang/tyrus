@@ -1,9 +1,79 @@
+import { readFile } from 'node:fs/promises'
+import { extname, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
+import type { Plugin } from 'vite'
 import type { LanguageRegistration, ShikiTransformer } from 'shiki'
 import dotenvGrammar from 'shiki/langs/dotenv.mjs'
 import { createNav, nav } from './nav'
 import { createSidebar, sidebar } from './sidebars'
+import { previousDocsVersions } from './versions'
 import tyrusGrammarJson from '../../editors/vscode/syntaxes/tyrus.tmLanguage.json'
+
+const archivedDocsDist = fileURLToPath(new URL('./dist', import.meta.url))
+const archivedDocsContentTypes: Record<string, string> = {
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.xml': 'application/xml; charset=utf-8'
+}
+
+function archivedDocsDevPlugin(): Plugin {
+  return {
+    name: 'tyrus-archived-docs-dev',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        void (async () => {
+          try {
+            const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
+            const version = previousDocsVersions.find(({ tag }) => pathname === `/${tag}` || pathname.startsWith(`/${tag}/`))
+            if (!version) {
+              next()
+              return
+            }
+
+            const prefix = `/${version.tag}/`
+            const relativePath = decodeURIComponent(pathname === `/${version.tag}` ? '' : pathname.slice(prefix.length))
+            const versionRoot = resolve(archivedDocsDist, version.tag)
+            const requestedPath = relativePath.endsWith('/') || relativePath === ''
+              ? join(relativePath, 'index.html')
+              : relativePath
+            const candidates = extname(requestedPath)
+              ? [resolve(versionRoot, requestedPath)]
+              : [resolve(versionRoot, `${requestedPath}.html`), resolve(versionRoot, requestedPath, 'index.html')]
+
+            for (const candidate of candidates) {
+              if (candidate !== versionRoot && !candidate.startsWith(`${versionRoot}${sep}`)) continue
+              try {
+                const content = await readFile(candidate)
+                response.statusCode = 200
+                response.setHeader('Content-Type', archivedDocsContentTypes[extname(candidate)] ?? 'application/octet-stream')
+                response.end(content)
+                return
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+              }
+            }
+
+            next()
+          } catch (error) {
+            next(error)
+          }
+        })()
+      })
+    }
+  }
+}
 
 const tyrusGrammar = {
   ...tyrusGrammarJson,
@@ -94,6 +164,9 @@ export default defineConfig({
   title: 'Tyrus',
   description: 'TypeScript syntax. Rust semantics.',
   base: '/',
+  vite: {
+    plugins: [archivedDocsDevPlugin()]
+  },
   cleanUrls: true,
   ignoreDeadLinks: false,
   appearance: 'dark',

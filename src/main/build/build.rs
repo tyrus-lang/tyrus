@@ -261,13 +261,18 @@ pub(super) fn cmd_build(
                 );
                 process::exit(1);
             };
-            clang_command.arg(runtime);
+            clang_command.arg(&runtime);
             if let Err(message) =
-                crate::platform::configure_runtime_system_libraries(&mut clang_command, &clang)
+                crate::platform::configure_runtime_system_libraries(
+                    &mut clang_command,
+                    &clang,
+                    &runtime,
+                )
             {
                 eprintln!("error: {message}");
                 process::exit(1);
             }
+            crate::platform::configure_native_linker(&mut clang_command, &clang);
             compile::configure_sanitizer_linking(&mut clang_command, &clang);
             if let Err(message) =
                 compile::configure_pgo(&mut clang_command, pgo, &target_dir, &clang)

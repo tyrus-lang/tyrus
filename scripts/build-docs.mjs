@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +10,9 @@ const docsDir = join(rootDir, 'docs')
 const distDir = join(docsDir, '.vitepress', 'dist')
 const versionsFile = join(docsDir, '.vitepress', 'versions.ts')
 const vitepressBin = join(rootDir, 'node_modules', '.bin', process.platform === 'win32' ? 'vitepress.cmd' : 'vitepress')
+const latestDocsTag = readFileSync(versionsFile, 'utf8').match(/latestDocsVersion[\s\S]*?tag:\s*'([^']+)'/)?.[1]
+
+if (!latestDocsTag) throw new Error('Could not determine the current documentation version.')
 
 function run(command, args, options = {}) {
   return new Promise((resolveRun, rejectRun) => {
@@ -41,8 +45,15 @@ async function tagExists(tag) {
 
 async function readPreviousVersions() {
   const source = await readFile(versionsFile, 'utf8')
-  const matches = [...source.matchAll(/tag:\s*'([^']+)'[\s\S]*?current:\s*false/g)]
-  return matches.map((match) => match[1])
+  const tags = [...source.matchAll(/tag:\s*'([^']+)'/g)]
+
+  return tags.flatMap((match, index) => {
+    const start = match.index + match[0].length
+    const end = tags[index + 1]?.index ?? source.length
+    const versionEntry = source.slice(start, end)
+
+    return /current:\s*false/.test(versionEntry) ? [match[1]] : []
+  })
 }
 
 async function directoryExists(path) {
@@ -51,6 +62,41 @@ async function directoryExists(path) {
   } catch {
     return false
   }
+}
+
+async function fixArchivedVersionLinks(directory, tag, outputRoot = directory) {
+  const entries = await readdir(directory, { withFileTypes: true })
+
+  for (const entry of entries) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) {
+      await fixArchivedVersionLinks(path, tag, outputRoot)
+      continue
+    }
+    if (!entry.isFile() || !entry.name.endsWith('.html')) continue
+
+    const relativePath = path.slice(outputRoot.length + 1).replaceAll('\\', '/')
+    const locale = relativePath.startsWith('pt/') ? 'pt' : relativePath.startsWith('es/') ? 'es' : 'en'
+    const localePath = locale === 'en' ? '/' : `/${locale}/`
+    const html = await readFile(path, 'utf8')
+    const updated = html.replace(/<a\b([^>]*\bhref="[^"]*"[^>]*)>([\s\S]*?)<\/a>/g, (anchor, attributes, contents) => {
+      const label = contents.replace(/<[^>]*>/g, '').replaceAll('&amp;', '&').trim()
+      let href
+
+      if (label === latestDocsTag) href = localePath
+      else if (label === archivedCurrentLabel(tag, locale)) href = `/${tag}/${localePath === '/' ? '' : `${locale}/`}`
+      else return anchor
+
+      return `<a${attributes.replace(/\bhref="[^"]*"/, `href="${href}"`)}>${contents}</a>`
+    })
+
+    if (updated !== html) await writeFile(path, updated)
+  }
+}
+
+function archivedCurrentLabel(tag, locale) {
+  const suffix = { en: 'current', pt: 'atual', es: 'actual' }[locale]
+  return `${tag} (${suffix})`
 }
 
 async function buildCurrentDocs() {
@@ -81,12 +127,29 @@ async function buildArchivedDocs(tag) {
     await archiveTag(tag, archivePath)
     await mkdir(worktreeDir, { recursive: true })
     await run('tar', ['-xf', archivePath, '-C', worktreeDir])
+    await symlink(
+      join(rootDir, 'node_modules'),
+      join(worktreeDir, 'node_modules'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
 
     if (!await directoryExists(join(worktreeDir, 'docs'))) {
       throw new Error(`Configured documentation tag does not contain docs/: ${tag}`)
     }
 
-    await run(vitepressBin, ['build', 'docs', '--base', `/${tag}/`, '--outDir', join(distDir, tag)], { cwd: worktreeDir })
+    const archivedVitePressDir = join(worktreeDir, 'docs', '.vitepress')
+    await copyFile(join(docsDir, '.vitepress', 'nav.ts'), join(archivedVitePressDir, 'nav.ts'))
+    await copyFile(versionsFile, join(archivedVitePressDir, 'versions.ts'))
+
+    await run(
+      vitepressBin,
+      ['build', 'docs', '--base', `/${tag}/`, '--outDir', join(distDir, tag)],
+      {
+        cwd: worktreeDir,
+        env: { ...process.env, TYRUS_DOCS_CURRENT_TAG: tag }
+      }
+    )
+    await fixArchivedVersionLinks(join(distDir, tag), tag)
   } finally {
     await rm(tempDir, { force: true, recursive: true })
   }
@@ -99,3 +162,5 @@ await buildCurrentDocs()
 for (const tag of previousVersions) {
   await buildArchivedDocs(tag)
 }
+
+await run(process.execPath, ['docs/scripts/postbuild.js'])

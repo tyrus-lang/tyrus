@@ -79,9 +79,6 @@ pub fn load_env_schema(
     };
     let file_path = project_dir.join(env_file);
     if !file_path.exists() {
-        if env_file == ".env" && !config.security.as_ref().is_some_and(|s| s.env_sealed) {
-            return Ok(None);
-        }
         return Err(format!(
             "env file `{env_file}` configured in tyrus.json (security.envFile) was not found in '{}'",
             project_dir.display()

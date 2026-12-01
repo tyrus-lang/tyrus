@@ -63,7 +63,12 @@ impl ReplCompiler {
             .as_ref()
             .ok_or_else(|| crate::platform::missing_runtime_library_error(false))?;
         clang_command.arg(runtime);
-        crate::platform::configure_runtime_system_libraries(&mut clang_command, &self.clang)?;
+        crate::platform::configure_runtime_system_libraries(
+            &mut clang_command,
+            &self.clang,
+            runtime,
+        )?;
+        crate::platform::configure_native_linker(&mut clang_command, &self.clang);
         configure_sanitizer_linking(&mut clang_command, &self.clang);
         crate::platform::configure_clang_output(
             &mut clang_command,

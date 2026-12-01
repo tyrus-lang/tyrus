@@ -4,7 +4,7 @@
   "description": "Configuration schema for an tyrus project (tyrus.json).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["project", "scripts", "security"],
+  "required": ["project", "scripts"],
   "properties": {
     "project": {
       "type": "object",
@@ -172,7 +172,6 @@
     "security": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["envFile", "envSealed"],
       "description": "Security-related settings.",
       "properties": {
         "envFile": {

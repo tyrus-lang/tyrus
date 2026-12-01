@@ -298,7 +298,7 @@ pub(super) fn run() {
         Some("repl") => repl::run(),
         Some("lsp") => tyrus_lsp::run(),
         Some("--version" | "-v") => {
-            println!("tyrus 0.1.0");
+            println!("tyrus {}", env!("CARGO_PKG_VERSION"));
         }
         Some("--help" | "-h") | None => usage(),
         Some(other) => {
