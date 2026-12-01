@@ -221,6 +221,32 @@ fn optimized_native_runtime_is_selected_for_release_builds() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn runtime_lookup_checks_the_real_executable_directory_before_its_symlink() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-runtime-symlink-{}-{}",
+        std::process::id(),
+        std::thread::current().name().unwrap_or("test")
+    ));
+    let real_directory = root.join("package/bin");
+    let symlink_directory = root.join("user/bin");
+    let real_executable = real_directory.join("tyrus");
+    let symlink_executable = symlink_directory.join("tyrus");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&real_directory).unwrap();
+    std::fs::create_dir_all(&symlink_directory).unwrap();
+    std::fs::write(&real_executable, "").unwrap();
+    std::os::unix::fs::symlink(&real_executable, &symlink_executable).unwrap();
+
+    assert_eq!(
+        platform::executable_directories(&symlink_executable),
+        vec![real_directory, symlink_directory]
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn target_parses_known_values_and_round_trips() {
     assert!(matches!(Target::parse("script"), Some(Target::Script)));

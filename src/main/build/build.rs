@@ -412,12 +412,16 @@ pub(super) fn find_runtime_library(optimized: bool) -> Option<PathBuf> {
         return Some(path);
     }
     let executable = std::env::current_exe().ok()?;
-    let executable_dir = executable.parent()?;
-    let candidates = runtime_library_candidates(executable_dir, optimized);
-    let chosen = candidates
-        .into_iter()
+    let executable_dirs = crate::platform::executable_directories(&executable);
+    let chosen = executable_dirs
+        .iter()
+        .flat_map(|directory| runtime_library_candidates(directory, optimized))
         .find(|path| path.is_file())
-        .or_else(|| find_development_runtime_library(executable_dir))?;
+        .or_else(|| {
+            executable_dirs
+                .iter()
+                .find_map(|directory| find_development_runtime_library(directory))
+        })?;
     if optimized && runtime_library_is_unoptimized(&chosen) {
         eprintln!(
             "  note: linking an unoptimized runtime ({}); run `cargo build --release -p tyrus-runtime` for a representative release build",

@@ -48,6 +48,21 @@ pub(crate) fn executable_path(path: &Path) -> PathBuf {
     executable_path_for(path, cfg!(windows))
 }
 
+pub(crate) fn executable_directories(path: &Path) -> Vec<PathBuf> {
+    let mut directories = Vec::new();
+    if let Ok(real_executable) = path.canonicalize()
+        && let Some(directory) = real_executable.parent()
+    {
+        directories.push(directory.to_path_buf());
+    }
+    if let Some(directory) = path.parent()
+        && !directories.iter().any(|candidate| candidate == directory)
+    {
+        directories.push(directory.to_path_buf());
+    }
+    directories
+}
+
 fn executable_path_for(path: &Path, windows: bool) -> PathBuf {
     if !windows {
         return path.to_path_buf();
@@ -69,6 +84,7 @@ pub(crate) fn configure_runtime_system_libraries(
     runtime: &Path,
 ) -> Result<(), String> {
     let (arguments, manifest_directory) = native_link_arguments()?;
+    let arguments = filter_native_link_arguments(arguments, std::env::consts::OS);
     let library_directories = native_library_directories(runtime, manifest_directory.as_deref());
     if clang_driver_is_clang_cl(clang) {
         for directory in &library_directories {
@@ -106,13 +122,53 @@ pub(crate) fn configure_runtime_system_libraries(
 }
 
 pub(crate) fn configure_native_linker(command: &mut Command, clang: &str) {
-    if msvc_linker_arguments(std::env::consts::OS, clang_driver_is_clang_cl(clang)).is_empty() {
-        return;
+    if cfg!(target_os = "macos") {
+        command.arg("-Wno-override-module");
+        if let Some(sdk_root) = macos_sdk_root() {
+            command.arg("-isysroot").arg(sdk_root);
+        }
     }
     command.args(msvc_linker_arguments(
         std::env::consts::OS,
         clang_driver_is_clang_cl(clang),
     ));
+}
+
+fn filter_native_link_arguments(arguments: Vec<String>, os: &str) -> Vec<String> {
+    if os == "macos" {
+        arguments
+            .into_iter()
+            .filter(|argument| argument != "-lSystem")
+            .collect()
+    } else {
+        arguments
+    }
+}
+
+fn macos_sdk_root() -> Option<PathBuf> {
+    let configured = std::env::var_os("SDKROOT").map(PathBuf::from);
+    if let Some(path) = select_macos_sdk_root(configured.clone(), None) {
+        return Some(path);
+    }
+    let output = Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    select_macos_sdk_root(None, Some(path))
+}
+
+fn select_macos_sdk_root(
+    configured: Option<PathBuf>,
+    discovered: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let usable = |path: &PathBuf| path.is_dir() && path.as_path() != Path::new("/");
+    configured
+        .filter(usable)
+        .or_else(|| discovered.filter(usable))
 }
 
 fn msvc_linker_arguments(os: &str, clang_cl: bool) -> &'static [&'static str] {
@@ -369,19 +425,18 @@ fn native_link_arguments() -> Result<(Vec<String>, Option<PathBuf>), String> {
         let arguments = read_native_link_arguments(&path)?;
         return Ok((arguments, path.parent().map(Path::to_path_buf)));
     }
-    let executable_dir = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf));
-    if let Some(directory) = executable_dir {
-        let candidates = [
-            directory.join("tyrus-native-libs.json"),
-            directory.join("../lib/tyrus/tyrus-native-libs.json"),
-            directory.join("../tyrus-native-libs.json"),
-        ];
-        for candidate in candidates {
-            if candidate.is_file() {
-                let arguments = read_native_link_arguments(&candidate)?;
-                return Ok((arguments, candidate.parent().map(Path::to_path_buf)));
+    if let Ok(executable) = std::env::current_exe() {
+        for directory in executable_directories(&executable) {
+            let candidates = [
+                directory.join("tyrus-native-libs.json"),
+                directory.join("../lib/tyrus/tyrus-native-libs.json"),
+                directory.join("../tyrus-native-libs.json"),
+            ];
+            for candidate in candidates {
+                if candidate.is_file() {
+                    let arguments = read_native_link_arguments(&candidate)?;
+                    return Ok((arguments, candidate.parent().map(Path::to_path_buf)));
+                }
             }
         }
     }
@@ -458,10 +513,11 @@ pub(crate) fn find_llvm_tool(
     if let Some(path) = nonempty_tool_override(environment_override) {
         return path.to_string_lossy().into_owned();
     }
-    let sibling = std::env::current_exe()
-        .ok()
-        .and_then(|executable| executable.parent().map(Path::to_path_buf))
-        .and_then(|directory| sibling_llvm_tool(&directory, candidates));
+    let sibling = std::env::current_exe().ok().and_then(|executable| {
+        executable_directories(&executable)
+            .iter()
+            .find_map(|directory| sibling_llvm_tool(directory, candidates))
+    });
     let prefixed = nonempty_tool_override(std::env::var_os("LLVM_SYS_231_PREFIX"))
         .and_then(|prefix| prefixed_llvm_tool(&prefix, candidates));
     if let Some(path) = select_bundled_llvm_tool(
@@ -550,6 +606,28 @@ mod tests {
         assert!(msvc_linker_arguments("windows", true).is_empty());
         assert!(msvc_linker_arguments("linux", false).is_empty());
         assert!(msvc_linker_arguments("macos", false).is_empty());
+    }
+
+    #[test]
+    fn macos_sdk_root_prefers_a_valid_environment_path_then_the_discovered_path() {
+        let root = std::env::temp_dir().join(format!("tyrus-sdk-root-{}", std::process::id()));
+        let configured = root.join("configured.sdk");
+        let discovered = root.join("discovered.sdk");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&configured).unwrap();
+        std::fs::create_dir_all(&discovered).unwrap();
+
+        assert_eq!(
+            select_macos_sdk_root(Some(configured.clone()), Some(discovered.clone())),
+            Some(configured.clone())
+        );
+        assert_eq!(
+            select_macos_sdk_root(Some(root.join("missing.sdk")), Some(discovered.clone())),
+            Some(discovered)
+        );
+        assert_eq!(select_macos_sdk_root(Some(PathBuf::from("/")), None), None);
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -737,6 +815,24 @@ mod tests {
         );
         assert_eq!(fallback_native_link_arguments("macos"), None);
         assert_eq!(fallback_native_link_arguments("windows"), None);
+    }
+
+    #[test]
+    fn macos_native_link_arguments_omit_clang_implicit_system_library() {
+        let arguments = vec![
+            "-framework".to_string(),
+            "Security".to_string(),
+            "-lSystem".to_string(),
+            "-lc++".to_string(),
+        ];
+        assert_eq!(
+            filter_native_link_arguments(arguments.clone(), "macos"),
+            ["-framework", "Security", "-lc++"]
+        );
+        assert_eq!(
+            filter_native_link_arguments(arguments.clone(), "linux"),
+            arguments
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ Tyrus is a native programming language with concise syntax and ownership and bor
 Install Tyrus on macOS, Linux, or WSL:
 
 ```sh
-curl -fsSL https://tyruslang.org/install.sh | sh
+curl -fsSL https://tyruslang.org/install.sh | bash
 ```
 
 On Windows, run this in PowerShell:
