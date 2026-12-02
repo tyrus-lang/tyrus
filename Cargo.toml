@@ -39,6 +39,12 @@ members = [
 exclude = ["editors/zed", "fuzz"]
 resolver = "2"
 
+[patch.crates-io]
+# llvm-sys 231.0.1 treats drive-letter paths in llvm-config's MSVC system-lib
+# output as Cargo library-renaming syntax. The local patch strips the path and
+# links the basename from LLVM's prefix lib directory.
+llvm-sys = { path = "vendor/llvm-sys" }
+
 [workspace.lints.clippy]
 too_many_lines = "warn"
 

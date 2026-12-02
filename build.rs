@@ -203,6 +203,12 @@ fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::P
     } else if target_os == "macos" {
         println!("cargo:rustc-link-arg-bins=-Wl,-multiply_defined,suppress");
         println!("cargo:rustc-link-arg-tests=-Wl,-multiply_defined,suppress");
+        for framework in ["AppKit", "Foundation", "CoreFoundation", "IOKit"] {
+            for target in ["bins", "tests"] {
+                println!("cargo:rustc-link-arg-{target}=-framework");
+                println!("cargo:rustc-link-arg-{target}={framework}");
+            }
+        }
         if let Some(exports) = write_runtime_exports(out_dir, objects)
             .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
         {

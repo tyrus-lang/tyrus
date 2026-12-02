@@ -4,16 +4,6 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
-    inputs:
-      platforms:
-        description: Platforms to build for diagnostics
-        required: true
-        type: choice
-        options:
-          - windows-macos
-          - all
-        default: windows-macos
 
 permissions:
   contents: read
@@ -24,26 +14,17 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.matrix.outputs.value }}
+      release_ready: ${{ steps.matrix.outputs.release_ready }}
     steps:
       - id: matrix
         shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PLATFORMS: ${{ inputs.platforms }}
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import json
-          import os
 
+          # Temporary v0.2.0 diagnostic pass: Linux already passed. Restore
+          # Linux and set release_ready=true after Windows and macOS pass.
           platforms = [
-              {
-                  "label": "Linux x86_64",
-                  "runner": "ubuntu-24.04",
-                  "archive": "LLVM-23.1.1-Linux-X64.tar.xz",
-                  "sha256": "832aeb58d105de1cabc7b982dd2c65de0610f7377df48ae8fc2dd8e97420a15c",
-                  "triple": "x86_64-unknown-linux-gnu",
-                  "suffix": "linux-x86_64",
-              },
               {
                   "label": "macOS ARM64",
                   "runner": "macos-15",
@@ -61,9 +42,8 @@ jobs:
                   "suffix": "windows-x86_64",
               },
           ]
-          if os.environ["EVENT_NAME"] == "workflow_dispatch" and os.environ["PLATFORMS"] == "windows-macos":
-              platforms = [platform for platform in platforms if platform["suffix"] != "linux-x86_64"]
           print(f"value={json.dumps({'include': platforms}, separators=(',', ':'))}")
+          print("release_ready=false")
           PY
 
   build:
@@ -80,6 +60,8 @@ jobs:
         with:
           targets: ${{ matrix.triple }}
       - name: Verify the pinned Rust toolchain
+        id: verify_rust_toolchain
+        continue-on-error: true
         shell: bash
         run: |
           rust_version="$(rustc -V | awk '{print $2}')"
@@ -91,11 +73,13 @@ jobs:
           python-version: '3.12'
       - name: Test LLVM archive and native link manifest helpers
         id: llvm_helper_tests
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: python -m unittest discover -s scripts/ci -p 'test_*.py'
       - name: Validate the Windows developer script syntax
         if: runner.os == 'Windows'
+        id: windows_script_syntax
+        continue-on-error: true
         shell: pwsh
         run: |
           foreach ($scriptPath in @('scripts/tyrus.ps1', 'scripts/wasm.ps1')) {
@@ -110,6 +94,8 @@ jobs:
           }
       - name: Detect Windows symbolic link permission
         if: runner.os == 'Windows'
+        id: windows_symlink_probe
+        continue-on-error: true
         shell: pwsh
         run: |
           $probeDir = Join-Path $env:RUNNER_TEMP "tyrus-symlink-capability-$PID"
@@ -135,6 +121,8 @@ jobs:
           arch: x64
       - name: Match the LLVM release static MSVC runtime
         if: runner.os == 'Windows'
+        id: windows_static_crt
+        continue-on-error: true
         shell: pwsh
         run: |
           'RUSTFLAGS=-C target-feature=+crt-static' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -143,21 +131,19 @@ jobs:
         shell: bash
         run: |
           version="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          if [[ "$GITHUB_EVENT_NAME" == 'push' ]]; then
-            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-              echo "Invalid release tag: $GITHUB_REF_NAME" >&2
-              exit 1
-            fi
-            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-              echo "Release tag $GITHUB_REF_NAME does not match workspace version $version" >&2
-              exit 1
-            fi
-          else
-            version="v$version"
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match workspace version $version" >&2
+            exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Install LLVM on Unix
         if: runner.os != 'Windows'
+        id: install_llvm_unix
+        continue-on-error: true
         shell: bash
         run: |
           archive="$RUNNER_TEMP/${{ matrix.archive }}"
@@ -210,11 +196,13 @@ jobs:
       - name: Verify Mach-O runtime archive linking before compiling Rust
         if: runner.os == 'macOS'
         id: macos_archive_link_tests
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: python -m unittest discover -s scripts/ci -p 'test_macos_runtime_archive.py'
       - name: Install LLVM on Windows
         if: runner.os == 'Windows'
+        id: install_llvm_windows
+        continue-on-error: true
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP '${{ matrix.archive }}'
@@ -237,13 +225,13 @@ jobs:
       - name: Verify MSVC runtime exports from the definition file
         if: runner.os == 'Windows'
         id: msvc_runtime_export_tests
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: python -m unittest discover -s scripts/ci -p 'test_msvc_runtime_exports.py'
       - name: Validate Windows LLVM link dependencies
         if: runner.os == 'Windows'
         id: windows_llvm_link_dependencies
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: pwsh
         env:
           CARGO_CFG_TARGET_ENV: msvc
@@ -279,6 +267,8 @@ jobs:
           if ($probeExitCode -ne 0) { throw "LLVM link dependency check exited with $probeExitCode; full output is shown above from $probeLog." }
       - name: Install Linux native development files
         if: runner.os == 'Linux'
+        id: install_linux_native_deps
+        continue-on-error: true
         run: |
           sudo apt-get update
           sudo apt-get install --yes build-essential libc6-dev
@@ -287,15 +277,14 @@ jobs:
           test "$libc_path" != 'libc.so'
           test -f "$libc_path"
       - name: Collect workspace compiler diagnostics
-        if: github.event_name == 'workflow_dispatch'
         id: workspace_compile_check
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: cargo check --workspace --all-targets --keep-going
       - name: Build runtime and CLI on Unix
         if: runner.os != 'Windows'
         id: unix_build
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: |
           cargo build --release -p tyrus-runtime --keep-going
@@ -310,7 +299,7 @@ jobs:
       - name: Smoke-test release JIT runtime symbols on Unix
         if: runner.os != 'Windows'
         id: unix_jit_smoke
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: |
           cargo test --release -p tyrus --bin tyrus jit_native_runtime_symbols
@@ -318,7 +307,7 @@ jobs:
       - name: Smoke-test release JIT runtime symbols on Windows
         if: runner.os == 'Windows' && github.run_attempt == 1
         id: windows_jit_smoke
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: pwsh
         env:
           TYRUS_JIT_TRACE: '1'
@@ -343,7 +332,7 @@ jobs:
       - name: Test Windows drive and UNC path normalization
         if: runner.os == 'Windows'
         id: windows_path_tests
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: pwsh
         run: |
           cargo test -p tyrus-runtime path::tests::windows_
@@ -351,7 +340,7 @@ jobs:
       - name: Free release artifacts before the Windows workspace suite
         if: runner.os == 'Windows'
         id: windows_release_clean
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: pwsh
         run: |
           cargo clean --release
@@ -359,7 +348,7 @@ jobs:
       - name: Build, test, and install with the Windows developer script
         if: runner.os == 'Windows'
         id: windows_developer_suite
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: pwsh
         run: .\scripts\tyrus.ps1
       - name: Upload Windows crash dumps
@@ -379,7 +368,7 @@ jobs:
       - name: Validate the Windows WASM developer script
         if: runner.os == 'Windows'
         id: windows_wasm_suite
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: pwsh
         run: |
           rustup target add wasm32-unknown-unknown
@@ -388,7 +377,7 @@ jobs:
       - name: Build the macOS debug runtime for workspace tests
         if: runner.os == 'macOS'
         id: macos_debug_runtime
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: |
           cargo build -p tyrus-runtime --keep-going
@@ -396,7 +385,7 @@ jobs:
       - name: Test workspace
         if: runner.os != 'Windows'
         id: unix_workspace_tests
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == 'macOS' ]]; then
@@ -416,7 +405,7 @@ jobs:
       - name: Verify native CLI and relative filesystem paths on Unix
         if: runner.os != 'Windows'
         id: unix_cli_smoke
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: |
           project="$RUNNER_TEMP/Tyrus Release Smoke 東京"
@@ -500,7 +489,7 @@ jobs:
       - name: Verify native CLI and relative filesystem paths on Windows
         if: runner.os == 'Windows'
         id: windows_cli_smoke
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
@@ -615,7 +604,7 @@ jobs:
       - name: Package Unix release
         if: runner.os != 'Windows'
         id: unix_package
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: bash
         run: |
           version="${{ steps.release.outputs.version }}"
@@ -711,7 +700,7 @@ jobs:
       - name: Package Windows release
         if: runner.os == 'Windows'
         id: windows_package
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         shell: pwsh
         run: |
           $version = '${{ steps.release.outputs.version }}'
@@ -897,7 +886,7 @@ jobs:
           if ($verifiedHash -ne $checksumMatch.Groups[1].Value) { throw 'The Windows release archive failed checksum verification after package smoke tests.' }
       - name: Upload platform package
         id: upload_platform_package
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: tyrus-${{ matrix.suffix }}
@@ -906,9 +895,16 @@ jobs:
           if-no-files-found: error
           retention-days: 5
       - name: Summarize diagnostic failures
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always()
         shell: bash
         env:
+          RUST_TOOLCHAIN: ${{ steps.verify_rust_toolchain.outcome }}
+          WINDOWS_SCRIPT_SYNTAX: ${{ steps.windows_script_syntax.outcome }}
+          WINDOWS_SYMLINK_PROBE: ${{ steps.windows_symlink_probe.outcome }}
+          WINDOWS_STATIC_CRT: ${{ steps.windows_static_crt.outcome }}
+          INSTALL_LLVM_UNIX: ${{ steps.install_llvm_unix.outcome }}
+          INSTALL_LLVM_WINDOWS: ${{ steps.install_llvm_windows.outcome }}
+          INSTALL_LINUX_NATIVE_DEPS: ${{ steps.install_linux_native_deps.outcome }}
           LLVM_HELPER_TESTS: ${{ steps.llvm_helper_tests.outcome }}
           MSVC_RUNTIME_EXPORT_TESTS: ${{ steps.msvc_runtime_export_tests.outcome }}
           WINDOWS_LLVM_LINK_DEPENDENCIES: ${{ steps.windows_llvm_link_dependencies.outcome }}
@@ -936,6 +932,13 @@ jobs:
               failures=1
             fi
           }
+          report 'Rust toolchain validation' "$RUST_TOOLCHAIN"
+          report 'Windows developer script syntax' "$WINDOWS_SCRIPT_SYNTAX"
+          report 'Windows symbolic-link capability probe' "$WINDOWS_SYMLINK_PROBE"
+          report 'Windows static MSVC runtime configuration' "$WINDOWS_STATIC_CRT"
+          report 'Unix LLVM installation' "$INSTALL_LLVM_UNIX"
+          report 'Windows LLVM installation' "$INSTALL_LLVM_WINDOWS"
+          report 'Linux native dependency installation' "$INSTALL_LINUX_NATIVE_DEPS"
           report 'LLVM helper tests' "$LLVM_HELPER_TESTS"
           report 'MSVC runtime export tests' "$MSVC_RUNTIME_EXPORT_TESTS"
           report 'Windows LLVM link dependency preparation' "$WINDOWS_LLVM_LINK_DEPENDENCIES"
@@ -959,8 +962,8 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    if: github.event_name == 'push'
-    needs: build
+    if: github.event_name == 'push' && needs.plan.outputs.release_ready == 'true'
+    needs: [plan, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
