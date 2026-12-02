@@ -130,29 +130,34 @@ fn runtime_abi_symbols(objects: &[std::path::PathBuf]) -> Result<Vec<String>, St
         .ok_or_else(|| {
             llvm_tool_path::missing_tool_message("llvm-nm", "export JIT runtime symbols")
         })?;
-    let output = std::process::Command::new(&nm)
-        .args(["--extern-only", "--defined-only", "--format=posix"])
-        .args(objects)
-        .output()
-        .map_err(|error| {
-            format!(
-                "failed to inspect runtime symbols with `{}`: {error}",
-                nm.display()
-            )
-        })?;
-    if !output.status.success() {
-        return Err(format!(
-            "`{}` failed while inspecting runtime symbols",
-            nm.display()
-        ));
-    }
     let mut symbols = std::collections::BTreeSet::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let Some(symbol) = line.split_whitespace().next() else {
-            continue;
-        };
-        if symbol.trim_start_matches('_').starts_with("tyrus_") {
-            symbols.insert(symbol.to_string());
+    // Passing every member of the runtime static archive at once can exceed
+    // the Windows process command-line limit. Small batches keep the llvm-nm
+    // invocation portable across all release targets.
+    for batch in objects.chunks(16) {
+        let output = std::process::Command::new(&nm)
+            .args(["--extern-only", "--defined-only", "--format=posix"])
+            .args(batch)
+            .output()
+            .map_err(|error| {
+                format!(
+                    "failed to inspect runtime symbols with `{}`: {error}",
+                    nm.display()
+                )
+            })?;
+        if !output.status.success() {
+            return Err(format!(
+                "`{}` failed while inspecting runtime symbols",
+                nm.display()
+            ));
+        }
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let Some(symbol) = line.split_whitespace().next() else {
+                continue;
+            };
+            if symbol.trim_start_matches('_').starts_with("tyrus_") {
+                symbols.insert(symbol.to_string());
+            }
         }
     }
     if symbols.is_empty() {
@@ -201,6 +206,8 @@ fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::P
             println!("cargo:rustc-link-arg-tests=/DEF:{}", exports.display());
         }
     } else if target_os == "macos" {
+        let symbols = runtime_abi_symbols(objects)
+            .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"));
         for framework in [
             "AppKit",
             "Foundation",
@@ -212,6 +219,14 @@ fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::P
             for target in ["bins", "tests"] {
                 println!("cargo:rustc-link-arg-{target}=-framework");
                 println!("cargo:rustc-link-arg-{target}={framework}");
+            }
+        }
+        // Force the C ABI entry points out of tyrus-runtime's rlib. Linking
+        // the runtime staticlib's dependency objects directly duplicates
+        // generic Rust and allocator symbols already present in the program.
+        for symbol in &symbols {
+            for target in ["bins", "tests"] {
+                println!("cargo:rustc-link-arg-{target}=-Wl,-u,{symbol}");
             }
         }
         if let Some(exports) = write_runtime_exports(out_dir, objects)
@@ -341,11 +356,20 @@ fn main() {
             }
             emit_runtime_link_args(&entries, std::path::Path::new(&out_dir));
             for o in &entries {
+                if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+                    continue;
+                }
                 println!("cargo:rustc-link-arg-bins={}", o.display());
                 println!("cargo:rustc-link-arg-tests={}", o.display());
                 o_count += 1;
             }
-            println!("cargo:warning=linked {o_count} runtime objects for JIT symbol resolution");
+            if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+                println!("cargo:warning=retained JIT runtime ABI symbols through the runtime rlib");
+            } else {
+                println!(
+                    "cargo:warning=linked {o_count} runtime objects for JIT symbol resolution"
+                );
+            }
         }
     } else {
         // Watch the places the staticlib *would* be, so that the run which

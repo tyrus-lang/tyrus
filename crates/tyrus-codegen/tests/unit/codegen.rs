@@ -8289,7 +8289,7 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
                 let captured = crate::core::capture_stdout(|| {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     unsafe {
-                        libc::write(1, marker.as_ptr().cast(), marker.len());
+                        libc::write(1, marker.as_ptr().cast(), marker.len() as _);
                     }
                 })
                 .expect("capture must succeed");
@@ -8977,7 +8977,7 @@ fn a_capture_larger_than_the_pipe_buffer_completes() {
     let chunk = "x".repeat(1024) + "\n";
     let captured = crate::core::capture_stdout(|| unsafe {
         for _ in 0..128 {
-            libc::write(1, chunk.as_ptr().cast(), chunk.len());
+            libc::write(1, chunk.as_ptr().cast(), chunk.len() as _);
         }
     })
     .expect("capture must succeed");
@@ -8997,7 +8997,7 @@ fn a_panic_inside_a_capture_still_restores_stdout() {
 
     let after = crate::core::capture_stdout(|| unsafe {
         let text = "still here\n";
-        libc::write(1, text.as_ptr().cast(), text.len());
+        libc::write(1, text.as_ptr().cast(), text.len() as _);
     })
     .expect("capture must succeed");
     assert!(

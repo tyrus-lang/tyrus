@@ -256,12 +256,25 @@ mod tests {
 
     fn rendered_decimal(coefficient: i128, exponent: i32) -> String {
         let mut fds = [0; 2];
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        #[cfg(windows)]
+        let pipe_status = unsafe { libc::pipe(fds.as_mut_ptr(), 64 * 1024, libc::O_BINARY) };
+        #[cfg(not(windows))]
+        let pipe_status = unsafe { libc::pipe(fds.as_mut_ptr()) };
+        assert_eq!(pipe_status, 0);
         tyrus_decimal_print(coefficient, exponent, fds[1]);
         assert_eq!(unsafe { libc::close(fds[1]) }, 0);
         let mut bytes = Vec::new();
         let mut buffer = [0_u8; 64];
         loop {
+            #[cfg(windows)]
+            let read = unsafe {
+                libc::read(
+                    fds[0],
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len() as libc::c_uint,
+                )
+            };
+            #[cfg(not(windows))]
             let read = unsafe { libc::read(fds[0], buffer.as_mut_ptr().cast(), buffer.len()) };
             if read <= 0 {
                 break;

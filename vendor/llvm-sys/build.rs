@@ -434,6 +434,38 @@ fn get_system_library_dirs() -> impl IntoIterator<Item = String> {
         system_library_dirs.push("/lib".to_string());
         system_library_dirs.push("/usr/lib".to_string());
         system_library_dirs.push("/usr/local/lib".to_string());
+    } else if target_os_is("windows") && target_env_is("msvc") {
+        // rustc does not reliably inherit the MSVC `LIB` search path when
+        // resolving `static=` libraries emitted from llvm-config. Pass those
+        // directories as explicit native search paths, including the Windows
+        // SDK import libraries such as psapi.lib.
+        if let Some(library_dirs) = env::var_os("LIB") {
+            system_library_dirs.extend(
+                env::split_paths(&library_dirs)
+                    .filter(|path| path.is_dir())
+                    .map(|path| path.to_string_lossy().into_owned()),
+            );
+        }
+
+        if let (Some(sdk_dir), Some(sdk_version)) = (
+            env::var_os("WindowsSdkDir"),
+            env::var_os("WindowsSDKVersion"),
+        ) {
+            let architecture = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+                Ok("x86_64") => "x64",
+                Ok("aarch64") => "arm64",
+                Ok("x86") => "x86",
+                _ => "x64",
+            };
+            let sdk_lib_dir = PathBuf::from(sdk_dir)
+                .join("Lib")
+                .join(sdk_version.to_string_lossy().trim_end_matches(['\\', '/']))
+                .join("um")
+                .join(architecture);
+            if sdk_lib_dir.is_dir() {
+                system_library_dirs.push(sdk_lib_dir.to_string_lossy().into_owned());
+            }
+        }
     }
 
     system_library_dirs
