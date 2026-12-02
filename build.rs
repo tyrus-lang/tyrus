@@ -197,8 +197,6 @@ fn write_runtime_exports(
 fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::Path) {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_is_msvc() {
-        println!("cargo:rustc-link-arg-bins=/FORCE:MULTIPLE");
-        println!("cargo:rustc-link-arg-tests=/FORCE:MULTIPLE");
         if let Some(exports) = write_runtime_exports(out_dir, objects)
             .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
         {
@@ -208,23 +206,8 @@ fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::P
     } else if target_os == "macos" {
         let symbols = runtime_abi_symbols(objects)
             .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"));
-        for framework in [
-            "AppKit",
-            "Foundation",
-            "CoreFoundation",
-            "IOKit",
-            "Security",
-            "SystemConfiguration",
-        ] {
-            for target in ["bins", "tests"] {
-                println!("cargo:rustc-link-arg-{target}=-framework");
-                println!("cargo:rustc-link-arg-{target}={framework}");
-            }
-        }
-        // Force the C ABI entry points out of the runtime archive. Passing the
-        // archive itself lets the linker select only required members;
-        // linking every extracted dependency object duplicates generic Rust
-        // and allocator symbols already present in the program.
+        // The binary explicitly links tyrus-runtime as an rlib. Retain its
+        // ABI exports without introducing a second staticlib allocator.
         for symbol in &symbols {
             for target in ["bins", "tests"] {
                 println!("cargo:rustc-link-arg-{target}=-Wl,-u,{symbol}");
@@ -280,15 +263,27 @@ fn main() {
     // The JIT engines resolve runtime calls through host-process symbol lookup,
     // but the tyrus-runtime C ABI functions (tyrus_*) are not referenced by
     // Rust code, so the linker may discard them from the rlib. Extract runtime
-    // crate objects and link them directly, then export the C ABI symbols using
-    // the host linker's platform-specific export mechanism. On macOS the
-    // staticlib also contains dependencies and Rust standard-library objects;
-    // linking those directly duplicates definitions already supplied by rustc.
+    // crate objects and link them directly on ELF hosts. On MSVC and macOS,
+    // force the ABI symbols into the final image from rustc's normal rlib
+    // dependency instead; the staticlib also contains another allocator and
+    // Rust standard-library objects that must not be linked a second time.
     if let Some(ref staticlib) = find_staticlib() {
         // Belt and braces with the source watch above: this catches a
         // staticlib that changed without its sources changing, such as a
         // rebuild under different flags.
         println!("cargo:rerun-if-changed={}", staticlib.display());
+        if target_is_msvc() || std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+            // Read the ABI names from the archive, but let rustc link the rlib
+            // and its dependencies. A staticlib contains a second allocator
+            // shim and copies of std that cannot coexist with the binary's.
+            let out_dir = std::env::var("OUT_DIR").unwrap();
+            emit_runtime_link_args(
+                std::slice::from_ref(staticlib),
+                std::path::Path::new(&out_dir),
+            );
+            record_toolchain_clang();
+            return;
+        }
         let out_dir = std::env::var("OUT_DIR").unwrap();
         let extract_dir = std::path::Path::new(&out_dir).join("runtime_objects");
         // Emptied first, because `ar x` unpacks over whatever is already here
@@ -339,45 +334,15 @@ fn main() {
                 .filter_map(std::result::Result::ok)
                 .map(|e| e.path())
                 .filter(|p| p.extension().is_some_and(|e| e == "o" || e == "obj"))
-                .filter(|path| {
-                    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
-                        return true;
-                    }
-                    path.file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| {
-                            name.starts_with("tyrus_runtime-") || name.starts_with("tyrus_runtime.")
-                        })
-                })
                 .collect();
             entries.sort();
-            if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") && entries.is_empty()
-            {
-                panic!("no tyrus-runtime object files were found in the macOS static library");
-            }
             emit_runtime_link_args(&entries, std::path::Path::new(&out_dir));
-            if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-                for target in ["bins", "tests"] {
-                    println!("cargo:rustc-link-arg-{target}={}", staticlib.display());
-                }
-            }
             for o in &entries {
-                if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-                    continue;
-                }
                 println!("cargo:rustc-link-arg-bins={}", o.display());
                 println!("cargo:rustc-link-arg-tests={}", o.display());
                 o_count += 1;
             }
-            if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-                println!(
-                    "cargo:warning=linked the runtime archive with lazy member selection for JIT symbols"
-                );
-            } else {
-                println!(
-                    "cargo:warning=linked {o_count} runtime objects for JIT symbol resolution"
-                );
-            }
+            println!("cargo:warning=linked {o_count} runtime objects for JIT symbol resolution");
         }
     } else {
         // Watch the places the staticlib *would* be, so that the run which

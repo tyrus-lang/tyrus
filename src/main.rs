@@ -1,3 +1,8 @@
+// Keep the runtime in rustc's dependency graph so the JIT exports requested
+// by build.rs come from the rlib, with one allocator and one set of dependencies.
+#[cfg(any(target_os = "macos", target_env = "msvc"))]
+extern crate tyrus_runtime as _;
+
 use std::env;
 #[cfg(test)]
 use std::fs;
