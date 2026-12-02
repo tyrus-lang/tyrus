@@ -201,9 +201,14 @@ fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::P
             println!("cargo:rustc-link-arg-tests=/DEF:{}", exports.display());
         }
     } else if target_os == "macos" {
-        println!("cargo:rustc-link-arg-bins=-Wl,-multiply_defined,suppress");
-        println!("cargo:rustc-link-arg-tests=-Wl,-multiply_defined,suppress");
-        for framework in ["AppKit", "Foundation", "CoreFoundation", "IOKit"] {
+        for framework in [
+            "AppKit",
+            "Foundation",
+            "CoreFoundation",
+            "IOKit",
+            "Security",
+            "SystemConfiguration",
+        ] {
             for target in ["bins", "tests"] {
                 println!("cargo:rustc-link-arg-{target}=-framework");
                 println!("cargo:rustc-link-arg-{target}={framework}");
@@ -258,9 +263,11 @@ fn main() {
 
     // The JIT engines resolve runtime calls through host-process symbol lookup,
     // but the tyrus-runtime C ABI functions (tyrus_*) are not referenced by
-    // Rust code, so the linker may discard them from the rlib. Extract every
-    // object from the runtime staticlib and link it directly, then export the
-    // C ABI symbols using the host linker's platform-specific export mechanism.
+    // Rust code, so the linker may discard them from the rlib. Extract runtime
+    // crate objects and link them directly, then export the C ABI symbols using
+    // the host linker's platform-specific export mechanism. On macOS the
+    // staticlib also contains dependencies and Rust standard-library objects;
+    // linking those directly duplicates definitions already supplied by rustc.
     if let Some(ref staticlib) = find_staticlib() {
         // Belt and braces with the source watch above: this catches a
         // staticlib that changed without its sources changing, such as a
@@ -316,8 +323,22 @@ fn main() {
                 .filter_map(std::result::Result::ok)
                 .map(|e| e.path())
                 .filter(|p| p.extension().is_some_and(|e| e == "o" || e == "obj"))
+                .filter(|path| {
+                    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+                        return true;
+                    }
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            name.starts_with("tyrus_runtime-") || name.starts_with("tyrus_runtime.")
+                        })
+                })
                 .collect();
             entries.sort();
+            if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") && entries.is_empty()
+            {
+                panic!("no tyrus-runtime object files were found in the macOS static library");
+            }
             emit_runtime_link_args(&entries, std::path::Path::new(&out_dir));
             for o in &entries {
                 println!("cargo:rustc-link-arg-bins={}", o.display());

@@ -119,6 +119,17 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - name: Select the MSVC linker for Rust
+        if: runner.os == 'Windows'
+        id: windows_msvc_linker
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not $env:VCToolsInstallDir) { throw 'VCToolsInstallDir was not set by the Visual Studio developer environment.' }
+          $linker = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/link.exe'
+          if (-not (Test-Path $linker)) { throw "MSVC linker was not found: $linker" }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Selected MSVC linker: $linker"
       - name: Match the LLVM release static MSVC runtime
         if: runner.os == 'Windows'
         id: windows_static_crt
@@ -901,6 +912,7 @@ jobs:
           RUST_TOOLCHAIN: ${{ steps.verify_rust_toolchain.outcome }}
           WINDOWS_SCRIPT_SYNTAX: ${{ steps.windows_script_syntax.outcome }}
           WINDOWS_SYMLINK_PROBE: ${{ steps.windows_symlink_probe.outcome }}
+          WINDOWS_MSVC_LINKER: ${{ steps.windows_msvc_linker.outcome }}
           WINDOWS_STATIC_CRT: ${{ steps.windows_static_crt.outcome }}
           INSTALL_LLVM_UNIX: ${{ steps.install_llvm_unix.outcome }}
           INSTALL_LLVM_WINDOWS: ${{ steps.install_llvm_windows.outcome }}
@@ -935,6 +947,7 @@ jobs:
           report 'Rust toolchain validation' "$RUST_TOOLCHAIN"
           report 'Windows developer script syntax' "$WINDOWS_SCRIPT_SYNTAX"
           report 'Windows symbolic-link capability probe' "$WINDOWS_SYMLINK_PROBE"
+          report 'Windows MSVC linker selection' "$WINDOWS_MSVC_LINKER"
           report 'Windows static MSVC runtime configuration' "$WINDOWS_STATIC_CRT"
           report 'Unix LLVM installation' "$INSTALL_LLVM_UNIX"
           report 'Windows LLVM installation' "$INSTALL_LLVM_WINDOWS"
