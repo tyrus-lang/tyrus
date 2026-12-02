@@ -221,9 +221,10 @@ fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::P
                 println!("cargo:rustc-link-arg-{target}={framework}");
             }
         }
-        // Force the C ABI entry points out of tyrus-runtime's rlib. Linking
-        // the runtime staticlib's dependency objects directly duplicates
-        // generic Rust and allocator symbols already present in the program.
+        // Force the C ABI entry points out of the runtime archive. Passing the
+        // archive itself lets the linker select only required members;
+        // linking every extracted dependency object duplicates generic Rust
+        // and allocator symbols already present in the program.
         for symbol in &symbols {
             for target in ["bins", "tests"] {
                 println!("cargo:rustc-link-arg-{target}=-Wl,-u,{symbol}");
@@ -355,6 +356,11 @@ fn main() {
                 panic!("no tyrus-runtime object files were found in the macOS static library");
             }
             emit_runtime_link_args(&entries, std::path::Path::new(&out_dir));
+            if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+                for target in ["bins", "tests"] {
+                    println!("cargo:rustc-link-arg-{target}={}", staticlib.display());
+                }
+            }
             for o in &entries {
                 if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
                     continue;
@@ -364,7 +370,9 @@ fn main() {
                 o_count += 1;
             }
             if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-                println!("cargo:warning=retained JIT runtime ABI symbols through the runtime rlib");
+                println!(
+                    "cargo:warning=linked the runtime archive with lazy member selection for JIT symbols"
+                );
             } else {
                 println!(
                     "cargo:warning=linked {o_count} runtime objects for JIT symbol resolution"
