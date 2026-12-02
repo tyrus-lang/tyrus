@@ -152,9 +152,18 @@ fn runtime_abi_symbols(objects: &[std::path::PathBuf]) -> Result<Vec<String>, St
             ));
         }
         for line in String::from_utf8_lossy(&output.stdout).lines() {
-            let Some(symbol) = line.split_whitespace().next() else {
+            let mut fields = line.split_whitespace();
+            let Some(symbol) = fields.next() else {
                 continue;
             };
+            let Some(symbol_type) = fields.next() else {
+                // llvm-nm prints each archive member as a standalone
+                // `member.o:` line before listing its symbols.
+                continue;
+            };
+            if symbol_type.len() != 1 {
+                continue;
+            }
             if symbol.trim_start_matches('_').starts_with("tyrus_") {
                 symbols.insert(symbol.to_string());
             }

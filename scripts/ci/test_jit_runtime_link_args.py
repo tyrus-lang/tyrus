@@ -45,8 +45,12 @@ class JitRuntimeLinkArgsTests(unittest.TestCase):
                     profile = root / "target" / target / "debug"
                     profile.mkdir(parents=True)
                     source = profile / "runtime.c"
-                    source.write_text("int tyrus_probe(void) { return 42; }\n", encoding="utf-8")
-                    obj = profile / "runtime.o"
+                    source.write_text(
+                        "int tyrus_probe(void) { return 42; }\n"
+                        "int __tyrus_probe(void) { return 43; }\n",
+                        encoding="utf-8",
+                    )
+                    obj = profile / "tyrus_runtime-fixture.rcgu.o"
                     subprocess.run(
                         [clang, "-target", target, "-c", str(source), "-o", str(obj)],
                         check=True,
@@ -93,8 +97,99 @@ class JitRuntimeLinkArgsTests(unittest.TestCase):
                         link_args,
                     )
                     exports = out / ("runtime_exports.def" if target_env else "runtime_exports.list")
-                    self.assertIn(export, exports.read_text(encoding="utf-8"))
+                    export_text = exports.read_text(encoding="utf-8")
+                    self.assertIn(export, export_text)
+                    extra_export = "___tyrus_probe" if target_os == "macos" else "__tyrus_probe"
+                    self.assertIn(extra_export, export_text)
+                    self.assertNotIn(".rcgu.o", export_text)
                     self.assertFalse((out / "runtime_objects").exists())
+
+    def test_rust_rlib_exports_link_on_macos_and_msvc_targets(self) -> None:
+        clang = llvm_tool("clang") or llvm_tool("clang.exe")
+        if not clang:
+            self.skipTest("requires Clang")
+        with tempfile.TemporaryDirectory(prefix="tyrus-jit-rlib-link-") as directory:
+            root = Path(directory)
+            runtime_source = root / "runtime.rs"
+            runtime_source.write_text(
+                "#![no_std]\n#[unsafe(no_mangle)] pub extern \"C\" fn tyrus_probe() -> i32 { 42 }\n#[unsafe(no_mangle)] pub extern \"C\" fn __tyrus_probe() -> i32 { 43 }\n",
+                encoding="utf-8",
+            )
+            for target, platform, archive, symbol, double_underscore_symbol in [
+                (
+                    "aarch64-apple-darwin",
+                    "macos",
+                    "libfixture_runtime.rlib",
+                    "_tyrus_probe",
+                    "___tyrus_probe",
+                ),
+                (
+                    "x86_64-pc-windows-msvc",
+                    "windows",
+                    "fixture_runtime.rlib",
+                    "tyrus_probe",
+                    "__tyrus_probe",
+                ),
+            ]:
+                with self.subTest(target=target):
+                    target_libdir = subprocess.run(
+                        ["rustc", "--print", "target-libdir", "--target", target],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.strip()
+                    if not Path(target_libdir).is_dir():
+                        self.skipTest(f"Rust target {target} is not installed")
+                    subprocess.run(
+                        [
+                            "rustc", "--edition=2024", "--target", target,
+                            "--crate-name", "fixture_runtime", "--crate-type=rlib",
+                            str(runtime_source), "-o", str(root / archive),
+                        ],
+                        check=True,
+                        capture_output=True,
+                    )
+                    main_source = root / "main.c"
+                    entry = "main" if platform == "macos" else "mainCRTStartup"
+                    main_source.write_text(f"void {entry}(void) {{}}\n", encoding="utf-8")
+                    main_object = root / ("main.o" if platform == "macos" else "main.obj")
+                    subprocess.run(
+                        [clang, "-target", target, "-c", str(main_source), "-o", str(main_object)],
+                        check=True,
+                        capture_output=True,
+                    )
+                    output = root / ("probe-macos" if platform == "macos" else "probe.exe")
+                    if platform == "macos":
+                        linker = llvm_tool("ld64.lld")
+                        if not linker:
+                            self.skipTest("requires ld64.lld")
+                        exports = root / "exports.list"
+                        exports.write_text(
+                            f"{symbol}\n{double_underscore_symbol}\n", encoding="utf-8"
+                        )
+                        command = [
+                            linker, "-arch", "arm64", "-platform_version", "macos",
+                            "14.0", "14.0", "-e", "_main", "-u", symbol,
+                            "-u", double_underscore_symbol, str(main_object), str(root / archive),
+                            "-exported_symbols_list", str(exports), "-o", str(output),
+                        ]
+                    else:
+                        linker = llvm_tool("lld-link") or llvm_tool("lld-link.exe")
+                        if not linker:
+                            self.skipTest("requires lld-link")
+                        exports = root / "exports.def"
+                        exports.write_text(
+                            f"EXPORTS\n{symbol}\n{double_underscore_symbol}\n",
+                            encoding="utf-8",
+                        )
+                        command = [
+                            linker, "/nologo", "/subsystem:console", "/entry:mainCRTStartup",
+                            "/nodefaultlib", f"/def:{exports}", str(main_object),
+                            str(root / archive), f"/out:{output}",
+                        ]
+                    result = subprocess.run(command, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertTrue(output.is_file())
 
 
 if __name__ == "__main__":
