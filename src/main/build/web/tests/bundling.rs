@@ -15,7 +15,8 @@ fn non_instrumented_emitters_skip_source_mapping_work() {
 
 #[test]
 fn reactive_devtools_instrumentation_accepts_windows_line_endings() {
-    let windows_runtime = WEB_RUNTIME_PREAMBLE.replace('\n', "\r\n");
+    let lf_runtime = WEB_RUNTIME_PREAMBLE.replace("\r\n", "\n");
+    let windows_runtime = lf_runtime.replace('\n', "\r\n");
     let instrumented = web_runtime_preamble_with_devtools_source(&windows_runtime);
     assert!(instrumented.contains("const debugId = ++__tyrus_debug_data.nextId;"));
     assert!(instrumented.contains("__tyrus_debug_event(\"effect-run\""));
