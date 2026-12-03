@@ -2971,6 +2971,8 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
+    let relaxed = server_options(100, -1);
+    unsafe { assert_eq!(crate::http::apply_server_options(&*router, &relaxed), 0) };
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let response = app
         .oneshot(Request::builder().uri("/fast").body(Body::empty()).unwrap())

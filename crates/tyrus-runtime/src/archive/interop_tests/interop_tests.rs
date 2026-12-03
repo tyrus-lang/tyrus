@@ -6,6 +6,7 @@ use super::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use unicode_normalization::UnicodeNormalization;
 
 struct Scratch(PathBuf);
 
@@ -64,13 +65,37 @@ fn sample(scratch: &Scratch) -> Vec<(String, Vec<u8>)> {
 
 fn assert_same_tree(root: &Path, files: &[(String, Vec<u8>)]) {
     for (name, contents) in files {
+        let path = normalized_relative_path(root, name);
         assert_eq!(
-            fs::read(root.join(name)).unwrap_or_else(|error| panic!("{name}: {error}")),
+            fs::read(&path).unwrap_or_else(|error| panic!("{name} ({path:?}): {error}")),
             *contents,
             "{name}"
         );
     }
-    assert!(root.join("empty").is_dir(), "empty directory missing");
+    assert!(
+        normalized_relative_path(root, "empty").is_dir(),
+        "empty directory missing"
+    );
+}
+
+fn normalized_relative_path(root: &Path, relative: &str) -> PathBuf {
+    let mut current = root.to_path_buf();
+    for expected in relative.split('/') {
+        let expected = expected.nfc().collect::<String>();
+        let entry = fs::read_dir(&current)
+            .unwrap_or_else(|error| panic!("could not scan {current:?}: {error}"))
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name().is_some_and(|name| {
+                    name.to_string_lossy().nfc().collect::<String>() == expected
+                })
+            })
+            .unwrap_or_else(|| {
+                panic!("could not find normalized path component {expected:?} in {current:?}")
+            });
+        current = entry;
+    }
+    current
 }
 
 fn available(tool: &str) -> bool {

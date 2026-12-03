@@ -18,7 +18,14 @@ use lucide::{emit_svg_elements, parse_lucide_svg};
 const WEB_RUNTIME_PREAMBLE: &str = include_str!("web/runtime.js");
 
 fn web_runtime_preamble_with_devtools() -> String {
-    let mut source = WEB_RUNTIME_PREAMBLE.replace(
+    web_runtime_preamble_with_devtools_source(WEB_RUNTIME_PREAMBLE)
+}
+
+fn web_runtime_preamble_with_devtools_source(runtime: &str) -> String {
+    // Git may check this source out with CRLF on Windows. Normalize before
+    // applying the source instrumentation below, whose anchors use LF.
+    let normalized_runtime = runtime.replace("\r\n", "\n");
+    let mut source = normalized_runtime.replace(
         "const __tyrus_signal_registry = new Set();",
         r#"const __tyrus_signal_registry = new Set();
 const __tyrus_debug_data = { nextId: 0, signals: new Map(), effects: new Map(), owners: new Map(), resources: new Map(), timeline: [] };

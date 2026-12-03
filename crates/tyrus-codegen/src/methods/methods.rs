@@ -2839,11 +2839,18 @@ impl<'ctx> Codegen<'ctx> {
         let mut call_args = Vec::with_capacity(args.len() + 2);
         match output {
             ConsoleOutput::Stdout => {
+                let native_windows_stdout = self.target == CompileTarget::Native && cfg!(windows);
+                if native_windows_stdout {
+                    call_args.push(self.context.i32_type().const_int(1, false).into());
+                }
                 call_args.push(fmt_ptr.as_pointer_value().into());
                 call_args.extend_from_slice(args);
-                self.builder
-                    .build_call(self.declare_printf(), &call_args, "")
-                    .unwrap();
+                let function = if native_windows_stdout {
+                    self.declare_dprintf()
+                } else {
+                    self.declare_printf()
+                };
+                self.builder.build_call(function, &call_args, "").unwrap();
             }
             ConsoleOutput::Stderr => {
                 call_args.push(self.context.i32_type().const_int(2, false).into());

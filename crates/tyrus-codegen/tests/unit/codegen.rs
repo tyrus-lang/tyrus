@@ -3760,6 +3760,7 @@ fn console_error_and_warn_write_to_stderr() {
         interface Item { group: i32; value: i32; }
         const main = (): void => {
             console.log("out");
+            console.log(1);
             console.error("err", 1);
             console.warn("warn", true);
         };
@@ -3771,7 +3772,12 @@ fn console_error_and_warn_write_to_stderr() {
 
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+    if cfg!(windows) {
+        assert!(ir.contains(&format!("declare i32 @{}(i32, ptr, ...)", dprintf_symbol())));
+        assert!(ir.contains(&format!("@{}(i32 1", dprintf_symbol())));
+    } else {
+        assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+    }
     assert!(ir.contains(&format!("declare i32 @{}(i32, ptr, ...)", dprintf_symbol())));
     assert!(
         ir.contains(&format!(
@@ -4060,11 +4066,17 @@ fn print_writes_to_stdout_and_print_raw_shares_the_same_printf_declaration() {
     compile(&program, "print_stdout", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    assert!(ir.contains("declare i32 @printf(ptr, ...)"));
-    assert!(
-        !ir.contains(&format!("@{}", dprintf_symbol())),
-        "print/printRaw must never route through stderr's dprintf"
-    );
+    if cfg!(windows) {
+        assert!(ir.contains(&format!("declare i32 @{}(i32, ptr, ...)", dprintf_symbol())));
+        assert!(ir.contains(&format!("@{}(i32 1", dprintf_symbol())));
+        assert!(!ir.contains(&format!("@{}(i32 2", dprintf_symbol())));
+    } else {
+        assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+        assert!(
+            !ir.contains(&format!("@{}", dprintf_symbol())),
+            "print/printRaw must never route through stderr's dprintf"
+        );
+    }
     std::fs::remove_file(ir_path).unwrap();
 }
 
