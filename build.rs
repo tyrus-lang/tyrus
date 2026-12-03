@@ -206,31 +206,30 @@ fn write_runtime_exports(
 fn emit_runtime_link_args(objects: &[std::path::PathBuf], out_dir: &std::path::Path) {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_is_msvc() {
+        // Integration test crates do not link tyrus-runtime. Requiring its
+        // exports from them makes their link fail before any test can run.
         if let Some(exports) = write_runtime_exports(out_dir, objects)
             .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
         {
             println!("cargo:rustc-link-arg-bins=/DEF:{}", exports.display());
-            println!("cargo:rustc-link-arg-tests=/DEF:{}", exports.display());
         }
     } else if target_os == "macos" {
+        // Only the tyrus binary retains the runtime rlib. The integration
+        // test executables cannot satisfy these forced undefined symbols.
         let symbols = runtime_abi_symbols(objects)
             .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"));
         // The binary explicitly links tyrus-runtime as an rlib. Retain its
         // ABI exports without introducing a second staticlib allocator.
         for symbol in &symbols {
-            for target in ["bins", "tests"] {
-                println!("cargo:rustc-link-arg-{target}=-Wl,-u,{symbol}");
-            }
+            println!("cargo:rustc-link-arg-bins=-Wl,-u,{symbol}");
         }
         if let Some(exports) = write_runtime_exports(out_dir, objects)
             .unwrap_or_else(|error| panic!("failed to prepare JIT runtime exports: {error}"))
         {
-            for target in ["bins", "tests"] {
-                println!("cargo:rustc-link-arg-{target}=-Xlinker");
-                println!("cargo:rustc-link-arg-{target}=-exported_symbols_list");
-                println!("cargo:rustc-link-arg-{target}=-Xlinker");
-                println!("cargo:rustc-link-arg-{target}={}", exports.display());
-            }
+            println!("cargo:rustc-link-arg-bins=-Xlinker");
+            println!("cargo:rustc-link-arg-bins=-exported_symbols_list");
+            println!("cargo:rustc-link-arg-bins=-Xlinker");
+            println!("cargo:rustc-link-arg-bins={}", exports.display());
         }
     } else {
         println!("cargo:rustc-link-arg-bins=-Wl,--allow-multiple-definition");

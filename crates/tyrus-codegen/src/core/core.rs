@@ -3043,12 +3043,11 @@ impl<'ctx> Codegen<'ctx> {
             None => self.context.void_type().fn_type(&params, false),
         };
 
-        // Rust's wasm32 C ABI passes `TyrusString` indirectly, while LLVM
-        // lowers the generated `{ptr, i64}` value as two scalar arguments.
-        // Keep that target-specific convention at this one boundary: callers
-        // use the ordinary generated-code signature and a private thunk spills
-        // direct string arguments (and receives string results through sret)
-        // in the runtime's `{ptr, u32, u32}` memory layout.
+        // Rust's wasm32 and MSVC C ABIs pass a 16-byte `TyrusString` by
+        // pointer, while LLVM lowers the generated `{ptr, i64}` value as two
+        // scalar arguments. Keep that convention at this boundary: a private
+        // thunk spills string arguments and receives string results through
+        // an output pointer in the runtime's `{ptr, u32, u32}` memory layout.
         let string_type = self.string_type();
         let has_string_parameter = params.iter().any(|parameter| {
             matches!(parameter, BasicMetadataTypeEnum::StructType(kind) if *kind == string_type)
@@ -3056,8 +3055,10 @@ impl<'ctx> Codegen<'ctx> {
         let returns_string = return_type.is_some_and(
             |kind| matches!(kind, BasicTypeEnum::StructType(value) if value == string_type),
         );
-        if self.target == CompileTarget::Wasm && (has_string_parameter || returns_string) {
-            return self.declare_wasm_string_abi_thunk(
+        let indirect_string_abi = self.target == CompileTarget::Wasm
+            || (cfg!(target_env = "msvc") && self.target == CompileTarget::Native);
+        if indirect_string_abi && (has_string_parameter || returns_string) {
+            return self.declare_indirect_string_abi_thunk(
                 name,
                 function_type,
                 params.as_slice(),
@@ -3180,7 +3181,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn declare_wasm_string_abi_thunk(
+    fn declare_indirect_string_abi_thunk(
         &self,
         name: &str,
         generated_type: FunctionType<'ctx>,
@@ -3188,7 +3189,7 @@ impl<'ctx> Codegen<'ctx> {
         generated_return: Option<BasicTypeEnum<'ctx>>,
         string_type: StructType<'ctx>,
     ) -> FunctionValue<'ctx> {
-        let thunk_name = format!("__tyrus_wasm_string_abi_{name}");
+        let thunk_name = format!("__tyrus_indirect_string_abi_{name}");
         if let Some(thunk) = self.module.get_function(&thunk_name) {
             debug_assert_eq!(
                 thunk.get_type(),
