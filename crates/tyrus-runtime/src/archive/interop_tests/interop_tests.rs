@@ -97,9 +97,20 @@ fn archives_written_by_system_tools_extract_identically() {
     let files = sample(&scratch);
     let src = scratch.path("src");
     let mut archives = Vec::new();
-    if available("tar") {
+    let gnu_tar = if available("gtar") {
+        Some("gtar")
+    } else if Command::new("tar")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("GNU tar"))
+    {
+        Some("tar")
+    } else {
+        None
+    };
+    if let Some(gnu_tar) = gnu_tar {
         for (format, name) in [("gnu", "gnu.tar"), ("posix", "posix.tar")] {
-            run(Command::new("tar")
+            run(Command::new(gnu_tar)
                 .arg(format!("--format={format}"))
                 .arg("-cf")
                 .arg(scratch.path(name))
@@ -108,6 +119,8 @@ fn archives_written_by_system_tools_extract_identically() {
                 .arg("."));
             archives.push(name);
         }
+    }
+    if available("tar") {
         run(Command::new("tar")
             .arg("-czf")
             .arg(scratch.path("gnu.tar.gz"))

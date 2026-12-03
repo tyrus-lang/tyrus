@@ -232,7 +232,7 @@ fn runtime_lookup_checks_the_real_executable_directory_before_its_symlink() {
 
     assert_eq!(
         platform::executable_directories(&symlink_executable),
-        vec![real_directory, symlink_directory]
+        vec![real_directory.canonicalize().unwrap(), symlink_directory]
     );
 
     std::fs::remove_dir_all(root).unwrap();

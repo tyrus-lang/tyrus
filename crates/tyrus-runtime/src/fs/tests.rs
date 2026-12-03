@@ -841,7 +841,7 @@ mod stream_tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_full_device_preserves_the_stream_failure_through_close() {
         let path =

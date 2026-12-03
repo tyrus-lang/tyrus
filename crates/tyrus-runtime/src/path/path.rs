@@ -79,7 +79,11 @@ mod tests {
         let resolved = with_cwd(&tmp, || resolve("data/message.txt"));
         assert_eq!(
             resolved,
-            tmp.join("data/message.txt").to_string_lossy().into_owned()
+            tmp.canonicalize()
+                .unwrap()
+                .join("data/message.txt")
+                .to_string_lossy()
+                .into_owned()
         );
     }
 
@@ -90,7 +94,11 @@ mod tests {
         let resolved = with_cwd(&tmp, || resolve("./data/./message.txt"));
         assert_eq!(
             resolved,
-            tmp.join("data/message.txt").to_string_lossy().into_owned()
+            tmp.canonicalize()
+                .unwrap()
+                .join("data/message.txt")
+                .to_string_lossy()
+                .into_owned()
         );
     }
 
@@ -101,7 +109,9 @@ mod tests {
         let resolved = with_cwd(&tmp, || resolve("../sibling/message.txt"));
         assert_eq!(
             resolved,
-            tmp.parent()
+            tmp.canonicalize()
+                .unwrap()
+                .parent()
                 .unwrap()
                 .join("sibling/message.txt")
                 .to_string_lossy()

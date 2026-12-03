@@ -1302,7 +1302,7 @@ pub(super) fn a_protected_import_offers_to_unprotect_the_declaration() {
         .as_ref()
         .and_then(|edit| edit.changes.as_ref())
         .expect("the fix edits a file");
-    let declaring_uri = Url::from_file_path(&declaring).unwrap();
+    let declaring_uri = Url::from_file_path(declaring.canonicalize().unwrap()).unwrap();
     let edits = changes
         .get(&declaring_uri)
         .expect("the edit belongs to the declaring file, not the importing one");

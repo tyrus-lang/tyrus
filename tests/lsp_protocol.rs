@@ -626,7 +626,12 @@ fn file_uri(path: &Path) -> String {
 }
 
 fn temp_workspace() -> TempDir {
-    let directory = tempfile::tempdir().expect("temporary workspace");
+    let temp_root = std::env::temp_dir()
+        .canonicalize()
+        .expect("canonical temporary directory");
+    let directory = tempfile::Builder::new()
+        .tempdir_in(temp_root)
+        .expect("temporary workspace");
     fs::create_dir(directory.path().join("src")).expect("workspace source directory");
     directory
 }

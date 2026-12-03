@@ -262,13 +262,11 @@ pub(super) fn cmd_build(
                 process::exit(1);
             };
             clang_command.arg(&runtime);
-            if let Err(message) =
-                crate::platform::configure_runtime_system_libraries(
-                    &mut clang_command,
-                    &clang,
-                    &runtime,
-                )
-            {
+            if let Err(message) = crate::platform::configure_runtime_system_libraries(
+                &mut clang_command,
+                &clang,
+                &runtime,
+            ) {
                 eprintln!("error: {message}");
                 process::exit(1);
             }

@@ -820,7 +820,10 @@ mod tests {
 
         let resolved = resolve_import_path(&root.join("src/nested/main.tyr"), "../shared")
             .expect("relative imports must not consult the alias map");
-        assert_eq!(resolved, Some(root.join("src/shared.tyr")));
+        assert_eq!(
+            resolved,
+            Some(root.join("src/shared.tyr").canonicalize().unwrap())
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -330,7 +330,7 @@ fn wasm_string_runtime_calls_use_indirect_abi_thunks() {
     );
 
     assert!(
-        ir.contains("@__tyrus_wasm_string_abi_tyrus_print_str"),
+        ir.contains("@__tyrus_indirect_string_abi_tyrus_print_str"),
         "the generated call must go through the indirect-argument thunk:\n{ir}"
     );
     assert!(
@@ -338,7 +338,7 @@ fn wasm_string_runtime_calls_use_indirect_abi_thunks() {
         "the real runtime declaration must receive a string address:\n{ir}"
     );
     assert!(
-        ir.contains("@__tyrus_wasm_string_abi_tyrus_string_to_upper"),
+        ir.contains("@__tyrus_indirect_string_abi_tyrus_string_to_upper"),
         "a string-returning call must go through the sret thunk:\n{ir}"
     );
     assert!(

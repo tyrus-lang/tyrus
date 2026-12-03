@@ -73,7 +73,7 @@ try {
     Write-NativeLinkManifest
 
     Write-Host '==> Running workspace tests'
-    $testOutput = & cargo test --workspace 2>&1
+    $testOutput = & cargo test --workspace -- --test-threads=1 --nocapture 2>&1
     $testStatus = $LASTEXITCODE
     $testOutput | ForEach-Object { Write-Host $_ }
     $testResults = [regex]::Matches(($testOutput -join "`n"), 'test result:.*?([0-9]+) passed; ([0-9]+) failed')

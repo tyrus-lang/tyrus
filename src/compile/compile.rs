@@ -546,7 +546,13 @@ mod tests {
         configure_pgo(&mut command, PgoMode::Generate, &target_dir, "clang-cl").unwrap();
         let argument = command.get_args().next().unwrap().to_string_lossy();
         assert!(argument.starts_with("/clang:-fprofile-generate="));
-        assert!(argument.ends_with("/pgo"));
+        assert_eq!(
+            argument,
+            format!(
+                "/clang:-fprofile-generate={}",
+                target_dir.join("pgo").display()
+            )
+        );
         std::fs::remove_dir_all(target_dir).unwrap();
     }
 

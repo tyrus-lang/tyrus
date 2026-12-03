@@ -452,13 +452,8 @@ mod tests {
 
     #[test]
     fn verified_cached_icon_is_read_offline_and_corruption_is_rejected() {
-        let directory = std::env::temp_dir().join(format!(
-            "tyrus-lucide-cache-test-{}-{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
-        ));
-        fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("minus.svg");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("minus.svg");
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>"#;
         fs::write(&path, svg).unwrap();
         let metadata = IconFile {
@@ -478,7 +473,6 @@ mod tests {
             None
         );
         assert!(!path.exists());
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
