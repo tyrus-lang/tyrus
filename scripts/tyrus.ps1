@@ -60,6 +60,7 @@ function Write-NativeLinkManifest {
         if (-not $hostLine) { throw 'Could not determine the active Rust target triple.' }
         $nativeTarget = ($hostLine -split '\s+', 2)[1]
         Invoke-CheckedCommand python @('scripts/ci/extract_native_static_libs.py', $nativeOutput, $manifest, '--target', $nativeTarget)
+        Invoke-CheckedCommand python @('scripts/ci/copy_windows_native_libraries.py', $manifest, (Join-Path $projectDir "target/$profile"), '--cargo-home', $cargoHome)
     } finally {
         Remove-Item -LiteralPath $nativeOutput -Force -ErrorAction SilentlyContinue
     }
@@ -109,6 +110,9 @@ try {
     Write-Host "==> Installing the runtime into $runtimeDir"
     Copy-Atomically (Join-Path $projectDir 'target/release/tyrus_runtime.lib') (Join-Path $runtimeDir 'tyrus_runtime.lib')
     Copy-Atomically $nativeLibsManifest (Join-Path $runtimeDir 'tyrus-native-libs.json')
+    foreach ($library in Get-ChildItem -LiteralPath (Join-Path $projectDir 'target/release') -Filter 'windows.*.lib' -File) {
+        Copy-Atomically $library.FullName (Join-Path $runtimeDir $library.Name)
+    }
     Copy-Atomically (Join-Path $systemRuntimeTargetDir 'release/tyrus_runtime.lib') (Join-Path $runtimeDir 'tyrus_runtime_system.lib')
 
     Write-Host '==> tyrus updated successfully'
