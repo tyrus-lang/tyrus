@@ -2915,7 +2915,7 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
     let router = tyrus_http_router_new();
     let slow = TyrusString::literal("/slow");
     let fast = TyrusString::literal("/fast");
-    let options = server_options(40, -1);
+    let options = server_options(-1, -1);
     unsafe {
         assert_eq!(crate::http::apply_server_options(&*router, &options), 0);
         assert_eq!(
@@ -2971,7 +2971,7 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-    let relaxed = server_options(100, -1);
+    let relaxed = server_options(-1, -1);
     unsafe { assert_eq!(crate::http::apply_server_options(&*router, &relaxed), 0) };
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let response = app

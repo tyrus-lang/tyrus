@@ -2405,17 +2405,26 @@ impl<'ctx> Codegen<'ctx> {
                     let print = self.declare_libc_fn(
                         "tyrus_decimal_print",
                         &[
-                            self.context.i128_type().into(),
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .into(),
                             self.context.i32_type().into(),
                             self.context.i32_type().into(),
                         ],
                         None,
                     );
+                    let coefficient_slot = self
+                        .builder
+                        .build_alloca(self.context.i128_type(), "print.decimal.coefficient.slot")
+                        .unwrap();
+                    self.builder
+                        .build_store(coefficient_slot, coefficient)
+                        .unwrap();
                     self.builder
                         .build_call(
                             print,
                             &[
-                                coefficient.into(),
+                                coefficient_slot.into(),
                                 exponent.into(),
                                 self.context.i32_type().const_int(fd, false).into(),
                             ],

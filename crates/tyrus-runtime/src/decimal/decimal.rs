@@ -65,7 +65,12 @@ fn write_decimal_zeros(fd: c_int, mut count: usize) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, fd: c_int) {
+pub unsafe extern "C" fn tyrus_decimal_print(
+    coefficient: *const i128,
+    mut exponent: i32,
+    fd: c_int,
+) {
+    let mut coefficient = unsafe { *coefficient };
     if coefficient == 0 {
         write_decimal_bytes(fd, b"0");
         return;
@@ -261,7 +266,7 @@ mod tests {
         #[cfg(not(windows))]
         let pipe_status = unsafe { libc::pipe(fds.as_mut_ptr()) };
         assert_eq!(pipe_status, 0);
-        tyrus_decimal_print(coefficient, exponent, fds[1]);
+        unsafe { tyrus_decimal_print(&coefficient, exponent, fds[1]) };
         assert_eq!(unsafe { libc::close(fds[1]) }, 0);
         let mut bytes = Vec::new();
         let mut buffer = [0_u8; 64];

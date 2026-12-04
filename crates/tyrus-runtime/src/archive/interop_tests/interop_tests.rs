@@ -197,7 +197,25 @@ fn archives_written_by_system_tools_extract_identically() {
         let destination = scratch.text(&format!("out-{name}"));
         unpack(&scratch.text(name), &destination, &UnpackOptions::default())
             .unwrap_or_else(|failure| panic!("{name}: {failure:?}"));
-        assert_same_tree(Path::new(&destination), &files);
+        if cfg!(target_os = "macos") && name == "info.zip" {
+            // The macOS zip tool does not promise a portable Unicode filename encoding.
+            let ascii_files = files
+                .iter()
+                .filter(|(path, _)| path.is_ascii())
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_same_tree(Path::new(&destination), &ascii_files);
+            let data_dir = Path::new(&destination).join("data");
+            let unicode_entries = fs::read_dir(&data_dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.file_name().is_some_and(|name| name != "zeros.bin"))
+                .collect::<Vec<_>>();
+            assert_eq!(unicode_entries.len(), 1);
+            assert_eq!(fs::read(&unicode_entries[0]).unwrap(), "ação\n".as_bytes());
+        } else {
+            assert_same_tree(Path::new(&destination), &files);
+        }
     }
 }
 
