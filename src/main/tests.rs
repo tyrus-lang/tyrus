@@ -109,6 +109,7 @@ fn test_discovery_finds_test_files_anywhere_and_skips_build_output() {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned()
+                .replace('\\', "/")
         })
         .collect();
     assert_eq!(
@@ -194,20 +195,29 @@ fn an_unoptimized_runtime_is_recognized_by_its_own_directory() {
 #[test]
 fn optimized_native_runtime_is_selected_for_release_builds() {
     let executable_dir = Path::new("/home/user/.cargo/bin");
+    let archive_name = if cfg!(windows) {
+        "tyrus_runtime.lib"
+    } else {
+        "libtyrus_runtime.a"
+    };
 
     assert_eq!(
         runtime_library_candidates(executable_dir, false),
         vec![
-            PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime.a"),
-            PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime.a"),
+            executable_dir.join(archive_name),
+            executable_dir.join("../lib/tyrus").join(archive_name),
         ]
     );
     assert_eq!(
         runtime_library_candidates(executable_dir, true),
         vec![
-            PathBuf::from("/home/user/.cargo/release/libtyrus_runtime.a"),
-            PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime.a"),
-            PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime.a"),
+            executable_dir
+                .parent()
+                .unwrap()
+                .join("release")
+                .join(archive_name),
+            executable_dir.join(archive_name),
+            executable_dir.join("../lib/tyrus").join(archive_name),
         ]
     );
 }

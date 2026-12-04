@@ -2029,8 +2029,18 @@ mod tests {
         fs::write(&new, "let b = 2;\nlet c = 3;\n").unwrap();
         let times_old = fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1_000));
         let times_new = fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(2_000));
-        fs::File::open(&old).unwrap().set_times(times_old).unwrap();
-        fs::File::open(&new).unwrap().set_times(times_new).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_times(times_old)
+            .unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&new)
+            .unwrap()
+            .set_times(times_new)
+            .unwrap();
         fs::write(dir.path().join("notes.txt"), "not a session").unwrap();
 
         let out = display_sessions(dir.path());

@@ -245,7 +245,9 @@ fn collect_new_globals(program: &Program, known_symbols: &HashSet<String>) -> Ve
 fn collect_new_symbols(module: &Module<'_>) -> Vec<String> {
     let mut names = Vec::new();
     for function in module.get_functions() {
-        if function.count_basic_blocks() == 0 {
+        if function.count_basic_blocks() == 0
+            || matches!(function.get_linkage(), Linkage::Internal | Linkage::Private)
+        {
             continue;
         }
         if let Ok(name) = function.get_name().to_str() {
@@ -261,6 +263,24 @@ fn collect_new_symbols(module: &Module<'_>) -> Vec<String> {
         }
     }
     names
+}
+
+#[cfg(test)]
+#[test]
+fn repl_symbol_tracking_excludes_private_abi_thunks() {
+    let context = Context::create();
+    let module = context.create_module("repl_symbols");
+    let signature = context.void_type().fn_type(&[], false);
+    let public = module.add_function("repl_step", signature, None);
+    context.append_basic_block(public, "entry");
+    let private = module.add_function(
+        "__tyrus_indirect_string_abi_tyrus_print_str",
+        signature,
+        Some(Linkage::Private),
+    );
+    context.append_basic_block(private, "entry");
+
+    assert_eq!(collect_new_symbols(&module), vec!["repl_step"]);
 }
 
 fn orc_error_message(err: LLVMErrorRef) -> String {
