@@ -120,8 +120,11 @@ jobs:
           if (-not $env:VCToolsInstallDir) { throw 'VCToolsInstallDir was not set by the Visual Studio developer environment.' }
           $linker = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/link.exe'
           if (-not (Test-Path $linker)) { throw "MSVC linker was not found: $linker" }
+          $crt = Join-Path $env:VCToolsInstallDir 'lib/x64/libcmt.lib'
+          if (-not (Test-Path $crt)) { throw "Static MSVC runtime library was not found: $crt" }
           "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Selected MSVC linker: $linker"
+          Write-Host "Selected static MSVC runtime: $crt"
       - name: Match the LLVM release static MSVC runtime
         if: runner.os == 'Windows'
         id: windows_static_crt
@@ -225,6 +228,19 @@ jobs:
           (Join-Path $prefix 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $llvmVersion = (& (Join-Path $prefix 'bin/llvm-config.exe') --version).Trim()
           if ($LASTEXITCODE -ne 0 -or $llvmVersion -ne '23.1.1') { throw "Expected LLVM 23.1.1, found $llvmVersion." }
+          $probeSource = Join-Path $env:RUNNER_TEMP 'tyrus-msvc-crt-probe.c'
+          $probeBinary = Join-Path $env:RUNNER_TEMP 'tyrus-msvc-crt-probe.exe'
+          'int main(void) { return 0; }' | Set-Content -LiteralPath $probeSource -Encoding ascii
+          $probeLibraries = @('-L', (Join-Path $env:VCToolsInstallDir 'lib/x64'))
+          $sdkVersion = if ($env:WindowsSDKLibVersion) { $env:WindowsSDKLibVersion } else { $env:WindowsSDKVersion }
+          if ($env:WindowsSdkDir -and $sdkVersion) {
+            $sdkLibraries = Join-Path (Join-Path $env:WindowsSdkDir 'Lib') $sdkVersion
+            $probeLibraries += @('-L', (Join-Path $sdkLibraries 'ucrt/x64'), '-L', (Join-Path $sdkLibraries 'um/x64'))
+          }
+          & (Join-Path $prefix 'bin/clang.exe') -fuse-ld=link -fms-runtime-lib=static @probeLibraries $probeSource -o $probeBinary
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $probeBinary)) { throw 'Clang could not link a program against the static MSVC runtime.' }
+          & $probeBinary
+          if ($LASTEXITCODE -ne 0) { throw 'The static MSVC runtime probe did not run successfully.' }
       - name: Verify MSVC runtime exports from the definition file
         if: runner.os == 'Windows'
         id: msvc_runtime_export_tests

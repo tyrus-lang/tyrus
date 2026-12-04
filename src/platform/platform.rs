@@ -214,10 +214,21 @@ fn native_library_directories(runtime: &Path, manifest_directory: Option<&Path>)
     if let Some(directory) = manifest_directory {
         append_profile_directories(&mut directories, directory);
     }
-    if cfg!(target_env = "msvc")
-        && let Some(library_paths) = std::env::var_os("LIB")
-    {
-        directories.extend(std::env::split_paths(&library_paths).filter(|path| path.is_dir()));
+    if cfg!(target_env = "msvc") {
+        if let Some(toolchain) = std::env::var_os("VCToolsInstallDir") {
+            directories.push(PathBuf::from(toolchain).join("lib/x64"));
+        }
+        if let Some(sdk) = std::env::var_os("WindowsSdkDir")
+            && let Some(version) = std::env::var_os("WindowsSDKLibVersion")
+                .or_else(|| std::env::var_os("WindowsSDKVersion"))
+        {
+            let sdk_libraries = PathBuf::from(sdk).join("Lib").join(version);
+            directories.push(sdk_libraries.join("ucrt/x64"));
+            directories.push(sdk_libraries.join("um/x64"));
+        }
+        if let Some(library_paths) = std::env::var_os("LIB") {
+            directories.extend(std::env::split_paths(&library_paths).filter(|path| path.is_dir()));
+        }
     }
     directories.sort();
     directories.dedup();
@@ -348,9 +359,11 @@ pub(crate) fn run_clang_link(command: &mut Command, clang: &str) -> Result<(), S
     if output.status.success() {
         Ok(())
     } else {
+        let mut diagnostics = output.stdout;
+        diagnostics.extend_from_slice(&output.stderr);
         Err(clang_link_failure_message_with_diagnostics(
             clang,
-            &output.stderr,
+            &diagnostics,
         ))
     }
 }
