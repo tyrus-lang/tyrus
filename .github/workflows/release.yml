@@ -642,12 +642,12 @@ jobs:
             patchelf --set-rpath '$ORIGIN/../lib' "$root/bin/llvm-profdata"
           fi
           if [[ "${{ runner.os }}" == "macOS" ]]; then
-            for executable in "$root/bin/tyrus" "$root/bin/clang" "$root/bin/llvm-profdata"; do
+            install_name_tool -rpath "$LLVM_SYS_231_PREFIX/lib" '@executable_path/../lib' "$root/bin/tyrus"
+            for executable in "$root/bin/clang" "$root/bin/llvm-profdata"; do
               if ! otool -l "$executable" | grep -Fq '@executable_path/../lib'; then
                 install_name_tool -add_rpath '@executable_path/../lib' "$executable"
               fi
             done
-            install_name_tool -delete_rpath "$LLVM_SYS_231_PREFIX/lib" "$root/bin/tyrus"
           fi
           cat > "$root/README.txt" <<'EOF'
           Tyrus native release package

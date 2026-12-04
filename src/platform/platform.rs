@@ -214,6 +214,11 @@ fn native_library_directories(runtime: &Path, manifest_directory: Option<&Path>)
     if let Some(directory) = manifest_directory {
         append_profile_directories(&mut directories, directory);
     }
+    if cfg!(target_env = "msvc")
+        && let Some(library_paths) = std::env::var_os("LIB")
+    {
+        directories.extend(std::env::split_paths(&library_paths).filter(|path| path.is_dir()));
+    }
     directories.sort();
     directories.dedup();
     directories
