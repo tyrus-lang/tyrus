@@ -696,7 +696,7 @@ impl Parser {
                 if let Some(Token::StringLit(s)) = self.peek() {
                     let s = s.clone();
                     self.advance();
-                    Some(JsxAttributeValue::Str(s))
+                    Some(JsxAttributeValue::Str(decode_jsx_entities(&s, true)))
                 } else if matches!(self.peek(), Some(Token::LBrace)) {
                     self.advance();
                     let expr = self.parse_expr()?;
@@ -802,11 +802,10 @@ impl Parser {
             }
             if !text_parts.is_empty() {
                 let trailing_space = self.jsx_gap_before(self.pos);
-                children.push(JsxChild::Text(decode_jsx_text_entities(&build_jsx_text(
-                    &text_parts,
-                    trailing_space,
-                    self.has_source_ranges(),
-                ))));
+                children.push(JsxChild::Text(decode_jsx_entities(
+                    &build_jsx_text(&text_parts, trailing_space, self.has_source_ranges()),
+                    false,
+                )));
             }
         }
 
@@ -875,11 +874,10 @@ impl Parser {
             }
             if !text_parts.is_empty() {
                 let trailing_space = self.jsx_gap_before(self.pos);
-                children.push(JsxChild::Text(decode_jsx_text_entities(&build_jsx_text(
-                    &text_parts,
-                    trailing_space,
-                    self.has_source_ranges(),
-                ))));
+                children.push(JsxChild::Text(decode_jsx_entities(
+                    &build_jsx_text(&text_parts, trailing_space, self.has_source_ranges()),
+                    false,
+                )));
             }
         }
 
@@ -1319,47 +1317,91 @@ fn build_jsx_text_legacy(parts: &[String]) -> String {
     text
 }
 
-fn decode_jsx_text_entities(text: &str) -> String {
+include!("../html_entities.rs");
+
+fn decode_jsx_entities(text: &str, in_attribute: bool) -> String {
     let mut decoded = String::with_capacity(text.len());
     let mut remaining = text;
     while let Some(ampersand) = remaining.find('&') {
         decoded.push_str(&remaining[..ampersand]);
-        let entity_start = ampersand + 1;
-        let Some(relative_end) = remaining[entity_start..].find(';') else {
-            decoded.push_str(&remaining[ampersand..]);
-            return decoded;
-        };
-        let entity_end = entity_start + relative_end;
-        if relative_end > 16 {
-            decoded.push('&');
-            remaining = &remaining[entity_start..];
-            continue;
-        }
-        let entity = &remaining[entity_start..entity_end];
-        let replacement = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('\"'),
-            "apos" => Some('\''),
-            numeric if numeric.starts_with("#x") || numeric.starts_with("#X") => {
-                u32::from_str_radix(&numeric[2..], 16)
-                    .ok()
-                    .and_then(char::from_u32)
-            }
-            numeric if numeric.starts_with('#') => {
-                numeric[1..].parse::<u32>().ok().and_then(char::from_u32)
-            }
-            _ => None,
-        };
-        if let Some(character) = replacement {
+        remaining = &remaining[ampersand + 1..];
+        if let Some((character, consumed)) = decode_numeric_html_entity(remaining) {
             decoded.push(character);
-            remaining = &remaining[entity_end + 1..];
+            remaining = &remaining[consumed..];
+        } else if let Some((replacement, consumed)) =
+            decode_named_html_entity(remaining, in_attribute)
+        {
+            decoded.push_str(replacement);
+            remaining = &remaining[consumed..];
         } else {
             decoded.push('&');
-            remaining = &remaining[entity_start..];
         }
     }
     decoded.push_str(remaining);
     decoded
 }
+
+fn decode_named_html_entity(input: &str, in_attribute: bool) -> Option<(&'static str, usize)> {
+    let mut matched = None;
+    for length in 1..=input.len().min(MAX_HTML_ENTITY_NAME_LENGTH) {
+        let Some(candidate) = input.get(..length) else {
+            break;
+        };
+        if !candidate.is_ascii() {
+            break;
+        }
+        if let Ok(index) = HTML_ENTITIES.binary_search_by(|(name, _)| name.cmp(&candidate)) {
+            if in_attribute
+                && !candidate.ends_with(';')
+                && input
+                    .as_bytes()
+                    .get(length)
+                    .is_some_and(|next| next.is_ascii_alphanumeric() || *next == b'=')
+            {
+                continue;
+            }
+            matched = Some((HTML_ENTITIES[index].1, length));
+        }
+    }
+    matched
+}
+
+fn decode_numeric_html_entity(input: &str) -> Option<(char, usize)> {
+    let numeric = input.strip_prefix('#')?;
+    let (digits, radix, prefix_length) = if let Some(hex) = numeric
+        .strip_prefix('x')
+        .or_else(|| numeric.strip_prefix('X'))
+    {
+        (hex, 16_u32, 2)
+    } else {
+        (numeric, 10_u32, 1)
+    };
+    let mut value = Some(0_u32);
+    let mut digit_count = 0;
+    for byte in digits.bytes() {
+        let digit = char::from(byte).to_digit(radix);
+        let Some(digit) = digit else { break };
+        value = value.and_then(|current| current.checked_mul(radix)?.checked_add(digit));
+        digit_count += 1;
+    }
+    if digit_count == 0 {
+        return None;
+    }
+    let mut consumed = prefix_length + digit_count;
+    if digits.as_bytes().get(digit_count) == Some(&b';') {
+        consumed += 1;
+    }
+    let code_point = value.unwrap_or(0xFFFD);
+    let code_point = match code_point {
+        0 | 0xD800..=0xDFFF | 0x110000.. => 0xFFFD,
+        0x80..=0x9F => C1_HTML_REPLACEMENTS[(code_point - 0x80) as usize],
+        _ => code_point,
+    };
+    Some((char::from_u32(code_point).unwrap_or('\u{fffd}'), consumed))
+}
+
+const C1_HTML_REPLACEMENTS: [u32; 32] = [
+    0x20AC, 0x81, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021, 0x2C6, 0x2030, 0x160, 0x2039,
+    0x152, 0x8D, 0x17D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x2DC,
+    0x2122, 0x161, 0x203A, 0x153, 0x9D, 0x17E, 0x178,
+];
