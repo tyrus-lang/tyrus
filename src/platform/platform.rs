@@ -173,7 +173,7 @@ fn select_macos_sdk_root(
 
 fn msvc_linker_arguments(os: &str, clang_cl: bool) -> &'static [&'static str] {
     if os == "windows" && !clang_cl {
-        &["-fuse-ld=lld"]
+        &["-fuse-ld=link"]
     } else {
         &[]
     }
@@ -606,8 +606,8 @@ mod tests {
     }
 
     #[test]
-    fn windows_clang_driver_uses_the_bundled_lld_linker() {
-        assert_eq!(msvc_linker_arguments("windows", false), &["-fuse-ld=lld"]);
+    fn windows_clang_driver_uses_the_msvc_linker() {
+        assert_eq!(msvc_linker_arguments("windows", false), &["-fuse-ld=link"]);
         assert!(msvc_linker_arguments("windows", true).is_empty());
         assert!(msvc_linker_arguments("linux", false).is_empty());
         assert!(msvc_linker_arguments("macos", false).is_empty());

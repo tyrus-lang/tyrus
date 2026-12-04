@@ -22,17 +22,9 @@ jobs:
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import json
 
-          # Temporary v0.2.0 diagnostic pass: Linux already passed. Restore
-          # Linux and set release_ready=true after Windows and macOS pass.
+          # Temporary v0.2.0 diagnostic pass: run Windows only. Restore
+          # macOS and Linux after Windows passes, then enable publication.
           platforms = [
-              {
-                  "label": "macOS ARM64",
-                  "runner": "macos-15",
-                  "archive": "LLVM-23.1.1-macOS-ARM64.tar.xz",
-                  "sha256": "64220f1c99132ef7e580447781b84f96fbba6862a43a8f6522b423052cd67502",
-                  "triple": "aarch64-apple-darwin",
-                  "suffix": "macos-aarch64",
-              },
               {
                   "label": "Windows x86_64",
                   "runner": "windows-2022",
@@ -735,7 +727,7 @@ jobs:
           @'
           Tyrus native release package
 
-          Expand this archive and add its bin directory to PATH. The bundled compiler resolves LLVM DLLs from the package and finds its matching Clang, lld-link, llvm-profdata, and runtime library beside itself. Native builds work from a regular PowerShell window; an installed Windows SDK is still required.
+          Expand this archive and add its bin directory to PATH. The bundled compiler resolves LLVM DLLs from the package and finds its matching Clang, llvm-profdata, and runtime library beside itself. Native builds use the Visual Studio MSVC linker and work from a regular PowerShell window when Visual Studio Build Tools and the Windows SDK are installed.
 
           Verify the archive checksum by comparing `Get-FileHash -Algorithm SHA256 <archive>.zip` with the hash in `<archive>.zip.sha256`. Run `tyrus --version` after adding bin to PATH.
 
