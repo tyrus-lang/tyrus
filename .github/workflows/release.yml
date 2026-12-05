@@ -78,7 +78,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test LLVM archive and native link manifest helpers
-        if: env.TYRUS_ALGORITHM_ONLY != '1'
         id: llvm_helper_tests
         continue-on-error: true
         shell: bash
@@ -100,7 +99,6 @@ jobs:
             if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
           }
       - name: Detect Windows symbolic link permission
-        if: (runner.os == 'Windows') && env.TYRUS_ALGORITHM_ONLY != '1'
         id: windows_symlink_probe
         continue-on-error: true
         shell: pwsh
@@ -257,7 +255,6 @@ jobs:
           & $probeBinary
           if ($LASTEXITCODE -ne 0) { throw 'The static MSVC runtime probe did not run successfully.' }
       - name: Verify MSVC runtime exports from the definition file
-        if: (runner.os == 'Windows') && env.TYRUS_ALGORITHM_ONLY != '1'
         id: msvc_runtime_export_tests
         continue-on-error: true
         shell: bash
@@ -311,7 +308,6 @@ jobs:
           test "$libc_path" != 'libc.so'
           test -f "$libc_path"
       - name: Collect workspace compiler diagnostics
-        if: env.TYRUS_ALGORITHM_ONLY != '1'
         id: workspace_compile_check
         continue-on-error: true
         shell: bash
@@ -340,7 +336,7 @@ jobs:
           cargo test --release -p tyrus --bin tyrus jit_native_runtime_symbols
           cargo test --release -p tyrus --bin tyrus jit_async_main_runs_native_runtime_calls
       - name: Smoke-test release JIT runtime symbols on Windows
-        if: (runner.os == 'Windows' && github.run_attempt == 1) && env.TYRUS_ALGORITHM_ONLY != '1'
+        if: (runner.os == 'Windows') && github.run_attempt == 1
         id: windows_jit_smoke
         continue-on-error: true
         shell: pwsh
@@ -361,11 +357,10 @@ jobs:
           cargo test --release -p tyrus --bin tyrus jit_async_main_runs_native_runtime_calls -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'The asynchronous release JIT runtime symbol smoke test failed.' }
       - name: Skip Windows release JIT smoke on rerun
-        if: runner.os == 'Windows' && github.run_attempt > 1 && env.TYRUS_ALGORITHM_ONLY != '1'
+        if: runner.os == 'Windows' && github.run_attempt > 1
         shell: pwsh
         run: Write-Host 'Skipping the release JIT smoke tests because this is a workflow rerun; continuing with the Windows developer script.'
       - name: Test Windows drive and UNC path normalization
-        if: (runner.os == 'Windows') && env.TYRUS_ALGORITHM_ONLY != '1'
         id: windows_path_tests
         continue-on-error: true
         shell: pwsh
@@ -373,7 +368,6 @@ jobs:
           cargo test -p tyrus-runtime path::tests::windows_
           if ($LASTEXITCODE -ne 0) { throw 'Windows drive or UNC path normalization tests failed.' }
       - name: Free release artifacts before the Windows workspace suite
-        if: (runner.os == 'Windows') && env.TYRUS_ALGORITHM_ONLY != '1'
         id: windows_release_clean
         continue-on-error: true
         shell: pwsh
@@ -385,9 +379,7 @@ jobs:
         id: windows_developer_suite
         continue-on-error: true
         shell: pwsh
-        env:
-          TYRUS_NATIVE_LINK_TRACE: ${{ env.TYRUS_ALGORITHM_ONLY }}
-        run: .\scripts\tyrus.ps1 -AlgorithmsOnly:($env:TYRUS_ALGORITHM_ONLY -eq '1')
+        run: .\scripts\tyrus.ps1
       - name: Upload Windows crash dumps
         if: (failure() || steps.windows_developer_suite.outcome == 'failure') && runner.os == 'Windows'
         uses: actions/upload-artifact@v4
@@ -403,7 +395,6 @@ jobs:
           path: ${{ runner.temp }}/tyrus-cargo-test-workspace.log
           if-no-files-found: warn
       - name: Validate the Windows WASM developer script
-        if: (runner.os == 'Windows') && env.TYRUS_ALGORITHM_ONLY != '1'
         id: windows_wasm_suite
         continue-on-error: true
         shell: pwsh
@@ -524,7 +515,6 @@ jobs:
           test "$binary_status" -eq 23
           test ! -s binary.stdout
       - name: Verify native CLI and relative filesystem paths on Windows
-        if: (runner.os == 'Windows') && env.TYRUS_ALGORITHM_ONLY != '1'
         id: windows_cli_smoke
         continue-on-error: true
         shell: pwsh
@@ -735,7 +725,6 @@ jobs:
           test "$output" = "$expected"
           test "$(cat "$package_stderr")" = 'native release stderr'
       - name: Package Windows release
-        if: (runner.os == 'Windows') && env.TYRUS_ALGORITHM_ONLY != '1'
         id: windows_package
         continue-on-error: true
         shell: pwsh
@@ -922,7 +911,6 @@ jobs:
           $verifiedHash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
           if ($verifiedHash -ne $checksumMatch.Groups[1].Value) { throw 'The Windows release archive failed checksum verification after package smoke tests.' }
       - name: Upload platform package
-        if: env.TYRUS_ALGORITHM_ONLY != '1'
         id: upload_platform_package
         continue-on-error: true
         uses: actions/upload-artifact@v4

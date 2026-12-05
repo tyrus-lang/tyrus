@@ -514,8 +514,15 @@ pub(crate) struct ByteStreamConsumer {
     completed: Arc<AtomicBool>,
 }
 
+// The array shell is Rust-allocated while its byte buffer uses libc allocation.
 unsafe extern "C" fn drop_byte_array_payload(value: *mut c_void) {
-    unsafe { crate::async_payload::tyrus_drop_async_copy_array(value) };
+    if value.is_null() {
+        return;
+    }
+    let array = unsafe { Box::from_raw(value.cast::<TyrusArray>()) };
+    if !array.data.is_null() {
+        unsafe { libc::free(array.data.cast()) };
+    }
 }
 
 fn byte_payload(bytes: Vec<u8>) -> Result<StreamPayload, StreamError> {
@@ -1357,6 +1364,19 @@ mod tests {
         fn drop(&mut self) {
             self.0.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    #[test]
+    fn byte_payload_drops_its_rust_container_and_c_heap_buffer() {
+        let payload = byte_payload(vec![1, 2, 3]).unwrap();
+        let array = unsafe { &*payload.value.cast::<TyrusArray>() };
+        assert_eq!(array.length, 3);
+        assert_eq!(array.capacity, 3);
+        assert_eq!(
+            unsafe { std::slice::from_raw_parts(array.data, array.length) },
+            [1, 2, 3]
+        );
+        drop(payload);
     }
 
     #[tokio::test]
