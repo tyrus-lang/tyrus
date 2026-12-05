@@ -13,25 +13,30 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// process id the system later reused, from being adopted as if it were ours.
 static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-struct ProjectRoot(PathBuf);
+struct ProjectRoot {
+    path: PathBuf,
+    keep_on_drop: bool,
+}
 
 impl Deref for ProjectRoot {
     type Target = Path;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.path
     }
 }
 
 impl AsRef<Path> for ProjectRoot {
     fn as_ref(&self) -> &Path {
-        &self.0
+        &self.path
     }
 }
 
 impl Drop for ProjectRoot {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if !self.keep_on_drop {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -45,7 +50,10 @@ fn project_root(name: &str) -> ProjectRoot {
             .unwrap()
             .as_nanos()
     );
-    let root = ProjectRoot(std::env::temp_dir().join(format!("tyrus-{name}-{suffix}")));
+    let root = ProjectRoot {
+        path: std::env::temp_dir().join(format!("tyrus-{name}-{suffix}")),
+        keep_on_drop: false,
+    };
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("tyrus.json"),
@@ -84,12 +92,17 @@ fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Out
 }
 
 fn run_program(name: &str, source: &str) -> String {
-    let root = project_root(name);
+    let mut root = project_root(name);
     fs::write(root.join("src/main.tyr"), source).unwrap();
     let output = build_and_run(&root, name);
+    if !output.status.success() {
+        root.keep_on_drop = true;
+    }
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?} (project retained at {}):\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        root.display(),
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
