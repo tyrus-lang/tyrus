@@ -45,14 +45,13 @@ function Write-NativeLinkManifest {
     $profile = if ($Release) { 'release' } else { 'debug' }
     $manifest = Join-Path $projectDir "target/$profile/tyrus-native-libs.json"
     $nativeOutput = Join-Path $env:TEMP "tyrus-native-libs-$([guid]::NewGuid().ToString('N')).txt"
-    $cargoArguments = @('rustc')
+    $cargoArguments = @('--color', 'never', 'rustc')
     if ($Release) { $cargoArguments += '--release' }
-    $cargoArguments += @('--color', 'never', '--package', 'tyrus-runtime', '--lib', '--', '--print=native-static-libs')
+    $cargoArguments += @('--package', 'tyrus-runtime', '--lib', '--', '--print=native-static-libs')
     try {
-        $nativeOutputLines = & cargo @cargoArguments 2>&1
+        & cargo @cargoArguments *> $nativeOutput
         $nativeStatus = $LASTEXITCODE
-        $nativeOutputLines | ForEach-Object { Write-Host $_ }
-        $nativeOutputLines | ForEach-Object { "$_" } | Set-Content -LiteralPath $nativeOutput -Encoding utf8
+        Get-Content -LiteralPath $nativeOutput | ForEach-Object { Write-Host $_ }
         if ($nativeStatus -ne 0) {
             throw "Could not collect $profile native linker arguments from tyrus-runtime."
         }

@@ -551,9 +551,9 @@ fn read_native_link_arguments(path: &Path) -> Result<Vec<String>, String> {
     let arguments = manifest.arguments;
     if arguments.is_empty()
         || arguments.len() > 256
-        || arguments
-            .iter()
-            .any(|argument| argument.is_empty() || argument.len() > 4096 || argument.contains('\0'))
+        || arguments.iter().any(|argument| {
+            argument.is_empty() || argument.len() > 4096 || argument.chars().any(char::is_control)
+        })
     {
         return Err(format!(
             "native linker argument file `{}` contains an invalid argument list",
@@ -832,6 +832,15 @@ mod tests {
             &path,
             format!(
                 r#"{{"target":"{}","arguments":[]}}"#,
+                native_target_triple()
+            ),
+        )
+        .unwrap();
+        assert!(read_native_link_arguments(&path).is_err());
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"target":"{}","arguments":["/defaultlib:libcmt\u001b[0m"]}}"#,
                 native_target_triple()
             ),
         )

@@ -119,7 +119,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -188,7 +189,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -241,7 +243,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -457,7 +460,9 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
@@ -496,7 +501,9 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
 }
@@ -554,7 +561,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -596,7 +604,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -703,7 +712,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -754,7 +764,9 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
@@ -1078,7 +1090,9 @@ const main = (): void => { const info: KmpSearchInfo = kmpSearchInfo("ababa", "a
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
@@ -1102,7 +1116,9 @@ const main = (): void => { const info: ZAlgorithmInfo = zAlgorithmInfo("aabcaab"
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
@@ -1126,7 +1142,9 @@ const main = (): void => { const info: RabinKarpInfo = rabinKarpInfo("ababa", "b
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
@@ -1275,7 +1293,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -7369,7 +7388,8 @@ const main = (): void => {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
