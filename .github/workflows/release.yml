@@ -22,9 +22,23 @@ jobs:
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import json
 
-          # Temporary v0.2.0 diagnostic pass: run Windows only. Restore
-          # macOS and Linux after Windows passes, then enable publication.
           platforms = [
+              {
+                  "label": "Linux x86_64",
+                  "runner": "ubuntu-24.04",
+                  "archive": "LLVM-23.1.1-Linux-X64.tar.xz",
+                  "sha256": "832aeb58d105de1cabc7b982dd2c65de0610f7377df48ae8fc2dd8e97420a15c",
+                  "triple": "x86_64-unknown-linux-gnu",
+                  "suffix": "linux-x86_64",
+              },
+              {
+                  "label": "macOS aarch64",
+                  "runner": "macos-15",
+                  "archive": "LLVM-23.1.1-macOS-ARM64.tar.xz",
+                  "sha256": "64220f1c99132ef7e580447781b84f96fbba6862a43a8f6522b423052cd67502",
+                  "triple": "aarch64-apple-darwin",
+                  "suffix": "macos-aarch64",
+              },
               {
                   "label": "Windows x86_64",
                   "runner": "windows-2022",
@@ -35,7 +49,7 @@ jobs:
               },
           ]
           print(f"value={json.dumps({'include': platforms}, separators=(',', ':'))}")
-          print("release_ready=false")
+          print("release_ready=true")
           PY
 
   build:
@@ -43,9 +57,6 @@ jobs:
     needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
-    env:
-      # Restore the full suite after the Windows algorithm diagnostic pass.
-      TYRUS_ALGORITHM_ONLY: '1'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
