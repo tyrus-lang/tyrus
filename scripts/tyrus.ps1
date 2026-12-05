@@ -47,7 +47,7 @@ function Write-NativeLinkManifest {
     $nativeOutput = Join-Path $env:TEMP "tyrus-native-libs-$([guid]::NewGuid().ToString('N')).txt"
     $cargoArguments = @('rustc')
     if ($Release) { $cargoArguments += '--release' }
-    $cargoArguments += @('--package', 'tyrus-runtime', '--lib', '--', '--print=native-static-libs')
+    $cargoArguments += @('--color', 'never', '--package', 'tyrus-runtime', '--lib', '--', '--print=native-static-libs')
     try {
         $nativeOutputLines = & cargo @cargoArguments 2>&1
         $nativeStatus = $LASTEXITCODE

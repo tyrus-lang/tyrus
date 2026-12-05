@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 NATIVE_LIBS_LINE = re.compile(r"(?:^|\s)native-static-libs:\s*(.*)$")
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
 def parse_native_static_libs(output: str) -> list[str]:
@@ -18,7 +19,7 @@ def parse_native_static_libs(output: str) -> list[str]:
     ]
     if not matches:
         raise ValueError("rustc output did not contain a native-static-libs line")
-    arguments = shlex.split(matches[-1])
+    arguments = shlex.split(ANSI_ESCAPE.sub("", matches[-1]))
     if not arguments:
         raise ValueError("rustc reported an empty native-static-libs list")
     if len(arguments) > 256 or any(not argument or len(argument) > 4096 for argument in arguments):

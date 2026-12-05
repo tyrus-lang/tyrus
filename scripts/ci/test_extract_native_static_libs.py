@@ -28,6 +28,13 @@ class NativeStaticLibParserTests(unittest.TestCase):
             ["bcrypt.lib", "ws2_32.lib", "kernel32.lib"],
         )
 
+    def test_strips_terminal_escape_sequences(self) -> None:
+        output = "note: native-static-libs: kernel32.lib /defaultlib:libcmt\x1b[0m"
+        self.assertEqual(
+            parse_native_static_libs(output),
+            ["kernel32.lib", "/defaultlib:libcmt"],
+        )
+
     def test_rejects_missing_or_empty_native_library_lists(self) -> None:
         for output in ["rustc completed", "native-static-libs:"]:
             with self.subTest(output=output), self.assertRaises(ValueError):
