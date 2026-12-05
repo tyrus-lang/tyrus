@@ -245,9 +245,13 @@ fn native_library_directories(runtime: &Path, manifest_directory: Option<&Path>)
             directories.extend(std::env::split_paths(&library_paths).filter(|path| path.is_dir()));
         }
     }
-    directories.sort();
-    directories.dedup();
-    directories
+    let mut unique_directories = Vec::with_capacity(directories.len());
+    for directory in directories {
+        if !unique_directories.contains(&directory) {
+            unique_directories.push(directory);
+        }
+    }
+    unique_directories
 }
 
 fn append_profile_directories(directories: &mut Vec<PathBuf>, directory: &Path) {
