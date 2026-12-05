@@ -1368,12 +1368,41 @@ impl<'ctx> Codegen<'ctx> {
             return f;
         }
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
-        let fn_ty = self.context.i32_type().fn_type(&[ptr_ty.into()], false);
+        let params = if self.uses_windows_x64_jump_buffer() {
+            vec![ptr_ty.into(), ptr_ty.into()]
+        } else {
+            vec![ptr_ty.into()]
+        };
+        let fn_ty = self.context.i32_type().fn_type(&params, false);
         let f = self.module.add_function("_setjmp", fn_ty, None);
         let kind_id = Attribute::get_named_enum_kind_id("returns_twice");
         let attr = self.context.create_enum_attribute(kind_id, 0);
         f.add_attribute(AttributeLoc::Function, attr);
         f
+    }
+
+    pub(super) fn uses_windows_x64_jump_buffer(&self) -> bool {
+        let triple = self.module.get_triple();
+        let triple = triple.as_str().to_string_lossy();
+        triple.starts_with("x86_64-") && triple.contains("windows")
+    }
+
+    pub(super) fn setjmp_arguments(
+        &self,
+        buffer: PointerValue<'ctx>,
+    ) -> Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> {
+        let mut args = vec![buffer.into()];
+        if self.uses_windows_x64_jump_buffer() {
+            // MSVC _setjmp takes a second frame argument. Null requests a
+            // register restore without SEH unwinding through generated frames.
+            args.push(
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .const_null()
+                    .into(),
+            );
+        }
+        args
     }
 
     pub(super) fn emit_code_has_prefix(

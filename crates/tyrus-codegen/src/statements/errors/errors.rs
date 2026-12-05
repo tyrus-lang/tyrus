@@ -203,7 +203,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 self.declare_setjmp(),
-                &[jump_buffer.into()],
+                &self.setjmp_arguments(jump_buffer),
                 "onfail.throw.setjmp",
             )
             .unwrap()
@@ -580,7 +580,13 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(crate) fn catch_ctx_type(&self) -> StructType<'ctx> {
-        let jbuf_ty = self.context.i64_type().array_type(25);
+        // The Windows x64 CRT saves sixteen 16-byte entries, including XMM
+        // registers. A 200-byte Unix buffer corrupts the fields that follow it.
+        let jbuf_ty = if self.uses_windows_x64_jump_buffer() {
+            self.context.i64_type().vec_type(2).array_type(16)
+        } else {
+            self.context.i64_type().array_type(25)
+        };
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         self.context.struct_type(
             &[
@@ -1706,7 +1712,7 @@ impl<'ctx> Codegen<'ctx> {
         let setjmp = self.declare_setjmp();
         let returned = self
             .builder
-            .build_call(setjmp, &[jbuf.into()], "call.landing.setjmp")
+            .build_call(setjmp, &self.setjmp_arguments(jbuf), "call.landing.setjmp")
             .unwrap()
             .try_as_basic_value()
             .basic()
@@ -2203,7 +2209,7 @@ impl<'ctx> Codegen<'ctx> {
         let setjmp = self.declare_setjmp();
         let setjmp_ret = self
             .builder
-            .build_call(setjmp, &[jbuf.into()], "try.setjmp")
+            .build_call(setjmp, &self.setjmp_arguments(jbuf), "try.setjmp")
             .unwrap()
             .try_as_basic_value()
             .basic()

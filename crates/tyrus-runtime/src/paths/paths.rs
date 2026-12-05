@@ -1321,11 +1321,17 @@ unsafe fn fill_bellman_ford_info(output: *mut TyrusBellmanFordInfo, study: Bellm
             return;
         };
         let negative_cycle_edge = study.negative_cycle_edge.map_or(ptr::null_mut(), |edge| {
-            Box::into_raw(Box::new(TyrusWeightedEdge {
+            let output =
+                malloc(std::mem::size_of::<TyrusWeightedEdge>()).cast::<TyrusWeightedEdge>();
+            if output.is_null() {
+                allocation_failed();
+            }
+            output.write(TyrusWeightedEdge {
                 from: edge.0,
                 to: edge.1,
                 weight: edge.2,
-            }))
+            });
+            output
         });
         let mut result = TyrusBellmanFordInfo {
             distances: TyrusArray {
@@ -1797,18 +1803,26 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star_info_graph(
 fn path_result(found: Option<(Vec<usize>, i32)>) -> *mut PathResult {
     match found {
         Some((path, distance)) => {
-            let mut result = Box::new(PathResult {
+            // The generated caller releases this outer object with C free.
+            let result = unsafe { malloc(std::mem::size_of::<PathResult>()).cast::<PathResult>() };
+            if result.is_null() {
+                allocation_failed();
+            }
+            let mut value = PathResult {
                 path: TyrusArray {
                     data: ptr::null_mut(),
                     length: 0,
                     capacity: 0,
                 },
                 distance,
-            });
-            // Safety: `path` is a local vec we still own; fill the nested array
-            // before the box is handed to the caller.
-            unsafe { fill_usize_array(&mut result.path, &path) };
-            Box::into_raw(result)
+            };
+            // SAFETY: both allocations are live and uniquely owned until the
+            // initialized result is handed to the generated caller.
+            unsafe {
+                fill_usize_array(&mut value.path, &path);
+                result.write(value);
+            }
+            result
         }
         None => ptr::null_mut(),
     }
@@ -2144,6 +2158,38 @@ pub unsafe extern "C" fn tyrus_algorithm_johnson_info_graph(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_path_results_can_be_freed_by_the_c_allocator() {
+        unsafe {
+            assert!(path_result(None).is_null());
+            let output = path_result(Some((vec![0, 1, 3], 9)));
+            assert_eq!((*output).distance, 9);
+            assert_eq!(
+                std::slice::from_raw_parts((*output).path.data.cast::<usize>(), 3),
+                &[0, 1, 3]
+            );
+            libc::free((*output).path.data.cast());
+            libc::free(output.cast());
+
+            let study = bellman_ford_info(&[vec![(1, 1)], vec![(2, -2)], vec![(1, -2)]], 0);
+            let mut output = std::mem::zeroed::<TyrusBellmanFordInfo>();
+            fill_bellman_ford_info(&mut output, study);
+            assert!(output.negative_cycle_detected);
+            assert!(!output.negative_cycle_edge.is_null());
+            assert_eq!((*output.negative_cycle_edge).weight, -2);
+            libc::free(output.negative_cycle_edge.cast());
+            libc::free(output.distances.data.cast());
+            let predecessors = std::slice::from_raw_parts(
+                output.predecessors.data.cast::<*mut usize>(),
+                output.predecessors.length,
+            );
+            for value in predecessors {
+                libc::free(value.cast());
+            }
+            libc::free(output.predecessors.data.cast());
+        }
+    }
 
     #[test]
     fn bfs_visits_in_width_order() {

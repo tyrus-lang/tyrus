@@ -75,35 +75,21 @@ unsafe fn bytes(data: *const c_char, length: usize) -> Option<&'static [u8]> {
 }
 
 unsafe fn write_usize_array(output: *mut TyrusArray, values: Vec<usize>) {
-    unsafe {
-        let Some(output) = output.as_mut() else {
-            return;
-        };
-        let mut values = values;
-        *output = if values.is_empty() {
-            TyrusArray {
-                data: ptr::null_mut(),
-                length: 0,
-                capacity: 0,
-            }
-        } else {
-            let result = TyrusArray {
-                data: values.as_mut_ptr().cast(),
-                length: values.len(),
-                capacity: values.capacity(),
-            };
-            std::mem::forget(values);
-            result
-        };
-    }
+    unsafe { write_c_array(output, values) };
 }
 
 unsafe fn write_pair_array(output: *mut TyrusArray, values: Vec<(usize, usize)>) {
+    unsafe { write_c_array(output, values) };
+}
+
+// Generated code releases and grows these buffers with C free/realloc. A Rust
+// Vec allocation is incompatible on Windows, where static mimalloc cannot
+// override the CRT allocator. Move the elements, but let Rust free its buffer.
+unsafe fn write_c_array<T>(output: *mut TyrusArray, mut values: Vec<T>) {
     unsafe {
         let Some(output) = output.as_mut() else {
             return;
         };
-        let mut values = values;
         *output = if values.is_empty() {
             TyrusArray {
                 data: ptr::null_mut(),
@@ -111,12 +97,20 @@ unsafe fn write_pair_array(output: *mut TyrusArray, values: Vec<(usize, usize)>)
                 capacity: 0,
             }
         } else {
+            let layout = std::alloc::Layout::array::<T>(values.len()).unwrap();
+            let data = libc::malloc(layout.size()).cast::<T>();
+            if data.is_null() {
+                std::alloc::handle_alloc_error(layout);
+            }
+            ptr::copy_nonoverlapping(values.as_ptr(), data, values.len());
             let result = TyrusArray {
-                data: values.as_mut_ptr().cast(),
+                data: data.cast(),
                 length: values.len(),
-                capacity: values.capacity(),
+                capacity: values.len(),
             };
-            std::mem::forget(values);
+            // SAFETY: ownership of every initialized element moved to `data`.
+            // The Vec still owns and deallocates only its original allocation.
+            values.set_len(0);
             result
         };
     }
@@ -127,7 +121,7 @@ unsafe fn clone_string_array(output: *mut TyrusArray, values: &[TyrusString]) {
         let Some(output) = output.as_mut() else {
             return;
         };
-        let mut copies = values
+        let copies = values
             .iter()
             .map(|value| {
                 if value.is_null() {
@@ -137,21 +131,7 @@ unsafe fn clone_string_array(output: *mut TyrusArray, values: &[TyrusString]) {
                 }
             })
             .collect::<Vec<TyrusString>>();
-        *output = if copies.is_empty() {
-            TyrusArray {
-                data: ptr::null_mut(),
-                length: 0,
-                capacity: 0,
-            }
-        } else {
-            let result = TyrusArray {
-                data: copies.as_mut_ptr().cast(),
-                length: copies.len(),
-                capacity: copies.capacity(),
-            };
-            std::mem::forget(copies);
-            result
-        };
+        write_c_array(output, copies);
     }
 }
 
@@ -901,6 +881,49 @@ pub unsafe extern "C" fn tyrus_algorithm_levenshtein_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_arrays_can_be_grown_and_freed_by_the_c_allocator() {
+        unsafe {
+            let mut output = std::mem::zeroed::<TyrusArray>();
+            write_usize_array(&mut output, vec![0, 2]);
+            let data =
+                libc::realloc(output.data.cast(), 3 * std::mem::size_of::<usize>()).cast::<usize>();
+            assert!(!data.is_null());
+            assert_eq!(std::slice::from_raw_parts(data, 2), &[0, 2]);
+            data.add(2).write(4);
+            assert_eq!(std::slice::from_raw_parts(data, 3), &[0, 2, 4]);
+            libc::free(data.cast());
+
+            write_pair_array(&mut output, vec![(2, 0), (4, 1)]);
+            assert_eq!(
+                std::slice::from_raw_parts(output.data.cast::<(usize, usize)>(), output.length),
+                &[(2, 0), (4, 1)]
+            );
+            libc::free(output.data.cast());
+
+            write_usize_array(&mut output, Vec::new());
+            assert!(output.data.is_null());
+            assert_eq!((output.length, output.capacity), (0, 0));
+            libc::free(output.data.cast());
+        }
+    }
+
+    #[test]
+    fn exported_string_arrays_own_their_elements_and_use_the_c_allocator() {
+        unsafe {
+            let original = TyrusString::from_str_owned("pattern").unwrap();
+            let mut output = std::mem::zeroed::<TyrusArray>();
+            clone_string_array(&mut output, &[original.borrow()]);
+            original.release();
+            let data = libc::realloc(output.data.cast(), 2 * std::mem::size_of::<TyrusString>())
+                .cast::<TyrusString>();
+            assert!(!data.is_null());
+            assert_eq!((*data).as_str(), "pattern");
+            data.read().release();
+            libc::free(data.cast());
+        }
+    }
 
     #[test]
     fn string_search_algorithms_cover_matches_and_empty_patterns() {

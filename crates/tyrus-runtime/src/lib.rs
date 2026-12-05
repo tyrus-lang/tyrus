@@ -27,6 +27,9 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 // crate's own `Vec`/`String`/`HashMap` usage), not the raw libc `malloc`/`free`/`calloc`/`realloc`
 // symbols that the LLVM IR generated for a tyrus program's `string`/array types calls directly
 // (see `declare_libc_fn` in `crates/tyrus-codegen`, which never goes through Rust's allocator API).
+// Static mimalloc cannot override the Windows CRT allocator. Buffers and boxes
+// released by generated C free/realloc must therefore originate from C allocation,
+// never from a Rust Vec/Box, even when their layouts otherwise match.
 //
 // The `system-allocator` feature opts back out, and `scripts/leak-check*` build with it for a
 // reason: valgrind's memcheck cannot see through mimalloc. mimalloc serves allocations from its own

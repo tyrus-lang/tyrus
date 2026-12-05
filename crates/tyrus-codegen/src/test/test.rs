@@ -244,7 +244,7 @@ impl<'ctx> Codegen<'ctx> {
         let setjmp = self.declare_setjmp();
         let setjmp_ret = self
             .builder
-            .build_call(setjmp, &[jbuf.into()], "test.wrapper.setjmp")
+            .build_call(setjmp, &self.setjmp_arguments(jbuf), "test.wrapper.setjmp")
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()

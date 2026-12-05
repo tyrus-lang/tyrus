@@ -373,7 +373,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 self.declare_setjmp(),
-                &[jump_buffer.into()],
+                &self.setjmp_arguments(jump_buffer),
                 "async.sync.try.setjmp",
             )
             .unwrap()
@@ -580,7 +580,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 self.declare_setjmp(),
-                &[jump_buffer.into()],
+                &self.setjmp_arguments(jump_buffer),
                 "async.try.setjmp",
             )
             .unwrap()

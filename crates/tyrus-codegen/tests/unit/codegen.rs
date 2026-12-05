@@ -6481,6 +6481,56 @@ fn persists_a_copy_union_binding_across_another_await() {
 }
 
 #[test]
+fn windows_x64_catch_context_matches_the_crt_jump_buffer_abi() {
+    Target::initialize_x86(&inkwell::targets::InitializationConfig::default());
+    let context = Context::create();
+    let codegen = Codegen::new(&context, "windows-catch-abi", false, CompileTarget::Native);
+    let triple = inkwell::targets::TargetTriple::create("x86_64-pc-windows-msvc");
+    codegen.module.set_triple(&triple);
+    let machine = Target::from_triple(&triple)
+        .unwrap()
+        .create_target_machine(
+            &triple,
+            "",
+            "",
+            inkwell::OptimizationLevel::None,
+            RelocMode::Default,
+            CodeModel::Default,
+        )
+        .unwrap();
+    let layout = machine.get_target_data();
+    codegen.module.set_data_layout(&layout.get_data_layout());
+    let catch = codegen.catch_ctx_type();
+    assert_eq!(layout.offset_of_element(&catch, 1), Some(256));
+    assert_eq!(layout.get_abi_alignment(&catch), 16);
+    assert_eq!(codegen.declare_setjmp().count_params(), 2);
+
+    let tokens = tyrus_core::lexer::lex(
+        r#"function main(): void {
+            try { throw "caught"; } catch (error: string) { print(error); }
+        }"#,
+    )
+    .unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let module = codegen.codegen_and_verify(&program).unwrap();
+    let ir = module.print_to_string().to_string();
+    let calls: Vec<_> = ir
+        .lines()
+        .filter(|line| line.contains("call i32 @_setjmp("))
+        .collect();
+    assert!(
+        !calls.is_empty(),
+        "expected a saved catch environment:\n{ir}"
+    );
+    for call in calls {
+        assert!(
+            call.contains(", ptr null)"),
+            "missing the Windows frame argument: {call}"
+        );
+    }
+}
+
+#[test]
 fn try_catch_emits_setjmp_and_context() {
     let source = r#"
         const main = (): void => {
