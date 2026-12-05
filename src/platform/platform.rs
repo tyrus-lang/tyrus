@@ -86,6 +86,21 @@ pub(crate) fn configure_runtime_system_libraries(
     let (arguments, manifest_directory) = native_link_arguments()?;
     let arguments = filter_native_link_arguments(arguments, std::env::consts::OS);
     let library_directories = native_library_directories(runtime, manifest_directory.as_deref());
+    if native_link_trace_enabled() {
+        eprintln!("native link runtime: {}", runtime.display());
+        eprintln!("native link manifest arguments: {arguments:?}");
+        for directory in &library_directories {
+            eprintln!("native link search directory: {}", directory.display());
+            let crt = directory.join("libcmt.lib");
+            eprintln!(
+                "native link CRT open {}: {:?}",
+                crt.display(),
+                std::fs::File::open(&crt)
+                    .and_then(|file| file.metadata())
+                    .map(|metadata| metadata.len())
+            );
+        }
+    }
     if clang_driver_is_clang_cl(clang) {
         for directory in &library_directories {
             command.arg(format!("/LIBPATH:{}", directory.display()));
@@ -257,7 +272,22 @@ fn append_profile_directories(directories: &mut Vec<PathBuf>, directory: &Path) 
 }
 
 fn native_link_library_path(argument: &str, directories: &[PathBuf]) -> Option<PathBuf> {
-    let library = Path::new(argument);
+    let default_library = argument.split_once(':').and_then(|(option, name)| {
+        (option.eq_ignore_ascii_case("/defaultlib") || option.eq_ignore_ascii_case("-defaultlib"))
+            .then_some(name)
+    });
+    let library = if let Some(name) = default_library {
+        if name.is_empty() {
+            return None;
+        }
+        let mut path = PathBuf::from(name);
+        if path.extension().is_none() {
+            path.set_extension("lib");
+        }
+        path
+    } else {
+        PathBuf::from(argument)
+    };
     if !library
         .extension()
         .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("lib"))
@@ -342,6 +372,22 @@ pub(crate) fn clang_link_failure_message_with_diagnostics(
 }
 
 pub(crate) fn run_clang_link(command: &mut Command, clang: &str) -> Result<(), String> {
+    if native_link_trace_enabled() {
+        command.arg("-v");
+        eprintln!("native link command: {command:?}");
+        for name in [
+            "LIB",
+            "VCToolsInstallDir",
+            "WindowsSdkDir",
+            "WindowsSDKLibVersion",
+            "WindowsSDKVersion",
+        ] {
+            eprintln!(
+                "native link environment {name}: {:?}",
+                std::env::var_os(name)
+            );
+        }
+    }
     let output = command.output().map_err(|error| {
         format!(
             "error: could not start Clang driver `{clang}` ({error}); install LLVM/Clang 23.1.1 and set `LLVM_SYS_231_PREFIX` to its installation directory or `TYRUS_CLANG` to the driver executable"
@@ -366,6 +412,10 @@ pub(crate) fn run_clang_link(command: &mut Command, clang: &str) -> Result<(), S
             &diagnostics,
         ))
     }
+}
+
+fn native_link_trace_enabled() -> bool {
+    std::env::var_os("TYRUS_NATIVE_LINK_TRACE").is_some_and(|value| value == "1")
 }
 
 fn missing_native_library(diagnostics: &[u8]) -> Option<String> {
@@ -815,6 +865,24 @@ mod tests {
             native_link_library_path("windows.0.52.0.lib", &directories),
             Some(dependency)
         );
+
+        let crt = debug.join("libcmt.lib");
+        std::fs::write(&crt, b"static CRT").unwrap();
+        for argument in [
+            "/defaultlib:libcmt",
+            "/DEFAULTLIB:libcmt.lib",
+            "-defaultlib:libcmt",
+        ] {
+            assert_eq!(
+                native_link_library_path(argument, &directories),
+                Some(crt.clone())
+            );
+        }
+        assert_eq!(
+            native_link_library_path("/defaultlib:missing", &directories),
+            None
+        );
+        assert_eq!(native_link_library_path("/defaultlib:", &directories), None);
 
         std::fs::remove_dir_all(root).unwrap();
     }

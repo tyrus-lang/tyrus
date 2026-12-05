@@ -1,3 +1,5 @@
+param([switch]$AlgorithmsOnly)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
@@ -73,10 +75,17 @@ try {
     Write-Host '==> Collecting debug runtime linker arguments for tests'
     Write-NativeLinkManifest
 
-    Write-Host '==> Running workspace tests'
-    $testOutput = & cargo test --workspace -- --test-threads=1 --nocapture 2>&1
+    $testArguments = if ($AlgorithmsOnly) {
+        @('test', '--package', 'tyrus', '--test', 'algorithm_runtime', '--', '--test-threads=1', '--nocapture')
+    } else {
+        @('test', '--workspace', '--', '--test-threads=1', '--nocapture')
+    }
+    Write-Host "==> Running cargo $($testArguments -join ' ')"
+    $testLogDirectory = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+    $testLog = Join-Path $testLogDirectory 'tyrus-cargo-test-workspace.log'
+    & cargo @testArguments 2>&1 | Tee-Object -FilePath $testLog | ForEach-Object { Write-Host $_ }
     $testStatus = $LASTEXITCODE
-    $testOutput | ForEach-Object { Write-Host $_ }
+    $testOutput = Get-Content -LiteralPath $testLog
     $testResults = [regex]::Matches(($testOutput -join "`n"), 'test result:.*?([0-9]+) passed; ([0-9]+) failed')
     $testsPassed = 0
     $testsFailed = 0
@@ -87,6 +96,10 @@ try {
     Write-Host "==> Test summary: $testsPassed passed, $testsFailed failed"
     if ($testStatus -ne 0) {
         throw "Workspace tests failed with exit code $testStatus."
+    }
+    if ($AlgorithmsOnly) {
+        Write-Host '==> Algorithm runtime tests passed; diagnostic run complete.'
+        return
     }
 
     Write-Host '==> Building the compiler and runtime in release mode'
