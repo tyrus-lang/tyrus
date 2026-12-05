@@ -3156,6 +3156,9 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_putchar_to(&self, character: IntValue<'ctx>, output: ConsoleOutput) {
         match output {
+            ConsoleOutput::Stdout if self.target == CompileTarget::Native && cfg!(windows) => {
+                self.emit_printf_to("%c", &[character.into()], "print.char", output);
+            }
             ConsoleOutput::Stdout => {
                 self.builder
                     .build_call(self.declare_putchar(), &[character.into()], "")

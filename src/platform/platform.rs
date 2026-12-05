@@ -86,6 +86,13 @@ pub(crate) fn configure_runtime_system_libraries(
     let (arguments, manifest_directory) = native_link_arguments()?;
     let arguments = filter_native_link_arguments(arguments, std::env::consts::OS);
     let library_directories = native_library_directories(runtime, manifest_directory.as_deref());
+    if cfg!(target_env = "msvc") && links_static_msvc_runtime(&arguments) {
+        command.arg(if clang_driver_is_clang_cl(clang) {
+            "/MT"
+        } else {
+            "-fms-runtime-lib=static"
+        });
+    }
     if native_link_trace_enabled() {
         eprintln!("native link runtime: {}", runtime.display());
         eprintln!("native link manifest arguments: {arguments:?}");
@@ -158,6 +165,19 @@ fn filter_native_link_arguments(arguments: Vec<String>, os: &str) -> Vec<String>
     } else {
         arguments
     }
+}
+
+fn links_static_msvc_runtime(arguments: &[String]) -> bool {
+    arguments.iter().any(|argument| {
+        let library = argument
+            .split_once(':')
+            .filter(|(option, _)| {
+                option.eq_ignore_ascii_case("/defaultlib")
+                    || option.eq_ignore_ascii_case("-defaultlib")
+            })
+            .map_or(argument.as_str(), |(_, library)| library);
+        library.eq_ignore_ascii_case("libcmt") || library.eq_ignore_ascii_case("libcmt.lib")
+    })
 }
 
 fn macos_sdk_root() -> Option<PathBuf> {
@@ -722,6 +742,21 @@ mod tests {
             native_link_argument_for_driver("-lcrypto", "clang"),
             Ok("-lcrypto".to_string())
         );
+    }
+
+    #[test]
+    fn static_msvc_runtime_manifest_is_detected_for_clang_linking() {
+        for argument in [
+            "/defaultlib:libcmt",
+            "/DEFAULTLIB:LIBCMT.LIB",
+            "-defaultlib:libcmt.lib",
+            "libcmt.lib",
+        ] {
+            assert!(links_static_msvc_runtime(&[argument.to_string()]));
+        }
+        assert!(!links_static_msvc_runtime(&[
+            "/defaultlib:msvcrt".to_string()
+        ]));
     }
 
     #[test]
