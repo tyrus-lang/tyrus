@@ -29,6 +29,10 @@ fn fixture(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
+fn tyrus_path(path: &std::path::Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 fn project_root(name: &str) -> std::path::PathBuf {
     let suffix = format!(
         "{}-{}-{}",
@@ -265,8 +269,8 @@ fn stop(root: std::path::PathBuf, server: ServerProcess) -> String {
 fn tls_options() -> String {
     format!(
         ", tls: {{ cert: \"{}\", key: \"{}\" }}",
-        fixture("localhost.cert.pem").display(),
-        fixture("localhost.key.pem").display()
+        tyrus_path(&fixture("localhost.cert.pem")),
+        tyrus_path(&fixture("localhost.key.pem"))
     )
 }
 
@@ -334,8 +338,8 @@ fn a_missing_certificate_is_reported_by_listen() {
     };
     let options = format!(
         ", tls: {{ cert: \"{}\", key: \"{}\" }}",
-        fixture("does-not-exist.cert.pem").display(),
-        fixture("localhost.key.pem").display()
+        tyrus_path(&fixture("does-not-exist.cert.pem")),
+        tyrus_path(&fixture("localhost.key.pem"))
     );
     let (root, server) = build_server("http-tls-missing-cert", port, &options);
     let stderr = String::from_utf8_lossy(&server.into_output().stderr).into_owned();
@@ -393,8 +397,8 @@ fn a_key_that_does_not_match_the_certificate_is_refused() {
 
     let options = format!(
         ", tls: {{ cert: \"{}\", key: \"{}\" }}",
-        fixture("localhost.cert.pem").display(),
-        other_key.display()
+        tyrus_path(&fixture("localhost.cert.pem")),
+        tyrus_path(&other_key)
     );
     let (root, server) = build_server("http-tls-mismatch", port, &options);
     let stderr = String::from_utf8_lossy(&server.into_output().stderr).into_owned();

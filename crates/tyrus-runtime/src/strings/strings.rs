@@ -15,6 +15,41 @@ use rust_core::fmt::NumBuffer;
 use crate::strings_core as core;
 use tyrus_string::TyrusString;
 
+fn vec_into_c_array<T>(mut values: Vec<T>) -> TyrusArray {
+    let len = values.len();
+    if len == 0 {
+        return TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+    }
+    let Some(byte_len) = len.checked_mul(std::mem::size_of::<T>()) else {
+        return TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+    };
+    let data = unsafe { malloc(byte_len) }.cast::<T>();
+    if data.is_null() {
+        return TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(values.as_ptr(), data, len);
+        values.set_len(0);
+    }
+    TyrusArray {
+        data: data.cast::<u8>(),
+        length: len,
+        capacity: len,
+    }
+}
+
 /// Borrows the text of a string, or fails when there is none.
 ///
 /// This is where the `strlen` used to be. The value already carries its byte
@@ -92,7 +127,8 @@ pub extern "C" fn tyrus_format_f128(low: u64, high: u64) -> TyrusString {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tyrus_format_i128(value: i128) -> TyrusString {
+pub extern "C" fn tyrus_format_i128(low: u64, high: u64) -> TyrusString {
+    let value = (u128::from(high) << 64 | u128::from(low)) as i128;
     let mut buffer = NumBuffer::<i128>::new();
     alloc_string(value.format_into(&mut buffer))
 }
@@ -103,12 +139,14 @@ pub extern "C" fn tyrus_format_f64_precision(value: f64, precision: u32) -> Tyru
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tyrus_format_i128_padded(value: i128, width: u32) -> TyrusString {
+pub extern "C" fn tyrus_format_i128_padded(low: u64, high: u64, width: u32) -> TyrusString {
+    let value = (u128::from(high) << 64 | u128::from(low)) as i128;
     alloc_string(&format!("{value:0width$}", width = width as usize))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tyrus_format_u128_padded(value: u128, width: u32) -> TyrusString {
+pub extern "C" fn tyrus_format_u128_padded(low: u64, high: u64, width: u32) -> TyrusString {
+    let value = u128::from(high) << 64 | u128::from(low);
     alloc_string(&format!("{value:0width$}", width = width as usize))
 }
 
@@ -124,7 +162,8 @@ pub extern "C" fn tyrus_char_is_valid(value: u32) -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tyrus_format_u128(value: u128) -> TyrusString {
+pub extern "C" fn tyrus_format_u128(low: u64, high: u64) -> TyrusString {
+    let value = u128::from(high) << 64 | u128::from(low);
     let mut buffer = NumBuffer::<u128>::new();
     alloc_string(value.format_into(&mut buffer))
 }
@@ -523,14 +562,8 @@ pub unsafe extern "C" fn tyrus_regex_split(
     for part in parts {
         data.push(alloc_string(part));
     }
-    let ptr = data.as_mut_ptr();
-    let len = data.len();
-    let cap = data.capacity();
-    std::mem::forget(data);
     unsafe {
-        (*out_array).data = ptr as *mut u8;
-        (*out_array).length = len;
-        (*out_array).capacity = cap;
+        *out_array = vec_into_c_array(data);
     }
 }
 
@@ -916,14 +949,8 @@ pub unsafe extern "C" fn tyrus_string_split(
     for part in parts {
         data.push(alloc_string(part));
     }
-    let ptr = data.as_mut_ptr();
-    let len = data.len();
-    let cap = data.capacity();
-    std::mem::forget(data);
     unsafe {
-        (*out_array).data = ptr as *mut u8;
-        (*out_array).length = len;
-        (*out_array).capacity = cap;
+        *out_array = vec_into_c_array(data);
     }
 }
 
@@ -1092,14 +1119,8 @@ pub unsafe extern "C" fn tyrus_string_graphemes(s: TyrusString, out_array: *mut 
     for cluster in clusters {
         data.push(alloc_string(cluster));
     }
-    let ptr = data.as_mut_ptr();
-    let len = data.len();
-    let cap = data.capacity();
-    std::mem::forget(data);
     unsafe {
-        (*out_array).data = ptr as *mut u8;
-        (*out_array).length = len;
-        (*out_array).capacity = cap;
+        *out_array = vec_into_c_array(data);
     }
 }
 
@@ -1113,15 +1134,9 @@ pub unsafe extern "C" fn tyrus_string_chars(s: TyrusString, out_array: *mut Tyru
         }
         return;
     };
-    let mut data: Vec<u32> = text.chars().map(|character| character as u32).collect();
-    let ptr = data.as_mut_ptr();
-    let len = data.len();
-    let cap = data.capacity();
-    std::mem::forget(data);
+    let data: Vec<u32> = text.chars().map(|character| character as u32).collect();
     unsafe {
-        (*out_array).data = ptr as *mut u8;
-        (*out_array).length = len;
-        (*out_array).capacity = cap;
+        *out_array = vec_into_c_array(data);
     }
 }
 
@@ -1382,11 +1397,18 @@ mod tests {
         text
     }
 
+    fn integer_halves(value: u128) -> (u64, u64) {
+        (value as u64, (value >> 64) as u64)
+    }
+
     #[test]
     fn formats_full_width_integers_without_an_intermediate_string() {
-        assert_eq!(owned(tyrus_format_i128(i128::MIN)), i128::MIN.to_string());
-        assert_eq!(owned(tyrus_format_i128(i128::MAX)), i128::MAX.to_string());
-        assert_eq!(owned(tyrus_format_u128(u128::MAX)), u128::MAX.to_string());
+        let (low, high) = integer_halves(i128::MIN as u128);
+        assert_eq!(owned(tyrus_format_i128(low, high)), i128::MIN.to_string());
+        let (low, high) = integer_halves(i128::MAX as u128);
+        assert_eq!(owned(tyrus_format_i128(low, high)), i128::MAX.to_string());
+        let (low, high) = integer_halves(u128::MAX);
+        assert_eq!(owned(tyrus_format_u128(low, high)), u128::MAX.to_string());
     }
 
     #[test]
@@ -1408,19 +1430,25 @@ mod tests {
 
     #[test]
     fn format_i128_padded_pads_with_leading_zeros() {
-        assert_eq!(owned(tyrus_format_i128_padded(7, 4)), "0007");
-        assert_eq!(owned(tyrus_format_i128_padded(-7, 4)), "-007");
+        let (low, high) = integer_halves(7);
+        assert_eq!(owned(tyrus_format_i128_padded(low, high, 4)), "0007");
+        let (low, high) = integer_halves((-7i128) as u128);
+        assert_eq!(owned(tyrus_format_i128_padded(low, high, 4)), "-007");
+        let (low, high) = integer_halves(123456789);
         assert_eq!(
-            owned(tyrus_format_i128_padded(123456789, 12)),
+            owned(tyrus_format_i128_padded(low, high, 12)),
             "000123456789"
         );
-        assert_eq!(owned(tyrus_format_i128_padded(12345, 2)), "12345");
+        let (low, high) = integer_halves(12345);
+        assert_eq!(owned(tyrus_format_i128_padded(low, high, 2)), "12345");
     }
 
     #[test]
     fn format_u128_padded_pads_with_leading_zeros() {
-        assert_eq!(owned(tyrus_format_u128_padded(7, 4)), "0007");
-        assert_eq!(owned(tyrus_format_u128_padded(12345, 2)), "12345");
+        let (low, high) = integer_halves(7);
+        assert_eq!(owned(tyrus_format_u128_padded(low, high, 4)), "0007");
+        let (low, high) = integer_halves(12345);
+        assert_eq!(owned(tyrus_format_u128_padded(low, high, 2)), "12345");
     }
 
     #[test]

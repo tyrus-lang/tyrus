@@ -3,6 +3,7 @@ use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
 use std::ffi::c_void;
+#[cfg(unix)]
 use std::ffi::{CStr, c_char};
 use std::mem::ManuallyDrop;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -163,7 +164,7 @@ fn reverse_ip(_address: &str) -> Result<String, &'static str> {
 fn reverse_ip(address: &str) -> Result<String, &'static str> {
     use windows_sys::Win32::Networking::WinSock::{
         AF_INET, AF_INET6, GetNameInfoW, NI_NAMEREQD, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
-        SOCKADDR_IN6_0, WSACleanup, WSADATA, WSAStartup,
+        SOCKADDR_IN6_0, WSADATA, WSAStartup,
     };
 
     let address = address

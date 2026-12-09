@@ -43,7 +43,11 @@ impl TestProject {
                     .parent()
                     .and_then(Path::parent)
                     .unwrap()
-                    .join("libtyrus_runtime.a"),
+                    .join(if cfg!(windows) {
+                        "tyrus_runtime.lib"
+                    } else {
+                        "libtyrus_runtime.a"
+                    }),
             )
             .output()
             .unwrap()
@@ -367,7 +371,8 @@ const main = async (): Promise<void> => {
     let output = project.command(&["run", "src/main.tyr"]);
     assert!(
         output.status.success(),
-        "stdout: {}\nstderr: {}",
+        "status: {}\nstdout: {}\nstderr: {}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -1991,7 +1996,8 @@ const main = async (): Promise<void> => {
     let output = project.command(&["run", "src/main.tyr"]);
     assert!(
         output.status.success(),
-        "{}",
+        "status: {}\nstderr: {}",
+        output.status,
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
@@ -2138,7 +2144,8 @@ const main = async (): Promise<void> => {
     let output = project.command(&["run", "src/main.tyr"]);
     assert!(
         output.status.success(),
-        "stdout: {}\nstderr: {}",
+        "status: {}\nstdout: {}\nstderr: {}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -2286,7 +2293,8 @@ const main = async (): Promise<void> => {
     let output = project.command(&["run", "src/main.tyr"]);
     assert!(
         output.status.success(),
-        "stdout: {}\nstderr: {}",
+        "status: {}\nstdout: {}\nstderr: {}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

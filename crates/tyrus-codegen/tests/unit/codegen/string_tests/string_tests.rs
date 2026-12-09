@@ -37,24 +37,23 @@ pub(super) fn releases_every_owned_temporal_string_result() {
         false,
     )
     .unwrap();
-    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let ir = read_ir(output.with_extension("ll"));
     assert!(ir.contains("tyrus_temporal_plain_date_time_to_string"));
     assert!(ir.contains("tyrus_temporal_plain_year_month_to_string"));
     assert!(ir.contains("tyrus_temporal_plain_month_day_to_string"));
     assert!(ir.contains("tyrus_temporal_zoned_date_time_to_string"));
     assert!(ir.contains("tyrus_temporal_zoned_date_time_format"));
-    assert!(
-        ir.contains("declare void @tyrus_temporal_plain_date_time_from_result({ ptr, i64 }, ptr)")
-    );
-    assert!(
-        ir.contains("declare void @tyrus_temporal_plain_year_month_from_result({ ptr, i64 }, ptr)")
-    );
-    assert!(
-        ir.contains("declare void @tyrus_temporal_plain_month_day_from_result({ ptr, i64 }, ptr)")
-    );
-    assert!(
-        ir.contains("declare void @tyrus_temporal_zoned_date_time_from_result({ ptr, i64 }, ptr)")
-    );
+    let string_argument = if cfg!(windows) { "ptr" } else { "{ ptr, i64 }" };
+    for name in [
+        "plain_date_time",
+        "plain_year_month",
+        "plain_month_day",
+        "zoned_date_time",
+    ] {
+        assert!(ir.contains(&format!(
+            "declare void @tyrus_temporal_{name}_from_result({string_argument}, ptr)"
+        )));
+    }
     assert!(
         ir.matches("call void @tyrus_string_release_buffer(")
             .count()
@@ -630,7 +629,10 @@ pub(super) fn env_startup_releases_owned_strings_used_only_for_validation() {
         "console.log(\"ready\");",
     );
     let getter = ir
-        .find("call { ptr, i64 } @tyrus_env_get_str")
+        .find(&format!(
+            "call {{ ptr, i64 }} {}",
+            string_abi_call("tyrus_env_get_str")
+        ))
         .expect("string getter");
     let release = ir[getter..]
         .find("@tyrus_string_release_buffer")

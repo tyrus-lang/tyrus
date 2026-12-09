@@ -16,8 +16,8 @@ use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
-    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTUPINFOEXW, TerminateProcess,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -161,13 +161,27 @@ fn wait_for_output(
         if buffer.windows(needle.len()).any(|window| window == needle) {
             return;
         }
-        assert_ne!(
-            unsafe { WaitForSingleObject(process, 0) },
-            WAIT_OBJECT_0,
-            "REPL exited before producing {:?}: {:?}",
-            String::from_utf8_lossy(needle),
-            String::from_utf8_lossy(buffer)
-        );
+        if unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0 {
+            let mut exit_code = u32::MAX;
+            assert_ne!(
+                unsafe { GetExitCodeProcess(process, &mut exit_code) },
+                0,
+                "GetExitCodeProcess failed with Win32 error {}",
+                unsafe { GetLastError() }
+            );
+            let drain_deadline = Instant::now() + Duration::from_millis(250);
+            while Instant::now() < drain_deadline && pump_output(output, input, buffer) {
+                if buffer.windows(needle.len()).any(|window| window == needle) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!(
+                "REPL exited with status {exit_code} before producing {:?}; received {:?}",
+                String::from_utf8_lossy(needle),
+                String::from_utf8_lossy(buffer)
+            );
+        }
         thread::sleep(Duration::from_millis(10));
     }
 }
@@ -227,8 +241,6 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
         "CreatePseudoConsole failed with HRESULT {result:#x}"
     );
     let pseudo_console = PseudoConsole(pseudo_console);
-    drop(input_read);
-    drop(output_write);
 
     let mut attribute_bytes = 0;
     unsafe {
@@ -252,7 +264,7 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
                 attributes,
                 0,
                 PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
-                (&pseudo_console.0 as *const HPCON).cast(),
+                pseudo_console.0 as *const std::ffi::c_void,
                 size_of::<HPCON>(),
                 null_mut(),
                 null(),
@@ -278,6 +290,8 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
     let mut command_line = wide(OsStr::new(&format!("\"{}\" repl", executable.display())));
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+    // Null standard handles let ConPTY supply its own instead of inheriting Cargo's.
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.lpAttributeList = attributes;
     let mut process_info = PROCESS_INFORMATION::default();
     let created = unsafe {
@@ -301,6 +315,8 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
         "CreateProcessW failed with Win32 error {}",
         unsafe { GetLastError() }
     );
+    drop(input_read);
+    drop(output_write);
     let mut process = ChildProcess {
         handle: process_info.hProcess,
         exited: false,
@@ -313,15 +329,16 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
         output_read.0,
         input_write.0,
         &mut output,
-        b"tyrus> ",
+        b"tyrus>",
     );
+    output.clear();
     write_input(input_write.0, b"console.log(1 + 2)\r");
     wait_for_output(
         process.handle,
         output_read.0,
         input_write.0,
         &mut output,
-        b"3",
+        b"3\r\n",
     );
     assert!(
         !String::from_utf8_lossy(&output).contains("warning: JIT execution failed"),

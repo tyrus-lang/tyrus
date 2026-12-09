@@ -2933,11 +2933,32 @@ impl<'ctx> Codegen<'ctx> {
                     "tyrus_format_i128",
                 )
             };
-            let format_fn =
-                self.declare_libc_fn(formatter, &[i128_type.into()], Some(self.string_abi_type()));
+            let i64_type = self.context.i64_type();
+            let low = self
+                .builder
+                .build_int_truncate(widened, i64_type, "template.integer.low")
+                .unwrap();
+            let high = self
+                .builder
+                .build_right_shift(
+                    widened,
+                    i128_type.const_int(64, false),
+                    false,
+                    "template.integer.high.wide",
+                )
+                .and_then(|high| {
+                    self.builder
+                        .build_int_truncate(high, i64_type, "template.integer.high")
+                })
+                .unwrap();
+            let format_fn = self.declare_libc_fn(
+                formatter,
+                &[i64_type.into(), i64_type.into()],
+                Some(self.string_abi_type()),
+            );
             return Ok(self
                 .builder
-                .build_call(format_fn, &[widened.into()], "template.int")
+                .build_call(format_fn, &[low.into(), high.into()], "template.int")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()

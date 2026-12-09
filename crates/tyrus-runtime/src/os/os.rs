@@ -578,39 +578,52 @@ pub unsafe extern "C" fn tyrus_os_network_interfaces_result(out: *mut OsArrayRes
         return;
     }
     let result = if_addrs::get_if_addrs()
-        .map(|interfaces| {
-            interfaces
-                .into_iter()
-                .map(|interface| {
-                    let (address, netmask, family) = match interface.addr {
-                        if_addrs::IfAddr::V4(addr) => {
-                            (addr.ip.to_string(), addr.netmask.to_string(), "IPv4")
-                        }
-                        if_addrs::IfAddr::V6(addr) => {
-                            (addr.ip.to_string(), addr.netmask.to_string(), "IPv6")
-                        }
-                    };
-                    NetworkInterface {
+        .map_err(|_| OsErrorTaken {
+            code: TyrusString::literal("ERR_OS_NETWORK_INTERFACES_FAILED"),
+            message: TyrusString::literal("failed to enumerate network interfaces"),
+        })
+        .and_then(|interfaces| {
+            let length = interfaces.len();
+            let bytes = length
+                .checked_mul(std::mem::size_of::<NetworkInterface>())
+                .ok_or_else(|| OsErrorTaken {
+                    code: TyrusString::literal("ERR_OS_NETWORK_INTERFACES_FAILED"),
+                    message: TyrusString::literal("failed to allocate network interfaces"),
+                })?;
+            let data = if bytes == 0 {
+                std::ptr::null_mut()
+            } else {
+                unsafe { libc::malloc(bytes) }.cast::<NetworkInterface>()
+            };
+            if bytes != 0 && data.is_null() {
+                return Err(OsErrorTaken {
+                    code: TyrusString::literal("ERR_OS_NETWORK_INTERFACES_FAILED"),
+                    message: TyrusString::literal("failed to allocate network interfaces"),
+                });
+            }
+            for (index, interface) in interfaces.into_iter().enumerate() {
+                let (address, netmask, family) = match interface.addr {
+                    if_addrs::IfAddr::V4(addr) => {
+                        (addr.ip.to_string(), addr.netmask.to_string(), "IPv4")
+                    }
+                    if_addrs::IfAddr::V6(addr) => {
+                        (addr.ip.to_string(), addr.netmask.to_string(), "IPv6")
+                    }
+                };
+                unsafe {
+                    data.add(index).write(NetworkInterface {
                         name: crate::strings::alloc_string(&interface.name),
                         address: crate::strings::alloc_string(&address),
                         netmask: crate::strings::alloc_string(&netmask),
                         family: crate::strings::alloc_string(family),
-                    }
-                })
-                .collect::<Vec<_>>()
-        })
-        .map(|mut interfaces| {
-            let array = TyrusArray {
-                data: interfaces.as_mut_ptr().cast(),
-                length: interfaces.len(),
-                capacity: interfaces.capacity(),
-            };
-            std::mem::forget(interfaces);
-            array
-        })
-        .map_err(|_| OsErrorTaken {
-            code: TyrusString::literal("ERR_OS_NETWORK_INTERFACES_FAILED"),
-            message: TyrusString::literal("failed to enumerate network interfaces"),
+                    });
+                }
+            }
+            Ok(TyrusArray {
+                data: data.cast(),
+                length,
+                capacity: length,
+            })
         });
     let result = os_array_result(result);
     unsafe { std::ptr::write(out, result) };
@@ -1010,7 +1023,7 @@ fn prevent_sleep_windows() -> bool {
         }) {
         Ok(worker) => worker,
         Err(_) => {
-            return os_error!(
+            os_error!(
                 c"ERR_OS_SLEEP_INHIBIT_FAILED",
                 c"could not start the Windows sleep-inhibition worker",
                 false
@@ -1019,7 +1032,7 @@ fn prevent_sleep_windows() -> bool {
     };
     if !started_rx.recv().unwrap_or(false) {
         let _ = worker.join();
-        return os_error!(
+        os_error!(
             c"ERR_OS_SLEEP_INHIBIT_FAILED",
             c"SetThreadExecutionState failed",
             false
@@ -1046,7 +1059,7 @@ fn allow_sleep_windows() -> bool {
     let released = release_requested && released_rx.recv().unwrap_or(false);
     let worker_stopped = inhibitor.worker.join().is_ok();
     if !release_requested || !released || !worker_stopped {
-        return os_error!(
+        os_error!(
             c"ERR_OS_SLEEP_ALLOW_FAILED",
             c"SetThreadExecutionState failed while allowing sleep",
             false
@@ -1468,6 +1481,31 @@ mod tests {
             unsafe { error.message.as_str() },
             "failed to enumerate network interfaces"
         );
+    }
+
+    #[test]
+    fn network_interface_array_can_be_released_with_the_c_allocator() {
+        let mut result = std::mem::MaybeUninit::<OsArrayResult>::uninit();
+        unsafe { tyrus_os_network_interfaces_result(result.as_mut_ptr()) };
+        let result = unsafe { result.assume_init() };
+        if result.tag == 1 {
+            return;
+        }
+        assert_eq!(result.tag, 0);
+        let array = unsafe {
+            &*(&result.payload.array as *const ManuallyDrop<TyrusArray> as *const TyrusArray)
+        };
+        assert_eq!(array.capacity, array.length);
+        for index in 0..array.length {
+            let interface = unsafe { array.data.cast::<NetworkInterface>().add(index).read() };
+            unsafe {
+                interface.name.release();
+                interface.address.release();
+                interface.netmask.release();
+                interface.family.release();
+            }
+        }
+        unsafe { libc::free(array.data.cast()) };
     }
 
     #[test]

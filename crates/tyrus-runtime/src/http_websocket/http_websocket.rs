@@ -474,11 +474,12 @@ unsafe extern "C" fn drop_websocket_message_payload(value: *mut c_void) {
     if value.is_null() {
         return;
     }
-    let message = unsafe { Box::from_raw(value.cast::<TyrusWebSocketMessage>()) };
+    let message = unsafe { std::ptr::read(value.cast::<TyrusWebSocketMessage>()) };
     unsafe { message.text.release() };
     if !message.bytes.data.is_null() {
         unsafe { libc::free(message.bytes.data.cast()) };
     }
+    unsafe { libc::free(value) };
 }
 
 fn empty_array() -> TyrusArray {
@@ -503,11 +504,11 @@ fn allocate_message_payload(
                 }
                 allocated
             };
-            Box::into_raw(Box::new(TyrusWebSocketMessage {
+            TyrusWebSocketMessage {
                 binary: false,
                 text,
                 bytes: empty_array(),
-            }))
+            }
         }
         Some(Incoming::Binary(bytes)) => {
             let data = if bytes.is_empty() {
@@ -520,7 +521,7 @@ fn allocate_message_payload(
                 unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), allocation, bytes.len()) };
                 allocation
             };
-            Box::into_raw(Box::new(TyrusWebSocketMessage {
+            TyrusWebSocketMessage {
                 binary: true,
                 text: TyrusString::literal(""),
                 bytes: TyrusArray {
@@ -528,19 +529,29 @@ fn allocate_message_payload(
                     length: bytes.len(),
                     capacity: bytes.len(),
                 },
-            }))
+            }
         }
-        _ => std::ptr::null_mut(),
+        _ => return Ok(std::ptr::null_mut()),
     };
-    Ok(message)
+    let payload = unsafe {
+        libc::malloc(std::mem::size_of::<TyrusWebSocketMessage>()).cast::<TyrusWebSocketMessage>()
+    };
+    if payload.is_null() {
+        unsafe { message.text.release() };
+        if !message.bytes.data.is_null() {
+            unsafe { libc::free(message.bytes.data.cast()) };
+        }
+        return Err(WebSocketError::ALLOCATION);
+    }
+    unsafe { std::ptr::write(payload, message) };
+    Ok(payload)
 }
 
 unsafe extern "C" fn drop_receive_result(value: *mut c_void) {
     if value.is_null() {
         return;
     }
-    let mut result =
-        unsafe { Box::from_raw(value.cast::<HttpResultFfi<*mut TyrusWebSocketMessage>>()) };
+    let result = unsafe { &mut *value.cast::<HttpResultFfi<*mut TyrusWebSocketMessage>>() };
     if result.tag == HTTP_RESULT_TAG_OK {
         let payload = unsafe { std::mem::ManuallyDrop::take(&mut result.payload.ok) };
         unsafe { drop_websocket_message_payload(payload.cast()) };
@@ -551,6 +562,7 @@ unsafe extern "C" fn drop_receive_result(value: *mut c_void) {
             error.message.release();
         }
     }
+    unsafe { libc::free(value) };
 }
 
 unsafe fn spawn_receive_result_operation<F>(operation: F) -> *mut TyrusPromise
@@ -633,7 +645,7 @@ unsafe extern "C" fn drop_void_result(value: *mut c_void) {
     if value.is_null() {
         return;
     }
-    let mut result = unsafe { Box::from_raw(value.cast::<HttpResultFfi<()>>()) };
+    let result = unsafe { &mut *value.cast::<HttpResultFfi<()>>() };
     if result.tag == HTTP_RESULT_TAG_OK {
         unsafe { std::mem::ManuallyDrop::drop(&mut result.payload.ok) };
     } else {
@@ -643,6 +655,7 @@ unsafe extern "C" fn drop_void_result(value: *mut c_void) {
             error.message.release();
         }
     }
+    unsafe { libc::free(value) };
 }
 
 unsafe fn spawn_void_result_operation<F>(operation: F) -> *mut TyrusPromise
@@ -916,9 +929,14 @@ pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const WebSocketHandle
 /// representation of `i32?`; the code generator releases a present box.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_close_code(handle: *const WebSocketHandle) -> *mut i32 {
-    unsafe { handle.as_ref() }
-        .and_then(WebSocketHandle::peer_close_code)
-        .map_or(std::ptr::null_mut(), |code| Box::into_raw(Box::new(code)))
+    let Some(code) = (unsafe { handle.as_ref() }).and_then(WebSocketHandle::peer_close_code) else {
+        return std::ptr::null_mut();
+    };
+    let payload = unsafe { libc::malloc(std::mem::size_of::<i32>()).cast::<i32>() };
+    if !payload.is_null() {
+        unsafe { payload.write(code) };
+    }
+    payload
 }
 
 #[unsafe(no_mangle)]

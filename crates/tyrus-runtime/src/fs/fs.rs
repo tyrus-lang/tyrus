@@ -2,7 +2,9 @@ use super::abi::FsErrorTaken;
 use super::os::BoxedPayload;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
+#[cfg(unix)]
+use std::ffi::CString;
 use std::fs;
 use std::io::{Read, Write};
 use std::mem::ManuallyDrop;
@@ -1390,15 +1392,15 @@ pub unsafe extern "C" fn tyrus_fs_mime(path: TyrusString) -> BoxedPayload {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_fs_chmod(path: TyrusString, mode: i32) {
-    let Ok(text) = path_text(&path) else {
+pub unsafe extern "C" fn tyrus_fs_chmod(path: TyrusString, _mode: i32) {
+    let Ok(_text) = path_text(&path) else {
         fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
     };
-    let resolved = resolve_path(&text);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(mode as u32);
+        let resolved = resolve_path(&_text);
+        let perms = fs::Permissions::from_mode(_mode as u32);
         if fs::set_permissions(&resolved, perms).is_err() {
             fs_error!(c"ERR_FS_CHMOD_FAILED", c"failed to change permissions", ());
         }
@@ -1425,29 +1427,27 @@ pub unsafe extern "C" fn tyrus_fs_chmod_result(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_fs_chown(path: TyrusString, uid: u32, gid: u32) {
-    unsafe {
-        let Ok(text) = path_text(&path) else {
-            fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
+pub unsafe extern "C" fn tyrus_fs_chown(path: TyrusString, _uid: u32, _gid: u32) {
+    let Ok(_text) = path_text(&path) else {
+        fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
+    };
+    #[cfg(unix)]
+    {
+        let resolved = resolve_path(&_text);
+        let Ok(c_path) = CString::new(resolved.as_str()) else {
+            fs_error!(c"ERR_FS_INVALID_PATH", c"path must not hold a NUL", ());
         };
-        let resolved = resolve_path(&text);
-        #[cfg(unix)]
-        {
-            let Ok(c_path) = CString::new(resolved.as_str()) else {
-                fs_error!(c"ERR_FS_INVALID_PATH", c"path must not hold a NUL", ());
-            };
-            if libc::chown(c_path.as_ptr(), uid, gid) != 0 {
-                fs_error!(c"ERR_FS_CHOWN_FAILED", c"failed to change ownership", ());
-            }
+        if libc::chown(c_path.as_ptr(), _uid, _gid) != 0 {
+            fs_error!(c"ERR_FS_CHOWN_FAILED", c"failed to change ownership", ());
         }
-        #[cfg(not(unix))]
-        {
-            fs_error!(
-                c"ERR_FS_CHOWN_FAILED",
-                c"chown not supported on this platform",
-                ()
-            );
-        }
+    }
+    #[cfg(not(unix))]
+    {
+        fs_error!(
+            c"ERR_FS_CHOWN_FAILED",
+            c"chown not supported on this platform",
+            ()
+        );
     }
 }
 

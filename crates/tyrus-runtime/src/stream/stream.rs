@@ -260,12 +260,13 @@ unsafe extern "C" fn drop_optional_stream_payload(payload: *mut c_void) {
     if payload.is_null() {
         return;
     }
-    let optional = unsafe { Box::from_raw(payload.cast::<BoxedOptionalPayload>()) };
+    let optional = unsafe { std::ptr::read(payload.cast::<BoxedOptionalPayload>()) };
     if !optional.inner.is_null()
         && let Some(drop_value) = optional.inner_drop
     {
         unsafe { drop_value(optional.inner) };
     }
+    unsafe { libc::free(payload) };
 }
 
 #[repr(C)]
@@ -275,6 +276,13 @@ struct BoxedOptionalPayload {
 }
 
 fn optional_payload(payload: Option<StreamPayload>) -> *mut c_void {
+    let optional = unsafe {
+        libc::malloc(std::mem::size_of::<BoxedOptionalPayload>()).cast::<BoxedOptionalPayload>()
+    };
+    if optional.is_null() {
+        drop(payload);
+        return std::ptr::null_mut();
+    }
     let (inner, inner_drop) = match payload {
         Some(payload) => {
             let payload = std::mem::ManuallyDrop::new(payload);
@@ -282,7 +290,8 @@ fn optional_payload(payload: Option<StreamPayload>) -> *mut c_void {
         }
         None => (std::ptr::null_mut(), None),
     };
-    Box::into_raw(Box::new(BoxedOptionalPayload { inner, inner_drop })).cast()
+    unsafe { std::ptr::write(optional, BoxedOptionalPayload { inner, inner_drop }) };
+    optional.cast()
 }
 
 fn begin_operation(pending: &Arc<AtomicBool>) -> Result<OperationGuard, StreamError> {
@@ -514,15 +523,17 @@ pub(crate) struct ByteStreamConsumer {
     completed: Arc<AtomicBool>,
 }
 
-// The array shell is Rust-allocated while its byte buffer uses libc allocation.
+// Both the array shell and its byte buffer cross into generated code, which
+// releases them with the C allocator.
 unsafe extern "C" fn drop_byte_array_payload(value: *mut c_void) {
     if value.is_null() {
         return;
     }
-    let array = unsafe { Box::from_raw(value.cast::<TyrusArray>()) };
+    let array = unsafe { std::ptr::read(value.cast::<TyrusArray>()) };
     if !array.data.is_null() {
         unsafe { libc::free(array.data.cast()) };
     }
+    unsafe { libc::free(value) };
 }
 
 fn byte_payload(bytes: Vec<u8>) -> Result<StreamPayload, StreamError> {
@@ -537,13 +548,25 @@ fn byte_payload(bytes: Vec<u8>) -> Result<StreamPayload, StreamError> {
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), allocation, length) };
         allocation
     };
+    let array = unsafe { libc::malloc(std::mem::size_of::<TyrusArray>()).cast::<TyrusArray>() };
+    if array.is_null() {
+        if !data.is_null() {
+            unsafe { libc::free(data.cast()) };
+        }
+        return Err(StreamError::ALLOCATION_FAILED);
+    }
+    unsafe {
+        std::ptr::write(
+            array,
+            TyrusArray {
+                data,
+                length,
+                capacity: length,
+            },
+        );
+    }
     Ok(StreamPayload {
-        value: Box::into_raw(Box::new(TyrusArray {
-            data,
-            length,
-            capacity: length,
-        }))
-        .cast(),
+        value: array.cast(),
         drop_value: Some(drop_byte_array_payload),
         bytes: length,
     })
@@ -1367,7 +1390,7 @@ mod tests {
     }
 
     #[test]
-    fn byte_payload_drops_its_rust_container_and_c_heap_buffer() {
+    fn byte_payload_drops_its_c_heap_container_and_buffer() {
         let payload = byte_payload(vec![1, 2, 3]).unwrap();
         let array = unsafe { &*payload.value.cast::<TyrusArray>() };
         assert_eq!(array.length, 3);

@@ -1,4 +1,13 @@
-param([switch]$AlgorithmsOnly)
+param(
+    [switch]$AlgorithmsOnly,
+    [switch]$CodegenOnly,
+    [string]$TestTarget,
+    [string]$TestFilter
+)
+
+if ($AlgorithmsOnly -and $TestTarget) { throw 'Choose either -AlgorithmsOnly or -TestTarget.' }
+if ($CodegenOnly -and ($AlgorithmsOnly -or $TestTarget -or $TestFilter)) { throw 'Choose -CodegenOnly without other test selectors.' }
+if ($TestFilter -and -not $TestTarget) { throw '-TestFilter requires -TestTarget.' }
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -12,6 +21,52 @@ $installDir = if ($env:TYRUS_INSTALL_DIR) { $env:TYRUS_INSTALL_DIR } else { Join
 $runtimeDir = if ($env:TYRUS_RUNTIME_DIR) { $env:TYRUS_RUNTIME_DIR } else { Join-Path $cargoHome 'lib/tyrus' }
 $systemRuntimeTargetDir = Join-Path $projectDir 'target/tyrus-system-runtime'
 $nativeLibsManifest = Join-Path $projectDir 'target/release/tyrus-native-libs.json'
+
+# The distributed Windows LLVM libraries use the static MSVC runtime. Match the
+# release workflow so LLVM, Rust, and native dependencies use the same CRT.
+if ($env:OS -eq 'Windows_NT' -and $env:RUSTFLAGS -notlike '*+crt-static*') {
+    $env:RUSTFLAGS = "$($env:RUSTFLAGS) -C target-feature=+crt-static".Trim()
+}
+
+if ($env:OS -eq 'Windows_NT') {
+    if (-not $env:VCToolsInstallDir) {
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+        if (-not (Test-Path -LiteralPath $vswhere)) {
+            throw 'Visual Studio Installer was not found; install Visual Studio Build Tools with the C++ workload.'
+        }
+        $vsInstallation = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($LASTEXITCODE -ne 0 -or -not $vsInstallation) {
+            throw 'Visual Studio Build Tools with the C++ workload were not found.'
+        }
+        $toolsets = Join-Path $vsInstallation 'VC/Tools/MSVC'
+        $toolset = Get-ChildItem -LiteralPath $toolsets -Directory | Where-Object {
+            Test-Path -LiteralPath (Join-Path $_.FullName 'lib/x64/libcmt.lib')
+        } | Sort-Object Name -Descending | Select-Object -First 1
+        if (-not $toolset) { throw 'The x64 MSVC libraries were not found.' }
+        $env:VCToolsInstallDir = $toolset.FullName
+    }
+
+    $sdkRoot = if ($env:WindowsSdkDir) { $env:WindowsSdkDir } else { Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10' }
+    $sdkLibraries = Join-Path $sdkRoot 'Lib'
+    $sdkVersion = if ($env:WindowsSDKLibVersion) { $env:WindowsSDKLibVersion } else { $env:WindowsSDKVersion }
+    if (-not $sdkVersion) {
+        $sdk = Get-ChildItem -LiteralPath $sdkLibraries -Directory | Where-Object {
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'ucrt/x64/libucrt.lib')) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'um/x64/psapi.lib'))
+        } | Sort-Object Name -Descending | Select-Object -First 1
+        if (-not $sdk) { throw 'The x64 Windows SDK libraries were not found.' }
+        $sdkVersion = $sdk.Name
+    }
+    $msvcLib = Join-Path $env:VCToolsInstallDir 'lib/x64'
+    $ucrtLib = Join-Path (Join-Path $sdkLibraries $sdkVersion) 'ucrt/x64'
+    $umLib = Join-Path (Join-Path $sdkLibraries $sdkVersion) 'um/x64'
+    foreach ($library in @((Join-Path $msvcLib 'libcmt.lib'), (Join-Path $ucrtLib 'libucrt.lib'), (Join-Path $umLib 'psapi.lib'))) {
+        if (-not (Test-Path -LiteralPath $library)) { throw "Required MSVC library was not found: $library" }
+    }
+    $env:WindowsSdkDir = $sdkRoot
+    $env:WindowsSDKLibVersion = $sdkVersion
+    $env:LIB = (@($msvcLib, $ucrtLib, $umLib, $env:LIB) | Where-Object { $_ }) -join ';'
+}
 
 function Invoke-CheckedCommand {
     param(
@@ -49,8 +104,17 @@ function Write-NativeLinkManifest {
     if ($Release) { $cargoArguments += '--release' }
     $cargoArguments += @('--package', 'tyrus-runtime', '--lib', '--', '--print=native-static-libs')
     try {
-        & cargo @cargoArguments *> $nativeOutput
-        $nativeStatus = $LASTEXITCODE
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            # Windows PowerShell 5.1 turns native stderr into NativeCommandError records.
+            # Cargo writes normal build progress to stderr, so do not let those records
+            # abort this command before its exit code and captured output are checked.
+            $ErrorActionPreference = 'Continue'
+            & cargo @cargoArguments *> $nativeOutput
+            $nativeStatus = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
         Get-Content -LiteralPath $nativeOutput | ForEach-Object { Write-Host $_ }
         if ($nativeStatus -ne 0) {
             throw "Could not collect $profile native linker arguments from tyrus-runtime."
@@ -69,22 +133,54 @@ function Write-NativeLinkManifest {
 
 Push-Location $projectDir
 try {
-    Write-Host '==> Building the runtime static library for tests'
-    Invoke-CheckedCommand cargo @('build', '--package', 'tyrus-runtime')
-    Write-Host '==> Collecting debug runtime linker arguments for tests'
-    Write-NativeLinkManifest
+    if (-not $CodegenOnly) {
+        Write-Host '==> Building the runtime static library for tests'
+        Invoke-CheckedCommand cargo @('build', '--package', 'tyrus-runtime')
+        Write-Host '==> Collecting debug runtime linker arguments for tests'
+        Write-NativeLinkManifest
+    }
 
-    $testArguments = if ($AlgorithmsOnly) {
-        @('test', '--package', 'tyrus', '--test', 'algorithm_runtime', '--', '--test-threads=1', '--nocapture')
+    $testArguments = if ($CodegenOnly) {
+        @('test', '--no-fail-fast', '--package', 'tyrus-codegen', '--lib', '--', '--test-threads=1')
+    } elseif ($TestTarget) {
+        $selectedArguments = @('test', '--no-fail-fast', '--package', 'tyrus', '--test', $TestTarget, '--')
+        if ($TestFilter) { $selectedArguments += @($TestFilter, '--exact') }
+        $selectedArguments + @('--test-threads=1')
+    } elseif ($AlgorithmsOnly) {
+        @('test', '--no-fail-fast', '--package', 'tyrus', '--test', 'algorithm_runtime', '--', '--test-threads=1')
     } else {
-        @('test', '--workspace', '--', '--test-threads=1', '--nocapture')
+        @('test', '--no-fail-fast', '--workspace', '--', '--test-threads=1')
     }
     Write-Host "==> Running cargo $($testArguments -join ' ')"
     $testLogDirectory = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
     $testLog = Join-Path $testLogDirectory 'tyrus-cargo-test-workspace.log'
-    & cargo @testArguments 2>&1 | Tee-Object -FilePath $testLog | ForEach-Object { Write-Host $_ }
-    $testStatus = $LASTEXITCODE
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        # Windows PowerShell 5.1 reports native stderr lines as errors even when
+        # Cargo is only printing normal compilation progress.
+        $ErrorActionPreference = 'Continue'
+        & cargo @testArguments 2>&1 | Tee-Object -FilePath $testLog | ForEach-Object {
+            Write-Host ([string]$_) -ForegroundColor Gray
+        }
+        $testStatus = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
     $testOutput = Get-Content -LiteralPath $testLog
+    $failureOutput = [System.Collections.Generic.List[string]]::new()
+    $collectFailure = $false
+    foreach ($line in $testOutput) {
+        if ($line -match '^---- .+ (stdout|stderr) ----$') { $collectFailure = $true }
+        if ($collectFailure) { $failureOutput.Add($line) }
+        if ($collectFailure -and $line -match '^test result: FAILED') { $collectFailure = $false }
+        if ($line -match '^error: (test failed|could not compile)') { $failureOutput.Add($line) }
+    }
+    $errorsFile = Join-Path $projectDir 'errors.txt'
+    if ($failureOutput.Count -gt 0) {
+        Set-Content -LiteralPath $errorsFile -Value $failureOutput
+    } else {
+        Set-Content -LiteralPath $errorsFile -Value 'No test failures.'
+    }
     $testResults = [regex]::Matches(($testOutput -join "`n"), 'test result:.*?([0-9]+) passed; ([0-9]+) failed')
     $testsPassed = 0
     $testsFailed = 0
@@ -96,8 +192,8 @@ try {
     if ($testStatus -ne 0) {
         throw "Workspace tests failed with exit code $testStatus."
     }
-    if ($AlgorithmsOnly) {
-        Write-Host '==> Algorithm runtime tests passed; diagnostic run complete.'
+    if ($AlgorithmsOnly -or $CodegenOnly -or $TestTarget) {
+        Write-Host '==> Selected tests passed; diagnostic run complete.'
         return
     }
 

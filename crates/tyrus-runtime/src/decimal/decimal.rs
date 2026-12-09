@@ -113,8 +113,11 @@ pub unsafe extern "C" fn tyrus_decimal_print(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tyrus_decimal_to_string(coefficient: i128, exponent: i32) -> TyrusString {
-    crate::strings::alloc_string(&decimal_text(coefficient, exponent))
+pub unsafe extern "C" fn tyrus_decimal_to_string(
+    coefficient: *const i128,
+    exponent: i32,
+) -> TyrusString {
+    crate::strings::alloc_string(&decimal_text(unsafe { *coefficient }, exponent))
 }
 
 fn decimal_value_overflow() -> ! {

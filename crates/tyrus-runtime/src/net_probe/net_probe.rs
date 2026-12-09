@@ -5,7 +5,9 @@ use crate::strings::alloc_string;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::time::Instant;
 use tyrus_string::TyrusString;
 
 #[repr(C)]

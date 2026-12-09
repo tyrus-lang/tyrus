@@ -6,6 +6,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use tempfile::TempDir;
+use tower_lsp::lsp_types::Url;
 
 struct LspProcess {
     child: Child,
@@ -622,10 +623,15 @@ impl Drop for LspProcess {
 }
 
 fn file_uri(path: &Path) -> String {
-    format!("file://{}", path.display())
+    Url::from_file_path(path)
+        .expect("workspace path is an absolute file path")
+        .to_string()
 }
 
 fn temp_workspace() -> TempDir {
+    #[cfg(windows)]
+    let temp_root = std::env::temp_dir();
+    #[cfg(not(windows))]
     let temp_root = std::env::temp_dir()
         .canonicalize()
         .expect("canonical temporary directory");
@@ -634,6 +640,13 @@ fn temp_workspace() -> TempDir {
         .expect("temporary workspace");
     fs::create_dir(directory.path().join("src")).expect("workspace source directory");
     directory
+}
+
+#[test]
+fn workspace_file_uri_round_trips_through_the_lsp_url_parser() {
+    let workspace = temp_workspace();
+    let uri = Url::parse(&file_uri(workspace.path())).expect("valid workspace URI");
+    assert_eq!(uri.to_file_path().unwrap(), workspace.path());
 }
 
 #[test]

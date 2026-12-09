@@ -60,11 +60,11 @@ fn validate_executable(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn set_executable(path: &Path) -> Result<(), String> {
+fn set_executable(_path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+        fs::set_permissions(_path, fs::Permissions::from_mode(0o755))
             .map_err(|error| format!("could not make the Tailwind CLI executable: {error}"))?;
     }
     Ok(())

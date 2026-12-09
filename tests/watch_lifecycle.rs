@@ -17,6 +17,7 @@ impl Drop for WatchProcess {
 
 enum OutputLine {
     Stderr(String),
+    Stdout(String),
 }
 
 #[cfg(unix)]
@@ -38,13 +39,19 @@ fn unix_signal_hook_reports_sigint_as_pending() {
 fn spawn_reader<R: std::io::Read + Send + 'static>(
     reader: R,
     sender: mpsc::Sender<OutputLine>,
+    stdout: bool,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines() {
             let Ok(line) = line else {
                 return;
             };
-            if sender.send(OutputLine::Stderr(line)).is_err() {
+            let output = if stdout {
+                OutputLine::Stdout(line)
+            } else {
+                OutputLine::Stderr(line)
+            };
+            if sender.send(output).is_err() {
                 return;
             }
         }
@@ -117,7 +124,7 @@ async function main(): Promise<void> {
     command
         .args(["watch", "--run", "--debounce", "50"])
         .current_dir(&root)
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -126,17 +133,22 @@ async function main(): Promise<void> {
     }
     let mut child = WatchProcess(command.spawn().unwrap());
     let (sender, receiver) = mpsc::channel();
-    let stderr_reader = spawn_reader(child.0.stderr.take().unwrap(), sender);
+    let stderr_reader = spawn_reader(child.0.stderr.take().unwrap(), sender.clone(), false);
+    let stdout_reader = spawn_reader(child.0.stdout.take().unwrap(), sender, true);
 
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut stderr = String::new();
     let mut watcher_ready = false;
-    while Instant::now() < deadline && !watcher_ready {
+    let mut program_started = false;
+    while Instant::now() < deadline && !(watcher_ready && program_started) {
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(OutputLine::Stderr(line)) => {
                 watcher_ready |= line.contains("[Waiting]");
                 stderr.push_str(&line);
                 stderr.push('\n');
+            }
+            Ok(OutputLine::Stdout(line)) => {
+                program_started |= line.contains("watch child started");
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if let Some(status) = child.0.try_wait().unwrap() {
@@ -149,6 +161,10 @@ async function main(): Promise<void> {
     assert!(
         watcher_ready,
         "watch did not start the program before the deadline; stderr: {stderr}"
+    );
+    assert!(
+        program_started,
+        "the watched program did not report that it started before the deadline; stderr: {stderr}"
     );
 
     send_interrupt(&child.0).unwrap();
@@ -166,16 +182,19 @@ async function main(): Promise<void> {
                 stderr.push_str(&line);
                 stderr.push('\n');
             }
+            Ok(OutputLine::Stdout(_)) => {}
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break child.0.wait().unwrap(),
         }
     };
     stderr_reader.join().unwrap();
     for line in receiver.try_iter() {
-        let OutputLine::Stderr(line) = line;
-        stderr.push_str(&line);
-        stderr.push('\n');
+        if let OutputLine::Stderr(line) = line {
+            stderr.push_str(&line);
+            stderr.push('\n');
+        }
     }
+    stdout_reader.join().unwrap();
     assert!(
         status.success(),
         "watch exited with {status}; stderr: {stderr}"

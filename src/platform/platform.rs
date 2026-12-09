@@ -84,7 +84,8 @@ pub(crate) fn configure_runtime_system_libraries(
     runtime: &Path,
 ) -> Result<(), String> {
     let (arguments, manifest_directory) = native_link_arguments()?;
-    let arguments = filter_native_link_arguments(arguments, std::env::consts::OS);
+    let arguments =
+        filter_native_link_arguments(arguments, std::env::consts::OS, cfg!(target_env = "msvc"));
     let library_directories = native_library_directories(runtime, manifest_directory.as_deref());
     if cfg!(target_env = "msvc") && links_static_msvc_runtime(&arguments) {
         command.arg(if clang_driver_is_clang_cl(clang) {
@@ -156,15 +157,20 @@ pub(crate) fn configure_native_linker(command: &mut Command, clang: &str) {
     ));
 }
 
-fn filter_native_link_arguments(arguments: Vec<String>, os: &str) -> Vec<String> {
+fn filter_native_link_arguments(mut arguments: Vec<String>, os: &str, msvc: bool) -> Vec<String> {
     if os == "macos" {
-        arguments
-            .into_iter()
-            .filter(|argument| argument != "-lSystem")
-            .collect()
-    } else {
-        arguments
+        arguments.retain(|argument| argument != "-lSystem");
     }
+    if os == "windows"
+        && msvc
+        && !arguments.iter().any(|argument| {
+            argument.eq_ignore_ascii_case("ntdll.lib")
+                || argument.eq_ignore_ascii_case("/defaultlib:ntdll.lib")
+        })
+    {
+        arguments.push("ntdll.lib".to_string());
+    }
+    arguments
 }
 
 fn links_static_msvc_runtime(arguments: &[String]) -> bool {
@@ -418,10 +424,10 @@ pub(crate) fn run_clang_link(command: &mut Command, clang: &str) -> Result<(), S
         )
     })?;
     use std::io::Write;
-    std::io::stdout()
+    std::io::stderr()
         .lock()
         .write_all(&output.stdout)
-        .map_err(|error| format!("error: could not forward Clang output: {error}"))?;
+        .map_err(|error| format!("error: could not forward Clang diagnostics: {error}"))?;
     std::io::stderr()
         .lock()
         .write_all(&output.stderr)
@@ -960,11 +966,32 @@ mod tests {
             "-lc++".to_string(),
         ];
         assert_eq!(
-            filter_native_link_arguments(arguments.clone(), "macos"),
+            filter_native_link_arguments(arguments.clone(), "macos", false),
             ["-framework", "Security", "-lc++"]
         );
         assert_eq!(
-            filter_native_link_arguments(arguments.clone(), "linux"),
+            filter_native_link_arguments(arguments.clone(), "linux", false),
+            arguments
+        );
+    }
+
+    #[test]
+    fn msvc_native_link_arguments_include_ntdll_for_rust_std() {
+        let arguments = vec!["windows.0.52.0.lib".to_string()];
+        assert_eq!(
+            filter_native_link_arguments(arguments.clone(), "windows", true),
+            ["windows.0.52.0.lib", "ntdll.lib"]
+        );
+        assert_eq!(
+            filter_native_link_arguments(
+                ["ntdll.lib".to_string(), "windows.0.52.0.lib".to_string()].into(),
+                "windows",
+                true
+            ),
+            ["ntdll.lib", "windows.0.52.0.lib"]
+        );
+        assert_eq!(
+            filter_native_link_arguments(arguments.clone(), "windows", false),
             arguments
         );
     }

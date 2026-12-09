@@ -77,7 +77,8 @@ fn build_and_run(name_prefix: &str, source: &str) -> String {
     let output = Command::new(binary).current_dir(&root).output().unwrap();
     assert!(
         output.status.success(),
-        "run failed:\nstdout:\n{}\nstderr:\n{}",
+        "run failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );

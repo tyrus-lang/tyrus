@@ -162,7 +162,9 @@ fn the_script_project_builds_and_runs_as_generated() {
     assert!(run_stderr.contains("Compiling "), "{run_stderr}");
     assert!(run_stderr.contains("Finished →"), "{run_stderr}");
 
-    let binary = project.join("target/debug").join("generated-script");
+    let binary = project
+        .join("target/debug")
+        .join(format!("generated-script{}", std::env::consts::EXE_SUFFIX));
     let output = Command::new(binary).current_dir(&project).output().unwrap();
     assert_success(&output, "running the generated script");
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "Hello World!\n");
@@ -179,7 +181,11 @@ fn debug_and_release_builds_keep_separate_artifacts() {
     assert_success(&release, "tyrus build --release");
     for profile in ["debug", "release"] {
         let directory = project.join("target").join(profile);
-        assert!(directory.join("generated-script").is_file());
+        assert!(
+            directory
+                .join(format!("generated-script{}", std::env::consts::EXE_SUFFIX))
+                .is_file()
+        );
         assert!(directory.join("generated-script.ll").is_file());
     }
 }

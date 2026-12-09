@@ -46,13 +46,20 @@ else
     echo "==> Running tests"
     test_log="$(mktemp)"
     set +e
-    cargo test --workspace 2>&1 | tee "${test_log}"
+    cargo test --workspace --no-fail-fast -- --test-threads=1 2>&1 | tee "${test_log}"
     test_status=$?
     set -e
 
     read -r tests_passed tests_failed < <(
         awk '/^test result:/ {p += $4; f += $6} END {print p, f}' "${test_log}"
     )
+    awk '
+        /^---- .+ (stdout|stderr) ----$/ { capturing = 1 }
+        capturing { print }
+        capturing && /^test result: FAILED/ { capturing = 0; found = 1 }
+        /^error: (test failed|could not compile)/ { print; found = 1 }
+        END { if (!found) print "No test failures." }
+    ' "${test_log}" > "${project_dir}/errors.txt"
     rm -f "${test_log}"
     echo "==> Test summary: ${tests_passed} passed, ${tests_failed} failed"
 

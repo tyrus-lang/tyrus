@@ -1456,6 +1456,7 @@ fn display_relative(path: &Path, scope: &Path) -> String {
         .unwrap_or(path)
         .display()
         .to_string()
+        .replace('\\', "/")
 }
 
 fn protected_export_error(name: &str, source: &str, importer: &Path, scope: &Path) -> String {

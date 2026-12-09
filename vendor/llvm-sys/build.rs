@@ -740,6 +740,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed={}", &*ENV_NO_CLEAN_CFLAGS);
     println!("cargo:rerun-if-env-changed={}", &*ENV_USE_DEBUG_MSVCRT);
     println!("cargo:rerun-if-env-changed={}", &*ENV_FORCE_FFI);
+    println!("cargo:rerun-if-env-changed=LIB");
 
     if cfg!(feature = "no-llvm-linking") && cfg!(feature = "disable-alltargets-init") {
         // exit early as we don't need to do anything and llvm-config isn't needed at all

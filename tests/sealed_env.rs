@@ -86,7 +86,11 @@ impl SealedProject {
     }
 
     fn binary(&self) -> PathBuf {
-        self.root.join("target/debug").join(&self.name)
+        self.root.join("target/debug").join(format!(
+            "{}{}",
+            self.name,
+            std::env::consts::EXE_SUFFIX
+        ))
     }
 
     fn sealed_artifact(&self) -> PathBuf {
@@ -265,7 +269,9 @@ fn a_binary_rejects_a_sealed_artifact_sealed_under_another_key() {
         "build failed:\nstderr:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let binary = project.root.join("first-binary");
+    let binary = project
+        .root
+        .join(format!("first-binary{}", std::env::consts::EXE_SUFFIX));
     fs::copy(project.binary(), &binary).unwrap();
 
     // A new key pair reseals the env under a fingerprint the first binary does

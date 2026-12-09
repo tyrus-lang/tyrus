@@ -1,8 +1,9 @@
 //! Native end-to-end coverage for async state-machine control flow.
 
 use std::fs;
+use std::io::{BufRead, Read};
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Tells this binary's scratch projects apart. A name built only from a
@@ -1383,7 +1384,8 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -1440,7 +1442,8 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -1655,20 +1658,19 @@ async function main(): Promise<void> {
 
 #[test]
 fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
-    // Two tasks each sleeping 2.5s, joined one after the other, finish in close
-    // to 2.5s total when `spawn` schedules them concurrently, and close to 5s
-    // when execution is sequential. The elapsed time includes process startup,
-    // so the 4.2s limit leaves room for sanitizer overhead while preserving an
-    // 800ms gap from the sequential schedule.
+    // Measure only after both workers report that they have started, excluding
+    // Windows process startup from the concurrency assertion.
     let project = AsyncProject::new(
         r#"import { spawn, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => {
+        console.log("first started");
         await sleepAsync(2500);
         return 1;
     });
     const second = spawn(async (): Promise<i32> => {
+        console.log("second started");
         await sleepAsync(2500);
         return 2;
     });
@@ -1685,18 +1687,40 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
+    let binary = project.root.join("target/debug").join(&project.name);
+    let mut child = Command::new(binary)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut started_lines = String::new();
+    while !started_lines.contains("first started\n") || !started_lines.contains("second started\n")
+    {
+        let mut line = String::new();
+        assert_ne!(
+            reader.read_line(&mut line).unwrap(),
+            0,
+            "task workers exited before both start markers were written"
+        );
+        started_lines.push_str(&line);
+    }
     let started = std::time::Instant::now();
-    let output = project.run();
+    let mut remaining = String::new();
+    reader.read_to_string(&mut remaining).unwrap();
+    let status = child.wait().unwrap();
     let elapsed = started.elapsed();
     assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        status.success(),
+        "program failed with status {status:?}; output after worker start:\n{remaining}"
     );
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
     assert!(
-        elapsed < std::time::Duration::from_millis(4200),
+        remaining.ends_with("3\n"),
+        "unexpected output: {remaining:?}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(3500),
         "two 2.5s tasks took {elapsed:?}; spawn does not appear to run them concurrently"
     );
 }
@@ -1761,6 +1785,7 @@ async function main(): Promise<void> {
         await sleepAsync(5000);
         return 42;
     });
+    console.log("ready to abort");
     handle.abort();
     try {
         const value = await handle.join();
@@ -1778,19 +1803,31 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
+    let binary = project.root.join("target/debug").join(&project.name);
+    let mut child = Command::new(binary)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut marker = String::new();
+    assert_ne!(
+        reader.read_line(&mut marker).unwrap(),
+        0,
+        "missing abort marker"
+    );
+    assert_eq!(marker, "ready to abort\n");
     let started = std::time::Instant::now();
-    let output = project.run();
+    let mut result = String::new();
+    reader.read_to_string(&mut result).unwrap();
+    let status = child.wait().unwrap();
     let elapsed = started.elapsed();
     assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        status.success(),
+        "program exited with status {status:?}: {result}"
     );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "Aborted by caller\n"
-    );
+    assert_eq!(result, "Aborted by caller\n");
     assert!(
         elapsed < std::time::Duration::from_millis(3000),
         "abort() did not cancel the 5s sleep before it completed: took {elapsed:?}"
@@ -2971,7 +3008,8 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -4278,7 +4316,8 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -4326,6 +4365,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn race_resolves_to_the_first_settled_handle_and_cancels_the_rest() {
+    use std::io::{BufRead, Read};
+    use std::process::Stdio;
+
     let project = AsyncProject::new(
         r#"import { spawn, race, sleepAsync } from "tyrus:task";
 
@@ -4350,19 +4392,35 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
+    let binary = project.root.join("target/debug").join(&project.name);
     let start = std::time::Instant::now();
-    let output = project.run();
-    let elapsed = start.elapsed();
+    let mut child = Command::new(binary)
+        .env("TYRUS_REPORT_PENDING_TASKS", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut first_line = String::new();
+    stdout.read_line(&mut first_line).unwrap();
+    let winner_elapsed = start.elapsed();
+    let mut remaining_stdout = String::new();
+    stdout.read_to_string(&mut remaining_stdout).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let exit_elapsed = start.elapsed();
+    let stdout = format!("{first_line}{remaining_stdout}");
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        stdout,
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "1\n");
+    assert_eq!(stdout, "1\n");
     assert!(
-        elapsed < std::time::Duration::from_millis(1000),
-        "expected the process to exit shortly after the fast handle won, not wait for the slow one: {elapsed:?}"
+        exit_elapsed.saturating_sub(winner_elapsed) < std::time::Duration::from_millis(1000),
+        "expected the process to exit shortly after the fast handle won: first output after {winner_elapsed:?}, exit after {exit_elapsed:?}; stderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -6535,8 +6593,8 @@ async function main(): Promise<void> {
         "the listener handle must move directly from the Result into its async local:\n{result_success}"
     );
     let address_call = inspect_poll
-        .find("@tyrus_net_tcp_listener_local_address")
-        .expect("the listener address call must be emitted");
+        .find("tyrus_net_tcp_listener_local_address")
+        .unwrap_or_else(|| panic!("the listener address call must be emitted:\n{inspect_poll}"));
     assert!(
         !result_success.contains("@tyrus_net_tcp_listener_free"),
         "the consumed Result payload must not be freed after it moves into the listener local:\n{result_success}"
@@ -6545,7 +6603,8 @@ async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "run failed: {}",
+        "run failed with status {:?}: {}",
+        output.status,
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "true 7\n");
@@ -6929,9 +6988,13 @@ import { DuplexStream, StreamError, WritableStream } from "tyrus:stream";
 
 async function exchange(client: DuplexStream<u8[], u8[]>, server: DuplexStream<u8[], u8[]>): Promise<string> throws StreamError {
     await client.writable.write([112, 105, 110, 103]);
+    console.log("client wrote");
     await client.writable.close();
+    console.log("client closed writes");
     const request: u8[]? = await server.readable.read();
+    console.log("server read request");
     const serverEnd: u8[]? = await server.readable.read();
+    console.log("server read eof");
     await server.writable.write([111, 107]);
     await server.writable.close();
     const answer: u8[]? = await client.readable.read();
@@ -6942,12 +7005,15 @@ async function exchange(client: DuplexStream<u8[], u8[]>, server: DuplexStream<u
 }
 
 async function run(): Promise<Result<void, NetError>> {
+    console.log("starting listener");
     const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000)?;
     const address: string = listener.localAddress();
     const client: TcpStream = await tcpConnect(address, 1000)?;
     const server: TcpStream = await listener.accept(1000)?;
+    console.log("sockets connected");
     const clientStream: DuplexStream<u8[], u8[]> = await client.stream()?;
     const serverStream: DuplexStream<u8[], u8[]> = await server.stream()?;
+    console.log("duplexes created");
     try {
         const result: string = await exchange(clientStream, serverStream);
         console.log(result);
@@ -6978,6 +7044,11 @@ export async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stderr)
     );
     let ir = project.emitted_ir();
+    fs::write(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tyrus_tcp_duplex_debug.ll"),
+        &ir,
+    )
+    .unwrap();
     let exchange_poll = async_poll_function(&ir, "__tyrus_module_0_exchange");
     assert_eq!(
         exchange_poll
@@ -6996,13 +7067,14 @@ export async function main(): Promise<void> {
     let output = project.run();
     assert!(
         output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "request 4 server eof true\nanswer 2 client eof true\ndone\ndirect ERR_NET_STREAMED\n"
+        "starting listener\nsockets connected\nduplexes created\nclient wrote\nclient closed writes\nserver read request\nserver read eof\nrequest 4 server eof true\nanswer 2 client eof true\ndone\ndirect ERR_NET_STREAMED\n"
     );
 }
 

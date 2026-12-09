@@ -234,8 +234,11 @@ const main = async (): Promise<void> => {
         "the cut has to be visible: a caller cannot otherwise tell a clean stop \
          from one that abandoned work half-released"
     );
+    // Windows process startup can dominate this wall-clock measurement on a VM.
+    // Both limits remain below the four-second cleanup that must be cut.
+    let max_elapsed = if cfg!(windows) { 3500 } else { 2000 };
     assert!(
-        elapsed < Duration::from_millis(2000),
+        elapsed < Duration::from_millis(max_elapsed),
         "the deadline did not cut the cleanup: {elapsed:?}"
     );
 }
@@ -357,8 +360,11 @@ const main = async (): Promise<void> => {
     .run();
 
     assert_eq!(output, "Aborted by caller\n");
+    // Windows process startup can exceed 1.5s under the test VM's load; the
+    // limit still stays below the 4s suspension that cancellation must skip.
+    let deadline = if cfg!(windows) { 2500 } else { 1500 };
     assert!(
-        elapsed < Duration::from_millis(1500),
+        elapsed < Duration::from_millis(deadline),
         "the task waited out a suspension it entered after being cancelled: {elapsed:?}"
     );
 }

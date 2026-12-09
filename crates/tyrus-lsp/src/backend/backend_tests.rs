@@ -25,6 +25,10 @@ use std::sync::Arc;
 use tower_lsp::lsp_types::Url;
 use tyrus_core::analysis::DocumentAnalysis;
 use tyrus_core::analysis::SymbolKind;
+
+fn test_file_uri(relative: &str) -> Url {
+    Url::from_file_path(std::env::temp_dir().join("tyrus-lsp-tests").join(relative)).unwrap()
+}
 use tyrus_core::ast::{DbModelMetadata, Type};
 use tyrus_core::collections::HashMap;
 
@@ -449,18 +453,19 @@ fn project_root_cache_evicts_only_one_deterministic_uri_at_capacity() {
 
 #[test]
 fn occurrence_cache_invalidation_tracks_importers_in_the_changed_root() {
-    let defining_uri = Url::parse("file:///workspace/shared/module.tyr").unwrap();
-    let occurrence_uri = Url::parse("file:///workspace/app/src/main.tyr").unwrap();
+    let root = std::env::temp_dir().join("tyrus-lsp-occurrence-cache");
+    let defining_uri = Url::from_file_path(root.join("shared/module.tyr")).unwrap();
+    let occurrence_uri = Url::from_file_path(root.join("app/src/main.tyr")).unwrap();
     let occurrences = vec![(occurrence_uri, std::iter::once(4..10).collect())];
     assert!(workspace_occurrence_cache_depends_on_root(
         &defining_uri,
         &occurrences,
-        Path::new("/workspace/app")
+        &root.join("app")
     ));
     assert!(!workspace_occurrence_cache_depends_on_root(
         &defining_uri,
         &occurrences,
-        Path::new("/workspace/other")
+        &root.join("other")
     ));
 }
 
@@ -567,7 +572,7 @@ fn nested_workspace_roots_choose_the_most_specific_containing_folder() {
 fn analysis_snapshot_cache_respects_its_document_limit() {
     let mut cache = std::collections::HashMap::new();
     for index in 0..=MAX_CACHED_ANALYSES {
-        let uri = Url::from_file_path(format!("/tmp/tyrus-lsp-cache-{index}.tyr")).unwrap();
+        let uri = test_file_uri(&format!("cache/tyrus-lsp-cache-{index}.tyr"));
         let source = format!("const value{index}: i32 = {index};");
         cache.insert(
             uri.clone(),
@@ -625,12 +630,14 @@ fn workspace_analysis_cache_respects_count_and_weight_limits() {
     let mut cache = std::collections::HashMap::new();
     let analysis = Arc::new(DocumentAnalysis::default());
     for index in 0..=MAX_CACHED_ANALYSES {
-        let uri = Url::from_file_path(format!("/tmp/tyrus-workspace-cache-{index}.tyr")).unwrap();
+        let uri = test_file_uri(&format!(
+            "workspace-cache/tyrus-workspace-cache-{index}.tyr"
+        ));
         insert_cached_workspace_analysis(&mut cache, uri, "x", Arc::clone(&analysis));
     }
     assert_eq!(cache.len(), MAX_CACHED_ANALYSES);
 
-    let oversized_uri = Url::from_file_path("/tmp/tyrus-workspace-cache-oversized.tyr").unwrap();
+    let oversized_uri = test_file_uri("workspace-cache/tyrus-workspace-cache-oversized.tyr");
     let oversized_source = "x".repeat(MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT / 8 + 1);
     insert_cached_workspace_analysis(
         &mut cache,
@@ -644,6 +651,9 @@ fn workspace_analysis_cache_respects_count_and_weight_limits() {
 
 #[test]
 fn protected_workspace_exports_stay_within_their_declaring_folder() {
+    let private_dir = std::env::temp_dir()
+        .join("tyrus-lsp-tests")
+        .join("workspace/src/private");
     let export = IndexedExport {
         name: "internalValue".to_string(),
         is_default: false,
@@ -651,18 +661,18 @@ fn protected_workspace_exports_stay_within_their_declaring_folder() {
         ty: "number".to_string(),
         parameters: Vec::new(),
         kind: tyrus_core::analysis::SymbolKind::Variable,
-        uri: Url::from_file_path("/tmp/workspace/src/private/module.tyr").unwrap(),
+        uri: Url::from_file_path(private_dir.join("module.tyr")).unwrap(),
         definition: None,
         is_protected: true,
         metadata: Arc::new(crate::IndexedExportMetadata::Value { ty: None }),
     };
     assert!(workspace_export_is_visible(
         &export,
-        Some(Path::new("/tmp/workspace/src/private/consumer.tyr"))
+        Some(&private_dir.join("consumer.tyr"))
     ));
     assert!(!workspace_export_is_visible(
         &export,
-        Some(Path::new("/tmp/workspace/src/public/main.tyr"))
+        Some(&private_dir.parent().unwrap().join("public/main.tyr"))
     ));
     assert!(workspace_export_is_visible(&export, None));
 }

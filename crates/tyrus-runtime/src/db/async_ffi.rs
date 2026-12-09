@@ -596,22 +596,50 @@ fn fulfill_envelope(promise: *mut TyrusPromise, result: Result<Value, DbRuntimeE
         )
         .unwrap_or_else(|| TyrusString::literal(PAYLOAD_TOO_LARGE.message))
     });
-    let payload = Box::into_raw(Box::new(payload)).cast::<c_void>();
     unsafe {
-        crate::tyrus_promise_fulfill_owned(promise, payload, Some(drop_payload));
+        let storage = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+        if storage.is_null() {
+            payload.release();
+            crate::panic::abort_with(
+                TyrusString::null(),
+                "tyrus runtime error: could not allocate a database result",
+            );
+        }
+        storage.write(payload);
+        crate::tyrus_promise_fulfill_owned(promise, storage.cast(), Some(drop_payload));
     }
 }
 
 unsafe extern "C" fn drop_payload(payload: *mut c_void) {
     if !payload.is_null() {
-        let value = unsafe { Box::from_raw(payload.cast::<TyrusString>()) };
-        unsafe { value.release() };
+        unsafe {
+            payload.cast::<TyrusString>().read().release();
+            libc::free(payload);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_result_payload_uses_the_c_allocator() {
+        let promise = crate::tyrus_promise_pending();
+        fulfill_envelope(promise, Ok(Value::Null));
+        let payload = unsafe { crate::tyrus_promise_take_value(promise) }.cast::<TyrusString>();
+        assert!(!payload.is_null());
+        assert!(unsafe { (&*payload).as_str() }.contains("\"ok\":true"));
+        unsafe {
+            payload.read().release();
+            libc::free(payload.cast());
+            crate::tyrus_promise_free(promise);
+        }
+
+        let unclaimed = crate::tyrus_promise_pending();
+        fulfill_envelope(unclaimed, Ok(Value::Null));
+        unsafe { crate::tyrus_promise_free(unclaimed) };
+    }
 
     #[test]
     fn unsigned_cursor_tokens_preserve_full_u64_values() {

@@ -262,8 +262,14 @@ fn validate_alias_capture(source: &str, capture: &str) -> Result<(), String> {
 }
 
 fn resolve_project_path(root: &Path, destination: &Path, source: &str) -> Result<PathBuf, String> {
+    let root = root.canonicalize().map_err(|error| {
+        format!(
+            "could not resolve project root `{}`: {error}",
+            root.display()
+        )
+    })?;
     let candidate = resolve_candidate_path(root.join(destination), source)?;
-    if !candidate.starts_with(root) {
+    if !candidate.starts_with(&root) {
         return Err(format!(
             "import alias `{source}` resolves outside the project root"
         ));
@@ -742,8 +748,13 @@ mod tests {
         )
         .unwrap();
 
+        let plain_root = root.clone();
         let root = root.canonicalize().unwrap();
         let imports = ImportMap::load(&root).unwrap();
+        assert_eq!(
+            imports.resolve(&plain_root, "#utils/strings").unwrap(),
+            Some(root.join("src/utils/strings.tyr"))
+        );
         assert_eq!(
             imports.resolve(&root, "#theme").unwrap(),
             Some(root.join("src/theme/index.tyr"))

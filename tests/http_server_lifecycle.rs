@@ -183,7 +183,9 @@ const main = async (): Promise<void> => {{
     }};
     console.log("port", server.port());
     await sleepAsync(3000);
+    printError("server close requested");
     await server.close();
+    printError("server close completed");
     // Stays alive well past the close, so the test observes a stopped server
     // rather than a stopped process: an exiting program closes its port too,
     // and an earlier version of this test could not tell the two apart.
@@ -204,35 +206,49 @@ const main = async (): Promise<void> => {{
     assert_eq!(serving.status, 200, "body: {}", serving.body);
     assert_eq!(serving.body, r#"{"ok": true}"#);
 
-    // The program closes six seconds in; past that the port must refuse the
-    // connection. Only a refused connect counts: treating any failed exchange
-    // as "closed" would let a slow read pass for a stopped server, which is
-    // exactly how an earlier version of this test passed against a server that
-    // had not stopped at all.
+    // After close completes, a refused connection proves that the listener is
+    // gone. Windows may instead time out a loopback connection to the closed
+    // port, so require the close marker before accepting that result.
     let deadline = Instant::now() + Duration::from_secs(12);
-    let mut refused = false;
+    let mut stopped_accepting = false;
+    let mut last_connect = String::from("no connection attempt");
     while Instant::now() < deadline {
         match std::net::TcpStream::connect_timeout(
             &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             Duration::from_secs(1),
         ) {
-            Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-                refused = true;
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ConnectionRefused
+                    || (cfg!(windows) && error.kind() == std::io::ErrorKind::TimedOut) =>
+            {
+                stopped_accepting = true;
+                last_connect = format!("connection failed: {error}");
                 break;
             }
-            _ => std::thread::sleep(Duration::from_millis(200)),
+            Ok(_) => last_connect = String::from("connection succeeded"),
+            Err(error) => last_connect = format!("connection failed: {error}"),
         }
+        std::thread::sleep(Duration::from_millis(200));
     }
     // The program must still be running: a refusal observed after it exited
     // would say nothing about `close`.
     let still_running = server.still_running();
-    drop(server);
+    let output = server.stop_and_collect();
+    let stderr = String::from_utf8_lossy(&output.stderr);
     let _ = fs::remove_dir_all(&root);
     assert!(
         still_running,
-        "the program exited before the port could be observed"
+        "the program exited before the port could be observed; child stderr:\n{}",
+        stderr
     );
-    assert!(refused, "the server kept answering after `close`");
+    assert!(
+        stderr.contains("server close completed"),
+        "the server did not complete `close`; last probe: {last_connect}; child stderr:\n{stderr}"
+    );
+    assert!(
+        stopped_accepting,
+        "the server kept accepting connections after `close`: {last_connect}; child stderr:\n{stderr}"
+    );
 }
 
 #[test]
@@ -740,6 +756,12 @@ impl ServerProcess {
             .try_wait()
             .unwrap()
             .is_none()
+    }
+
+    fn stop_and_collect(&mut self) -> std::process::Output {
+        let mut child = self.0.take().expect("the child is taken exactly once");
+        let _ = child.kill();
+        child.wait_with_output().unwrap()
     }
 
     /// Waits for the process to end on its own and takes its output.

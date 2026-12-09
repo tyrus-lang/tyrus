@@ -1,4 +1,7 @@
-# Tyrçus build and cache outputs
+# Tyrus build and cache outputs
+/graphify-out/
+/AGENTS.md
+/CLAUDE.md
 .cargo/config.toml
 target/
 *.ll
@@ -7,6 +10,7 @@ editors/vscode/node_modules/
 editors/vscode/dist/
 editors/vscode/*.vsix
 .tyrus_cache/
+.tyrus_repl_history
 
 # Dependencies
 node_modules/

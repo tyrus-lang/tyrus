@@ -240,7 +240,7 @@ const main = (): void => {};
         "{}",
         describe_failure(&output)
     );
-    let text = stdout(&output);
+    let text = stdout(&output).replace('\\', "/");
     assert!(text.contains("✗ doubles (2 assertion failures)"), "{text}");
     assert!(
         text.contains("assertEqual failed: values are not equal"),
@@ -424,7 +424,7 @@ fn finds_test_files_by_name_and_narrows_by_path() {
 
     let all = tyrus_test(&root, &[]);
     assert!(all.status.success(), "{}", describe_failure(&all));
-    let text = report(&all);
+    let text = report(&all).replace('\\', "/");
     assert!(text.contains("__tests__/a.test.tyr"), "{text}");
     assert!(text.contains("lib/b.test.tyr"), "{text}");
     assert!(text.contains("Test files: 2 passed, 0 failed"), "{text}");
@@ -474,8 +474,11 @@ fn nested_test_artifact_path_does_not_collide_with_a_flat_test_artifact() {
     let output = tyrus_test(&root, &["__tests__/assertions/assertions.test.tyr"]);
     assert!(output.status.success(), "{}", describe_failure(&output));
     assert!(
-        root.join("target/test/files/__tests__/assertions/assertions")
-            .is_file(),
+        root.join(format!(
+            "target/test/files/__tests__/assertions/assertions{}",
+            std::env::consts::EXE_SUFFIX
+        ))
+        .is_file(),
         "nested test artifact was not created"
     );
     fs::remove_dir_all(root).unwrap();
@@ -513,7 +516,7 @@ it("fails", () => { expect("a").toBe("b"); });
         "{}",
         describe_failure(&output)
     );
-    let text = report(&output);
+    let text = report(&output).replace('\\', "/");
     let math = text.find("src/math.test.tyr").expect(&text);
     let strings = text.find("tests/strings/text.test.tyr").expect(&text);
     assert!(math < strings, "{text}");
@@ -973,7 +976,7 @@ fn test_files_run_in_parallel_and_report_in_discovery_order() {
 
     let parallel = tyrus_test(&root, &[]);
     assert!(parallel.status.success(), "{}", describe_failure(&parallel));
-    let text = report(&parallel);
+    let text = report(&parallel).replace('\\', "/");
     let positions: Vec<usize> = (1..=4)
         .map(|index| {
             text.find(&format!("__tests__/f{index}.test.tyr"))
@@ -1316,13 +1319,23 @@ it("matches", () => { expect("hello").toMatch("llo"); });
 
     let ir = fs::read_to_string(root.join("target/test/files/__tests__/suite.ll"))
         .expect("the compiler writes the module next to the test binary");
+    let declaration = if cfg!(windows) {
+        "declare i64 @tyrus_string_index_of(ptr, ptr, i64)"
+    } else {
+        "declare i64 @tyrus_string_index_of({ ptr, i64 }, { ptr, i64 }, i64)"
+    };
     assert!(
-        ir.contains("declare i64 @tyrus_string_index_of({ ptr, i64 }, { ptr, i64 }, i64)"),
+        ir.contains(declaration),
         "the declaration must match the runtime's three-parameter signature:\n{ir}"
     );
+    let callee = if cfg!(windows) {
+        "@__tyrus_indirect_string_abi_tyrus_string_index_of("
+    } else {
+        "@tyrus_string_index_of("
+    };
     let calls: Vec<&str> = ir
         .lines()
-        .filter(|line| line.contains("call i64 @tyrus_string_index_of("))
+        .filter(|line| line.contains("call i64 ") && line.contains(callee))
         .collect();
     assert_eq!(calls.len(), 2, "{calls:#?}");
     for call in calls {

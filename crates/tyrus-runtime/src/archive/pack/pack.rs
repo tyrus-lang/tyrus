@@ -16,6 +16,7 @@ const WRITE_BUFFER: usize = 64 * 1024;
 const DEFAULT_LEVEL: i32 = 6;
 const REPRODUCIBLE_FILE_MODE: u32 = 0o644;
 const REPRODUCIBLE_EXEC_MODE: u32 = 0o755;
+#[cfg(unix)]
 const PERMISSION_BITS: u32 = 0o777;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);

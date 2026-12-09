@@ -91,6 +91,10 @@ fn test_port() -> Option<u16> {
 
 struct ServerProcess(Option<std::process::Child>);
 
+fn python_executable() -> &'static str {
+    if cfg!(windows) { "python" } else { "python3" }
+}
+
 impl Drop for ServerProcess {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
@@ -426,7 +430,7 @@ fn generated_client_copies_a_progressive_http_response() {
     let Some(origin_port) = test_port() else {
         return;
     };
-    let mut origin = Command::new("python3")
+    let mut origin = Command::new(python_executable())
         .arg("-c")
         .arg(PROGRESSIVE_ORIGIN.replace("ORIGIN_PORT", &origin_port.to_string()))
         .stdout(std::process::Stdio::piped())
@@ -548,7 +552,7 @@ fn a_streamed_upload_preserves_the_redirect_response() {
     let Some(port) = test_port() else {
         return;
     };
-    let mut server = Command::new("python3")
+    let mut server = Command::new(python_executable())
         .arg("-c")
         .arg(REDIRECT_UPLOAD_SERVER.replace("PORT", &port.to_string()))
         .stdout(std::process::Stdio::piped())
@@ -710,7 +714,7 @@ fn a_redirect_to_another_origin_drops_the_credentials() {
     let Some(second) = test_port() else {
         return;
     };
-    let mut origins = Command::new("python3")
+    let mut origins = Command::new(python_executable())
         .arg("-c")
         .arg(
             ORIGINS
@@ -1044,7 +1048,7 @@ fn each_way_a_request_ends_has_a_code_of_its_own() {
     let Some(plain) = test_port() else {
         return;
     };
-    let mut origin = Command::new("python3")
+    let mut origin = Command::new(python_executable())
         .arg("-c")
         .arg(
             EDGES
@@ -1115,7 +1119,7 @@ fn requests_to_one_host_reuse_the_connection() {
     let Some(port) = test_port() else {
         return;
     };
-    let mut counter = Command::new("python3")
+    let mut counter = Command::new(python_executable())
         .arg("-c")
         .arg(COUNTER.replace("COUNT_PORT", &port.to_string()))
         .stdin(std::process::Stdio::piped())

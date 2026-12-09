@@ -189,6 +189,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 signal-hook = "0.3"
 
 [dev-dependencies]
+# `tests/lsp_protocol.rs` builds file URLs with the same LSP URL type as the server.
+tower-lsp.workspace = true
 # `tests/http_fetch_decompression.rs` serves bodies it compressed itself.
 flate2.workspace = true
 # The HTTPS tests need a client that speaks TLS. The synchronous `rustls`

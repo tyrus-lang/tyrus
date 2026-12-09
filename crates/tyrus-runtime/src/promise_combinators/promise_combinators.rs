@@ -102,6 +102,13 @@ unsafe extern "C" fn materialize_typed_all(
                 "Promise.all could not allocate its result",
             ));
         }
+        let array = malloc(std::mem::size_of::<TyrusArray>()).cast::<TyrusArray>();
+        if array.is_null() {
+            free(data);
+            return crate::tyrus_promise_reject(TyrusString::literal(
+                "Promise.all could not allocate its result",
+            ));
+        }
         for index in 0..list.len {
             let item = &mut *list.items.add(index);
             if context.element_size == 0 {
@@ -117,6 +124,7 @@ unsafe extern "C" fn materialize_typed_all(
             }
             if item.value.is_null() {
                 free(data);
+                free(array.cast());
                 return crate::tyrus_promise_reject(TyrusString::literal(
                     "Promise.all received an empty payload",
                 ));
@@ -130,12 +138,15 @@ unsafe extern "C" fn materialize_typed_all(
             item.value = ptr::null_mut();
             item.drop_value = None;
         }
-        let array = Box::new(TyrusArray {
-            data,
-            len: list.len,
-            capacity: list.len,
-        });
-        crate::tyrus_promise_resolve(Box::into_raw(array).cast(), context.drop_array)
+        ptr::write(
+            array,
+            TyrusArray {
+                data,
+                len: list.len,
+                capacity: list.len,
+            },
+        );
+        crate::tyrus_promise_resolve(array.cast(), context.drop_array)
     }
 }
 
@@ -157,6 +168,13 @@ unsafe extern "C" fn materialize_typed_all_settled(
             malloc(byte_len)
         };
         if byte_len != 0 && data.is_null() {
+            return crate::tyrus_promise_reject(TyrusString::literal(
+                "Promise.allSettled could not allocate its result",
+            ));
+        }
+        let array = malloc(std::mem::size_of::<TyrusArray>()).cast::<TyrusArray>();
+        if array.is_null() {
+            free(data);
             return crate::tyrus_promise_reject(TyrusString::literal(
                 "Promise.allSettled could not allocate its result",
             ));
@@ -196,12 +214,15 @@ unsafe extern "C" fn materialize_typed_all_settled(
                     .cast::<TyrusString>() = TyrusString::literal("ERR_RUNTIME");
             }
         }
-        let array = Box::new(TyrusArray {
-            data,
-            len: list.len,
-            capacity: list.len,
-        });
-        crate::tyrus_promise_resolve(Box::into_raw(array).cast(), context.drop_array)
+        ptr::write(
+            array,
+            TyrusArray {
+                data,
+                len: list.len,
+                capacity: list.len,
+            },
+        );
+        crate::tyrus_promise_resolve(array.cast(), context.drop_array)
     }
 }
 
@@ -621,8 +642,9 @@ mod tests {
 
     unsafe extern "C" fn drop_test_array(value: *mut c_void) {
         unsafe {
-            let array = Box::from_raw(value.cast::<TyrusArray>());
+            let array = ptr::read(value.cast::<TyrusArray>());
             free(array.data);
+            free(value);
         }
     }
 
@@ -671,7 +693,7 @@ mod tests {
             );
             assert_eq!(crate::tyrus_async_block_on(settled), 0);
             let (payload, _) = tyrus_promise_take_payload(settled);
-            let array = Box::from_raw(payload.cast::<TyrusArray>());
+            let array = ptr::read(payload.cast::<TyrusArray>());
             let first = array.data.cast::<u8>();
             let second = first.add(RESULT_SIZE);
             assert_eq!(*first, 0);
@@ -680,6 +702,7 @@ mod tests {
             let reason = &*second.add(PAYLOAD_OFFSET).cast::<TyrusString>();
             assert_eq!(reason.as_str(), "expected");
             std::ptr::read(reason as *const TyrusString).release();
+            free(payload);
             let code = &*second.add(REASON_CODE_OFFSET).cast::<TyrusString>();
             assert_eq!(code.as_str(), "ERR_RUNTIME");
             free(array.data);

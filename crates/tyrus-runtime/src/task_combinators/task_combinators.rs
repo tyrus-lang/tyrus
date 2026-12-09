@@ -2,7 +2,6 @@ use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::executor::schedule_runtime_callback;
 use crate::promise::{TyrusPromise, tyrus_promise_take_payload};
 use crate::promise_combinators::tyrus_promise_race;
 use crate::{
@@ -20,14 +19,10 @@ struct RaceCancelContext {
 unsafe impl Send for RaceCancelContext {}
 
 unsafe extern "C" fn cancel_race_losers(context: *mut c_void) {
-    schedule_runtime_callback(cancel_race_losers_deferred, context);
-}
-
-unsafe extern "C" fn cancel_race_losers_deferred(context: *mut c_void) {
     unsafe {
         let context = Box::from_raw(context.cast::<RaceCancelContext>());
         for loser in context.losers {
-            tyrus_promise_cancel_pending(loser, TyrusString::literal("lost the race"));
+            crate::tyrus_promise_request_cancel(loser, TyrusString::literal("lost the race"));
             crate::tyrus_promise_free(loser);
         }
     }
@@ -134,5 +129,30 @@ pub unsafe extern "C" fn tyrus_task_timeout(ms: u64, task: *mut TyrusPromise) ->
             Arc::into_raw(state) as *mut TimeoutState as *mut c_void,
         );
         output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{TYRUS_PROMISE_CANCELLED, tyrus_promise_fulfill, tyrus_promise_pending};
+
+    #[test]
+    fn task_race_cancels_losers_before_returning_an_already_settled_winner() {
+        unsafe {
+            let winner = tyrus_promise_pending();
+            let loser = tyrus_promise_pending();
+            assert_eq!(tyrus_promise_fulfill(winner, std::ptr::null_mut(), None), 1);
+
+            let inputs = [winner, loser];
+            let output = tyrus_task_race(inputs.as_ptr(), inputs.len());
+
+            assert_eq!(tyrus_promise_state(output), TYRUS_PROMISE_FULFILLED);
+            assert_eq!(tyrus_promise_state(loser), TYRUS_PROMISE_CANCELLED);
+
+            crate::tyrus_promise_free(output);
+            crate::tyrus_promise_free(winner);
+            crate::tyrus_promise_free(loser);
+        }
     }
 }

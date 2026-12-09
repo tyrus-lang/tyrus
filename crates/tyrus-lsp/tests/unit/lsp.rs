@@ -542,13 +542,14 @@ fn auto_import_merges_into_existing_statement() {
 
 #[test]
 fn object_interface_help_suggests_import_for_exported_match() {
+    let source_dir = std::env::temp_dir().join("tyrus-lsp-object-interface/src");
     let candidate = backend::ObjectInterfaceCandidate {
         name: "AdminStatus".to_string(),
         fields: Vec::new(),
         exported: true,
-        uri: Url::parse("file:///workspace/src/types.tyr").unwrap(),
+        uri: Url::from_file_path(source_dir.join("types.tyr")).unwrap(),
     };
-    let help = backend::object_interface_help(&[&candidate], Path::new("/workspace/src/main.tyr"))
+    let help = backend::object_interface_help(&[&candidate], &source_dir.join("main.tyr"))
         .expect("exported interface should produce import help");
     assert!(help.contains("import `{ AdminStatus }` from `./types`"));
     assert!(help.contains("`: AdminStatus`"));
@@ -578,13 +579,14 @@ fn object_binding_annotation_edit_inserts_type_before_initializer() {
 
 #[test]
 fn object_interface_help_suggests_export_for_private_match() {
+    let source_dir = std::env::temp_dir().join("tyrus-lsp-object-interface-private/src");
     let candidate = backend::ObjectInterfaceCandidate {
         name: "AdminStatus".to_string(),
         fields: Vec::new(),
         exported: false,
-        uri: Url::parse("file:///workspace/src/types.tyr").unwrap(),
+        uri: Url::from_file_path(source_dir.join("types.tyr")).unwrap(),
     };
-    let help = backend::object_interface_help(&[&candidate], Path::new("/workspace/src/main.tyr"))
+    let help = backend::object_interface_help(&[&candidate], &source_dir.join("main.tyr"))
         .expect("private interface should produce export help");
     assert!(help.contains("interface `AdminStatus`"));
     assert!(help.contains("is not exported"));
@@ -594,10 +596,7 @@ fn object_interface_help_suggests_export_for_private_match() {
         .expect("private interface help should be parsed for quick fix");
     assert_eq!(
         parsed,
-        (
-            "AdminStatus".to_string(),
-            "/workspace/src/types.tyr".to_string()
-        )
+        ("AdminStatus".to_string(), candidate.uri.path().to_string())
     );
 }
 
@@ -3145,8 +3144,9 @@ fn symbol_occurrence_ranges_covers_parameter_uses() {
 
 #[test]
 fn cross_file_rename_renames_non_aliased_imports_everywhere() {
-    let math_uri = Url::from_file_path("/proj/math.tyr").unwrap();
-    let main_uri = Url::from_file_path("/proj/main.tyr").unwrap();
+    let project = std::env::temp_dir().join("tyrus-lsp-cross-file-rename");
+    let math_uri = Url::from_file_path(project.join("math.tyr")).unwrap();
+    let main_uri = Url::from_file_path(project.join("main.tyr")).unwrap();
     let math_src = "export const add = (a: i32, b: i32): i32 => a + b;\n";
     let main_src = "import { add } from \"./math\";\nconst r: i32 = add(1, 2);\nconsole.log(r);\n";
     let files = vec![
@@ -3166,8 +3166,9 @@ fn cross_file_rename_renames_non_aliased_imports_everywhere() {
 
 #[test]
 fn cross_file_rename_splits_aliased_imports() {
-    let math_uri = Url::from_file_path("/proj/math.tyr").unwrap();
-    let main_uri = Url::from_file_path("/proj/main.tyr").unwrap();
+    let project = std::env::temp_dir().join("tyrus-lsp-cross-file-rename-aliased");
+    let math_uri = Url::from_file_path(project.join("math.tyr")).unwrap();
+    let main_uri = Url::from_file_path(project.join("main.tyr")).unwrap();
     let math_src = "export const add = (a: i32, b: i32): i32 => a + b;\n";
     let main_src =
         "import { add as plus } from \"./math\";\nconst r: i32 = plus(1, 2);\nconsole.log(r);\n";

@@ -1365,10 +1365,22 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_extract_value(value, 1, "automatic.debug.decimal.exponent")
                 .map_err(|error| error.to_string())?;
+            let coefficient_slot = self
+                .builder
+                .build_alloca(
+                    self.context.i128_type(),
+                    "automatic.debug.decimal.coefficient.slot",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(coefficient_slot, coefficient)
+                .map_err(|error| error.to_string())?;
             let format = self.declare_libc_fn(
                 "tyrus_decimal_to_string",
                 &[
-                    self.context.i128_type().into(),
+                    self.context
+                        .ptr_type(inkwell::AddressSpace::default())
+                        .into(),
                     self.context.i32_type().into(),
                 ],
                 Some(self.string_abi_type()),
@@ -1377,7 +1389,7 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_call(
                     format,
-                    &[coefficient.into(), exponent.into()],
+                    &[coefficient_slot.into(), exponent.into()],
                     "automatic.debug.decimal",
                 )
                 .map_err(|error| error.to_string())?
@@ -2725,16 +2737,35 @@ impl<'ctx> Codegen<'ctx> {
                 "tyrus_format_i128_padded",
             )
         };
+        let i64_type = self.context.i64_type();
+        let low = self
+            .builder
+            .build_int_truncate(widened, i64_type, "format_padded.integer.low")
+            .unwrap();
+        let high = self
+            .builder
+            .build_right_shift(
+                widened,
+                i128_type.const_int(64, false),
+                false,
+                "format_padded.integer.high.wide",
+            )
+            .and_then(|high| {
+                self.builder
+                    .build_int_truncate(high, i64_type, "format_padded.integer.high")
+            })
+            .unwrap();
         let format_fn = self.declare_libc_fn(
             formatter,
-            &[i128_type.into(), i32_type.into()],
+            &[i64_type.into(), i64_type.into(), i32_type.into()],
             Some(self.string_abi_type()),
         );
         self.builder
             .build_call(
                 format_fn,
                 &[
-                    widened.into(),
+                    low.into(),
+                    high.into(),
                     i32_type.const_int(width as u64, false).into(),
                 ],
                 "format_padded",

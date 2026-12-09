@@ -274,11 +274,11 @@ fn register_shutdown_signals() -> Option<ShutdownSignals> {
 
 fn receive_watch_message(
     receiver: &mpsc::Receiver<WatchMessage>,
-    signals: &mut Option<ShutdownSignals>,
+    _signals: &mut Option<ShutdownSignals>,
     timeout: Duration,
 ) -> Result<WatchMessage, mpsc::RecvTimeoutError> {
     #[cfg(unix)]
-    if signals
+    if _signals
         .as_mut()
         .is_some_and(|signals| signals.pending().next().is_some())
     {

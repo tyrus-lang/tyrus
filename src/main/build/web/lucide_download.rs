@@ -106,11 +106,14 @@ fn read_all_cached_icons(
 }
 
 fn cache_dir() -> Result<PathBuf, String> {
-    let base = directories::BaseDirs::new().ok_or_else(|| {
-        "could not determine the user cache directory for Lucide icons".to_string()
-    })?;
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.cache_dir().to_path_buf()))
+        .ok_or_else(|| {
+            "could not determine the user cache directory for Lucide icons".to_string()
+        })?;
     Ok(base
-        .cache_dir()
         .join("tyrus")
         .join("icons")
         .join(format!("lucide-static-{LUCIDE_STATIC_VERSION}")))

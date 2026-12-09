@@ -6014,6 +6014,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tower-lsp",
  "tyrus-codegen",
  "tyrus-core",
  "tyrus-fmt",

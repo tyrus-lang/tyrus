@@ -389,8 +389,18 @@ pub(super) fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("@tyrus_validate_CreateUserBody_ok"));
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("i32 201"));
-    let set_cookie = ir.find("call i32 @tyrus_http_reply_set_cookie").unwrap();
-    let clear_cookie = ir.find("call i32 @tyrus_http_reply_clear_cookie").unwrap();
+    let set_cookie = ir
+        .find(&format!(
+            "call i32 {}",
+            string_abi_call("tyrus_http_reply_set_cookie_with_options")
+        ))
+        .unwrap();
+    let clear_cookie = ir
+        .find(&format!(
+            "call i32 {}",
+            string_abi_call("tyrus_http_reply_clear_cookie")
+        ))
+        .unwrap();
     let status = ir.rfind("http.reply.status.ptr").unwrap();
     let body = ir.find("http.reply.body.ptr").unwrap();
     assert!(set_cookie < clear_cookie && clear_cookie < status && status < body);

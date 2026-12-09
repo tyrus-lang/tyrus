@@ -92,7 +92,7 @@ fn fulfill_process_error(
     code: &'static str,
     message: &'static str,
 ) {
-    let result = Box::new(ProcessAsyncResultFfi {
+    let result = ProcessAsyncResultFfi {
         tag: 1,
         payload: ProcessAsyncResultPayload {
             error: ManuallyDrop::new(ProcessErrorFfi {
@@ -100,11 +100,30 @@ fn fulfill_process_error(
                 message: TyrusString::literal(message),
             }),
         },
-    });
+    };
+    fulfill_process_result(promise, result, code);
+}
+
+fn fulfill_process_result(
+    promise: *mut crate::TyrusPromise,
+    result: ProcessAsyncResultFfi,
+    failure_code: &'static str,
+) {
     unsafe {
+        let storage = libc::malloc(std::mem::size_of::<ProcessAsyncResultFfi>())
+            .cast::<ProcessAsyncResultFfi>();
+        if storage.is_null() {
+            crate::tyrus_promise_reject_pending_structured(
+                promise,
+                TyrusString::literal(failure_code),
+                TyrusString::literal("failed to allocate the process result"),
+            );
+            return;
+        }
+        storage.write(result);
         crate::tyrus_promise_fulfill_owned(
             promise,
-            Box::into_raw(result).cast(),
+            storage.cast(),
             Some(drop_process_async_result),
         );
     }
@@ -115,7 +134,8 @@ unsafe extern "C" fn drop_process_async_result(value: *mut std::ffi::c_void) {
         if value.is_null() {
             return;
         }
-        let result = Box::from_raw(value.cast::<ProcessAsyncResultFfi>());
+        let result = value.cast::<ProcessAsyncResultFfi>().read();
+        libc::free(value);
         if result.tag == 1 {
             let error = ManuallyDrop::into_inner(result.payload.error);
             error.code.release();
@@ -415,19 +435,15 @@ pub unsafe extern "C" fn tyrus_child_process_wait(
         };
         let promise = promise_address as *mut crate::TyrusPromise;
         match result {
-            Ok(code) => unsafe {
-                let result = Box::new(ProcessAsyncResultFfi {
+            Ok(code) => {
+                let result = ProcessAsyncResultFfi {
                     tag: 0,
                     payload: ProcessAsyncResultPayload {
                         code: ManuallyDrop::new(code),
                     },
-                });
-                crate::tyrus_promise_fulfill_owned(
-                    promise,
-                    Box::into_raw(result).cast(),
-                    Some(drop_process_async_result),
-                );
-            },
+                };
+                fulfill_process_result(promise, result, "ERR_PROCESS_WAIT_FAILED");
+            }
             Err(()) => fulfill_process_error(
                 promise,
                 "ERR_PROCESS_WAIT_FAILED",
@@ -468,17 +484,13 @@ pub unsafe extern "C" fn tyrus_child_process_kill(
         let result = response.await.unwrap_or(Err(()));
         let promise = promise_address as *mut crate::TyrusPromise;
         match result {
-            Ok(()) => unsafe {
-                let result = Box::new(ProcessAsyncResultFfi {
+            Ok(()) => {
+                let result = ProcessAsyncResultFfi {
                     tag: 0,
                     payload: ProcessAsyncResultPayload { words: [0; 4] },
-                });
-                crate::tyrus_promise_fulfill_owned(
-                    promise,
-                    Box::into_raw(result).cast(),
-                    Some(drop_process_async_result),
-                );
-            },
+                };
+                fulfill_process_result(promise, result, "ERR_PROCESS_KILL_FAILED");
+            }
             Err(()) => fulfill_process_error(
                 promise,
                 "ERR_PROCESS_KILL_FAILED",
@@ -706,6 +718,7 @@ fn filetime_ticks_to_micros(high: u32, low: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -715,6 +728,37 @@ mod tests {
     fn windows_filetime_conversion_preserves_microsecond_units() {
         assert_eq!(filetime_ticks_to_micros(0, 10_000), 1_000);
         assert_eq!(filetime_ticks_to_micros(1, 0), (1_u64 << 32) / 10);
+    }
+
+    #[test]
+    fn process_async_result_uses_the_c_allocator() {
+        let promise = crate::tyrus_promise_pending();
+        fulfill_process_result(
+            promise,
+            ProcessAsyncResultFfi {
+                tag: 0,
+                payload: ProcessAsyncResultPayload {
+                    code: ManuallyDrop::new(3),
+                },
+            },
+            "ERR_PROCESS_WAIT_FAILED",
+        );
+        let storage =
+            unsafe { crate::tyrus_promise_take_value(promise) }.cast::<ProcessAsyncResultFfi>();
+        assert!(!storage.is_null());
+        assert_eq!(unsafe { *(*storage).payload.code }, 3);
+        unsafe {
+            libc::free(storage.cast());
+            crate::tyrus_promise_free(promise);
+        }
+
+        let unclaimed = crate::tyrus_promise_pending();
+        fulfill_process_error(
+            unclaimed,
+            "ERR_PROCESS_WAIT_FAILED",
+            "failed to wait for process",
+        );
+        unsafe { crate::tyrus_promise_free(unclaimed) };
     }
 
     unsafe extern "C" fn drop_cancelled_stdin_payload(value: *mut std::ffi::c_void) {

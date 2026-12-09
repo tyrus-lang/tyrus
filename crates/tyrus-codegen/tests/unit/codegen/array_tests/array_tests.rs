@@ -2227,7 +2227,10 @@ pub(super) fn releases_process_exec_argument_array_after_the_native_call() {
         "process_exec_argument_cleanup",
     );
     let dispatch = ir
-        .find("call void @tyrus_process_exec_result")
+        .find(&format!(
+            "call void {}",
+            string_abi_call("tyrus_process_exec_result")
+        ))
         .expect("process exec must dispatch to its native ABI");
     let argument_cleanup = ir
         .find("call void @tyrus_array_drop_string_contents(ptr %native.cleanup.owned)")
