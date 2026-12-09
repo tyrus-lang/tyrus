@@ -1437,7 +1437,7 @@ pub unsafe extern "C" fn tyrus_fs_chown(path: TyrusString, _uid: u32, _gid: u32)
         let Ok(c_path) = CString::new(resolved.as_str()) else {
             fs_error!(c"ERR_FS_INVALID_PATH", c"path must not hold a NUL", ());
         };
-        if libc::chown(c_path.as_ptr(), _uid, _gid) != 0 {
+        if unsafe { libc::chown(c_path.as_ptr(), _uid, _gid) } != 0 {
             fs_error!(c"ERR_FS_CHOWN_FAILED", c"failed to change ownership", ());
         }
     }
